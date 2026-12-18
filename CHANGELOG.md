@@ -46,7 +46,7 @@ The first release.
   is refused unless `insecure: true` is set.
 - **One-line agent install**: `install.sh`, served by the server, downloads the
   agent for linux amd64, arm64 or armv7 from the GitHub release, checks it,
-  enrolls it and sets up its systemd service.
+  enrolls it and sets up a hardened systemd service.
 - **Light**: one static Go binary for the server, with the React interface and
   SQLite embedded, and one for the agent. No external database or broker.
 - **First-run setup** of the single admin account (argon2id password hashing,
@@ -55,7 +55,56 @@ The first release.
   default, both configurable.
 - **Interface** on phones and desktops, in English, French, German, Spanish, Italian, Portuguese and Dutch, with five colour themes (Crow, Fjord, Forest, Dusk, Mono), each in light and dark, and a command palette (Ctrl+K).
 - **Docker image** `achedon12/croncrow` for linux/amd64 and linux/arm64,
-  running as an unprivileged user, with a health check.
+  running as an unprivileged user, with a health check, built from base images
+  pinned by digest.
+
+### Security
+
+- **Setup token**: the first-run setup needs a one-time token, printed in the
+  server's log (`docker logs croncrow`) and written to `setup-token` in the
+  data folder, or chosen with `CRONCROW_SETUP_TOKEN`. A new one is generated at
+  every start until the admin account exists. The quick start publishes the
+  port on `127.0.0.1` only.
+- **Login protection** that never locks the admin out: limits per address
+  (IPv6 per /64) and per address and email, and per account an exponential
+  backoff for browsers it does not know, which the admin's own browser skips
+  thanks to a signed device cookie.
+- **Trusted proxies**: `CRONCROW_TRUSTED_PROXIES` lists the reverse proxies
+  whose `X-Forwarded-*` headers are read; the client address is the rightmost
+  one they did not add. The reverse proxy guide sets it up for Caddy, nginx and
+  Traefik.
+- **Enrollment tokens** register one host and expire after an hour by default
+  (both adjustable when creating one). The install command passes the token
+  in the environment, never on a command line, and quotes every value; the
+  agent also takes `--token-file` or `CRONCROW_TOKEN`.
+- **Verified downloads**: the installer downloads over HTTPS only and stops if
+  `checksums.txt` is missing or does not match. Each release's binaries and
+  checksums carry a signed build provenance attestation
+  (`gh attestation verify`).
+- **Hardened agent service**: read-only system except the state directory
+  and the crontabs, a minimal set of capabilities, no new privileges,
+  restricted sockets and system calls.
+- **Agent limits on the server**: a run can only be updated by its own host
+  and job, run times must be plausible, and per-job and per-host limits on runs
+  and stored output (`CRONCROW_MAX_RUNS_PER_JOB_HOUR`,
+  `CRONCROW_MAX_RUNS_PER_HOST_DAY`, `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY`)
+  keep one host from filling the server; text sent by agents is cleaned of
+  control characters.
+- **Calm notifications**: at most one problem notification per job per 15
+  minutes, then a "flapping" summary (`CRONCROW_ALERT_THROTTLE_MINUTES`), sent
+  by a small pool of workers from a queue shared fairly between hosts.
+- **Local users kept apart**: wrapped jobs of other users report through a
+  private inbox directory per user, checked by the agent without following
+  links; they may only report their own tracked jobs, within their own share.
+- **Bounded agent**: logs are read in chunks with the position saved after
+  each, and open runs, pending output, instructions per heartbeat, crontab
+  backups and the offline spool are all capped; lines from syslog files, which
+  anyone can write, have their own limits.
+- **Careful crontab edits**: full tracking runs the command with the crontab's
+  own `SHELL`, and never overwrites a crontab that changed while it was being
+  edited.
+- **Secrets stay hidden**: channel URLs are returned with their tokens masked,
+  and the agent never follows a redirect away from its server.
 
 [Unreleased]: https://github.com/achedon12/croncrow/compare/v0.1.0...develop
 [0.1.0]: https://github.com/achedon12/croncrow/releases/tag/v0.1.0
