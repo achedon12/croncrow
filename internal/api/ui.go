@@ -322,6 +322,7 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.budgets.forget(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

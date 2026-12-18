@@ -120,11 +120,12 @@ type Job struct {
 // EventsRequest carries a batch of run updates.
 type EventsRequest struct {
 	Runs []RunEvent `json:"runs"`
-	// InboxUID is set when the runs come from an inbox file written by a
-	// non-root local user: the uid the agent verified with fstat. The
-	// server charges such runs to that user's own daily budget, so one
-	// local user cannot use up the budget of the host's system jobs.
-	InboxUID *uint32 `json:"inbox_uid,omitempty"`
+	// InboxUser is set when the runs come from the inbox of a non-root
+	// local user: the name of the owner the agent verified with fstat. The
+	// server only accepts runs of that user's own jobs in such a batch, and
+	// charges them to the inbox's part of the host's daily budget, so a
+	// local user cannot use up the part kept for the host's system jobs.
+	InboxUser string `json:"inbox_user,omitempty"`
 }
 
 // EventsResponse reports how many runs were accepted.

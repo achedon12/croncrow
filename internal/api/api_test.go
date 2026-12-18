@@ -618,21 +618,26 @@ func TestRunVolumeLimits(t *testing.T) {
 	}
 }
 
-func TestInboxRunsHaveTheirOwnBudget(t *testing.T) {
+func TestInboxRunsAreBoundedWithinTheHostBudget(t *testing.T) {
 	e := newEnv(t)
-	e.server.Config.MaxRunsPerHostDay = 3
+	e.server.Config.MaxRunsPerHostDay = 20 // inbox: 10 in all, 2 per user
+	e.server.Config.MaxRunsPerJobHour = 0
 	e.setup()
 	_, key := e.enroll()
-	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
-		{Key: "root-backup", Type: protocol.JobCron, Schedule: "* * * * *", Command: "backup", User: "root"},
-		{Key: "user-job", Type: protocol.JobCron, Schedule: "* * * * *", Command: "mine", User: "mallory"},
-	}}), 204)
+	inv := []protocol.Job{{Key: "root-backup", Type: protocol.JobCron, Schedule: "* * * * *", Command: "backup", User: "root"}}
+	for i := 0; i < 10; i++ {
+		u := "user" + strconv.Itoa(i)
+		inv = append(inv, protocol.Job{Key: "job-" + u, Type: protocol.JobCron, Schedule: "* * * * *", Command: u, User: u})
+	}
+	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: inv}), 204)
 	now := time.Now().UTC()
-	send := func(uid *uint32, job string, ids ...string) protocol.EventsResponse {
+	n := 0
+	send := func(user, job string, count int) protocol.EventsResponse {
 		t.Helper()
-		req := protocol.EventsRequest{InboxUID: uid}
-		for i, id := range ids {
-			req.Runs = append(req.Runs, protocol.RunEvent{RunID: id, JobKey: job, Source: protocol.SourceWrapper, StartedAt: now.Add(-time.Duration(i) * time.Minute)})
+		req := protocol.EventsRequest{InboxUser: user}
+		for i := 0; i < count; i++ {
+			n++
+			req.Runs = append(req.Runs, protocol.RunEvent{RunID: "r" + strconv.Itoa(n), JobKey: job, Source: protocol.SourceWrapper, StartedAt: now})
 		}
 		r := e.agent(key, "/events", req)
 		expect(t, r, 200)
@@ -640,23 +645,34 @@ func TestInboxRunsHaveTheirOwnBudget(t *testing.T) {
 		r.json(t, &er)
 		return er
 	}
-	mallory := uint32(1001)
-	// A local user uses up their own budget...
-	if er := send(&mallory, "user-job", "1", "2", "3", "4", "5"); er.Accepted != 3 || er.Ignored != 2 {
-		t.Fatalf("inbox: %+v", er)
+	// One user gets their own share only.
+	if er := send("user0", "job-user0", 5); er.Accepted != 2 || er.Ignored != 3 {
+		t.Fatalf("one user: %+v", er)
 	}
-	// ...and root's jobs are still monitored.
-	if er := send(nil, "root-backup", "a", "b", "c"); er.Accepted != 3 {
-		t.Fatalf("system runs starved: %+v", er)
+	// A run claimed for another user's job, or for root's, is refused.
+	if er := send("user0", "job-user1", 1); er.Ignored != 1 {
+		t.Fatalf("other user's job accepted: %+v", er)
 	}
-	if er := send(nil, "root-backup", "d"); er.Ignored != 1 {
-		t.Fatalf("system budget not enforced: %+v", er)
+	if er := send("root", "root-backup", 1); er.Ignored != 1 {
+		t.Fatalf("inbox run for root accepted: %+v", er)
+	}
+	// Many users together cannot go past the inbox's share...
+	accepted := 2
+	for i := 1; i < 10; i++ {
+		u := "user" + strconv.Itoa(i)
+		accepted += send(u, "job-"+u, 2).Accepted
+	}
+	if accepted != 10 {
+		t.Fatalf("inbox runs accepted = %d, want 10", accepted)
+	}
+	// ...and the rest stays for the host's system jobs.
+	if er := send("", "root-backup", 12); er.Accepted != 10 || er.Ignored != 2 {
+		t.Fatalf("system runs: %+v", er)
 	}
 }
 
-func TestBudgetReservationIsAtomic(t *testing.T) {
+func TestBudgetReservationIsAtomicAndBounded(t *testing.T) {
 	var b budgets
-	k := systemBudget(1)
 	now := time.Now()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -665,7 +681,7 @@ func TestBudgetReservationIsAtomic(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r := b.reserve(k, now, 10, 1000, 300)
+			r := b.reserve(1, "", now, 10, 1000, 300)
 			created := r.run
 			b.settle(r, created, r.bytes)
 			mu.Lock()
@@ -682,10 +698,29 @@ func TestBudgetReservationIsAtomic(t *testing.T) {
 	}
 	// What an event does not use is given back.
 	var b2 budgets
-	r := b2.reserve(k, now, 1, 1000, 500)
+	r := b2.reserve(1, "", now, 1, 1000, 500)
 	b2.settle(r, false, 100)
-	if r2 := b2.reserve(k, now, 1, 1000, 1000); !r2.run || r2.bytes != 900 {
+	if r2 := b2.reserve(1, "", now, 1, 1000, 1000); !r2.run || r2.bytes != 900 {
 		t.Fatalf("after refund: %+v", r2)
+	}
+	// However many user names a host claims, its total does not grow and
+	// the number of budgets it holds stays bounded.
+	var b3 budgets
+	got := 0
+	for i := 0; i < 1000; i++ {
+		if b3.reserve(7, "u"+strconv.Itoa(i), now, 100, 0, 0).run {
+			got++
+		}
+	}
+	if got != 50 || b3.userCount(7) > maxUserBudgets {
+		t.Fatalf("runs = %d, user budgets = %d", got, b3.userCount(7))
+	}
+	if !b3.reserve(7, "", now, 100, 0, 0).run {
+		t.Fatal("system share eaten by inbox runs")
+	}
+	b3.forget(7)
+	if len(b3.hosts) != 0 {
+		t.Fatal("deleted host's budgets kept")
 	}
 }
 

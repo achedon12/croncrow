@@ -393,7 +393,7 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 		if len(ok) > 0 {
 			batch := protocol.EventsRequest{Runs: ok}
 			if uid != 0 {
-				batch.InboxUID = &uid
+				batch.InboxUser = owner
 			}
 			if _, err := a.Client.Events(ctx, batch); err != nil {
 				if permanent(err) {

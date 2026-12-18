@@ -270,7 +270,7 @@ type fakeServer struct {
 	instr     []protocol.Instruction
 	down      bool
 	reject    map[string]int // run id -> HTTP status for /events
-	inboxUID  []*uint32      // InboxUID of each /events request
+	inboxUser []string       // InboxUser of each /events request
 }
 
 func (f *fakeServer) handler(t *testing.T) http.Handler {
@@ -305,7 +305,7 @@ func (f *fakeServer) handler(t *testing.T) http.Handler {
 				}
 			}
 			f.runs = append(f.runs, req.Runs...)
-			f.inboxUID = append(f.inboxUID, req.InboxUID)
+			f.inboxUser = append(f.inboxUser, req.InboxUser)
 			_ = json.NewEncoder(w).Encode(protocol.EventsResponse{Accepted: len(req.Runs)})
 		case strings.HasPrefix(r.URL.Path, protocol.APIPrefix+"/instructions/"):
 			var res protocol.InstructionResult
@@ -819,12 +819,12 @@ func TestInboxLimitsPerUser(t *testing.T) {
 	if n != inboxRunsPerUser {
 		t.Fatalf("forwarded %d runs in one cycle, want %d", n, inboxRunsPerUser)
 	}
-	// Results from a non-root user are tagged with the uid fstat gave, so
-	// the server charges them to that user.
+	// Results from a non-root user are tagged with the owner fstat gave,
+	// so the server checks and charges them to that user.
 	fs.mu.Lock()
-	for _, uid := range fs.inboxUID {
-		if os.Geteuid() == 0 && uid != nil || os.Geteuid() != 0 && (uid == nil || int(*uid) != os.Geteuid()) {
-			t.Errorf("inbox uid = %v", uid)
+	for _, u := range fs.inboxUser {
+		if os.Geteuid() == 0 && u != "" || os.Geteuid() != 0 && u != "postgres" {
+			t.Errorf("inbox user = %q", u)
 		}
 	}
 	fs.mu.Unlock()
