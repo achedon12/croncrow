@@ -91,7 +91,7 @@ plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
-`type` filter: `cron`, `anacron`, `run-parts`, `timer`. `status` filter: `ok`,
+`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `q` searches the command, unit, user and
 host name.
 
@@ -133,6 +133,51 @@ host's zone); for timers it is the next elapse reported by systemd. Only
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
+
+### Push checks
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/checks` | | `[Job]` of type `push` (not paginated) |
+| POST | `/api/checks` | `{"name","period_seconds"}` or `{"name","schedule","timezone"?}`, plus `"grace_minutes"?` | `201` `Job` |
+| PATCH | `/api/checks/{id}` | the same fields, each optional | `Job` |
+| POST | `/api/checks/{id}/rotate` | | `Job` with a new ping URL; the old one stops working |
+| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts |
+
+A push check is a `Job` of type `push`, whose `label` is its name, `schedule`
+its cron expression (empty with a period), and whose runs have the source
+`push`. It also carries
+`"check": {"ping_url","period_seconds","next_expected_at","late"}`:
+`period_seconds` is `null` for a cron schedule, `next_expected_at` is when the
+next ping is due (`null` before the first one), `late` is true while that time
+has passed and the grace period runs. `ping_url` is only returned to a browser
+session, never to an [API token](#api-tokens).
+
+Validation: `name` 1 to 100 characters; `period_seconds` 60 to 31622400
+(366 days); `schedule` a cron expression of five fields or a `@daily`-style
+shortcut (not `@reboot`), in `timezone` (an IANA name, UTC by default);
+`grace_minutes` 1 to 10080, the default grace period by default. A server holds
+at most 1000 checks (`409` past that).
+
+### Pings
+
+Unauthenticated, `GET`, `HEAD` or `POST`:
+
+| Path | Reports |
+|---|---|
+| `/ping/{uuid}` | a success (exit code 0) |
+| `/ping/{uuid}/start` | a start: the run stays `running` until the next ping |
+| `/ping/{uuid}/fail` | a failure (exit code 1) |
+| `/ping/{uuid}/{code}` | the exit code, `0` to `255` |
+
+`?rid=` (1 to 64 letters, digits, `-`, `_`) pairs a start with its end when
+runs overlap; without it, an end closes the latest run a start opened in the
+last 24 hours, or records a run that starts and ends at once. A `POST` body is
+appended to the run's output, up to the output limit (1 MB at most). Answers:
+`200` `OK`, `400` for a bad `rid`, `404` for an unknown or malformed UUID or
+action, `429` (with `Retry-After`) past 60 requests at once then one per
+second per client address (IPv6: per /64), past 20 at once then one every two
+seconds per check, or past the run limits.
 
 ### Alerts and notification channels
 

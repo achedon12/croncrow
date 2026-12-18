@@ -28,7 +28,8 @@ runs were missed, and their logs. It does not schedule anything itself.
 ## Non-goals (v1)
 
 - Scheduling or running new jobs (Croncrow is not a scheduler).
-- Kubernetes CronJobs, Windows, macOS launchd.
+- Discovering Kubernetes CronJobs, Windows tasks or macOS launchd jobs (they
+  can report themselves through [push checks](./push-checks.md)).
 - Agentless SSH mode (kept possible for later).
 - Multiple users and roles (one admin account in v1).
 

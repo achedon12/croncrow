@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|alerts|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|push-checks|alerts|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       {
@@ -115,6 +115,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
+          { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },

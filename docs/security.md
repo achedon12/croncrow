@@ -37,6 +37,7 @@ What Croncrow defends against, and how:
 | A local user on a monitored host | forge runs of root's jobs, starve the monitoring, make the root agent delete or overwrite files | per-user inbox directories checked with `fstat` and handled through directory descriptors, results only for that user's own tracked jobs, per-user shares and caps, separate limits for unauthenticated syslog lines |
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
+| Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
 key), and someone who controls the server or its data folder (they see every
@@ -253,6 +254,8 @@ Every limit that protects the server and the agents, and how to change it:
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
+| Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
+| Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
 | Instructions per heartbeat | 20 | fixed |

@@ -14,6 +14,14 @@ always run on their own at startup; back up the data folder first all the same.
 
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
+- **Push checks** for the jobs an agent cannot discover: other machines,
+  containers, Windows scheduled tasks, Kubernetes CronJobs, CI pipelines.
+  Create a check with a period (every N minutes, hours or days) or a cron
+  expression and time zone, and a grace period; the job calls its unique URL
+  (`/ping/<uuid>`, `/start`, `/fail` or `/<exit code>`, with an optional body
+  kept as the output). Missed, late and failed runs, run history and the log
+  viewer work as for discovered jobs; the page of a check gives copy-paste
+  snippets for curl, wget, PowerShell and Kubernetes.
 
 ## [0.1.0] - 2026-12-18
 
