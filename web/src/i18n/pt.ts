@@ -434,7 +434,6 @@ export const pt: Messages = {
   'agents.expiresIn.24': 'Em 24 horas',
   'agents.expiresIn.168': 'Em 7 dias',
   'agents.expiresIn.720': 'Em 30 dias',
-  'agents.expiresIn.never': 'Nunca',
   'agents.token': 'Token',
   'agents.created': 'Criado',
   'agents.used': 'Usado',

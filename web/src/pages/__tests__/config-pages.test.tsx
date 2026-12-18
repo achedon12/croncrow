@@ -22,16 +22,17 @@ describe('agents', () => {
     expect(within(form).getByText('Between 2 and 1000.')).toBeInTheDocument()
     await user.clear(uses)
     await user.type(uses, '3')
-    await user.selectOptions(within(form).getByLabelText('Expires'), 'never')
+    await user.selectOptions(within(form).getByLabelText('Expires'), '168')
     await user.click(within(form).getByRole('button', { name: 'Create Token' }))
 
     const created = await screen.findByRole('dialog', { name: 'Token created' })
     const token = within(created).getByTestId('enrollment-token').textContent!
     expect(token).toMatch(/^ccen_/)
     expect(within(created).getByTestId('install-command')).toHaveTextContent(
-      `curl -fsSL 'https://croncrow.example.com/install.sh' | sudo CRONCROW_TOKEN='${token}' sh`,
+      `curl -fsSL 'https://croncrow.example.com/install.sh' | CRONCROW_TOKEN='${token}' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server 'https://croncrow.example.com'`,
     )
-    expect(db.state.tokens[0]).toMatchObject({ name: 'Staging', expires_at: null, uses: 3 })
+    expect(db.state.tokens[0]).toMatchObject({ name: 'Staging', uses: 3 })
+    expect(db.state.tokens[0]?.expires_at).not.toBeNull()
     await user.click(within(created).getByRole('button', { name: 'Done' }))
 
     expect(await screen.findByText('0 of 3')).toBeInTheDocument()

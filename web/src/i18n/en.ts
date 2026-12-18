@@ -432,7 +432,6 @@ export const en = {
   'agents.expiresIn.24': 'In 24 hours',
   'agents.expiresIn.168': 'In 7 days',
   'agents.expiresIn.720': 'In 30 days',
-  'agents.expiresIn.never': 'Never',
   'agents.token': 'Token',
   'agents.created': 'Created',
   'agents.used': 'Used',

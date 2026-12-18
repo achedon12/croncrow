@@ -67,7 +67,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
       api.createEnrollmentToken({
         name: name.trim(),
         uses: usesMode === 'single' ? 1 : Number(uses),
-        ...(expiry === 'never' ? {} : { expires_in_hours: Number(expiry) }),
+        expires_in_hours: Number(expiry),
       }),
     onSuccess: (token) => {
       void queryClient.invalidateQueries({ queryKey: keys.tokens })

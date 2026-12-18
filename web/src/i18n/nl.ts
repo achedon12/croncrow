@@ -434,7 +434,6 @@ export const nl: Messages = {
   'agents.expiresIn.24': 'Over 24 uur',
   'agents.expiresIn.168': 'Over 7 dagen',
   'agents.expiresIn.720': 'Over 30 dagen',
-  'agents.expiresIn.never': 'Nooit',
   'agents.token': 'Token',
   'agents.created': 'Aangemaakt',
   'agents.used': 'Gebruikt',

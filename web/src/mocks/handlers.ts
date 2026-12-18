@@ -284,7 +284,7 @@ export function createHandlers(db: MockDb) {
           name: body.name.trim(),
           token_prefix: token.slice(0, 12),
           created_at: now.toISOString(),
-          expires_at: body.expires_in_hours ? new Date(now.getTime() + body.expires_in_hours * 3600_000).toISOString() : null,
+          expires_at: new Date(now.getTime() + (body.expires_in_hours ?? 1) * 3600_000).toISOString(),
           used_count: 0,
           uses: body.uses ?? 1,
           revoked: false,
@@ -294,7 +294,7 @@ export function createHandlers(db: MockDb) {
         db.save()
         const server = db.state.settings.public_url || window.location.origin
         return HttpResponse.json(
-          { id: record.id, token, install_command: `curl -fsSL '${server}/install.sh' | sudo CRONCROW_TOKEN='${token}' sh` },
+          { id: record.id, token, install_command: `curl -fsSL '${server}/install.sh' | CRONCROW_TOKEN='${token}' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server '${server}'` },
           { status: 201 },
         )
       }),

@@ -1,6 +1,6 @@
 import type { EnrollmentToken } from './types'
 
-export const EXPIRY_CHOICES = ['1', '24', '168', '720', 'never'] as const
+export const EXPIRY_CHOICES = ['1', '24', '168', '720'] as const
 export const DEFAULT_EXPIRY = '1'
 export const MAX_USES = 1000
 export type Expiry = (typeof EXPIRY_CHOICES)[number]

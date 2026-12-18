@@ -434,7 +434,6 @@ export const de: Messages = {
   'agents.expiresIn.24': 'In 24 Stunden',
   'agents.expiresIn.168': 'In 7 Tagen',
   'agents.expiresIn.720': 'In 30 Tagen',
-  'agents.expiresIn.never': 'Nie',
   'agents.token': 'Token',
   'agents.created': 'Erstellt',
   'agents.used': 'Genutzt',
