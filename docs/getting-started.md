@@ -114,8 +114,10 @@ curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- --token 'the-
 Run it as root on the server to watch. It:
 
 1. downloads the agent binary for the machine's architecture (`amd64`, `arm64`
-   or `armv7`) from the project's GitHub releases and checks it against the
-   release's `checksums.txt`;
+   or `armv7`) from the project's GitHub releases, over https only, and checks
+   it against the release's `checksums.txt` (it stops if the checksums cannot
+   be downloaded, if neither `sha256sum` nor `shasum` is installed, or if they
+   do not match);
 2. registers the agent with the server, which gives it its own API key;
 3. writes the agent's configuration and a systemd unit, then starts the
    `croncrow-agent` service.

@@ -181,6 +181,15 @@ Unknown keys are ignored.
 The `register` command, which the install script runs, takes `--insecure` and
 `--no-crontab-edits` to write those two settings at enrollment.
 
+The install script downloads the agent over https only (redirects included)
+and checks it against the release's `checksums.txt`: it stops when the
+checksums are missing, when no SHA-256 tool (`sha256sum` or `shasum`) is
+installed, or when they do not match. `--insecure-http` allows a plain
+`http://` download URL and server URL, for testing only. To install a binary
+you have verified yourself (see
+[Verifying a release](./security.md#verifying-a-release)), pass it with
+`--binary PATH`.
+
 ## Resources
 
 The agent is one static binary. It stays under about 20 MB of memory and

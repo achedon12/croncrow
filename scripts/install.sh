@@ -8,6 +8,9 @@
 # with the server (writing /etc/croncrow/agent.yml) and installs a systemd
 # service. Run it again to upgrade the binary; registration is skipped when
 # a configuration already exists (use --force-register to redo it).
+#
+# The binary is downloaded over https only and checked against the
+# release's checksums.txt; the script stops when either is not possible.
 set -eu
 
 VERSION="__CRONCROW_VERSION__"
@@ -19,6 +22,7 @@ UNIT_PATH="/etc/systemd/system/croncrow-agent.service"
 SERVER=""
 TOKEN=""
 INSECURE=""
+INSECURE_HTTP=""
 NO_EDITS=""
 HOSTNAME_OVERRIDE=""
 LOCAL_BINARY=""
@@ -35,6 +39,8 @@ Options:
   --server URL          Croncrow server URL (https://...)
   --token TOKEN         enrollment token created in Settings > Agents
   --insecure            allow a plain http:// server URL
+  --insecure-http       also allow downloading the agent over plain http://
+                        (testing only: the checksums still have to match)
   --no-crontab-edits    never let the server change crontabs (no full tracking)
   --hostname NAME       name to report instead of the system hostname
   --version X.Y.Z       agent version to install (default: the server's)
@@ -48,6 +54,7 @@ while [ $# -gt 0 ]; do
 		--server) SERVER="${2:-}"; shift 2 ;;
 		--token) TOKEN="${2:-}"; shift 2 ;;
 		--insecure) INSECURE=1; shift ;;
+		--insecure-http) INSECURE=1; INSECURE_HTTP=1; shift ;;
 		--no-crontab-edits) NO_EDITS=1; shift ;;
 		--hostname) HOSTNAME_OVERRIDE="${2:-}"; shift 2 ;;
 		--version) VERSION="${2:-}"; shift 2 ;;
@@ -79,13 +86,39 @@ if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
 fi
 
 fetch() {
-	# fetch URL DEST
+	# fetch URL DEST: https only (redirects included) unless --insecure-http.
+	case "$1" in
+		https://*) ;;
+		http://*) [ -n "$INSECURE_HTTP" ] || die "refusing to download over plain http: $1 (use https, or --insecure-http for testing)" ;;
+		*) die "unsupported download URL: $1" ;;
+	esac
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --retry 3 -o "$2" "$1"
+		if [ -n "$INSECURE_HTTP" ]; then
+			curl -fsSL --retry 3 -o "$2" "$1"
+		else
+			curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2 -o "$2" "$1"
+		fi
 	elif command -v wget >/dev/null 2>&1; then
-		wget -q -O "$2" "$1"
+		if [ -n "$INSECURE_HTTP" ]; then
+			wget -q -O "$2" "$1"
+		elif wget --help 2>&1 | grep -q -- '--https-only'; then
+			wget -q --https-only -O "$2" "$1"
+		else
+			die "this wget cannot be limited to https: install curl"
+		fi
 	else
 		die "curl or wget is required"
+	fi
+}
+
+sha256() {
+	# sha256 FILE: prints the file's SHA-256 in hex.
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{print $1}'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{print $1}'
+	else
+		die "sha256sum or shasum is required to check the download"
 	fi
 }
 
@@ -102,16 +135,20 @@ else
 		BASE="$DOWNLOAD_URL/download/v${VERSION#v}"
 	fi
 	say "downloading $ASSET from $BASE"
+	# Check for a SHA-256 tool before downloading anything.
+	command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+		die "sha256sum or shasum is required to check the download"
 	fetch "$BASE/$ASSET" "$TMP/$ASSET" || die "download failed: $BASE/$ASSET"
-	if fetch "$BASE/checksums.txt" "$TMP/checksums.txt" 2>/dev/null; then
-		if command -v sha256sum >/dev/null 2>&1; then
-			EXPECTED="$(grep " $ASSET\$" "$TMP/checksums.txt" | awk '{print $1}')"
-			ACTUAL="$(sha256sum "$TMP/$ASSET" | awk '{print $1}')"
-			[ -n "$EXPECTED" ] || die "no checksum listed for $ASSET"
-			[ "$EXPECTED" = "$ACTUAL" ] || die "checksum mismatch for $ASSET"
-			say "checksum verified"
-		fi
-	fi
+	fetch "$BASE/checksums.txt" "$TMP/checksums.txt" || die "download failed: $BASE/checksums.txt (the binary cannot be checked)"
+	EXPECTED="$(awk -v f="$ASSET" '$2 == f || $2 == "*" f { print $1 }' "$TMP/checksums.txt")"
+	case "$EXPECTED" in
+		"") die "no checksum listed for $ASSET in checksums.txt" ;;
+		*[!0-9a-f]*) die "invalid checksum entry for $ASSET in checksums.txt" ;;
+	esac
+	[ "${#EXPECTED}" -eq 64 ] || die "invalid checksum entry for $ASSET in checksums.txt"
+	ACTUAL="$(sha256 "$TMP/$ASSET")"
+	[ "$EXPECTED" = "$ACTUAL" ] || die "checksum mismatch for $ASSET: expected $EXPECTED, got $ACTUAL"
+	say "checksum verified"
 fi
 
 install -m 0755 "$TMP/$ASSET" "$BIN_PATH"

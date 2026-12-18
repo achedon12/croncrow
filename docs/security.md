@@ -158,3 +158,25 @@ folder accordingly: a command line can contain a secret, if a crontab has one.
 
 Please use [private vulnerability reporting](https://github.com/achedon12/croncrow/security/advisories/new),
 as described in the [security policy](../SECURITY.md).
+
+## Verifying a release
+
+Every agent binary and the `checksums.txt` of a release carry a build
+provenance attestation, signed without a long-lived key through GitHub's OIDC
+token and Sigstore: it proves the file was built by this repository's release
+workflow for that tag. The install script checks the binary against
+`checksums.txt` (and stops if it cannot), but does not check the attestation,
+so that it only needs a shell, `curl` or `wget` and `sha256sum`. To check it
+yourself, with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh release download v0.1.0 --repo achedon12/croncrow \
+  --pattern checksums.txt --pattern croncrow-agent-linux-amd64
+gh attestation verify checksums.txt --repo achedon12/croncrow
+gh attestation verify croncrow-agent-linux-amd64 --repo achedon12/croncrow
+sha256sum -c --ignore-missing checksums.txt
+```
+
+then install that binary with `sudo sh install.sh --binary ./croncrow-agent-linux-amd64 …`.
+The server image on Docker Hub carries its own provenance and SBOM
+attestations (`docker buildx imagetools inspect achedon12/croncrow:0.1.0`).
