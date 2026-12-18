@@ -58,6 +58,22 @@ Set `CRONCROW_TRUSTED_PROXIES` to the address or range the proxy connects from
 (for a proxy in Docker, `172.16.0.0/12`): only then does the server read the
 client's address from `X-Forwarded-For`, which the login limits rely on.
 
+## Single sign-on
+
+People can sign in with your identity provider (Authelia, Authentik,
+Keycloak, Pocket ID…) through OpenID Connect, next to passwords or instead of
+them:
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_OIDC_ISSUER` | | The provider's issuer URL: turns single sign-on on. |
+| `CRONCROW_OIDC_CLIENT_ID`, `CRONCROW_OIDC_CLIENT_SECRET` | | The client registered on the provider, with `<public URL>/api/oidc/callback` as its redirect URI. |
+| `CRONCROW_OIDC_NAME` | `SSO` | The sign-in button's label. |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off. |
+
+Allowed emails, domains and groups, roles from groups, account creation and
+copy-paste examples are in [Single sign-on](./sso.md).
+
 ## Limits
 
 Agents cannot store unbounded data: by default a job may start 240 runs per

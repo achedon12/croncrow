@@ -12,6 +12,16 @@ always run on their own at startup; back up the data folder first all the same.
 
 ### Added
 
+- **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
+  Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,
+  `CRONCROW_OIDC_CLIENT_ID` and `CRONCROW_OIDC_CLIENT_SECRET`. Accounts link
+  to their identity with consent: from **Settings → Account** with the
+  password, by an admin in **Settings → Users**, or at the first sign-in of an
+  account created without a password. Optionally restrict it to emails,
+  domains or groups, give roles from groups, create accounts at first sign-in,
+  and turn passwords off with `CRONCROW_PASSWORD_LOGIN=false`. Authorization
+  code flow with PKCE, state and nonce bound to the browser, ID tokens fully
+  verified; the documentation has a Single sign-on page.
 - **Several users**, each an admin or a read-only **viewer**. Admins add,
   promote, reset and remove accounts in **Settings → Users**; viewers see jobs,
   runs, logs and alerts and change nothing but their own password. The server

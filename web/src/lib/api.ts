@@ -1,6 +1,7 @@
 import type {
   Alert,
   ApiToken,
+  AuthMethods,
   Calendar,
   JobSettingsInput,
   PushCheckInput,
@@ -135,6 +136,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
   setupStatus: () => request<{ needed: boolean }>('GET', '/api/setup'),
+  authMethods: () => request<AuthMethods>('GET', '/api/auth/methods'),
   setup: (setupToken: string, email: string, password: string) =>
     request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
   login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
@@ -145,7 +147,9 @@ export const api = {
 
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
-  updateUser: (id: number, body: { role?: User['role']; password?: string }) => request<User>('PATCH', `/api/users/${id}`, body),
+  linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
+  unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   overview: () => request<Overview>('GET', '/api/overview'),

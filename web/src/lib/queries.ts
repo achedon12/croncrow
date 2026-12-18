@@ -13,6 +13,7 @@ export const ALERTS_PER_PAGE = 25
 
 export const keys = {
   setup: ['setup'] as const,
+  authMethods: ['auth-methods'] as const,
   session: ['session'] as const,
   health: ['health'] as const,
   overview: ['overview'] as const,

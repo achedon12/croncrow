@@ -20,11 +20,26 @@ export interface Health {
 
 export type Role = 'admin' | 'viewer'
 
+/** How one may sign in, for the login page. */
+export interface AuthMethods {
+  password: boolean
+  sso: boolean
+  /** The single sign-on button's label, when sso is on. */
+  sso_name?: string
+}
+
+/** Why a single sign-on came back to the login page (`/login?sso_error=`). */
+export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited'
+
 export interface Session {
   id: number
   email: string
   role: Role
   csrf_token: string
+  /** False for an account that only signs in through single sign-on. */
+  has_password?: boolean
+  /** An identity at the single sign-on provider is linked to the account. */
+  sso_linked?: boolean
 }
 
 /** An account of the interface (admins only list them). */
@@ -38,6 +53,10 @@ export interface User {
   has_password: boolean
   /** The account created at setup: it stays an admin. */
   owner: boolean
+  /** An identity at the single sign-on provider is linked to the account. */
+  sso_linked?: boolean
+  /** The next single sign-on with the account's verified email links it. */
+  sso_link_allowed?: boolean
   /** The caller's own account. */
   self: boolean
 }

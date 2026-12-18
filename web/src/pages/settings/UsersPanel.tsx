@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eye, KeyRound, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
+import { Eye, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useUsers } from '../../lib/queries'
 import { MIN_PASSWORD } from '../../lib/limits'
+import { useAuthMethods } from '../../lib/session'
 import { useI18n } from '../../i18n/useI18n'
 import type { Role, User } from '../../lib/types'
 import { Panel } from '../../components/ui/Card'
@@ -43,6 +44,8 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const queryClient = useQueryClient()
   const [role, setRole] = useState<Role>('viewer')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  // With single sign-on, an account may have no password.
+  const passwordOptional = useAuthMethods().data?.sso ?? false
   const create = useMutation({
     mutationFn: api.createUser,
     onSuccess: (user) => {
@@ -59,7 +62,9 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
     const confirm = String(form.get('confirm'))
     const found: Record<string, string> = {}
     if (!EMAIL.test(email)) found.email = t('users.invalidEmail')
-    if (password.length < MIN_PASSWORD) found.password = t('setup.tooShort')
+    if (password === '' && passwordOptional) {
+      if (confirm !== '') found.confirm = t('setup.mismatch')
+    } else if (password.length < MIN_PASSWORD) found.password = t('setup.tooShort')
     else if (password !== confirm) found.confirm = t('setup.mismatch')
     setErrors(found)
     const first = Object.keys(found)[0]
@@ -67,7 +72,7 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
       event.currentTarget.querySelector<HTMLInputElement>(`[name=${first}]`)?.focus()
       return
     }
-    create.mutate({ email, role, password })
+    create.mutate(password === '' ? { email, role } : { email, role, password })
   }
   return (
     <Dialog
@@ -93,11 +98,11 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
           <RolePicker value={role} onChange={setRole} />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t('users.password')} help={t('users.passwordHelp')} error={errors.password}>
-            <Input name="password" type="password" autoComplete="new-password" required />
+          <Field label={t('users.password')} help={passwordOptional ? t('users.passwordOptionalHelp') : t('users.passwordHelp')} error={errors.password}>
+            <Input name="password" type="password" autoComplete="new-password" required={!passwordOptional} />
           </Field>
           <Field label={t('users.confirmPassword')} error={errors.confirm}>
-            <Input name="confirm" type="password" autoComplete="new-password" required />
+            <Input name="confirm" type="password" autoComplete="new-password" required={!passwordOptional} />
           </Field>
         </div>
         {create.isError ? <InlineError>{errorMessage(create.error, t)}</InlineError> : null}
@@ -171,6 +176,15 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
+  const sso = useAuthMethods().data?.sso ?? false
+  const setLink = useMutation({
+    mutationFn: (allow: boolean) => api.updateUser(user.id, { sso_link: allow }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t(updated.sso_link_allowed ? 'users.ssoLinkAllowedDone' : 'users.ssoUnlinked', { email: updated.email }), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
   const locked = user.owner || user.self
   const other: Role = user.role === 'admin' ? 'viewer' : 'admin'
   return (
@@ -191,6 +205,8 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             t('users.neverLoggedIn')
           )}
           {!user.has_password ? <> · {t('users.ssoOnly')}</> : null}
+          {sso && user.sso_linked ? <> · {t('users.ssoLinked')}</> : null}
+          {sso && !user.sso_linked && user.sso_link_allowed ? <> · {t('users.ssoLinkPending')}</> : null}
         </p>
       </div>
       <div className="flex items-center gap-2">
@@ -218,6 +234,16 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             <MenuItem onSelect={onReset} icon={<KeyRound className="size-4 text-fg-3" aria-hidden="true" />}>
               {t('users.reset')}
             </MenuItem>
+            {sso && !user.sso_linked && !user.sso_link_allowed ? (
+              <MenuItem onSelect={() => setLink.mutate(true)} icon={<Link2 className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('users.ssoAllowLink')}
+              </MenuItem>
+            ) : null}
+            {sso && (user.sso_linked || user.sso_link_allowed) && user.has_password ? (
+              <MenuItem onSelect={() => setLink.mutate(false)} icon={<Link2Off className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('users.ssoUnlink')}
+              </MenuItem>
+            ) : null}
             <MenuSeparator />
             <MenuItem onSelect={onRemove} icon={<Trash2 className="size-4" aria-hidden="true" />} className="text-danger">
               {t('users.remove')}

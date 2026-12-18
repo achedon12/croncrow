@@ -200,6 +200,16 @@ func TestUpgradeFrom020(t *testing.T) {
 	if toks, err := s.APITokens(ctx); err != nil || len(toks) != 1 {
 		t.Fatalf("api tokens = %+v %v", toks, err)
 	}
+	// No account is linked to a single sign-on identity yet; one can be.
+	if l, err := s.UserOIDC(ctx, 1); err != nil || l.Linked() || l.LinkEmail != "" {
+		t.Fatalf("identity = %+v %v", l, err)
+	}
+	if err := s.LinkUserOIDC(ctx, 1, "https://id.example.com", "sub-1"); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.UserByOIDC(ctx, "https://id.example.com", "sub-1"); err != nil || u.ID != 1 {
+		t.Fatalf("linked user = %+v %v", u, err)
+	}
 	// Opening it again changes nothing.
 	s.Close()
 	if s, err = Open(dir); err != nil {
