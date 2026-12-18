@@ -186,7 +186,7 @@ func TestSSHHosts(t *testing.T) {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		e.do("GET", "/api/hosts/"+id, nil).json(t, &host)
-		if host.JobCount > 0 || time.Now().After(deadline) {
+		if host.Status == "online" || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
