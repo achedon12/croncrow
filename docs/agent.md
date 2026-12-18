@@ -195,3 +195,12 @@ you have verified yourself (see
 The agent is one static binary. It stays under about 20 MB of memory and
 mostly sleeps between two discoveries. When the server is unreachable it keeps
 discovering and spooling, and sends everything once the server is back.
+
+Its memory stays bounded whatever the logs hold: it reads them in chunks of
+2000 entries (at most 10 chunks per cycle, the rest the next cycle), sends or
+spools each chunk's runs and saves its position before reading the next. It
+skips syslog lines over 64 KB, keeps at most 1000 runs open and 16 MB of
+pending output, accepts at most 60 cron-log starts per job per chunk (syslog
+lines can be forged by local users), and sends runs in requests of at most 200
+runs and about 2 MB. The offline spool (`outbox/`) holds at most 10000 batches
+and 256 MB, dropping the oldest.

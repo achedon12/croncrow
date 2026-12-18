@@ -2,7 +2,9 @@ package journal
 
 import (
 	"bufio"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ func readJournalFixture(t *testing.T) []Entry {
 	}
 	defer f.Close()
 	var entries []Entry
-	if err := ReadJournal(f, func(e Entry) { entries = append(entries, e) }); err != nil {
+	if err := ReadJournal(f, func(e Entry) bool { entries = append(entries, e); return true }); err != nil {
 		t.Fatal(err)
 	}
 	return entries
@@ -280,7 +282,7 @@ func TestForgedJournalEntriesIgnored(t *testing.T) {
 	}
 	defer f.Close()
 	var entries []Entry
-	if err := ReadJournal(f, func(e Entry) { entries = append(entries, e) }); err != nil {
+	if err := ReadJournal(f, func(e Entry) bool { entries = append(entries, e); return true }); err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 6 {
@@ -316,5 +318,36 @@ func TestSyslogEntriesAreUntrusted(t *testing.T) {
 	}
 	if Classify(e).Kind != KindCronStart {
 		t.Fatal("syslog cron line must still be classified (best effort)")
+	}
+}
+
+func TestTrackerBoundsStartsAndOpenRuns(t *testing.T) {
+	tr := NewTracker(NewIndex(jobsFixture()))
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	pid := 0
+	feed := func(n int) int {
+		for i := 0; i < n; i++ {
+			pid++
+			e, ok := ParseSyslogLine(fmt.Sprintf("Dec 18 11:00:01 h CRON[%d]: (alice) CMD (/home/alice/bin/sync.sh)", pid), now, time.UTC)
+			if !ok {
+				t.Fatal("fixture line not parsed")
+			}
+			e.ID = strconv.Itoa(pid)
+			tr.Feed(e)
+		}
+		return len(tr.Drain())
+	}
+	// A forged flood of starts for one job: a bounded number per Drain.
+	if got := feed(MaxStartsPerKey + 50); got != MaxStartsPerKey {
+		t.Fatalf("starts kept = %d", got)
+	}
+	if got := feed(10); got != 10 {
+		t.Fatalf("limit not reset by Drain: %d", got)
+	}
+	for i := 0; i < MaxOpenRuns/MaxStartsPerKey+5; i++ {
+		feed(MaxStartsPerKey)
+	}
+	if len(tr.open) > MaxOpenRuns {
+		t.Fatalf("open runs = %d", len(tr.open))
 	}
 }

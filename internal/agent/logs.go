@@ -15,13 +15,17 @@ import (
 	"github.com/achedon12/croncrow/internal/journal"
 )
 
-// LogSource feeds new log entries to a tracker. Read returns a commit
-// function that persists the read position; call it once the resulting
-// events are safely sent or spooled.
+// LogSource feeds new log entries to a tracker, at most max per call (0:
+// no limit). Read returns a commit function that persists the position
+// reached; call it once the resulting events are safely sent or spooled.
+// more is true when it stopped at max with entries left.
 type LogSource interface {
 	Name() string
-	Read(fn func(journal.Entry)) (commit func() error, err error)
+	Read(max int, fn func(journal.Entry)) (commit func() error, more bool, err error)
 }
+
+// maxLogLine bounds one syslog line; longer lines are skipped.
+const maxLogLine = 64 * 1024
 
 // journalIdentifiers are the syslog identifiers of cron-related programs.
 var journalIdentifiers = []string{"CRON", "cron", "crond", "CROND", "run-parts", "anacron"}
@@ -88,7 +92,7 @@ func safeUnitName(u string) bool {
 }
 
 // Read implements LogSource.
-func (j *JournalSource) Read(fn func(journal.Entry)) (func() error, error) {
+func (j *JournalSource) Read(max int, fn func(journal.Entry)) (func() error, bool, error) {
 	cursor := ""
 	if b, err := os.ReadFile(j.cursorPath()); err == nil {
 		cursor = strings.TrimSpace(string(b))
@@ -100,36 +104,46 @@ func (j *JournalSource) Read(fn func(journal.Entry)) (func() error, error) {
 	cmd := build(j.Args(cursor))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	last := cursor
-	readErr := journal.ReadJournal(stdout, func(e journal.Entry) {
+	n, more := 0, false
+	readErr := journal.ReadJournal(stdout, func(e journal.Entry) bool {
 		if e.ID != "" {
 			last = e.ID
 		}
 		fn(e)
+		n++
+		if max > 0 && n >= max && e.ID != "" {
+			more = true
+			return false
+		}
+		return true
 	})
+	if more {
+		_ = cmd.Process.Kill() // the rest is read from the cursor next time
+	}
 	waitErr := cmd.Wait()
-	if readErr != nil {
-		return nil, readErr
+	if readErr != nil && !more {
+		return nil, false, readErr
 	}
 	// journalctl exits 1 when the cursor is unknown (journal rotated or
 	// vacuumed): start over from now.
-	if waitErr != nil && last == cursor {
+	if waitErr != nil && !more && last == cursor {
 		if cursor != "" {
 			_ = os.Remove(j.cursorPath())
 		}
-		return nil, waitErr
+		return nil, false, waitErr
 	}
 	return func() error {
 		if last == "" || last == cursor {
 			return nil
 		}
 		return writeFileAtomic(j.cursorPath(), []byte(last+"\n"), 0o600)
-	}, nil
+	}, more, nil
 }
 
 // SyslogFiles are read when the journal is not available.
@@ -159,7 +173,7 @@ func (s *SyslogSource) Name() string { return "syslog" }
 func (s *SyslogSource) statePath() string { return filepath.Join(s.StateDir, "syslog.state") }
 
 // Read implements LogSource.
-func (s *SyslogSource) Read(fn func(journal.Entry)) (func() error, error) {
+func (s *SyslogSource) Read(max int, fn func(journal.Entry)) (func() error, bool, error) {
 	state := map[string]fileState{}
 	if b, err := os.ReadFile(s.statePath()); err == nil {
 		_ = json.Unmarshal(b, &state)
@@ -176,9 +190,19 @@ func (s *SyslogSource) Read(fn func(journal.Entry)) (func() error, error) {
 	if files == nil {
 		files = SyslogFiles
 	}
+	// Files not reached in this call keep their position.
 	next := map[string]fileState{}
-	found := false
+	for k, v := range state {
+		next[k] = v
+	}
+	found, more, n := false, false, 0
 	for _, name := range files {
+		if more {
+			if _, err := os.Lstat(filepath.Join(s.Root, name)); err == nil {
+				found = true
+			}
+			continue
+		}
 		path := name
 		if s.Root != "" && s.Root != "/" {
 			path = filepath.Join(s.Root, name)
@@ -209,15 +233,30 @@ func (s *SyslogSource) Read(fn func(journal.Entry)) (func() error, error) {
 			f.Close()
 			continue
 		}
-		r := bufio.NewReaderSize(f, 64*1024)
+		r := bufio.NewReaderSize(f, maxLogLine)
 		pos := offset
+		skipping := false // inside a line longer than maxLogLine
 		for {
-			line, err := r.ReadString('\n')
+			if max > 0 && n >= max {
+				more = true
+				break
+			}
+			chunk, err := r.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				pos += int64(len(chunk))
+				skipping = true
+				continue
+			}
 			if err != nil {
 				break // keep partial lines for the next read
 			}
-			pos += int64(len(line))
-			e, ok := journal.ParseSyslogLine(strings.TrimRight(line, "\r\n"), now(), loc)
+			pos += int64(len(chunk))
+			n++
+			if skipping {
+				skipping = false
+				continue
+			}
+			e, ok := journal.ParseSyslogLine(strings.TrimRight(string(chunk), "\r\n"), now(), loc)
 			if !ok || (!cutoff.IsZero() && e.Time.Before(cutoff)) {
 				continue
 			}
@@ -227,7 +266,7 @@ func (s *SyslogSource) Read(fn func(journal.Entry)) (func() error, error) {
 		next[name] = fileState{Inode: inode, Offset: pos}
 	}
 	if !found {
-		return nil, errors.New("no syslog file found")
+		return nil, false, errors.New("no syslog file found")
 	}
 	return func() error {
 		b, err := json.Marshal(next)
@@ -235,7 +274,7 @@ func (s *SyslogSource) Read(fn func(journal.Entry)) (func() error, error) {
 			return err
 		}
 		return writeFileAtomic(s.statePath(), b, 0o600)
-	}, nil
+	}, more, nil
 }
 
 // DetectLogSource prefers the journal and falls back to syslog files.

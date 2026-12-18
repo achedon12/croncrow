@@ -460,15 +460,21 @@ func TestWrapperExitCodes(t *testing.T) {
 type staticLogs struct {
 	entries   []journal.Entry
 	committed int
+	reads     int
 }
 
 func (s *staticLogs) Name() string { return "test" }
-func (s *staticLogs) Read(fn func(journal.Entry)) (func() error, error) {
-	for _, e := range s.entries {
+func (s *staticLogs) Read(max int, fn func(journal.Entry)) (func() error, bool, error) {
+	n := len(s.entries)
+	if max > 0 && n > max {
+		n = max
+	}
+	for _, e := range s.entries[:n] {
 		fn(e)
 	}
-	s.entries = nil
-	return func() error { s.committed++; return nil }, nil
+	s.entries = s.entries[n:]
+	s.reads++
+	return func() error { s.committed++; return nil }, len(s.entries) > 0, nil
 }
 
 func newTestAgent(t *testing.T, url string) (*Agent, string) {
@@ -596,7 +602,7 @@ func TestSyslogSourceTails(t *testing.T) {
 	write("Dec 10 10:00:01 h CRON[1]: (root) CMD (old)\nDec 18 11:00:01 h CRON[2]: (root) CMD (a)\nDec 18 11:00:02 h CRON[3]: (root) CMD (partial")
 	s := &SyslogSource{Root: dir, StateDir: dir, Files: []string{"/var/log/syslog"}, Location: time.UTC, Now: func() time.Time { return now }, MaxAge: 24 * time.Hour}
 	var got []string
-	commit, err := s.Read(func(e journal.Entry) { got = append(got, e.Message) })
+	commit, _, err := s.Read(0, func(e journal.Entry) { got = append(got, e.Message) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +614,7 @@ func TestSyslogSourceTails(t *testing.T) {
 	}
 	write(")\n")
 	got = nil
-	commit, _ = s.Read(func(e journal.Entry) { got = append(got, e.Message) })
+	commit, _, _ = s.Read(0, func(e journal.Entry) { got = append(got, e.Message) })
 	_ = commit()
 	if len(got) != 1 || got[0] != "(root) CMD (partial)" {
 		t.Fatalf("second read = %v", got)
@@ -617,7 +623,7 @@ func TestSyslogSourceTails(t *testing.T) {
 	_ = os.Rename(logPath, logPath+".1")
 	write("Dec 18 11:30:01 h CRON[4]: (root) CMD (b)\n")
 	got = nil
-	_, _ = s.Read(func(e journal.Entry) { got = append(got, e.Message) })
+	_, _, _ = s.Read(0, func(e journal.Entry) { got = append(got, e.Message) })
 	if len(got) != 1 || got[0] != "(root) CMD (b)" {
 		t.Fatalf("after rotation = %v", got)
 	}
@@ -1152,5 +1158,88 @@ func TestInstructionsPerHeartbeatAreCapped(t *testing.T) {
 	defer fs.mu.Unlock()
 	if fs.resultCount != protocol.MaxInstructions {
 		t.Fatalf("instructions carried out = %d", len(fs.results))
+	}
+}
+
+func TestLogsAreReadInBoundedChunks(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL)
+	logs := &staticLogs{}
+	for i := 0; i < logChunkEntries*logChunksPerCycle+10; i++ {
+		logs.entries = append(logs.entries, journal.Entry{ID: strconv.Itoa(i), Time: time.Now()})
+	}
+	a.Logs = logs
+	a.Cycle(context.Background())
+	// Each chunk is committed before the next; the rest waits a cycle.
+	if logs.reads != logChunksPerCycle || logs.committed != logChunksPerCycle || len(logs.entries) != 10 {
+		t.Fatalf("reads = %d, commits = %d, left = %d", logs.reads, logs.committed, len(logs.entries))
+	}
+}
+
+func TestBatchesAreBoundedInBytes(t *testing.T) {
+	big := strings.Repeat("x", 300<<10)
+	runs := make([]protocol.RunEvent, 20)
+	for i := range runs {
+		runs[i].Output = big
+	}
+	if n := batchEnd(runs); n < 1 || n*len(big) > batchBytes {
+		t.Fatalf("batch of %d runs", n)
+	}
+	if n := batchEnd(make([]protocol.RunEvent, 500)); n != batchRuns {
+		t.Fatalf("batch of %d small runs", n)
+	}
+	huge := []protocol.RunEvent{{Output: strings.Repeat("x", batchBytes+1)}}
+	if batchEnd(huge) != 1 {
+		t.Fatal("an oversized run must still go alone")
+	}
+	// The outbox keeps at most MaxTotalBytes, dropping the oldest.
+	s := &Spool{Dir: t.TempDir(), MaxTotalBytes: 3000}
+	for i := 0; i < 10; i++ {
+		_ = s.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: strconv.Itoa(i), Output: strings.Repeat("y", 900)}}})
+	}
+	files, _ := s.Files()
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	if total > 3000 || len(files) == 0 {
+		t.Fatalf("outbox = %d files, %d bytes", len(files), total)
+	}
+}
+
+func TestSyslogSourceReadsInChunksAndSkipsHugeLines(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "var/log/syslog")
+	_ = os.MkdirAll(filepath.Dir(logPath), 0o755)
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	var b strings.Builder
+	b.WriteString("Dec 18 11:00:01 h CRON[1]: (root) CMD (" + strings.Repeat("z", 3*maxLogLine) + ")\n")
+	for i := 2; i <= 6; i++ {
+		fmt.Fprintf(&b, "Dec 18 11:00:0%d h CRON[%d]: (root) CMD (n%d)\n", i, i, i)
+	}
+	_ = os.WriteFile(logPath, []byte(b.String()), 0o644)
+	s := &SyslogSource{Root: dir, StateDir: dir, Files: []string{"/var/log/syslog"}, Location: time.UTC, Now: func() time.Time { return now }}
+	var got []string
+	read := func() bool {
+		commit, more, err := s.Read(3, func(e journal.Entry) { got = append(got, e.Message) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = commit()
+		return more
+	}
+	if !read() || strings.Join(got, ",") != "(root) CMD (n2),(root) CMD (n3)" {
+		t.Fatalf("first chunk = %v", got)
+	}
+	got = nil
+	read()
+	if strings.Join(got, ",") != "(root) CMD (n4),(root) CMD (n5),(root) CMD (n6)" {
+		t.Fatalf("second chunk = %v", got)
+	}
+	got = nil
+	if read() || len(got) != 0 {
+		t.Fatalf("third chunk = %v", got)
 	}
 }

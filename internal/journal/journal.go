@@ -109,7 +109,9 @@ func fieldString(v json.RawMessage) string {
 
 // ReadJournal parses a `journalctl -o json` stream, calling fn for each
 // entry. Lines that fail to parse are skipped.
-func ReadJournal(r io.Reader, fn func(Entry)) error {
+//
+// fn returns false to stop reading.
+func ReadJournal(r io.Reader, fn func(Entry) bool) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for sc.Scan() {
@@ -121,7 +123,9 @@ func ReadJournal(r io.Reader, fn func(Entry)) error {
 		if err != nil {
 			continue
 		}
-		fn(e)
+		if !fn(e) {
+			return nil
+		}
 	}
 	return sc.Err()
 }

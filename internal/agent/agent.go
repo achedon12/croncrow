@@ -85,7 +85,7 @@ func PrepareStateDir(dir string) error {
 
 // NewSpools returns the outbox and inbox spools for a state directory.
 func NewSpools(dir string) (outbox, inbox *Spool) {
-	return &Spool{Dir: filepath.Join(dir, OutboxDir), MaxFiles: 10000},
+	return &Spool{Dir: filepath.Join(dir, OutboxDir), MaxFiles: 10000, MaxBytes: 8 << 20, MaxTotalBytes: 256 << 20},
 		&Spool{Dir: filepath.Join(dir, InboxDir), MaxFiles: 10000, MaxBytes: 2 << 20}
 }
 
@@ -181,18 +181,26 @@ func (a *Agent) Cycle(ctx context.Context) {
 	}
 
 	if a.Logs != nil {
-		commit, err := a.Logs.Read(a.tracker.Feed)
-		if err != nil {
-			log.Debug("log read", "source", a.Logs.Name(), "err", err)
-		}
-		a.tracker.Forget(time.Now(), 24*time.Hour)
-		runs := a.tracker.Drain()
-		if len(runs) > 0 {
-			a.send(ctx, runs, log)
-		}
-		if commit != nil {
-			if err := commit(); err != nil {
-				log.Warn("log position not saved", "err", err)
+		// Logs are read in chunks: each one is turned into runs, sent or
+		// spooled, and its position saved before the next, so memory stays
+		// bounded whatever the backlog, and a crash loses nothing.
+		for chunk := 0; chunk < logChunksPerCycle; chunk++ {
+			commit, more, err := a.Logs.Read(logChunkEntries, a.tracker.Feed)
+			if err != nil {
+				log.Debug("log read", "source", a.Logs.Name(), "err", err)
+			}
+			a.tracker.Forget(time.Now(), 24*time.Hour)
+			runs := a.tracker.Drain()
+			if len(runs) > 0 {
+				a.send(ctx, runs, log)
+			}
+			if commit != nil {
+				if err := commit(); err != nil {
+					log.Warn("log position not saved", "err", err)
+				}
+			}
+			if !more {
+				break
 			}
 		}
 	}
@@ -209,10 +217,31 @@ func inventoryHash(inv protocol.Inventory) [32]byte {
 	return sha256.Sum256(b)
 }
 
+// Log reading and sending bounds per cycle.
+const (
+	logChunkEntries   = 2000 // log entries per chunk
+	logChunksPerCycle = 10   // the rest is read next cycle
+	batchRuns         = 200  // runs per events request
+	batchBytes        = 2 << 20
+)
+
+// batchEnd returns how many runs of runs go into the next request: at most
+// batchRuns and about batchBytes of output (always at least one).
+func batchEnd(runs []protocol.RunEvent) int {
+	n, size := 0, 0
+	for n < len(runs) && n < batchRuns {
+		size += len(runs[n].Output) + 256
+		if n > 0 && size > batchBytes {
+			break
+		}
+		n++
+	}
+	return n
+}
+
 func (a *Agent) send(ctx context.Context, runs []protocol.RunEvent, log *slog.Logger) {
-	const batch = 200
 	for len(runs) > 0 {
-		n := min(batch, len(runs))
+		n := batchEnd(runs)
 		req := protocol.EventsRequest{Runs: runs[:n]}
 		runs = runs[n:]
 		if !a.inventoryOK || a.Outbox.Len() > 0 {

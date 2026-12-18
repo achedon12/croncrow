@@ -99,12 +99,24 @@ type openRun struct {
 	exit      *int
 }
 
+// Tracker memory bounds: whatever the logs hold, a tracker keeps at most
+// MaxOpenRuns runs open and MaxPendingBytes of output waiting for Drain,
+// and accepts at most MaxStartsPerKey cron-log starts per job between two
+// Drains (cron log lines from syslog can be forged by any local user).
+const (
+	MaxOpenRuns     = 1000
+	MaxPendingBytes = 16 << 20
+	MaxStartsPerKey = 60
+)
+
 // Tracker turns classified events into run events.
 type Tracker struct {
 	Index     *Index
 	MaxOutput int
 	open      map[string]*openRun // unit / script / anacron id / cron pid -> run
 	out       []protocol.RunEvent
+	pending   int            // output bytes held by open runs
+	starts    map[string]int // cron-log starts per job since the last Drain
 }
 
 // NewTracker returns a tracker using ix.
@@ -125,9 +137,12 @@ func (t *Tracker) Feed(e Entry) {
 		if key == "" {
 			return
 		}
+		if !t.allowStart(key) {
+			return
+		}
 		run := protocol.RunEvent{RunID: runID("c", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time}
 		t.out = append(t.out, run)
-		if e.PID != "" {
+		if e.PID != "" && (len(t.open) < MaxOpenRuns || t.open["cron:"+e.PID] != nil) {
 			t.open["cron:"+e.PID] = &openRun{ev: run}
 		}
 	case KindCronEnd:
@@ -142,12 +157,18 @@ func (t *Tracker) Feed(e Entry) {
 		if key == "" {
 			return
 		}
+		if !t.allowStart(key) {
+			return
+		}
 		t.start("rp:"+ev.Dir+"/"+ev.Command, protocol.RunEvent{RunID: runID("r", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time})
 	case KindRunPartsEnd:
 		t.finish("rp:"+ev.Dir+"/"+ev.Command, e.Time, nil)
 	case KindAnacronStart:
 		key := t.Index.anacron[ev.Command]
 		if key == "" {
+			return
+		}
+		if !t.allowStart(key) {
 			return
 		}
 		t.start("ana:"+ev.Command, protocol.RunEvent{RunID: runID("a", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time})
@@ -190,7 +211,23 @@ func (t *Tracker) Feed(e Entry) {
 	}
 }
 
+func (t *Tracker) allowStart(key string) bool {
+	if t.starts == nil {
+		t.starts = map[string]int{}
+	}
+	if t.starts[key] >= MaxStartsPerKey {
+		return false
+	}
+	t.starts[key]++
+	return true
+}
+
 func (t *Tracker) start(slot string, ev protocol.RunEvent) {
+	if old, ok := t.open[slot]; ok {
+		t.pending -= old.pending.Len()
+	} else if len(t.open) >= MaxOpenRuns {
+		return
+	}
 	r := &openRun{ev: ev}
 	t.open[slot] = r
 	t.out = append(t.out, ev)
@@ -202,6 +239,7 @@ func (t *Tracker) finish(slot string, at time.Time, exit *int) {
 		return
 	}
 	delete(t.open, slot)
+	t.pending -= r.pending.Len()
 	ev := r.ev
 	ev.EndedAt = &at
 	ev.ExitCode = exit
@@ -215,15 +253,17 @@ func (t *Tracker) appendOutput(r *openRun, line string) {
 		return
 	}
 	line += "\n"
-	room := t.MaxOutput - r.sent - r.pending.Len()
+	room := min(t.MaxOutput-r.sent-r.pending.Len(), MaxPendingBytes-t.pending)
 	if len(line) > room {
 		if room > 0 {
 			r.pending.WriteString(line[:room])
+			t.pending += room
 		}
 		r.truncated = true
 		return
 	}
 	r.pending.WriteString(line)
+	t.pending += len(line)
 }
 
 // Drain returns the run events produced so far, including output of runs
@@ -240,6 +280,8 @@ func (t *Tracker) Drain() []protocol.RunEvent {
 		r.pending.Reset()
 		t.out = append(t.out, ev)
 	}
+	t.pending = 0
+	clear(t.starts)
 	out := t.out
 	t.out = nil
 	return out
@@ -249,6 +291,7 @@ func (t *Tracker) Drain() []protocol.RunEvent {
 func (t *Tracker) Forget(now time.Time, maxAge time.Duration) {
 	for k, r := range t.open {
 		if now.Sub(r.ev.StartedAt) > maxAge {
+			t.pending -= r.pending.Len()
 			delete(t.open, k)
 		}
 	}

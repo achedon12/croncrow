@@ -31,12 +31,15 @@ type Spool struct {
 	Dir      string
 	MaxFiles int
 	MaxBytes int64 // per file, 0 for no limit
+	// MaxTotalBytes bounds the files together; the oldest go first.
+	MaxTotalBytes int64
 }
 
 // SpoolFile is one queued batch.
 type SpoolFile struct {
 	Path    string
 	ModTime time.Time
+	Size    int64
 	// UID owns the entry when it was listed (lstat). Read checks the owner
 	// again on the open file; this one only groups files by writer.
 	UID uint32
@@ -97,7 +100,7 @@ func (s *Spool) Files() ([]SpoolFile, error) {
 		if err != nil {
 			continue
 		}
-		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime()}
+		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime(), Size: info.Size()}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
 			f.UID = st.Uid
 		}
@@ -176,17 +179,22 @@ func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, err
 // Remove deletes a batch (a symlink itself, never its target).
 func (s *Spool) Remove(f SpoolFile) { _ = os.Remove(f.Path) }
 
-// trim drops the oldest batches beyond MaxFiles.
+// trim drops the oldest batches beyond MaxFiles and MaxTotalBytes.
 func (s *Spool) trim() {
-	if s.MaxFiles <= 0 {
+	if s.MaxFiles <= 0 && s.MaxTotalBytes <= 0 {
 		return
 	}
 	files, err := s.Files()
 	if err != nil {
 		return
 	}
-	for len(files) > s.MaxFiles {
+	var total int64
+	for _, f := range files {
+		total += f.Size
+	}
+	for len(files) > 0 && (s.MaxFiles > 0 && len(files) > s.MaxFiles || s.MaxTotalBytes > 0 && total > s.MaxTotalBytes) {
 		s.Remove(files[0])
+		total -= files[0].Size
 		files = files[1:]
 	}
 }
