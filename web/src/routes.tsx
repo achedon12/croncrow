@@ -1,0 +1,29 @@
+import type { RouteObject } from 'react-router'
+import { AppShell } from './components/layout/AppShell'
+import { SetupPage } from './pages/SetupPage'
+import { LoginPage } from './pages/LoginPage'
+import { OverviewPage } from './pages/OverviewPage'
+import { NotFoundPage } from './pages/NotFoundPage'
+import { RouteError } from './RouteError'
+
+// Pages past the overview load on demand, so the first screen arrives quickly.
+export const routes: RouteObject[] = [
+  { path: '/setup', element: <SetupPage />, errorElement: <RouteError /> },
+  { path: '/login', element: <LoginPage />, errorElement: <RouteError /> },
+  {
+    element: <AppShell />,
+    errorElement: <RouteError />,
+    children: [
+      { index: true, element: <OverviewPage /> },
+      { path: 'hosts', lazy: async () => ({ Component: (await import('./pages/HostsPage')).HostsPage }) },
+      { path: 'hosts/:id', lazy: async () => ({ Component: (await import('./pages/HostDetailPage')).HostDetailPage }) },
+      { path: 'jobs', lazy: async () => ({ Component: (await import('./pages/JobsPage')).JobsPage }) },
+      { path: 'jobs/:id', lazy: async () => ({ Component: (await import('./pages/job/JobDetailPage')).JobDetailPage }) },
+      { path: 'alerts', lazy: async () => ({ Component: (await import('./pages/AlertsPage')).AlertsPage }) },
+      { path: 'notifications', lazy: async () => ({ Component: (await import('./pages/channels/ChannelsPage')).ChannelsPage }) },
+      { path: 'agents', lazy: async () => ({ Component: (await import('./pages/agents/AgentsPage')).AgentsPage }) },
+      { path: 'settings', lazy: async () => ({ Component: (await import('./pages/settings/SettingsPage')).SettingsPage }) },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+]
