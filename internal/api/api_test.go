@@ -1,0 +1,532 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+type testEnv struct {
+	t      *testing.T
+	srv    *httptest.Server
+	server *Server
+	client *http.Client
+	csrf   string
+}
+
+func newEnv(t *testing.T) *testEnv {
+	t.Helper()
+	cfg, err := ConfigFromEnv(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DataDir = t.TempDir()
+	st, err := store.Open(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	mon := &monitor.Monitor{Store: st, Sender: notify.NewSender(notify.Policy{AllowLoopback: true}), Sync: true,
+		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
+	s := New(cfg, st, mon, nil)
+	s.InstallScript = []byte("#!/bin/sh\nVERSION=\"__CRONCROW_VERSION__\"\nURL=\"__CRONCROW_DOWNLOAD_URL__\"\n")
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	jar, _ := cookiejar.New(nil)
+	return &testEnv{t: t, srv: srv, server: s, client: &http.Client{Jar: jar}}
+}
+
+type resp struct {
+	status int
+	body   []byte
+	header http.Header
+}
+
+func (r resp) json(t *testing.T, v any) {
+	t.Helper()
+	if err := json.Unmarshal(r.body, v); err != nil {
+		t.Fatalf("decode %s: %v", r.body, err)
+	}
+}
+
+func (e *testEnv) do(method, path string, body any, headers ...string) resp {
+	e.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if e.csrf != "" {
+		req.Header.Set("X-CSRF-Token", e.csrf)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return resp{res.StatusCode, b, res.Header}
+}
+
+func (e *testEnv) agent(key, path string, body any) resp {
+	e.t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+protocol.APIPrefix+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	rb, _ := io.ReadAll(res.Body)
+	return resp{res.StatusCode, rb, res.Header}
+}
+
+func expect(t *testing.T, r resp, status int) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("status %d, want %d: %s", r.status, status, r.body)
+	}
+}
+
+func (e *testEnv) setup() {
+	e.t.Helper()
+	r := e.do("POST", "/api/setup", map[string]string{"email": "admin@example.com", "password": "correct horse battery"})
+	expect(e.t, r, http.StatusCreated)
+	var s struct {
+		CSRF string `json:"csrf_token"`
+	}
+	r.json(e.t, &s)
+	e.csrf = s.CSRF
+}
+
+func TestHealthAndStatic(t *testing.T) {
+	e := newEnv(t)
+	r := e.do("GET", "/api/health", nil)
+	expect(t, r, 200)
+	if !strings.Contains(string(r.body), `"status":"ok"`) {
+		t.Fatal(string(r.body))
+	}
+	r = e.do("GET", "/", nil)
+	if r.status != 200 || !strings.Contains(string(r.body), "does not include the web UI") {
+		t.Fatalf("placeholder: %d", r.status)
+	}
+	r = e.do("GET", "/install.sh", nil)
+	if !strings.Contains(string(r.body), `VERSION="latest"`) || !strings.Contains(string(r.body), "github.com/achedon12/croncrow/releases") {
+		t.Fatalf("install.sh = %s", r.body)
+	}
+	expect(t, e.do("GET", "/api/nope", nil), 404)
+	if h := e.do("GET", "/api/health", nil).header.Get("X-Content-Type-Options"); h != "nosniff" {
+		t.Error("security headers missing")
+	}
+
+	e.server.UI = fstest.MapFS{
+		"index.html":    {Data: []byte("<html>app</html>")},
+		"assets/app.js": {Data: []byte("console.log(1)")},
+		"favicon.svg":   {Data: []byte("<svg/>")},
+	}
+	if r := e.do("GET", "/jobs/12", nil); r.status != 200 || string(r.body) != "<html>app</html>" {
+		t.Fatalf("spa fallback: %d %s", r.status, r.body)
+	}
+	if r := e.do("GET", "/assets/app.js", nil); r.status != 200 || !strings.Contains(r.header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("asset: %d", r.status)
+	}
+	expect(t, e.do("GET", "/assets/missing.js", nil), 404)
+}
+
+func TestSetupLoginAndSession(t *testing.T) {
+	e := newEnv(t)
+	var setup struct{ Needed bool }
+	e.do("GET", "/api/setup", nil).json(t, &setup)
+	if !setup.Needed {
+		t.Fatal("setup must be needed")
+	}
+	expect(t, e.do("GET", "/api/session", nil), 401)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "bad", "password": "correct horse battery"}), 400)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "a@example.com", "password": "short"}), 400)
+	e.setup()
+	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "b@example.com", "password": "correct horse battery"}), 409)
+
+	r := e.do("GET", "/api/session", nil)
+	expect(t, r, 200)
+	var sess struct {
+		Email     string `json:"email"`
+		CSRFToken string `json:"csrf_token"`
+	}
+	r.json(t, &sess)
+	if sess.Email != "admin@example.com" || sess.CSRFToken != e.csrf {
+		t.Fatalf("session = %+v", sess)
+	}
+
+	// Logout needs the CSRF token.
+	csrf := e.csrf
+	e.csrf = ""
+	expect(t, e.do("POST", "/api/logout", nil), 403)
+	e.csrf = csrf
+	expect(t, e.do("POST", "/api/logout", nil), 204)
+	expect(t, e.do("GET", "/api/session", nil), 401)
+	e.csrf = ""
+
+	expect(t, e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "wrong password!"}), 401)
+	expect(t, e.do("POST", "/api/login", map[string]string{"email": "ADMIN@example.com", "password": "correct horse battery"}), 204)
+	expect(t, e.do("GET", "/api/session", nil), 200)
+	// Cross-site login attempts are refused.
+	expect(t, e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "x"}, "Origin", "https://evil.example"), 403)
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	e.csrf = ""
+	var last resp
+	for i := 0; i < 11; i++ {
+		last = e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "nope nope nope"})
+	}
+	expect(t, last, 429)
+	if last.header.Get("Retry-After") == "" {
+		t.Error("Retry-After missing")
+	}
+}
+
+func TestCSRFAndAuthRequired(t *testing.T) {
+	e := newEnv(t)
+	expect(t, e.do("GET", "/api/hosts", nil), 401)
+	e.setup()
+	csrf := e.csrf
+	e.csrf = ""
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]string{"name": "x"}), 403)
+	e.csrf = "wrong"
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]string{"name": "x"}), 403)
+	e.csrf = csrf
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]string{"name": "x"}, "Origin", "https://evil.example"), 403)
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]string{"name": "x"}, "Sec-Fetch-Site", "cross-site"), 403)
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]string{"name": "x"}, "Origin", e.srv.URL), 201)
+}
+
+func (e *testEnv) enroll() (string, string) {
+	e.t.Helper()
+	r := e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "web servers", "expires_in_hours": 24})
+	expect(e.t, r, 201)
+	var tok struct {
+		ID             int64  `json:"id"`
+		Token          string `json:"token"`
+		InstallCommand string `json:"install_command"`
+	}
+	r.json(e.t, &tok)
+	if !strings.HasPrefix(tok.Token, "ccen_") || !strings.Contains(tok.InstallCommand, "--token "+tok.Token) ||
+		!strings.Contains(tok.InstallCommand, e.srv.URL+"/install.sh") || !strings.HasSuffix(tok.InstallCommand, "--insecure") {
+		e.t.Fatalf("token = %+v", tok)
+	}
+	r = e.agent("", "/register", protocol.RegisterRequest{Token: tok.Token, Host: protocol.HostInfo{Hostname: "web-1", OS: "Debian 13", Timezone: "UTC", AllowCrontabEdits: true}})
+	expect(e.t, r, 201)
+	var reg protocol.RegisterResponse
+	r.json(e.t, &reg)
+	if !strings.HasPrefix(reg.APIKey, "ccak_") || reg.HeartbeatInterval != 60 {
+		e.t.Fatalf("register = %+v", reg)
+	}
+	return tok.Token, reg.APIKey
+}
+
+func TestAgentFlowAndUI(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	token, key := e.enroll()
+
+	expect(t, e.agent("", "/register", protocol.RegisterRequest{Token: "ccen_nope", Hostname: "x"}), 403)
+	expect(t, e.agent("ccak_wrong", "/heartbeat", protocol.HeartbeatRequest{}), 401)
+	expect(t, e.agent("", "/heartbeat", protocol.HeartbeatRequest{}), 401)
+
+	r := e.agent(key, "/heartbeat", protocol.HeartbeatRequest{Host: protocol.HostInfo{Hostname: "web-1", Timezone: "Europe/Paris", AllowCrontabEdits: true, LogSource: "journal"}})
+	expect(t, r, 200)
+	next := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	inv := protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "k-backup", Type: protocol.JobCron, Source: "/etc/cron.d/backup", Line: 3, User: "root", Schedule: "30 3 * * *", Command: "/usr/local/bin/backup.sh --all", Trackable: true},
+		{Key: "k-cert", Type: protocol.JobTimer, Source: "certbot.timer", Unit: "certbot.timer", Service: "certbot.service", Schedule: "OnCalendar=*-*-* 00,12:00:00", Command: "/usr/bin/certbot -q renew", NextRunAt: &next},
+		{Key: "bad", Type: "launchd"},
+	}}
+	expect(t, e.agent(key, "/inventory", inv), 204)
+
+	start := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	end := start.Add(2 * time.Second)
+	code := 1
+	r = e.agent(key, "/events", protocol.EventsRequest{Runs: []protocol.RunEvent{
+		{RunID: "w-1", JobKey: "k-backup", Source: protocol.SourceWrapper, StartedAt: start},
+		{RunID: "w-1", JobKey: "k-backup", Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &code, Output: "\x1b[31merror:\x1b[0m disk full\n"},
+		{RunID: "x", JobKey: "unknown", Source: protocol.SourceWrapper, StartedAt: start},
+		{RunID: "y", JobKey: "k-cert", Source: "bogus", StartedAt: start},
+	}})
+	expect(t, r, 200)
+	var er protocol.EventsResponse
+	r.json(t, &er)
+	if er.Accepted != 2 || er.Ignored != 2 {
+		t.Fatalf("events = %+v", er)
+	}
+
+	// Jobs list with filters.
+	var jobs paged[jobDTO]
+	e.do("GET", "/api/jobs", nil).json(t, &jobs)
+	if jobs.Total != 2 || len(jobs.Items) != 2 {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	e.do("GET", "/api/jobs?status=failing", nil).json(t, &jobs)
+	if jobs.Total != 1 || jobs.Items[0].Label != "backup" || jobs.Items[0].LastRun == nil || *jobs.Items[0].LastRun.ExitCode != 1 {
+		t.Fatalf("failing = %+v", jobs.Items)
+	}
+	backup := jobs.Items[0]
+	if backup.Timezone != "Europe/Paris" || backup.Unit != nil || backup.GraceMinutes != 5 || !backup.Trackable {
+		t.Errorf("backup = %+v", backup)
+	}
+	e.do("GET", "/api/jobs?type=timer&q=certbot", nil).json(t, &jobs)
+	if jobs.Total != 1 || jobs.Items[0].Status != "unknown" || jobs.Items[0].Unit == nil || jobs.Items[0].NextRunAt == nil {
+		t.Fatalf("timer = %+v", jobs.Items)
+	}
+	e.do("GET", "/api/jobs?per_page=1&page=2", nil).json(t, &jobs)
+	if jobs.Total != 2 || len(jobs.Items) != 1 {
+		t.Fatalf("paging = %+v", jobs)
+	}
+	expect(t, e.do("GET", "/api/jobs?status=weird", nil), 400)
+
+	// Job detail and runs.
+	var detail jobDTO
+	e.do("GET", "/api/jobs/"+itoa(backup.ID), nil).json(t, &detail)
+	if len(detail.NextRuns) != 5 || detail.NextRuns[0].In(mustLoc(t, "Europe/Paris")).Hour() != 3 {
+		t.Fatalf("next runs = %v", detail.NextRuns)
+	}
+	var runs paged[runDTO]
+	e.do("GET", "/api/jobs/"+itoa(backup.ID)+"/runs", nil).json(t, &runs)
+	if runs.Total != 1 || runs.Items[0].Status != "failed" || *runs.Items[0].DurationMs != 2000 || runs.Items[0].Output != nil {
+		t.Fatalf("runs = %+v", runs)
+	}
+	var run runDTO
+	e.do("GET", "/api/runs/"+itoa(runs.Items[0].ID), nil).json(t, &run)
+	if run.Output == nil || !strings.Contains(*run.Output, "disk full") {
+		t.Fatalf("run = %+v", run)
+	}
+	expect(t, e.do("GET", "/api/runs/999", nil), 404)
+	expect(t, e.do("GET", "/api/jobs/abc", nil), 404)
+
+	// Overview shows the failure.
+	var ov struct {
+		Hosts          map[string]int `json:"hosts"`
+		Jobs           map[string]int `json:"jobs"`
+		RecentFailures []runDTO       `json:"recent_failures"`
+		Missed         []jobRef       `json:"missed"`
+		OfflineHosts   []hostDTO      `json:"offline_hosts"`
+	}
+	e.do("GET", "/api/overview", nil).json(t, &ov)
+	if ov.Hosts["total"] != 1 || ov.Hosts["online"] != 1 || ov.Jobs["total"] != 2 || ov.Jobs["failing"] != 1 || ov.Jobs["unknown"] != 1 {
+		t.Fatalf("overview = %+v", ov)
+	}
+	if len(ov.RecentFailures) != 1 || ov.RecentFailures[0].Job == nil || ov.RecentFailures[0].Job.Label != "backup" || ov.RecentFailures[0].Job.Hostname != "web-1" {
+		t.Fatalf("recent failures = %+v", ov.RecentFailures)
+	}
+
+	// Alerts.
+	var alerts paged[alertDTO]
+	e.do("GET", "/api/alerts", nil).json(t, &alerts)
+	if alerts.Total != 1 || alerts.Items[0].Kind != "failure" || alerts.Items[0].JobLabel == nil || *alerts.Items[0].JobLabel != "backup" {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+
+	// Patch grace and mute.
+	r = e.do("PATCH", "/api/jobs/"+itoa(backup.ID), map[string]any{"grace_minutes": 15, "muted": true})
+	expect(t, r, 200)
+	r.json(t, &detail)
+	if detail.GraceMinutes != 15 || detail.GraceIsDefault || !detail.Muted {
+		t.Fatalf("patched = %+v", detail)
+	}
+	e.do("PATCH", "/api/jobs/"+itoa(backup.ID), map[string]any{"grace_minutes": nil}).json(t, &detail)
+	if detail.GraceMinutes != 5 || !detail.GraceIsDefault {
+		t.Fatalf("reset grace = %+v", detail)
+	}
+	expect(t, e.do("PATCH", "/api/jobs/"+itoa(backup.ID), map[string]any{"grace_minutes": -1}), 400)
+
+	// Full tracking round trip.
+	e.do("GET", "/api/jobs?type=timer", nil).json(t, &jobs)
+	timer := jobs.Items[0]
+	expect(t, e.do("POST", "/api/jobs/"+itoa(timer.ID)+"/full-tracking", map[string]bool{"enabled": true}), 409)
+	r = e.do("POST", "/api/jobs/"+itoa(backup.ID)+"/full-tracking", map[string]bool{"enabled": true})
+	expect(t, r, 202)
+	var hb protocol.HeartbeatResponse
+	e.agent(key, "/heartbeat", protocol.HeartbeatRequest{Host: protocol.HostInfo{Hostname: "web-1", AllowCrontabEdits: true}}).json(t, &hb)
+	if len(hb.Instructions) != 1 || hb.Instructions[0].JobKey != "k-backup" || !hb.Instructions[0].Enabled {
+		t.Fatalf("instructions = %+v", hb.Instructions)
+	}
+	e.do("GET", "/api/jobs/"+itoa(backup.ID), nil).json(t, &detail)
+	if !detail.FullTrackingPending {
+		t.Error("pending flag missing")
+	}
+	expect(t, e.agent(key, "/instructions/"+itoa(hb.Instructions[0].ID)+"/result", protocol.InstructionResult{OK: true}), 204)
+	inv.Jobs[0].FullTracking = true
+	expect(t, e.agent(key, "/inventory", inv), 204)
+	e.do("GET", "/api/jobs/"+itoa(backup.ID), nil).json(t, &detail)
+	if !detail.FullTracking || detail.FullTrackingPending {
+		t.Fatalf("tracking = %+v", detail)
+	}
+
+	// A host that forbids edits.
+	e.agent(key, "/heartbeat", protocol.HeartbeatRequest{Host: protocol.HostInfo{Hostname: "web-1", AllowCrontabEdits: false}})
+	expect(t, e.do("POST", "/api/jobs/"+itoa(backup.ID)+"/full-tracking", map[string]bool{"enabled": false}), 409)
+
+	// Hosts.
+	var hosts []hostDTO
+	e.do("GET", "/api/hosts", nil).json(t, &hosts)
+	if len(hosts) != 1 || hosts[0].Status != "online" || hosts[0].JobCount != 2 || hosts[0].FailingCount != 1 {
+		t.Fatalf("hosts = %+v", hosts)
+	}
+	var host hostDTO
+	e.do("GET", "/api/hosts/"+itoa(hosts[0].ID), nil).json(t, &host)
+	if len(host.Jobs) != 2 {
+		t.Fatalf("host jobs = %d", len(host.Jobs))
+	}
+
+	// Tokens: list, revoke, reuse refused.
+	var toks []map[string]any
+	e.do("GET", "/api/enrollment-tokens", nil).json(t, &toks)
+	if len(toks) != 1 || toks[0]["used_count"].(float64) != 1 || toks[0]["revoked"].(bool) || !strings.HasPrefix(toks[0]["token_prefix"].(string), "ccen_") {
+		t.Fatalf("tokens = %+v", toks)
+	}
+	expect(t, e.do("DELETE", "/api/enrollment-tokens/"+itoa(int64(toks[0]["id"].(float64))), nil), 204)
+	expect(t, e.agent("", "/register", protocol.RegisterRequest{Token: token, Hostname: "web-2"}), 403)
+
+	// Deleting the host revokes its key.
+	expect(t, e.do("DELETE", "/api/hosts/"+itoa(hosts[0].ID), nil), 204)
+	expect(t, e.agent(key, "/heartbeat", protocol.HeartbeatRequest{}), 401)
+}
+
+func TestChannelsAndSettings(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	var got map[string]any
+	hits := 0
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		if r.Header.Get("X-Croncrow-Signature") == "" {
+			w.WriteHeader(400)
+		}
+	}))
+	defer hook.Close()
+
+	expect(t, e.do("POST", "/api/channels", map[string]any{"name": "x", "type": "webhook", "config": map[string]string{"url": "ftp://x"}}), 400)
+	r := e.do("POST", "/api/channels", map[string]any{"name": "Ops hook", "type": "webhook", "config": map[string]string{"url": hook.URL, "secret": "s3cret"},
+		"events": []string{"failure", "host_offline"}, "enabled": true})
+	expect(t, r, 201)
+	r.json(t, &got)
+	cfg := got["config"].(map[string]any)
+	if cfg["secret"] != secretMask {
+		t.Fatalf("secret not masked: %v", cfg)
+	}
+	id := itoa(int64(got["id"].(float64)))
+	expect(t, e.do("POST", "/api/channels/"+id+"/test", nil), 204)
+	if hits != 1 {
+		t.Fatal("test notification not sent")
+	}
+	// Sending the mask back keeps the stored secret.
+	r = e.do("PUT", "/api/channels/"+id, map[string]any{"name": "Ops", "type": "webhook", "config": map[string]string{"url": hook.URL, "secret": secretMask},
+		"events": []string{"failure"}, "enabled": false})
+	expect(t, r, 200)
+	ch, _ := e.server.Store.ChannelByID(t.Context(), int64(got["id"].(float64)))
+	if ch.Config["secret"] != "s3cret" || ch.Enabled || ch.Name != "Ops" {
+		t.Fatalf("stored channel = %+v", ch)
+	}
+	var list []map[string]any
+	e.do("GET", "/api/channels", nil).json(t, &list)
+	if len(list) != 1 {
+		t.Fatal("list")
+	}
+	r = e.do("POST", "/api/channels", map[string]any{"name": "Mail", "type": "email", "config": map[string]string{"to": "ops@example.com"}, "events": []string{"missed"}})
+	expect(t, r, 201)
+	r.json(t, &got)
+	r = e.do("POST", "/api/channels/"+itoa(int64(got["id"].(float64)))+"/test", nil)
+	if r.status != 502 || !strings.Contains(string(r.body), "CRONCROW_SMTP_HOST") {
+		t.Fatalf("email test without smtp: %d %s", r.status, r.body)
+	}
+	expect(t, e.do("DELETE", "/api/channels/"+id, nil), 204)
+	expect(t, e.do("DELETE", "/api/channels/"+id, nil), 404)
+
+	var st settingsDTO
+	e.do("GET", "/api/settings", nil).json(t, &st)
+	if st.RetentionDays != 30 || st.DefaultGraceMinutes != 5 || st.PublicURL != "" {
+		t.Fatalf("settings = %+v", st)
+	}
+	expect(t, e.do("PUT", "/api/settings", map[string]any{"retention_days": 0}), 400)
+	expect(t, e.do("PUT", "/api/settings", map[string]any{"public_url": "javascript:alert(1)"}), 400)
+	r = e.do("PUT", "/api/settings", map[string]any{"retention_days": 7, "default_grace_minutes": 10, "public_url": "https://cron.example.com/"})
+	expect(t, r, 200)
+	r.json(t, &st)
+	if st.RetentionDays != 7 || st.DefaultGraceMinutes != 10 || st.PublicURL != "https://cron.example.com" {
+		t.Fatalf("settings = %+v", st)
+	}
+	// The public URL is used in install commands.
+	var tok map[string]any
+	e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "t"}, "Origin", "https://cron.example.com").json(t, &tok)
+	if !strings.HasPrefix(tok["install_command"].(string), "curl -fsSL https://cron.example.com/install.sh") {
+		t.Fatalf("install command = %v", tok["install_command"])
+	}
+}
+
+func TestAccount(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	expect(t, e.do("PUT", "/api/account", map[string]any{"current_password": "wrong", "new_password": "another long password"}), 403)
+	expect(t, e.do("PUT", "/api/account", map[string]any{"current_password": "correct horse battery", "new_password": "short"}), 400)
+	expect(t, e.do("PUT", "/api/account", map[string]any{"current_password": "correct horse battery", "email": "new@example.com", "new_password": "another long password"}), 204)
+	e.csrf = ""
+	expect(t, e.do("POST", "/api/login", map[string]string{"email": "new@example.com", "password": "another long password"}), 204)
+}
+
+func TestConfigFromEnv(t *testing.T) {
+	env := map[string]string{
+		"CRONCROW_ADDR": ":9000", "CRONCROW_RETENTION_DAYS": "7", "CRONCROW_NOTIFY_BLOCK_PRIVATE": "true",
+		"CRONCROW_SMTP_HOST": "smtp.example.com", "CRONCROW_SMTP_PORT": "2525", "CRONCROW_PUBLIC_URL": "https://c.example.com/",
+	}
+	cfg, err := ConfigFromEnv(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Addr != ":9000" || cfg.RetentionDays != 7 || !cfg.Notify.BlockPrivate || cfg.Notify.AllowLoopback || cfg.SMTP.Port != 2525 || cfg.PublicURL != "https://c.example.com" || cfg.DataDir != "/data" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	for k, v := range map[string]string{"CRONCROW_RETENTION_DAYS": "0", "CRONCROW_TRUST_PROXY": "maybe", "CRONCROW_SECURE_COOKIES": "sometimes", "CRONCROW_PUBLIC_URL": "ftp://x", "CRONCROW_SMTP_TLS": "ssl"} {
+		if _, err := ConfigFromEnv(func(key string) string {
+			if key == k {
+				return v
+			}
+			return ""
+		}); err == nil {
+			t.Errorf("%s=%s accepted", k, v)
+		}
+	}
+}
+
+func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func mustLoc(t *testing.T, name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}

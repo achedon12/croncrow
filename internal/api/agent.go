@@ -1,0 +1,225 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+const hostKey ctxKey = 2
+
+// Limits on agent payloads.
+const (
+	maxInventoryBytes = 16 << 20
+	maxEventsBytes    = 32 << 20
+	maxInventoryJobs  = 10000
+	maxEventRuns      = 2000
+)
+
+func hostFrom(ctx context.Context) int64 {
+	id, _ := ctx.Value(hostKey).(int64)
+	return id
+}
+
+func (s *Server) agentAuthed(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || key == "" {
+			writeError(w, http.StatusUnauthorized, "missing API key")
+			return
+		}
+		id, err := s.Store.HostIDByAPIKey(r.Context(), auth.HashToken(key))
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusUnauthorized, "unknown API key")
+				return
+			}
+			s.internalError(w, r, err)
+			return
+		}
+		h(w, r.WithContext(context.WithValue(r.Context(), hostKey, id)))
+	})
+}
+
+func cleanHostInfo(h *protocol.HostInfo) {
+	trim := func(s string, n int) string {
+		s = strings.TrimSpace(s)
+		if len(s) > n {
+			return s[:n]
+		}
+		return s
+	}
+	h.Hostname = trim(h.Hostname, 253)
+	h.OS = trim(h.OS, 200)
+	h.Kernel = trim(h.Kernel, 200)
+	h.Arch = trim(h.Arch, 32)
+	h.Timezone = trim(h.Timezone, 64)
+	h.AgentVersion = trim(h.AgentVersion, 64)
+	h.LogSource = trim(h.LogSource, 32)
+}
+
+func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
+	if ok, _ := s.registerLimiter.Allow(s.clientIP(r)); !ok {
+		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
+		return
+	}
+	var req protocol.RegisterRequest
+	if !readJSON(w, r, 64*1024, &req) {
+		return
+	}
+	if req.Host.Hostname == "" {
+		req.Host.Hostname = req.Hostname
+	}
+	cleanHostInfo(&req.Host)
+	if req.Token == "" || req.Host.Hostname == "" {
+		writeError(w, http.StatusBadRequest, "token and hostname are required")
+		return
+	}
+	apiKey := auth.Token("ccak_")
+	host, err := s.Store.RegisterHost(r.Context(), auth.HashToken(req.Token), req.Host, auth.HashToken(apiKey), s.Config.HeartbeatInterval, s.clientIP(r))
+	if errors.Is(err, store.ErrTokenInvalid) {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.Log.Info("agent registered", "host", host.Hostname, "id", host.ID)
+	writeJSON(w, http.StatusCreated, protocol.RegisterResponse{AgentID: host.ID, APIKey: apiKey, HeartbeatInterval: s.Config.HeartbeatInterval})
+}
+
+func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
+	id := hostFrom(r.Context())
+	var req protocol.HeartbeatRequest
+	if !readJSON(w, r, 64*1024, &req) {
+		return
+	}
+	cleanHostInfo(&req.Host)
+	wasOffline, err := s.Store.Heartbeat(r.Context(), id, req.Host, req.SpoolSize, s.clientIP(r))
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if wasOffline {
+		if h, err := s.Store.HostByID(r.Context(), id); err == nil {
+			s.Monitor.OnHostBack(r.Context(), h)
+		}
+	}
+	instr, err := s.Store.PendingInstructions(r.Context(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, protocol.HeartbeatResponse{HeartbeatInterval: s.Config.HeartbeatInterval, Instructions: instr})
+}
+
+func (s *Server) agentInventory(w http.ResponseWriter, r *http.Request) {
+	id := hostFrom(r.Context())
+	var inv protocol.Inventory
+	if !readJSON(w, r, maxInventoryBytes, &inv) {
+		return
+	}
+	if len(inv.Jobs) > maxInventoryJobs {
+		writeError(w, http.StatusRequestEntityTooLarge, "too many jobs")
+		return
+	}
+	jobs := inv.Jobs[:0]
+	for _, j := range inv.Jobs {
+		switch j.Type {
+		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer:
+		default:
+			continue
+		}
+		if j.Key == "" || len(j.Key) > 128 {
+			continue
+		}
+		jobs = append(jobs, j)
+	}
+	if err := s.Store.SyncInventory(r.Context(), id, jobs); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
+	id := hostFrom(r.Context())
+	var req protocol.EventsRequest
+	if !readJSON(w, r, maxEventsBytes, &req) {
+		return
+	}
+	if len(req.Runs) > maxEventRuns {
+		writeError(w, http.StatusRequestEntityTooLarge, "too many runs in one batch")
+		return
+	}
+	ctx := r.Context()
+	jobs := map[string]*store.Job{}
+	resp := protocol.EventsResponse{}
+	limit := s.Config.OutputLimitKB * 1024
+	for _, ev := range req.Runs {
+		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" {
+			resp.Ignored++
+			continue
+		}
+		switch ev.Source {
+		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog:
+		default:
+			resp.Ignored++
+			continue
+		}
+		job, ok := jobs[ev.JobKey]
+		if !ok {
+			j, err := s.Store.JobByKey(ctx, id, ev.JobKey)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.internalError(w, r, err)
+				return
+			}
+			jobs[ev.JobKey] = j
+			job = j
+		}
+		if job == nil {
+			resp.Ignored++
+			continue
+		}
+		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, limit, s.Monitor.Grace(ctx, job))
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		resp.Accepted++
+		// Reload the job: its alert state may have changed with this run.
+		if fresh, err := s.Store.JobByID(ctx, job.ID); err == nil {
+			s.Monitor.OnRun(ctx, fresh, up)
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) agentInstructionResult(w http.ResponseWriter, r *http.Request) {
+	hostID := hostFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var res protocol.InstructionResult
+	if !readJSON(w, r, 16*1024, &res) {
+		return
+	}
+	if err := s.Store.CompleteInstruction(r.Context(), hostID, id, res.OK, res.Error); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "unknown instruction")
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

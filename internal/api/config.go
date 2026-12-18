@@ -1,0 +1,116 @@
+package api
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/achedon12/croncrow/internal/notify"
+)
+
+// Config is the server configuration, read from CRONCROW_* variables.
+type Config struct {
+	Addr              string
+	DataDir           string
+	PublicURL         string
+	RetentionDays     int
+	GraceMinutes      int
+	HeartbeatInterval int // seconds, sent to agents
+	OutputLimitKB     int
+	SecureCookies     string // auto, true, false
+	TrustProxy        bool
+	SessionDays       int
+	LogLevel          string
+	AgentDownloadURL  string
+	SMTP              notify.SMTPConfig
+	Notify            notify.Policy
+}
+
+// ConfigFromEnv reads the configuration with getenv (os.Getenv).
+func ConfigFromEnv(getenv func(string) string) (*Config, error) {
+	c := &Config{
+		Addr:             str(getenv, "CRONCROW_ADDR", ":8080"),
+		DataDir:          str(getenv, "CRONCROW_DATA_DIR", "/data"),
+		PublicURL:        strings.TrimRight(getenv("CRONCROW_PUBLIC_URL"), "/"),
+		SecureCookies:    strings.ToLower(str(getenv, "CRONCROW_SECURE_COOKIES", "auto")),
+		LogLevel:         strings.ToLower(str(getenv, "CRONCROW_LOG_LEVEL", "info")),
+		AgentDownloadURL: strings.TrimRight(str(getenv, "CRONCROW_AGENT_DOWNLOAD_URL", "https://github.com/achedon12/croncrow/releases"), "/"),
+		SMTP: notify.SMTPConfig{
+			Host:     getenv("CRONCROW_SMTP_HOST"),
+			Username: getenv("CRONCROW_SMTP_USERNAME"),
+			Password: getenv("CRONCROW_SMTP_PASSWORD"),
+			From:     getenv("CRONCROW_SMTP_FROM"),
+			TLS:      strings.ToLower(str(getenv, "CRONCROW_SMTP_TLS", "starttls")),
+		},
+	}
+	var err error
+	ints := []struct {
+		key      string
+		def      int
+		min, max int
+		dst      *int
+	}{
+		{"CRONCROW_RETENTION_DAYS", 30, 1, 3650, &c.RetentionDays},
+		{"CRONCROW_DEFAULT_GRACE_MINUTES", 5, 0, 1440, &c.GraceMinutes},
+		{"CRONCROW_HEARTBEAT_INTERVAL", 60, 10, 3600, &c.HeartbeatInterval},
+		{"CRONCROW_OUTPUT_LIMIT_KB", 256, 1, 10240, &c.OutputLimitKB},
+		{"CRONCROW_SESSION_DAYS", 30, 1, 365, &c.SessionDays},
+		{"CRONCROW_SMTP_PORT", 0, 0, 65535, &c.SMTP.Port},
+	}
+	for _, i := range ints {
+		if *i.dst, err = intVar(getenv, i.key, i.def, i.min, i.max); err != nil {
+			return nil, err
+		}
+	}
+	bools := []struct {
+		key string
+		dst *bool
+	}{
+		{"CRONCROW_TRUST_PROXY", &c.TrustProxy},
+		{"CRONCROW_NOTIFY_ALLOW_LOOPBACK", &c.Notify.AllowLoopback},
+		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
+	}
+	for _, b := range bools {
+		if v := getenv(b.key); v != "" {
+			if *b.dst, err = strconv.ParseBool(v); err != nil {
+				return nil, fmt.Errorf("%s: %q is not a boolean", b.key, v)
+			}
+		}
+	}
+	switch c.SecureCookies {
+	case "auto", "true", "false":
+	default:
+		return nil, fmt.Errorf("CRONCROW_SECURE_COOKIES must be auto, true or false")
+	}
+	switch c.SMTP.TLS {
+	case "starttls", "tls", "none":
+	default:
+		return nil, fmt.Errorf("CRONCROW_SMTP_TLS must be starttls, tls or none")
+	}
+	if c.PublicURL != "" {
+		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return nil, fmt.Errorf("CRONCROW_PUBLIC_URL must be an http(s) URL")
+		}
+	}
+	return c, nil
+}
+
+func str(getenv func(string) string, key, def string) string {
+	if v := getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func intVar(getenv func(string) string, key string, def, min, max int) (int, error) {
+	v := getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < min || n > max {
+		return 0, fmt.Errorf("%s must be a number between %d and %d", key, min, max)
+	}
+	return n, nil
+}

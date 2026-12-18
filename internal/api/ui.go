@@ -1,0 +1,845 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/cronexpr"
+	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+// --- DTOs (see docs/api.md) ---------------------------------------------------
+
+type hostDTO struct {
+	ID                int64      `json:"id"`
+	Hostname          string     `json:"hostname"`
+	OS                string     `json:"os"`
+	Kernel            string     `json:"kernel"`
+	Arch              string     `json:"arch"`
+	Timezone          string     `json:"timezone"`
+	AgentVersion      string     `json:"agent_version"`
+	LogSource         string     `json:"log_source"`
+	AllowCrontabEdits bool       `json:"allow_crontab_edits"`
+	Status            string     `json:"status"`
+	LastSeenAt        *time.Time `json:"last_seen_at"`
+	CreatedAt         time.Time  `json:"created_at"`
+	JobCount          int        `json:"job_count"`
+	FailingCount      int        `json:"failing_count"`
+	MissedCount       int        `json:"missed_count"`
+	SpoolSize         int        `json:"spool_size"`
+	HeartbeatInterval int        `json:"heartbeat_interval"`
+	Jobs              []jobDTO   `json:"jobs,omitempty"`
+}
+
+func toHost(h *store.Host) hostDTO {
+	status := "online"
+	if h.Offline {
+		status = "offline"
+	}
+	return hostDTO{
+		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
+		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, Status: status,
+		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval,
+	}
+}
+
+type runDTO struct {
+	ID              int64      `json:"id"`
+	JobID           int64      `json:"job_id"`
+	Source          string     `json:"source"`
+	Status          string     `json:"status"`
+	ScheduledAt     *time.Time `json:"scheduled_at"`
+	StartedAt       time.Time  `json:"started_at"`
+	EndedAt         *time.Time `json:"ended_at"`
+	DurationMs      *int64     `json:"duration_ms"`
+	ExitCode        *int       `json:"exit_code"`
+	OutputSize      int        `json:"output_size"`
+	OutputTruncated bool       `json:"output_truncated"`
+	Output          *string    `json:"output,omitempty"`
+	Job             *jobRef    `json:"job,omitempty"`
+}
+
+func toRun(r *store.Run) runDTO {
+	return runDTO{
+		ID: r.ID, JobID: r.JobID, Source: r.Source, Status: r.Status, ScheduledAt: r.ScheduledAt, StartedAt: r.StartedAt,
+		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
+		OutputTruncated: r.OutputTruncated, Output: r.Output,
+	}
+}
+
+type jobRef struct {
+	ID       int64  `json:"id"`
+	HostID   int64  `json:"host_id"`
+	Hostname string `json:"hostname"`
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+}
+
+type jobDTO struct {
+	ID                  int64       `json:"id"`
+	HostID              int64       `json:"host_id"`
+	Hostname            string      `json:"hostname"`
+	HostStatus          string      `json:"host_status"`
+	Key                 string      `json:"key"`
+	Label               string      `json:"label"`
+	Type                string      `json:"type"`
+	Source              string      `json:"source"`
+	Line                int         `json:"line"`
+	User                string      `json:"user"`
+	Schedule            string      `json:"schedule"`
+	Timezone            string      `json:"timezone"`
+	Command             string      `json:"command"`
+	Unit                *string     `json:"unit"`
+	Service             *string     `json:"service"`
+	Description         *string     `json:"description"`
+	Status              string      `json:"status"`
+	LastRun             *runDTO     `json:"last_run"`
+	NextRunAt           *time.Time  `json:"next_run_at"`
+	NextRuns            []time.Time `json:"next_runs,omitempty"`
+	FullTracking        bool        `json:"full_tracking"`
+	FullTrackingPending bool        `json:"full_tracking_pending"`
+	TrackingError       string      `json:"tracking_error"`
+	Trackable           bool        `json:"trackable"`
+	GraceMinutes        int         `json:"grace_minutes"`
+	GraceIsDefault      bool        `json:"grace_is_default"`
+	Muted               bool        `json:"muted"`
+	FirstSeenAt         time.Time   `json:"first_seen_at"`
+	Removed             bool        `json:"removed"`
+}
+
+func strPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// nextRuns returns upcoming activations: computed for cron expressions,
+// as reported by systemd for timers.
+func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
+	if j.Type == protocol.JobTimer {
+		if j.NextRunAt != nil {
+			return []time.Time{*j.NextRunAt}
+		}
+		return nil
+	}
+	sched, err := cronexpr.Parse(j.Schedule)
+	if err != nil {
+		return nil
+	}
+	out := sched.NextN(now.In(j.Zone()), n)
+	for i := range out {
+		out[i] = out[i].UTC()
+	}
+	return out
+}
+
+func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO {
+	tz := j.Timezone
+	if tz == "" {
+		tz = j.HostTimezone
+	}
+	hostStatus := "online"
+	if j.HostOffline {
+		hostStatus = "offline"
+	}
+	d := jobDTO{
+		ID: j.ID, HostID: j.HostID, Hostname: j.Hostname, HostStatus: hostStatus, Key: j.Key, Label: j.Label(), Type: j.Type,
+		Source: j.Source, Line: j.Line, User: j.User, Schedule: j.Schedule, Timezone: tz, Command: j.Command,
+		Unit: strPtr(j.Unit), Service: strPtr(j.Service), Description: strPtr(j.Description), Status: j.Status,
+		FullTracking: j.FullTracking, FullTrackingPending: j.TrackingPending != nil, TrackingError: j.TrackingError,
+		Trackable: j.Trackable, Muted: j.Muted, FirstSeenAt: j.FirstSeenAt, Removed: j.RemovedAt != nil,
+		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
+		GraceIsDefault: j.GraceSeconds == nil,
+	}
+	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
+		r := toRun(last)
+		d.LastRun = &r
+	}
+	n := 1
+	if withNext {
+		n = 5
+	}
+	next := nextRuns(j, n, time.Now())
+	if len(next) > 0 {
+		d.NextRunAt = &next[0]
+	}
+	if withNext {
+		d.NextRuns = next
+		if d.NextRuns == nil {
+			d.NextRuns = []time.Time{}
+		}
+	}
+	return d
+}
+
+type alertDTO struct {
+	ID         int64      `json:"id"`
+	Kind       string     `json:"kind"`
+	HostID     *int64     `json:"host_id"`
+	Hostname   string     `json:"hostname"`
+	JobID      *int64     `json:"job_id"`
+	JobLabel   *string    `json:"job_label"`
+	RunID      *int64     `json:"run_id"`
+	Title      string     `json:"title"`
+	Message    string     `json:"message"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ResolvedAt *time.Time `json:"resolved_at"`
+}
+
+// --- overview -------------------------------------------------------------------
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	hosts, err := s.Store.Hosts(ctx)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	type counts struct {
+		Total   int `json:"total"`
+		Online  int `json:"online"`
+		Offline int `json:"offline"`
+	}
+	hc := counts{Total: len(hosts)}
+	offline := []hostDTO{}
+	for i := range hosts {
+		if hosts[i].Offline {
+			hc.Offline++
+			offline = append(offline, toHost(&hosts[i]))
+		} else {
+			hc.Online++
+		}
+	}
+	sc, err := s.Store.StatusCounts(ctx)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	total := 0
+	for _, n := range sc {
+		total += n
+	}
+	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	recent := make([]runDTO, 0, len(failures))
+	for i := range failures {
+		f := &failures[i]
+		d := toRun(f)
+		d.Job = &jobRef{ID: f.JobID, HostID: f.HostID, Hostname: f.Hostname, Type: f.JobType,
+			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, "")}
+		recent = append(recent, d)
+	}
+	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Limit: 50})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	missed := make([]jobRef, 0, len(missedJobs))
+	for i := range missedJobs {
+		j := &missedJobs[i]
+		missed = append(missed, jobRef{ID: j.ID, HostID: j.HostID, Hostname: j.Hostname, Label: j.Label(), Type: j.Type})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hosts": hc,
+		"jobs": map[string]int{
+			"total": total, "ok": sc[store.JobOK], "failing": sc[store.JobFailing], "missed": sc[store.JobMissed],
+			"running": sc[store.JobRunning], "unknown": sc[store.JobUnknown],
+		},
+		"recent_failures": recent,
+		"missed":          missed,
+		"offline_hosts":   offline,
+	})
+}
+
+// --- hosts ------------------------------------------------------------------------
+
+func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
+	hosts, err := s.Store.Hosts(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := make([]hostDTO, 0, len(hosts))
+	for i := range hosts {
+		out = append(out, toHost(&hosts[i]))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	h, err := s.Store.HostByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	jobs, err := s.Store.Jobs(r.Context(), store.JobFilter{HostID: id})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	d := toHost(h)
+	d.Jobs = make([]jobDTO, 0, len(jobs))
+	for i := range jobs {
+		d.Jobs = append(d.Jobs, s.toJob(r.Context(), &jobs[i], false))
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "host not found")
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- jobs -------------------------------------------------------------------------
+
+var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
+var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true}
+
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := store.JobFilter{Type: q.Get("type"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q"))}
+	if f.Type != "" && !jobTypes[f.Type] {
+		writeError(w, http.StatusBadRequest, "unknown type")
+		return
+	}
+	if f.Status != "" && !jobStatuses[f.Status] {
+		writeError(w, http.StatusBadRequest, "unknown status")
+		return
+	}
+	if h := q.Get("host"); h != "" {
+		id, err := strconv.ParseInt(h, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "host must be an id")
+			return
+		}
+		f.HostID = id
+	}
+	f.Limit, f.Offset = page(r)
+	jobs, total, err := s.Store.JobsPage(r.Context(), f)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	items := make([]jobDTO, 0, len(jobs))
+	for i := range jobs {
+		items = append(items, s.toJob(r.Context(), &jobs[i], false))
+	}
+	writeJSON(w, http.StatusOK, paged[jobDTO]{Items: items, Total: total})
+}
+
+func (s *Server) loadJob(w http.ResponseWriter, r *http.Request) *store.Job {
+	id, ok := pathID(w, r)
+	if !ok {
+		return nil
+	}
+	j, err := s.Store.JobByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "job not found")
+		return nil
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil
+	}
+	return j
+}
+
+func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
+	j := s.loadJob(w, r)
+	if j == nil {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+}
+
+func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
+	j := s.loadJob(w, r)
+	if j == nil {
+		return
+	}
+	var body map[string]json.RawMessage
+	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	if raw, ok := body["grace_minutes"]; ok {
+		if string(raw) == "null" {
+			if err := s.Store.SetJobGrace(r.Context(), j.ID, nil); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+		} else {
+			var m int
+			if err := json.Unmarshal(raw, &m); err != nil || m < 0 || m > 1440 {
+				writeError(w, http.StatusBadRequest, "grace_minutes must be between 0 and 1440, or null for the default")
+				return
+			}
+			secs := m * 60
+			if err := s.Store.SetJobGrace(r.Context(), j.ID, &secs); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+		}
+	}
+	if raw, ok := body["muted"]; ok {
+		var m bool
+		if err := json.Unmarshal(raw, &m); err != nil {
+			writeError(w, http.StatusBadRequest, "muted must be a boolean")
+			return
+		}
+		if err := s.Store.SetJobMuted(r.Context(), j.ID, m); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	j, err := s.Store.JobByID(r.Context(), j.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+}
+
+func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
+	j := s.loadJob(w, r)
+	if j == nil {
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !readJSON(w, r, 1024, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		writeError(w, http.StatusBadRequest, "enabled is required")
+		return
+	}
+	if !j.Trackable || j.RemovedAt != nil {
+		writeError(w, http.StatusConflict, "full tracking is only available for crontab lines")
+		return
+	}
+	h, err := s.Store.HostByID(r.Context(), j.HostID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !h.AllowCrontabEdits {
+		writeError(w, http.StatusConflict, "the agent on this host does not allow crontab edits (allow_crontab_edits: false)")
+		return
+	}
+	if err := s.Store.QueueTrackingInstruction(r.Context(), j.HostID, j.ID, j.Key, *body.Enabled); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
+}
+
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
+	j := s.loadJob(w, r)
+	if j == nil {
+		return
+	}
+	limit, offset := page(r)
+	runs, total, err := s.Store.RunsForJob(r.Context(), j.ID, limit, offset)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	items := make([]runDTO, 0, len(runs))
+	for i := range runs {
+		items = append(items, toRun(&runs[i]))
+	}
+	writeJSON(w, http.StatusOK, paged[runDTO]{Items: items, Total: total})
+}
+
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	run, err := s.Store.RunByID(r.Context(), id, true)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "run not found")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toRun(run))
+}
+
+// --- alerts -----------------------------------------------------------------------
+
+func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
+	limit, offset := page(r)
+	alerts, total, err := s.Store.Alerts(r.Context(), limit, offset)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	items := make([]alertDTO, 0, len(alerts))
+	for _, a := range alerts {
+		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt}
+		if a.JobID != nil && a.JobType != "" {
+			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, "")
+			d.JobLabel = &l
+		}
+		items = append(items, d)
+	}
+	writeJSON(w, http.StatusOK, paged[alertDTO]{Items: items, Total: total})
+}
+
+// --- channels ---------------------------------------------------------------------
+
+const secretMask = "••••"
+
+func maskChannel(c store.Channel) store.Channel {
+	cfg := map[string]string{}
+	for k, v := range c.Config {
+		cfg[k] = v
+	}
+	for _, k := range notify.SecretKeys {
+		if cfg[k] != "" {
+			cfg[k] = secretMask
+		}
+	}
+	c.Config = cfg
+	return c
+}
+
+type channelBody struct {
+	Name    string            `json:"name"`
+	Type    string            `json:"type"`
+	Config  map[string]string `json:"config"`
+	Events  []string          `json:"events"`
+	Enabled *bool             `json:"enabled"`
+}
+
+func (b *channelBody) apply(c *store.Channel) {
+	old := c.Config
+	c.Name = strings.TrimSpace(b.Name)
+	c.Type = b.Type
+	c.Config = map[string]string{}
+	for k, v := range b.Config {
+		if v == secretMask && old != nil {
+			v = old[k]
+		}
+		if len(k) <= 64 && len(v) <= 2048 {
+			c.Config[k] = strings.TrimSpace(v)
+		}
+	}
+	c.Events = b.Events
+	if c.Events == nil {
+		c.Events = []string{}
+	}
+	c.Enabled = b.Enabled == nil || *b.Enabled
+}
+
+func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
+	chs, err := s.Store.Channels(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	out := make([]store.Channel, 0, len(chs))
+	for _, c := range chs {
+		out = append(out, maskChannel(c))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
+	var b channelBody
+	if !readJSON(w, r, 16*1024, &b) {
+		return
+	}
+	c := &store.Channel{}
+	b.apply(c)
+	if err := notify.Validate(c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Store.SaveChannel(r.Context(), c); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, maskChannel(*c))
+}
+
+func (s *Server) loadChannel(w http.ResponseWriter, r *http.Request) *store.Channel {
+	id, ok := pathID(w, r)
+	if !ok {
+		return nil
+	}
+	c, err := s.Store.ChannelByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "channel not found")
+		return nil
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil
+	}
+	return c
+}
+
+func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
+	c := s.loadChannel(w, r)
+	if c == nil {
+		return
+	}
+	var b channelBody
+	if !readJSON(w, r, 16*1024, &b) {
+		return
+	}
+	b.apply(c)
+	if err := notify.Validate(c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.Store.SaveChannel(r.Context(), c); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, maskChannel(*c))
+}
+
+func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
+	c := s.loadChannel(w, r)
+	if c == nil {
+		return
+	}
+	if err := s.Store.DeleteChannel(r.Context(), c.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
+	c := s.loadChannel(w, r)
+	if c == nil {
+		return
+	}
+	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC()}
+	if base := s.Monitor.Settings(r.Context()).PublicURL; base != "" {
+		msg.URL = base + "/alerts"
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	err := s.Monitor.Sender.Send(ctx, c, msg)
+	_ = s.Store.ChannelDelivered(r.Context(), c.ID, err)
+	if err != nil {
+		var de *notify.DeliveryError
+		public := "delivery failed"
+		switch {
+		case errors.As(err, &de):
+			public = de.Public
+		case errors.Is(err, notify.ErrSMTPNotConfigured):
+			public = err.Error()
+		default:
+			s.Log.Warn("test notification failed", "channel", c.Name, "err", err)
+		}
+		writeError(w, http.StatusBadGateway, public)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- enrollment tokens ------------------------------------------------------------
+
+func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
+	toks, err := s.Store.EnrollmentTokens(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	type dto struct {
+		ID          int64      `json:"id"`
+		Name        string     `json:"name"`
+		TokenPrefix string     `json:"token_prefix"`
+		CreatedAt   time.Time  `json:"created_at"`
+		ExpiresAt   *time.Time `json:"expires_at"`
+		LastUsedAt  *time.Time `json:"last_used_at"`
+		UsedCount   int        `json:"used_count"`
+		Revoked     bool       `json:"revoked"`
+		Expired     bool       `json:"expired"`
+	}
+	out := make([]dto, 0, len(toks))
+	now := time.Now()
+	for _, t := range toks {
+		out = append(out, dto{ID: t.ID, Name: t.Name, TokenPrefix: t.Prefix, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
+			LastUsedAt: t.LastUsedAt, UsedCount: t.Uses, Revoked: t.RevokedAt != nil, Expired: t.ExpiresAt != nil && t.ExpiresAt.Before(now)})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// InstallCommand builds the one-line agent install command.
+func InstallCommand(base, token string) string {
+	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sudo sh -s -- --server %s --token %s", base, base, token)
+	if strings.HasPrefix(base, "http://") {
+		cmd += " --insecure"
+	}
+	return cmd
+}
+
+func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name           string `json:"name"`
+		ExpiresInHours *int   `json:"expires_in_hours"`
+	}
+	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if name == "" {
+		name = "Enrollment token"
+	}
+	if len(name) > 100 {
+		writeError(w, http.StatusBadRequest, "name is too long")
+		return
+	}
+	var expires *time.Time
+	if body.ExpiresInHours != nil {
+		if *body.ExpiresInHours < 1 || *body.ExpiresInHours > 24*365 {
+			writeError(w, http.StatusBadRequest, "expires_in_hours must be between 1 and 8760")
+			return
+		}
+		t := time.Now().Add(time.Duration(*body.ExpiresInHours) * time.Hour).UTC()
+		expires = &t
+	}
+	token := auth.Token("ccen_")
+	t, err := s.Store.CreateEnrollmentToken(r.Context(), name, auth.HashToken(token), token[:9], expires)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
+	})
+}
+
+func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.RevokeEnrollmentToken(r.Context(), id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "token not found")
+			return
+		}
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- settings ---------------------------------------------------------------------
+
+type settingsDTO struct {
+	RetentionDays       int    `json:"retention_days"`
+	DefaultGraceMinutes int    `json:"default_grace_minutes"`
+	PublicURL           string `json:"public_url"`
+	SMTPConfigured      bool   `json:"smtp_configured"`
+	Version             string `json:"version,omitempty"`
+}
+
+func (s *Server) settings(ctx context.Context) settingsDTO {
+	st := s.Monitor.Settings(ctx)
+	return settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
+		PublicURL: st.PublicURL, SMTPConfigured: s.Config.SMTP.Enabled()}
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.settings(r.Context()))
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		RetentionDays       *int    `json:"retention_days"`
+		DefaultGraceMinutes *int    `json:"default_grace_minutes"`
+		PublicURL           *string `json:"public_url"`
+	}
+	if !readJSON(w, r, 4096, &b) {
+		return
+	}
+	ctx := r.Context()
+	if b.RetentionDays != nil {
+		if *b.RetentionDays < 1 || *b.RetentionDays > 3650 {
+			writeError(w, http.StatusBadRequest, "retention_days must be between 1 and 3650")
+			return
+		}
+	}
+	if b.DefaultGraceMinutes != nil {
+		if *b.DefaultGraceMinutes < 0 || *b.DefaultGraceMinutes > 1440 {
+			writeError(w, http.StatusBadRequest, "default_grace_minutes must be between 0 and 1440")
+			return
+		}
+	}
+	if b.PublicURL != nil {
+		v := strings.TrimRight(strings.TrimSpace(*b.PublicURL), "/")
+		if v != "" {
+			u, err := url.Parse(v)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+				writeError(w, http.StatusBadRequest, "public_url must be an http(s) URL")
+				return
+			}
+		}
+		*b.PublicURL = v
+	}
+	set := func(k, v string) bool {
+		if err := s.Store.SetSetting(ctx, k, v); err != nil {
+			s.internalError(w, r, err)
+			return false
+		}
+		return true
+	}
+	if b.RetentionDays != nil && !set(monitor.KeyRetentionDays, strconv.Itoa(*b.RetentionDays)) {
+		return
+	}
+	if b.DefaultGraceMinutes != nil && !set(monitor.KeyDefaultGrace, strconv.Itoa(*b.DefaultGraceMinutes)) {
+		return
+	}
+	if b.PublicURL != nil && !set(monitor.KeyPublicURL, *b.PublicURL) {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.settings(ctx))
+}
