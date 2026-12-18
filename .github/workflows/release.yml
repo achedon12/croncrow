@@ -46,13 +46,13 @@ jobs:
           build() {
             CGO_ENABLED=0 GOOS=linux GOARCH="$1" GOARM="$2" go build -trimpath \
               -ldflags "-s -w -X github.com/achedon12/croncrow/internal/version.Version=${TAG#v}" \
-              -o "dist/croncrow-agent_linux_$3" ./cmd/croncrow-agent
+              -o "dist/croncrow-agent-linux-$3" ./cmd/croncrow-agent
           }
           build amd64 "" amd64
           build arm64 "" arm64
           build arm 7 armv7
           cd dist
-          sha256sum croncrow-agent_linux_* > checksums.txt
+          sha256sum croncrow-agent-linux-* > checksums.txt
           cat checksums.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -180,8 +180,8 @@ jobs:
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent_linux_* checksums.txt
+            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* checksums.txt
           else
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
-              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent_linux_* checksums.txt
+              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* checksums.txt
           fi

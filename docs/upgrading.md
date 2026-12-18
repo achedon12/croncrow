@@ -65,8 +65,8 @@ configuration file and the host's key are kept.
 
 Agent binaries are attached to every
 [GitHub release](https://github.com/achedon12/croncrow/releases):
-`croncrow-agent_linux_amd64`, `croncrow-agent_linux_arm64`,
-`croncrow-agent_linux_armv7`, and `checksums.txt`.
+`croncrow-agent-linux-amd64`, `croncrow-agent-linux-arm64`,
+`croncrow-agent-linux-armv7`, and `checksums.txt`.
 
 ## Rolling back
 
