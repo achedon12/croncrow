@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/store"
@@ -68,13 +70,75 @@ func (c SMTPConfig) Enabled() bool { return c.Host != "" && c.From != "" }
 type Sender struct {
 	HTTP *http.Client
 	SMTP SMTPConfig
+	Log  *slog.Logger
 	// Dial opens SMTP connections; tests replace it.
 	Dial func(ctx context.Context, addr string) (net.Conn, error)
 }
 
-// NewSender returns a sender with timeouts.
-func NewSender() *Sender {
-	return &Sender{HTTP: &http.Client{Timeout: 15 * time.Second}}
+// ErrBlockedAddress is returned when a webhook resolves to a refused IP.
+var ErrBlockedAddress = errors.New("destination address not allowed")
+
+// CheckIP refuses addresses a webhook must never reach: link-local (cloud
+// metadata endpoints live there), unspecified and multicast; loopback and
+// private ranges only when blockPrivate is set (self-hosters often notify
+// services on their own network).
+func CheckIP(ip net.IP, blockPrivate bool) error {
+	if ip == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+		return ErrBlockedAddress
+	}
+	if blockPrivate && (ip.IsLoopback() || ip.IsPrivate()) {
+		return ErrBlockedAddress
+	}
+	return nil
+}
+
+// NewSender returns a sender whose HTTP client checks every resolved IP
+// at connect time (so DNS answers cannot sneak past the check), never
+// follows redirects and times out quickly.
+func NewSender(blockPrivate bool) *Sender {
+	dialer := &net.Dialer{
+		Timeout: 5 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			return CheckIP(net.ParseIP(host), blockPrivate)
+		},
+	}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       30 * time.Second,
+	}
+	return &Sender{HTTP: &http.Client{
+		Transport:     transport,
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+}
+
+// DeliveryError keeps the details for the server log and shows a generic
+// message to API clients: remote bodies and network errors are not echoed.
+type DeliveryError struct {
+	Public string
+	Detail error
+}
+
+func (e *DeliveryError) Error() string { return e.Public }
+
+// Unwrap returns the detailed error.
+func (e *DeliveryError) Unwrap() error { return e.Detail }
+
+func (s *Sender) logger() *slog.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return slog.Default()
 }
 
 // Validate checks a channel's configuration.
@@ -206,7 +270,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return &DeliveryError{Public: "delivery failed (invalid URL)", Detail: err}
 	}
 	req.Header.Set("Content-Type", ctype)
 	req.Header.Set("User-Agent", "Croncrow")
@@ -232,12 +296,17 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		s.logger().Warn("notification delivery failed", "type", format, "host", req.URL.Host, "err", err)
+		if errors.Is(err, ErrBlockedAddress) {
+			return &DeliveryError{Public: "delivery failed (destination address not allowed)", Detail: err}
+		}
+		return &DeliveryError{Public: "delivery failed (connection error)", Detail: err}
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4*1024))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("webhook answered %s", resp.Status)
+		s.logger().Warn("notification delivery failed", "type", format, "host", req.URL.Host, "status", resp.StatusCode)
+		return &DeliveryError{Public: fmt.Sprintf("delivery failed (HTTP %d)", resp.StatusCode), Detail: fmt.Errorf("status %s", resp.Status)}
 	}
 	return nil
 }

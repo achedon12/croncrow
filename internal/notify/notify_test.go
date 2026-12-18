@@ -83,7 +83,7 @@ func TestSendWebhooks(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	s := NewSender()
+	s := NewSender(false)
 	ctx := context.Background()
 
 	if err := s.Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/hook", "secret": "k"}}, msg); err != nil {
@@ -159,7 +159,7 @@ func fakeSMTP(t *testing.T) (addr string, received chan string) {
 func TestSendEmail(t *testing.T) {
 	addr, received := fakeSMTP(t)
 	host, port, _ := net.SplitHostPort(addr)
-	s := NewSender()
+	s := NewSender(false)
 	s.SMTP = SMTPConfig{Host: host, From: "croncrow@example.com", TLS: "none"}
 	_, _ = port, host
 	s.Dial = func(ctx context.Context, _ string) (net.Conn, error) { return net.Dial("tcp", addr) }
@@ -189,5 +189,68 @@ func TestNtfyURL(t *testing.T) {
 	}
 	if u := NtfyURL("https://ntfy.sh/ops", ""); u != "https://ntfy.sh/ops" {
 		t.Error(u)
+	}
+}
+
+func TestCheckIP(t *testing.T) {
+	always := []string{"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"}
+	for _, a := range always {
+		if CheckIP(net.ParseIP(a), false) == nil {
+			t.Errorf("%s allowed", a)
+		}
+	}
+	private := []string{"127.0.0.1", "::1", "10.1.2.3", "192.168.1.10", "172.16.0.1", "fd00::1"}
+	for _, a := range private {
+		if CheckIP(net.ParseIP(a), false) != nil {
+			t.Errorf("%s refused by default", a)
+		}
+		if CheckIP(net.ParseIP(a), true) == nil {
+			t.Errorf("%s allowed with blocking on", a)
+		}
+	}
+	if CheckIP(net.ParseIP("93.184.215.14"), true) != nil {
+		t.Error("public address refused")
+	}
+}
+
+func TestWebhookSSRFGuards(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusTeapot)
+		_, _ = w.Write([]byte("internal secret details"))
+	}))
+	defer srv.Close()
+
+	// Loopback refused when private blocking is on.
+	err := NewSender(true).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL}}, msg)
+	if !errors.Is(err, ErrBlockedAddress) || err.Error() != "delivery failed (destination address not allowed)" {
+		t.Fatalf("blocked: %v", err)
+	}
+	// Link-local is always refused, before any connection.
+	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": "http://169.254.169.254/x"}}, msg)
+	if !errors.Is(err, ErrBlockedAddress) {
+		t.Fatalf("metadata endpoint: %v", err)
+	}
+	// Redirects are not followed and count as failures.
+	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/redirect"}}, msg)
+	if err == nil || err.Error() != "delivery failed (HTTP 302)" {
+		t.Fatalf("redirect: %v", err)
+	}
+	// The remote body is never echoed.
+	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/x"}}, msg)
+	if err == nil || strings.Contains(err.Error(), "secret") || err.Error() != "delivery failed (HTTP 418)" {
+		t.Fatalf("error = %v", err)
+	}
+	// Connection errors stay generic.
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeSlack, Config: map[string]string{"url": "http://" + addr}}, msg)
+	if err == nil || err.Error() != "delivery failed (connection error)" {
+		t.Fatalf("conn error = %v", err)
 	}
 }
