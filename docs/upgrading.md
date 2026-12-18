@@ -39,8 +39,10 @@ The interface shows the server's version in **Settings**.
 ### Image tags
 
 Every release is published on Docker Hub as
-[`achedon12/croncrow`](https://hub.docker.com/r/achedon12/croncrow), for
-`linux/amd64` and `linux/arm64`:
+[`achedon12/croncrow`](https://hub.docker.com/r/achedon12/croncrow) and, after
+0.1.0, on the GitHub Container Registry as
+[`ghcr.io/achedon12/croncrow`](https://github.com/achedon12/croncrow/pkgs/container/croncrow),
+for `linux/amd64` and `linux/arm64`, with the same tags on both:
 
 | Tag | Follows |
 |---|---|

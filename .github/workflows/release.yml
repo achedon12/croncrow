@@ -6,8 +6,9 @@ name: Release
 #    files scripts/install.sh downloads, with a signed build provenance
 #    attestation for each (keyless, through GitHub's OIDC token and
 #    Sigstore: `gh attestation verify checksums.txt --repo achedon12/croncrow`);
-# 2. the multi-arch server image on Docker Hub (achedon12/croncrow), tagged
-#    X.Y.Z, X.Y, X and latest, and its description;
+# 2. the multi-arch server image on Docker Hub (achedon12/croncrow) and on
+#    GitHub Container Registry (ghcr.io/achedon12/croncrow), tagged X.Y.Z, X.Y,
+#    X and latest, and its Docker Hub description;
 # 3. the GitHub release, with CHANGELOG.md's section for the version as notes
 #    and the binaries attached.
 on:
@@ -81,6 +82,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      packages: write # push to ghcr.io with the workflow's own token
     steps:
       - name: Docker Hub credentials
         env:
@@ -109,6 +111,12 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # metadata-action moves `latest` and `{{major}}` on every version tag it is
       # given. Only the newest release may move them: a late 0.x or an older 1.x
       # patch must not take `latest` back, and `0` stays on the last 0.x once
@@ -134,7 +142,10 @@ jobs:
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: achedon12/croncrow
+          # The same tags on both registries, from one build.
+          images: |
+            achedon12/croncrow
+            ghcr.io/achedon12/croncrow
           # From v1.2.3: 1.2.3, 1.2, 1 and latest.
           flavor: |
             latest=${{ steps.newest.outputs.latest }}
