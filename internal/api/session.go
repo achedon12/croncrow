@@ -528,6 +528,10 @@ func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "an account with this email already exists")
 			return
 		}
+		if errors.Is(err, store.ErrTooMany) {
+			writeError(w, http.StatusTooManyRequests, "this account's email changed too many times today: try again tomorrow")
+			return
+		}
 		s.internalError(w, r, err)
 		return
 	}

@@ -124,8 +124,8 @@ func (s *Server) sendEmailVerification(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	err = s.Store.CreateEmailVerification(r.Context(), auth.HashToken(token), u.ID, u.Email, now)
 	if errors.Is(err, store.ErrTooMany) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(store.EmailVerificationWindow.Seconds())))
-		writeError(w, http.StatusTooManyRequests, "too many confirmation links lately: try again in an hour")
+		w.Header().Set("Retry-After", "3600")
+		writeError(w, http.StatusTooManyRequests, "too many confirmation links lately: try again later")
 		return
 	}
 	if err != nil {

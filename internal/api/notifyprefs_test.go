@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"regexp"
 	"strings"
@@ -199,13 +200,74 @@ func TestPersonalEmailNeedsConfirmation(t *testing.T) {
 	expect(t, v.do("PUT", "/api/account", map[string]any{"current_password": "another long pw", "email": "fourth@example.org"}), 204)
 	expect(t, e.fresh().do("POST", "/verify-email/"+m[1], nil, "Origin", e.srv.URL), 404)
 
-	// At most three links an hour.
+	// At most three links an hour, email changes or not.
 	v = e.as("fourth@example.org", "another long pw")
-	for range 3 {
-		expect(t, v.do("POST", "/api/account/notifications/verify", nil), 202)
-		<-mails
-	}
 	expect(t, v.do("POST", "/api/account/notifications/verify", nil), 429)
+}
+
+func TestEmailChangesDoNotResetTheLimits(t *testing.T) {
+	addr, mails := smtpSink(t)
+	e := newEnvWith(t, func(c *Config) {
+		c.SMTP.Host, c.SMTP.From, c.SMTP.TLS = "127.0.0.1", "croncrow@example.com", "none"
+	})
+	e.server.Monitor.Sender.SMTP = e.server.Config.SMTP
+	e.server.Monitor.Sender.Dial = func(ctx context.Context, _ string) (net.Conn, error) { return net.Dial("tcp", addr) }
+	e.setup()
+	_ = e.server.Store.SetSetting(t.Context(), monitor.KeyPublicURL, "https://cron.example.com")
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "long enough pw"}), 201)
+	v := e.as("v@example.com", "long enough pw")
+
+	// Alternating email changes and links: the links already sent still
+	// count, and the old ones stop working.
+	sent := 0
+	var links []string
+	for i := range 5 {
+		r := v.do("POST", "/api/account/notifications/verify", nil)
+		if r.status == 202 {
+			sent++
+			links = append(links, verifyLink.FindStringSubmatch(<-mails)[1])
+		} else {
+			expect(t, r, 429)
+		}
+		expect(t, v.do("PUT", "/api/account", map[string]any{"current_password": "long enough pw", "email": fmt.Sprintf("target%d@example.net", i)}), 204)
+	}
+	if sent != store.MaxEmailVerificationsPerHour {
+		t.Fatalf("%d links sent in an hour across email changes", sent)
+	}
+	for _, l := range links {
+		expect(t, e.fresh().do("POST", "/verify-email/"+l, nil, "Origin", e.srv.URL), 404)
+	}
+	// Five email changes a day.
+	expect(t, v.do("PUT", "/api/account", map[string]any{"current_password": "long enough pw", "email": "sixth@example.net"}), 429)
+	expect(t, v.do("PUT", "/api/account", map[string]any{"current_password": "long enough pw", "new_password": "another long pw"}), 204)
+}
+
+func TestVerificationLimitsPerAddressAndDay(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	ctx := t.Context()
+	st := e.server.Store
+	a, _ := st.CreateUser(ctx, "a@example.com", "h", store.RoleViewer)
+	b, _ := st.CreateUser(ctx, "b@example.com", "h", store.RoleViewer)
+	now := time.Now()
+	// Three links a day to one address, whichever account asks.
+	for i := range 3 {
+		if err := st.CreateEmailVerification(ctx, fmt.Sprint("x", i), []int64{a.ID, b.ID, a.ID}[i], "Victim@example.com", now.Add(time.Duration(i-10)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateEmailVerification(ctx, "x3", b.ID, "victim@example.com", now); !errors.Is(err, store.ErrTooMany) {
+		t.Fatalf("fourth link to the address: %v", err)
+	}
+	// Ten a day per account (b already had one), spread over hours.
+	for i := range 9 {
+		if err := st.CreateEmailVerification(ctx, fmt.Sprint("y", i), b.ID, fmt.Sprintf("b%d@example.com", i), now.Add(time.Duration(i-20)*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateEmailVerification(ctx, "y9", b.ID, "b9@example.com", now); !errors.Is(err, store.ErrTooMany) {
+		t.Fatalf("eleventh link of the day: %v", err)
+	}
 }
 
 func TestEmailVerificationExpires(t *testing.T) {

@@ -30,3 +30,12 @@ CREATE TABLE email_verifications (
     used_at    INTEGER
 );
 CREATE INDEX email_verifications_user ON email_verifications (user_id, created_at);
+
+-- Changes of account emails, to limit them (each new address may get
+-- confirmation links).
+CREATE TABLE email_changes (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    changed_at INTEGER NOT NULL
+);
+CREATE INDEX email_changes_user ON email_changes (user_id, changed_at);
+CREATE INDEX email_verifications_address ON email_verifications (address, created_at);

@@ -104,39 +104,49 @@ func (s *Store) NotifyPrefsOf(ctx context.Context, userID int64) (NotifyPrefs, e
 	return p, err
 }
 
-// Confirmation links of personal email addresses.
+// Confirmation links of personal email addresses, and their limits. The
+// links sent stay counted for two days, whatever happens to the account's
+// email meanwhile.
 const (
 	EmailVerificationTTL = 24 * time.Hour
-	// MaxEmailVerifications is the most links sent to an account in
-	// EmailVerificationWindow.
-	MaxEmailVerifications   = 3
-	EmailVerificationWindow = time.Hour
+	// Links sent to an account: at most 3 an hour and 10 a day.
+	MaxEmailVerificationsPerHour = 3
+	MaxEmailVerificationsPerDay  = 10
+	// Links sent to one address, whatever the account: 3 a day.
+	MaxEmailVerificationsPerAddress = 3
+	// Email changes of an account: 5 a day.
+	MaxEmailChangesPerDay = 5
 )
 
-// ErrTooMany: too many confirmation links were sent lately.
+// ErrTooMany: too many confirmation links or email changes lately.
 var ErrTooMany = errors.New("too many requests")
 
 // CreateEmailVerification records a confirmation link for an account's
-// address (ErrTooMany past MaxEmailVerifications an hour).
+// address (ErrTooMany past the limits above).
 func (s *Store) CreateEmailVerification(ctx context.Context, hash string, userID int64, address string, now time.Time) error {
+	address = strings.ToLower(address)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM email_verifications WHERE user_id = ? AND created_at > ?`,
-		userID, now.Add(-EmailVerificationWindow).Unix()).Scan(&n); err != nil {
+	var hour, day, toAddress int
+	if err := tx.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(user_id = ? AND created_at > ?), 0),
+		COALESCE(SUM(user_id = ?), 0),
+		COALESCE(SUM(address = ?), 0)
+		FROM email_verifications WHERE created_at > ? AND (user_id = ? OR address = ?)`,
+		userID, now.Add(-time.Hour).Unix(), userID, address, now.Add(-24*time.Hour).Unix(), userID, address).Scan(&hour, &day, &toAddress); err != nil {
 		return err
 	}
-	if n >= MaxEmailVerifications {
+	if hour >= MaxEmailVerificationsPerHour || day >= MaxEmailVerificationsPerDay || toAddress >= MaxEmailVerificationsPerAddress {
 		return ErrTooMany
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM email_verifications WHERE expires_at < ?`, now.Add(-EmailVerificationTTL).Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM email_verifications WHERE created_at < ?`, now.Add(-48*time.Hour).Unix()); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO email_verifications (token_hash, user_id, address, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		hash, userID, strings.ToLower(address), now.Unix(), now.Add(EmailVerificationTTL).Unix()); err != nil {
+		hash, userID, address, now.Unix(), now.Add(EmailVerificationTTL).Unix()); err != nil {
 		return err
 	}
 	return tx.Commit()
