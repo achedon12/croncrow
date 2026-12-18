@@ -140,7 +140,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.time` | When it happened, RFC 3339 in UTC (`2026-12-14T08:00:00Z`) |
 | `.job_id` | The job's id, or null when the alert is not about a job |
 | `.job_label` | The job's short name (empty when there is none) |
-| `.job_type` | `cron`, `anacron`, `run-parts`, `timer` or `push` |
+| `.job_type` | `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`, `ofelia` or `push` |
 | `.schedule` | The cron expression or timer schedule |
 | `.status` | The run's status: `success`, `failed`, `missed`, `running`, `unknown` (empty without a run) |
 | `.exit_code` | The run's exit code, or null |

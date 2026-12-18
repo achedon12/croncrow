@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, BellOff, CalendarClock, ChartColumn, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
+import { Archive, BellOff, CalendarClock, ChartColumn, CirclePause, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
 import { CHART_RUNS, keys, useHosts, useJob, useRecentRuns } from '../../lib/queries'
 import { api } from '../../lib/api'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
@@ -15,7 +15,7 @@ import { useScheduleText } from '../../lib/useScheduleText'
 import type { JobDetail } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card, Detail, Panel } from '../../components/ui/Card'
-import { Badge, JobStatusBadge, MutedTag, TypeTag } from '../../components/ui/Badge'
+import { Badge, JobStatusBadge, MutedTag, SuspendedTag, TypeTag } from '../../components/ui/Badge'
 import { Callout, EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { CopyButton } from '../../components/ui/CopyButton'
@@ -133,12 +133,28 @@ function CommandPanel({ job }: { job: JobDetail }) {
             {job.hostname}
           </Link>
         </Detail>
-        <Detail label={t('job.user')} mono>
-          {job.user || '—'}
-        </Detail>
-        <Detail label={t('job.source')} mono wrap className="col-span-2">
+        {job.type === 'k8s-cronjob' ? (
+          <Detail label={t('job.namespace')} mono>
+            {job.source.split('/')[0] || '—'}
+          </Detail>
+        ) : (
+          <Detail label={t('job.user')} mono>
+            {job.user || '—'}
+          </Detail>
+        )}
+        <Detail label={job.type === 'k8s-cronjob' ? t('job.cronJob') : job.type === 'ofelia' ? t('job.labels') : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
+        {job.container ? (
+          <Detail label={t('job.container')} mono wrap className="col-span-2">
+            {job.container}
+          </Detail>
+        ) : null}
+        {job.image ? (
+          <Detail label={t('job.image')} mono wrap className="col-span-2">
+            {job.image}
+          </Detail>
+        ) : null}
         {job.unit ? (
           <Detail label={t('job.unit')} mono wrap className="col-span-2">
             {job.unit}
@@ -176,7 +192,9 @@ function SchedulePanel({ job }: { job: JobDetail }) {
       <ScheduleHints warnings={job.schedule_warnings} className="mt-3" />
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
-      {job.next_runs.length ? (
+      {job.suspended ? (
+        <p className="mt-2 text-sm text-fg-3">{t('job.suspendedNextRuns')}</p>
+      ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
             <li key={time} className={cn('flex items-center justify-between gap-3 px-3 py-2 text-sm', index === 0 ? 'bg-accent-soft' : 'bg-surface-2/50')}>
@@ -281,6 +299,7 @@ export function JobDetailPage() {
           <>
             <JobStatusBadge status={data.status} />
             <TypeTag type={data.type} />
+            {data.suspended ? <SuspendedTag /> : null}
             {data.muted ? <MutedTag /> : null}
             {data.host_status === 'offline' ? (
               <Badge tone="danger" icon={ServerOff}>
@@ -313,6 +332,7 @@ export function JobDetailPage() {
         {data.removed ? (
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
+        {data.suspended ? <Callout icon={CirclePause}>{t('job.suspendedNote')}</Callout> : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
             {t('job.overrunning', { duration: f.duration(data.max_runtime_minutes * 60_000) })}

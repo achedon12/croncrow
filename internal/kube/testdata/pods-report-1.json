@@ -1,0 +1,15 @@
+{
+  "kind": "PodList",
+  "apiVersion": "v1",
+  "metadata": {},
+  "items": [
+    {
+      "metadata": {"name": "nightly-report-29418562-x7k2p", "namespace": "batch", "uid": "pod-1",
+        "labels": {"job-name": "nightly-report-29418562"},
+        "ownerReferences": [{"kind": "Job", "name": "nightly-report-29418562", "uid": "job-1", "controller": true}]},
+      "spec": {"containers": [{"name": "report", "image": "registry.example.com/report:1.4"}]},
+      "status": {"phase": "Succeeded", "startTime": "2026-12-17T01:30:01Z",
+        "containerStatuses": [{"name": "report", "state": {"terminated": {"exitCode": 0, "reason": "Completed"}}}]}
+    }
+  ]
+}

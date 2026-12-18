@@ -193,6 +193,10 @@ type jobDTO struct {
 	// Tags: the job's own; EffectiveTags: those and its host's.
 	Tags          []string `json:"tags"`
 	EffectiveTags []string `json:"effective_tags"`
+	// Kubernetes CronJobs and Ofelia jobs.
+	Suspended bool    `json:"suspended"`
+	Container *string `json:"container"`
+	Image     *string `json:"image"`
 }
 
 func strPtr(s string) *string {
@@ -204,13 +208,17 @@ func strPtr(s string) *string {
 
 // nextRuns returns upcoming activations: computed for cron expressions,
 // as reported by systemd for timers, one period apart from the last ping
-// for push checks with a period.
+// for push checks with a period (and from the last run for "@every"
+// schedules). None while a CronJob is suspended.
 func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
-	if j.IsPush() && j.PeriodSeconds != nil {
-		if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+	if j.Suspended {
+		return nil
+	}
+	if (j.IsPush() && j.PeriodSeconds != nil) || j.Period() > 0 {
+		p := j.Period()
+		if j.LastRunAt == nil || p <= 0 {
 			return nil
 		}
-		p := time.Duration(*j.PeriodSeconds) * time.Second
 		next := j.LastRunAt.Add(p)
 		if next.Before(now) {
 			next = next.Add((now.Sub(next)/p + 1) * p)
@@ -227,7 +235,7 @@ func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
 		}
 		return nil
 	}
-	sched, err := cronexpr.Parse(j.Schedule)
+	sched, err := j.ParseSchedule()
 	if err != nil {
 		return nil
 	}
@@ -257,6 +265,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
 		GraceIsDefault: j.GraceSeconds == nil,
 		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
+		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
 	}
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
@@ -552,7 +561,8 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 // --- jobs -------------------------------------------------------------------------
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
-var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true, store.JobPush: true}
+var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

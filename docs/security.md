@@ -204,6 +204,20 @@ ship (only the binary's path differs), confines it to that:
 `/etc` itself is read-only, the agent rewrites `/etc/crontab` in place rather
 than through a temporary file.
 
+### Docker and Kubernetes
+
+Both are off by default. The `docker:` section lets the agent read the
+Docker socket, which is root-equivalent on the host (see
+[Docker containers](./agent.md#docker-containers-ofelia)); the agent's client
+for it only sends `GET` requests (containers, Ofelia's container, its logs),
+so it can never start, stop or change a container. In
+[cluster mode](./kubernetes.md) the agent runs in a pod as an unprivileged
+user with a read-only root filesystem and a ServiceAccount that can only
+`get`, `list` and `watch` CronJobs, Jobs, pods and pod logs; it too only sends
+`GET` requests, never follows redirects, and reads the token again before
+each request. Pod logs can hold secrets: they reach Croncrow like any job
+output, capped and kept for the retention period.
+
 ## What full tracking changes
 
 Full tracking is the only change Croncrow makes on a host. For one job, after

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { BellOff, type LucideIcon } from 'lucide-react'
+import { BellOff, CirclePause, type LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import { ALERT_KIND, JOB_STATUS, RUN_STATUS, TYPE_ICON, toneSoft, type Tone } from './status'
@@ -86,6 +86,16 @@ export function TypeTag({ type, className, iconOnly }: { type: JobType; classNam
       <Icon className="size-3.5 shrink-0 text-fg-3" aria-hidden="true" />
       <span className={iconOnly ? 'sr-only' : undefined}>{t(`type.${type}`)}</span>
     </span>
+  )
+}
+
+/** A suspended Kubernetes CronJob: Kubernetes starts nothing until it is resumed. */
+export function SuspendedTag() {
+  const { t } = useI18n()
+  return (
+    <Badge tone="neutral" icon={CirclePause}>
+      {t('job.suspended')}
+    </Badge>
   )
 }
 

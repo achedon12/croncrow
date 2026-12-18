@@ -36,6 +36,23 @@ always run on their own at startup; back up the data folder first all the same.
 - A **Home Assistant** guide: sensors for failing jobs, missed runs and
   offline hosts from the read-only API, and automations triggered by a
   Croncrow webhook.
+- **Kubernetes CronJobs.** Run the agent inside a cluster
+  (`croncrow-agent kubernetes`, shipped in the server image) and it reports
+  the cluster's CronJobs as one host: schedule and time zone
+  (`spec.timeZone`), image and command, and every Job they start as a run,
+  with its exit code and its pod's logs. Missed runs follow the CronJob's
+  schedule in its zone; a suspended CronJob is marked as such and expects no
+  run. It only needs a read-only ServiceAccount (`get`, `list`, `watch` on
+  CronJobs, Jobs, pods and pod logs); the Kubernetes guide has the manifest.
+- **Ofelia jobs** of Docker containers. With the new `docker:` section of
+  `agent.yml` (off by default), the agent reads the Ofelia labels of the
+  running containers through the Docker socket (`job-exec`, `job-run`,
+  `job-local`, `job-service-run`), and their runs from Ofelia's log. The agent
+  only sends read requests to the socket; the docs explain why giving it
+  access is still a trade-off.
+- Schedules in the go-cron syntax of these jobs: a leading seconds field,
+  `@every 1h30m`, `?`. Next and missed runs follow them; the meaning of
+  5-field cron lines is unchanged.
 - **Several users**, each an admin or a read-only **viewer**. Admins add,
   promote, reset and remove accounts in **Settings → Users**; viewers see jobs,
   runs, logs and alerts and change nothing but their own password. The server
@@ -131,6 +148,10 @@ always run on their own at startup; back up the data folder first all the same.
   alerts (they only fire for jobs given a maximum runtime, or once slow-run
   detection is on). Untick **Slow or overrunning runs** on a channel to opt
   out.
+- Upgrade the server before turning on the Kubernetes or Docker sources of an
+  agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
+  still come through). Agents without them send exactly what they sent
+  before.
 
 ## [0.1.0] - 2026-12-18
 

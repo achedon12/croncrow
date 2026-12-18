@@ -2,7 +2,8 @@ name: Docker image
 
 # Builds the server image and runs it: the container must start as its
 # unprivileged user, write to its data folder, answer its health check and
-# serve the interface and the agent install script. The image is then scanned.
+# serve the interface and the agent install script; the agent binary it
+# carries for Kubernetes must run. The image is then scanned.
 # Nothing is pushed here; releases publish from tags (release.yml).
 on:
   push:
@@ -69,6 +70,9 @@ jobs:
           # The embedded interface and the agent install script are served.
           curl -fsS "$base/" | grep -qi '<html'
           curl -fsS "$base/install.sh" | head -1 | grep -q '^#!'
+          # The agent ships in the image too (Kubernetes cluster mode).
+          docker run --rm --entrypoint croncrow-agent croncrow:ci version | grep -q '0.0.0-ci'
+          docker run --rm --entrypoint croncrow-agent croncrow:ci help | grep -q 'croncrow-agent kubernetes'
           # Docker's own health check agrees.
           for _ in $(seq 1 20); do
             status=$(docker inspect -f '{{.State.Health.Status}}' croncrow)

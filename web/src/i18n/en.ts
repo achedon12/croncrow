@@ -876,6 +876,19 @@ export const en = {
   'digest.sent_other': 'Digest sent to {count} channels.',
   'digest.sentWithFailures_one': 'Digest sent to {count} channel. Failed: {failed}',
   'digest.sentWithFailures_other': 'Digest sent to {count} channels. Failed: {failed}',
+  'type.k8s-cronjob': 'Kubernetes CronJob',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'Kubernetes API',
+  'source.ofelia': 'Ofelia log',
+  'job.suspended': 'Suspended',
+  'job.suspendedNote': 'This CronJob is suspended in Kubernetes: no run starts and none is flagged as missed until it is resumed.',
+  'job.suspendedNextRuns': 'None while the CronJob is suspended.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Labels',
+  'job.container': 'Container',
+  'job.image': 'Image',
+  'tracking.notTrackableContainer': 'Not needed: the agent already reads the end, exit code and logs of these runs, from the Kubernetes API or from Ofelia’s log.',
 } as const
 
 export type MessageKey = keyof typeof en

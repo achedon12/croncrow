@@ -5,7 +5,7 @@ import { useFormat } from '../../lib/useFormat'
 import { useRecentRuns } from '../../lib/queries'
 import { cn } from '../../lib/cn'
 import type { Job } from '../../lib/types'
-import { JobStatusBadge, MutedTag, TypeTag } from '../ui/Badge'
+import { JobStatusBadge, MutedTag, SuspendedTag, TypeTag } from '../ui/Badge'
 import { RUN_STATUS, toneText } from '../ui/status'
 import { Countdown, RelativeTime } from '../ui/RelativeTime'
 import { RunStrip } from '../runs/RunStrip'
@@ -139,6 +139,7 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
               <td className="px-3 py-3">
                 <div className="flex flex-wrap items-center gap-1">
                   <JobStatusBadge status={job.status} />
+                  {job.suspended ? <SuspendedTag /> : null}
                   {job.muted ? <MutedTag /> : null}
                 </div>
               </td>
@@ -173,6 +174,7 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
             <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-dashed border-border pt-2.5">
               <div className="flex min-w-0 items-center gap-1.5">
                 <LastRun job={job} />
+                {job.suspended ? <SuspendedTag /> : null}
                 {job.muted ? <MutedTag /> : null}
               </div>
               <NextRun job={job} />

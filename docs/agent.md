@@ -150,6 +150,13 @@ are only re-read when their modification time changes, and timers come from
 For each job the server shows its schedule in plain words ("every day at
 03:00"), its next runs, the user it runs as and the command.
 
+Two more sources are off by default:
+
+- the jobs that [Ofelia](#docker-containers-ofelia) runs from the labels of
+  Docker containers, read through the Docker socket (`docker:` section);
+- the CronJobs of a Kubernetes cluster, with the agent running in the cluster
+  in [cluster mode](./kubernetes.md) instead of on a host.
+
 ## Run history
 
 How much Croncrow knows about each run depends on the kind of job.
@@ -256,6 +263,62 @@ To make sure the server can never change a crontab on a host, set
 `allow_crontab_edits: false` in the agent's configuration and restart it. The
 agent then refuses every full tracking request.
 
+## Docker containers (Ofelia)
+
+[Ofelia](https://github.com/mcuadros/ofelia) schedules jobs for Docker
+containers from their labels. With the `docker:` section turned on, the agent
+reads those labels too, and reports each job (type `ofelia`) with its
+schedule, command, user, and the container it runs in:
+
+```yaml
+docker:
+  enabled: true
+  socket: /var/run/docker.sock
+```
+
+It reads them the way Ofelia does: only containers labelled
+`ofelia.enabled=true` count; `ofelia.job-exec.<name>.*` labels can be on any
+of them (the job runs in that container, or in the one its `container` label
+names); `job-run`, `job-local` and `job-service-run` jobs only count on
+Ofelia's own container (labelled `ofelia.service=true`, or running an Ofelia
+image). A job needs a `schedule` label. Jobs of Ofelia's configuration file
+(`config.ini`) are not seen: they are in no label.
+
+Schedules follow Ofelia's syntax: `@every 1h30m`, `@daily` and the other
+descriptors, 6 fields with seconds first (`0 30 2 * * *`: every day at
+02:30:00), or 5 fields read as a crontab line (minute first, as Ofelia 0.4
+reads them). Ofelia 0.3 reads 5 fields with seconds first: with it, write 6
+fields or a descriptor, which both versions read the same way. They are
+evaluated in the zone of Ofelia's container (its `TZ` variable, UTC without
+one), or a leading `CRON_TZ=`. An `@every` job is expected one interval after
+its latest run.
+
+**Runs** come from Ofelia's own log, read through the same socket from the
+container's logs every cycle (at most 5000 lines and 8 MB, from where the
+previous read stopped; the first read goes back 24 hours): its start and end
+lines (Ofelia 0.3's `[Job "name" (id)] Started` and `Finished … failed: …`,
+Ofelia 0.4's `Job start` and `Job stop`). The exit code is 0 for a run that
+succeeded, the code in Ofelia's error (`non-zero exit code: 2`) when it gives
+one, else 1; the output is what Ofelia logs of the run (`StdOut`, `StdErr`, the
+error), capped like any other run. A run Ofelia skipped (an overlap) is left
+out, or ends with an unknown outcome when its start was read in an earlier
+cycle. This is best effort: if Ofelia's log is rotated away, or its log level
+hides these lines, the runs are not seen, and the server still flags the runs
+that did not happen once it has seen one.
+
+::: warning Read access to the Docker socket is root on the host
+Anyone who can talk to the Docker socket can start a privileged container and
+take over the machine, and reading container logs can expose secrets. The
+agent already runs as root, so turning this on gives it no new power, but a
+flaw in it would then reach your containers too. To keep that small, the agent
+only sends `GET` requests to the socket (the list of running containers, the
+inspection of Ofelia's container for its `TZ`, and Ofelia's logs): its client
+refuses any other method, so it can never start, stop or change a container.
+Leave the section off if you don't use Ofelia.
+:::
+
+Other label schemes (`docker-crontab`, `swarm-cronjob`) are not read yet.
+
 ## Permissions
 
 The agent runs as **root**. It needs to:
@@ -288,8 +351,8 @@ insecure: false
 state_dir: "/var/lib/croncrow"
 ```
 
-The file is flat: one `key: value` per line, `#` comments, optional quotes.
-Unknown keys are ignored.
+The file is flat: one `key: value` per line, `#` comments, optional quotes,
+and two optional sections (below). Unknown keys are ignored.
 
 | Key | Default | Description |
 |---|---|---|
@@ -300,6 +363,14 @@ Unknown keys are ignored.
 | `insecure` | `false` | `true` allows an `http://` server URL. The key and the logs then travel unencrypted. |
 | `state_dir` | `/var/lib/croncrow` | Absolute path where the agent keeps its state: journal cursor, offline spool, and crontab backups (in `backups/`). |
 | `hostname` | the machine's hostname | The name the host is shown under in the interface. |
+| `docker.enabled` | `false` | `true` reads the jobs of [Ofelia labels](#docker-containers-ofelia) through the Docker socket. |
+| `docker.socket` | `/var/run/docker.sock` | The Docker Engine's socket (absolute path). |
+| `kubernetes.enabled` | `false` | [Cluster mode](./kubernetes.md): report the cluster's CronJobs instead of this host's jobs. Set by `croncrow-agent kubernetes`. |
+| `kubernetes.namespaces` | all | Namespaces to read, comma-separated (`batch, reports`) or as a list (`[batch, reports]`). |
+| `kubernetes.timezone` | `UTC` | Zone of the CronJobs without `spec.timeZone`: the zone of the cluster's `kube-controller-manager`. |
+
+`docker` and `kubernetes` are sections: write `docker:` on its own line and its
+keys indented below it (as above), or flat with a dot (`docker.enabled: true`).
 
 The `register` command, which the install script runs, takes `--insecure` and
 `--no-crontab-edits` to write those two settings at enrollment.

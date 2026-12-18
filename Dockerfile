@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
 
 # Croncrow server image: the React interface is built, embedded into one static
-# Go binary, and shipped on a small Alpine base.
+# Go binary, and shipped on a small Alpine base. The agent binary is shipped too
+# (/usr/local/bin/croncrow-agent, a few MB): the same image runs the agent in a
+# Kubernetes cluster (croncrow-agent kubernetes, see docs/kubernetes.md).
 #
 # The first two stages run on the build machine's own platform
 # (--platform=$BUILDPLATFORM) and Go cross-compiles for the target: a
@@ -35,7 +37,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
     go build -trimpath \
       -ldflags "-s -w -X github.com/achedon12/croncrow/internal/version.Version=${VERSION}" \
-      -o /out/croncrow ./cmd/croncrow
+      -o /out/croncrow ./cmd/croncrow \
+ && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="${TARGETVARIANT#v}" \
+    go build -trimpath \
+      -ldflags "-s -w -X github.com/achedon12/croncrow/internal/version.Version=${VERSION}" \
+      -o /out/croncrow-agent ./cmd/croncrow-agent
 
 # ---- runtime ----
 # Alpine rather than distroless: distroless has no shell nor HTTP client, so the
@@ -64,7 +70,7 @@ RUN apk upgrade --no-cache \
  && mkdir -p /data \
  && chown croncrow:croncrow /data
 
-COPY --from=build /out/croncrow /usr/local/bin/croncrow
+COPY --from=build /out/croncrow /out/croncrow-agent /usr/local/bin/
 
 ENV CRONCROW_DATA_DIR=/data \
     CRONCROW_DEPLOY=docker

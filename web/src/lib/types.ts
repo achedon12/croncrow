@@ -1,9 +1,9 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'push'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover' | 'webpush'
@@ -135,6 +135,12 @@ export interface Job {
   check?: PushCheckInfo
   /** The public status badge, while it is on. */
   badge_url?: string
+  /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
+  suspended?: boolean
+  /** Ofelia jobs: the container the job runs in. */
+  container?: string | null
+  /** Kubernetes CronJobs and Ofelia jobs: the container image. */
+  image?: string | null
   /** Possible mistakes in a cron schedule: hints, never errors. */
   schedule_warnings?: ScheduleWarning[]
   /** The job's own tags (set by an admin). */

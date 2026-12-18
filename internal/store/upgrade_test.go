@@ -5,6 +5,9 @@ import (
 	"io/fs"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
 )
 
 // openV010 creates a database the way the 0.1.0 release left it: its three
@@ -185,8 +188,22 @@ func TestUpgradeFrom020(t *testing.T) {
 		t.Fatalf("session lost: %+v %v", sess, err)
 	}
 	j, err := s.JobByID(ctx, 1)
-	if err != nil || j.BadgeID != "b4dge" {
+	if err != nil || j.BadgeID != "b4dge" || j.Suspended || j.Container != "" || j.Image != "" {
 		t.Fatalf("job = %+v %v", j, err)
+	}
+	// The 0.3 columns of Kubernetes and Ofelia jobs are there and kept.
+	if err := s.SyncInventory(ctx, 1, []protocol.Job{
+		{Key: "k", Type: protocol.JobK8sCronJob, Source: "batch/report", Schedule: "0 3 * * *", Suspended: true, Image: "alpine:3", Description: "report"},
+		{Key: "o", Type: protocol.JobOfelia, Source: "ofelia.job-exec.dump", Schedule: "@every 1h", Container: "db", Description: "dump"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	k, err := s.JobByKey(ctx, 1, "k")
+	if err != nil || !k.Suspended || k.Image != "alpine:3" || k.Label() != "report" || k.Period() != 0 {
+		t.Fatalf("kubernetes job = %+v %v", k, err)
+	}
+	if o, err := s.JobByKey(ctx, 1, "o"); err != nil || o.Container != "db" || o.Label() != "dump" || o.Period() != time.Hour {
+		t.Fatalf("ofelia job = %+v %v", o, err)
 	}
 	if r, err := s.RunByID(ctx, 7, true); err != nil || *r.Output != "out" {
 		t.Fatalf("run = %+v %v", r, err)

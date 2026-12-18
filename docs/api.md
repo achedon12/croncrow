@@ -184,7 +184,10 @@ reruns the installer on the host to upgrade it. `tags` lists the host's
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
-`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,
+`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
+Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
+`ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
+`push`. `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -215,15 +218,28 @@ the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
 schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
 `effective_tags` those and its host's, sorted. `next_run_at` is computed
-from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
-host's zone); for timers it is the next elapse reported by systemd. Only
-`GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
+from the cron expression in the job's time zone (`timezone` is `CRON_TZ`, a
+CronJob's `spec.timeZone`, or the host's zone); for timers it is the next
+elapse reported by systemd. Only `GET /api/jobs/{id}` (and `PATCH`) include
+`next_runs`.
+
+Kubernetes CronJobs and Ofelia jobs also carry `suspended` (a CronJob with
+`spec.suspend`: no next run, no missed run while it is set; always `false` for
+other types), `container` (Ofelia: the container the job runs in, else
+`null`) and `image` (the container image, else `null`). Their `source` is
+`namespace/name` for a CronJob and `<container>:ofelia.<kind>.<name>` (the
+container whose labels define it, and the label prefix) for an Ofelia job;
+`label` is the CronJob's or the Ofelia job's name. Their schedules use the
+go-cron syntax: an optional leading seconds field (6 fields), `?` for an
+unrestricted day, `@every <duration>` (next runs one interval apart from the
+latest run) and a leading `CRON_TZ=<zone>`. A 5-field expression means what it
+means in a crontab.
 
 `Run`:
 
 ```json
 {
-  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log",
+  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia",
   "started_at": "…", "ended_at": "…" | null, "duration_ms": 1200 | null,
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
@@ -637,12 +653,20 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
-"full_tracking","trackable"}`. The inventory is the full list: jobs missing
+"full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
+three (0.3.0) are left out when empty: an agent without the Kubernetes or
+Docker sources sends exactly what earlier agents sent. `container` is cut to
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`.
+`type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
+`ofelia`; jobs of another type are left out of the inventory. A 0.2 server
+leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
+(unknown job keys), so a 0.3 agent with these sources on still reports its
+host's crontabs and timers to it. The inventory is the full list: jobs missing
 from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -689,6 +713,13 @@ A host is offline after three heartbeat intervals without a heartbeat.
 
 - **systemd timers**: unit start, exit status, duration and output from the
   journal (`journalctl -o json`, cursor kept in `/var/lib/croncrow`).
+- **Kubernetes CronJobs** (`kubernetes`): each Job a CronJob starts, from the
+  Kubernetes API: start and end times, success or failure, the exit code of
+  its last pod's container (1 when the Job failed and no container says how)
+  and that pod's logs. Run ids are `k8s-<Job uid>`.
+- **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
+  log, read through the Docker API; the output is what Ofelia logs of the run
+  (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
 - **cron**: start lines of the cron daemon (`CRON[pid]: (user) CMD (...)`,
   cronie `CROND`, `CMDEND`, run-parts and anacron lines, busybox `crond`) from
   the journal. Only entries whose journald-set fields prove their origin are

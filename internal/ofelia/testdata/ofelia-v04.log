@@ -1,0 +1,4 @@
+2026-12-18T11:00:00.000000000Z [2mDec 18 12:00:00.000[0m [92mINF[0m Job start job=report execution=c0ffee01 command="echo report"
+2026-12-18T11:00:02.004000000Z [2mDec 18 12:00:02.004[0m [91mERR[0m Job stop job=report execution=c0ffee01 error="error non-zero exit code: 2" stdout="line 1\nline 2\n" stderr="disk \"full\"" duration=2.004s failed=true skipped=false
+2026-12-18T11:30:00.000000000Z Dec 18 12:30:00.000 INF Job start job=reload execution=d00d command="nginx -s reload"
+2026-12-18T11:30:00.300000000Z Dec 18 12:30:00.300 INF Job stop job=reload execution=d00d duration=300ms failed=false skipped=false
