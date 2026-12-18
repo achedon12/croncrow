@@ -1194,8 +1194,37 @@ func TestBatchesAreBoundedInBytes(t *testing.T) {
 	if batchEnd(huge) != 1 {
 		t.Fatal("an oversized run must still go alone")
 	}
+	// Control characters take 6 bytes each once encoded: sizes are those
+	// of the encoding.
+	escaped := make([]protocol.RunEvent, 50)
+	for i := range escaped {
+		escaped[i].Output = strings.Repeat("\x01", 100<<10)
+	}
+	n := batchEnd(escaped)
+	b, _ := json.Marshal(protocol.EventsRequest{Runs: escaped[:n]})
+	if len(b) > batchBytes+1024 {
+		t.Fatalf("batch of %d runs encodes to %d bytes", n, len(b))
+	}
+	// A batch larger than a spool file may be is split, never lost.
+	sp := &Spool{Dir: t.TempDir(), MaxBytes: 1 << 20}
+	if err := sp.Put(protocol.EventsRequest{Runs: escaped[:6]}); err != nil {
+		t.Fatal(err)
+	}
+	parts, _ := sp.Files()
+	got := 0
+	for _, f := range parts {
+		req, _, err := sp.Read(f)
+		if err != nil {
+			t.Fatalf("spooled part unreadable: %v", err)
+		}
+		got += len(req.Runs)
+	}
+	if len(parts) < 2 || got != 6 {
+		t.Fatalf("parts = %d, runs = %d", len(parts), got)
+	}
 	// The outbox keeps at most MaxTotalBytes, dropping the oldest.
-	s := &Spool{Dir: t.TempDir(), MaxTotalBytes: 3000}
+	dropped := 0
+	s := &Spool{Dir: t.TempDir(), MaxTotalBytes: 3000, OnDrop: func(n int) { dropped += n }}
 	for i := 0; i < 10; i++ {
 		_ = s.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: strconv.Itoa(i), Output: strings.Repeat("y", 900)}}})
 	}
@@ -1204,8 +1233,8 @@ func TestBatchesAreBoundedInBytes(t *testing.T) {
 	for _, f := range files {
 		total += f.Size
 	}
-	if total > 3000 || len(files) == 0 {
-		t.Fatalf("outbox = %d files, %d bytes", len(files), total)
+	if total > 3000 || len(files) == 0 || dropped != 10-len(files) {
+		t.Fatalf("outbox = %d files, %d bytes, %d dropped", len(files), total, dropped)
 	}
 }
 

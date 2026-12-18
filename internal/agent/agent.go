@@ -226,11 +226,14 @@ const (
 )
 
 // batchEnd returns how many runs of runs go into the next request: at most
-// batchRuns and about batchBytes of output (always at least one).
+// batchRuns and batchBytes once encoded (always at least one). Sizes are
+// those of the JSON encoding: escaping can make output several times
+// larger than it is.
 func batchEnd(runs []protocol.RunEvent) int {
 	n, size := 0, 0
 	for n < len(runs) && n < batchRuns {
-		size += len(runs[n].Output) + 256
+		b, _ := json.Marshal(runs[n])
+		size += len(b) + 1
 		if n > 0 && size > batchBytes {
 			break
 		}

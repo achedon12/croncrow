@@ -33,6 +33,8 @@ type Spool struct {
 	MaxBytes int64 // per file, 0 for no limit
 	// MaxTotalBytes bounds the files together; the oldest go first.
 	MaxTotalBytes int64
+	// OnDrop, when set, is told how many batches trim removed.
+	OnDrop func(n int)
 }
 
 // SpoolFile is one queued batch.
@@ -51,11 +53,27 @@ const spoolExt = ".json"
 // a regular file, a symlink, invalid JSON): callers delete it.
 var ErrBadSpoolFile = errors.New("unusable spool file")
 
-// Put writes a batch atomically.
+// ErrBatchTooLarge is returned for a single run larger than MaxBytes.
+var ErrBatchTooLarge = errors.New("run too large for the spool")
+
+// Put writes a batch atomically. A batch larger than MaxBytes is split
+// into several files, so that Read never rejects what Put wrote.
 func (s *Spool) Put(req protocol.EventsRequest) error {
 	data, err := json.Marshal(req)
 	if err != nil {
 		return err
+	}
+	if s.MaxBytes > 0 && int64(len(data)) > s.MaxBytes {
+		if len(req.Runs) < 2 {
+			return ErrBatchTooLarge
+		}
+		half := len(req.Runs) / 2
+		first, second := req, req
+		first.Runs, second.Runs = req.Runs[:half], req.Runs[half:]
+		if err := s.Put(first); err != nil {
+			return err
+		}
+		return s.Put(second)
 	}
 	var rnd [6]byte
 	_, _ = rand.Read(rnd[:])
@@ -192,9 +210,14 @@ func (s *Spool) trim() {
 	for _, f := range files {
 		total += f.Size
 	}
+	dropped := 0
 	for len(files) > 0 && (s.MaxFiles > 0 && len(files) > s.MaxFiles || s.MaxTotalBytes > 0 && total > s.MaxTotalBytes) {
 		s.Remove(files[0])
 		total -= files[0].Size
 		files = files[1:]
+		dropped++
+	}
+	if dropped > 0 && s.OnDrop != nil {
+		s.OnDrop(dropped)
 	}
 }

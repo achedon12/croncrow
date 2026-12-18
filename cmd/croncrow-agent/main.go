@@ -107,6 +107,9 @@ func daemon(args []string) int {
 		bin, _ = filepath.EvalSymlinks(bin)
 	}
 	outbox, inbox := agent.NewSpools(cfg.StateDir)
+	outbox.OnDrop = func(n int) {
+		log.Warn("offline spool full: dropped the oldest batches (the server has been unreachable for long)", "batches", n)
+	}
 	a := &agent.Agent{
 		Config:     cfg,
 		Client:     agent.NewClient(cfg.ServerURL, cfg.APIKey),

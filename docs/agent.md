@@ -199,8 +199,14 @@ discovering and spooling, and sends everything once the server is back.
 Its memory stays bounded whatever the logs hold: it reads them in chunks of
 2000 entries (at most 10 chunks per cycle, the rest the next cycle), sends or
 spools each chunk's runs and saves its position before reading the next. It
-skips syslog lines over 64 KB, keeps at most 1000 runs open and 16 MB of
-pending output, accepts at most 60 cron-log starts per job per chunk (syslog
-lines can be forged by local users), and sends runs in requests of at most 200
-runs and about 2 MB. The offline spool (`outbox/`) holds at most 10000 batches
-and 256 MB, dropping the oldest.
+skips syslog lines over 64 KB and keeps at most 16 MB of pending output.
+Entries the journal vouches for and those it cannot (syslog lines, which any
+local user can write with `logger`) have separate limits, so forged lines
+cannot crowd out real runs: at most 1000 trusted and 200 untrusted runs stay
+open (a new untrusted run replaces the oldest untrusted one), and a job accepts
+at most 600 trusted and 60 untrusted starts per chunk; untrusted lines can
+neither end nor feed a run a trusted entry started. Runs are sent in requests of
+at most 200 runs and 2 MB once encoded. The offline spool (`outbox/`) splits a
+batch too large for one file (8 MB) rather than dropping it, and holds at most
+10000 batches and 256 MB: beyond that the oldest are dropped, with a warning in
+the agent's log.
