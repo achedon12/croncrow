@@ -112,7 +112,7 @@ export function FleetActivity({ hosts, jobs, runsByJob, loading }: { hosts: Host
     <Panel id="activity" title={t('activity.title')} description={description} icon={<Activity className="size-4" aria-hidden="true" />} actions={<div className="hidden md:block"><Legend /></div>}>
       <div className="space-y-2.5">
         {rows.map((row) => (
-          <div key={row.host.id} className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_5.5rem]">
+          <div key={row.host.id} className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] items-center gap-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_8rem]">
             <Link
               to={`/hosts/${row.host.id}`}
               className="flex min-w-0 items-center gap-2 rounded-md text-13 font-medium text-fg hover:underline"
@@ -145,12 +145,12 @@ export function FleetActivity({ hosts, jobs, runsByJob, loading }: { hosts: Host
                 })}
               </div>
             )}
-            <p className="tabular hidden text-right text-xs text-fg-3 sm:block">
+            <p className="tabular hidden truncate text-right text-xs whitespace-nowrap text-fg-3 sm:block">
               {row.failed ? <span className="font-medium text-danger">{tn('strip.failed', row.failed)}</span> : tn('activity.runs', row.runs)}
             </p>
           </div>
         ))}
-        <div aria-hidden="true" className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_5.5rem]">
+        <div aria-hidden="true" className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_8rem]">
           <span />
           <div className="tabular grid grid-cols-2 text-[0.6875rem] whitespace-nowrap text-fg-3 sm:grid-cols-4">
             {[0, 6, 12, 18].map((i) => (

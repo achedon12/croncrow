@@ -85,16 +85,20 @@ function BrandPanel() {
 /** The setup and sign-in pages: the brand on the left on wide screens, the form on the right. */
 export function AuthLayout({ title, lead, children }: { title: string; lead: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh bg-canvas lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+    <div className="grid min-h-dvh grid-cols-[minmax(0,1fr)] bg-canvas lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <BrandPanel />
       <div className="flex min-h-dvh flex-col">
         <header className="flex items-center justify-between gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
           <span className="min-w-0 lg:invisible">
-            <Wordmark compact className="xs:hidden" />
-            <Wordmark className="hidden xs:inline-flex" />
+            <span className="xs:hidden">
+              <Wordmark compact />
+            </span>
+            <span className="hidden xs:inline">
+              <Wordmark />
+            </span>
           </span>
-          <div className="flex items-center gap-2">
-            <LanguagePicker className="w-36" />
+          <div className="flex min-w-0 items-center gap-2">
+            <LanguagePicker className="w-32 xs:w-36" />
             <ModePicker iconOnly size="sm" />
           </div>
         </header>

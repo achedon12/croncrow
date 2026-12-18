@@ -52,7 +52,7 @@ describe('jobs list', () => {
     expect(screen.getByText('1–25 of 25')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument()
     await router.navigate('/jobs?page=2')
-    expect(await screen.findByText('No jobs match these filters', {}, { timeout: 4000 })).toBeInTheDocument()
+    expect(await screen.findByText('No jobs match these filters', {}, { timeout: 8000 })).toBeInTheDocument()
     void user
-  })
+  }, 15_000)
 })

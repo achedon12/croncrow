@@ -75,7 +75,9 @@ function RecentFailures({ data, runsByJob }: { data: Overview; runsByJob: Map<nu
                 </Link>
                 <JobMeta hostname={run.job.hostname} type={run.job.type} />
               </div>
-              <RunStrip runs={runsByJob.get(run.job.id)} count={12} size="sm" className="hidden md:flex" />
+              <div className="hidden md:block">
+                <RunStrip runs={runsByJob.get(run.job.id)} count={12} size="sm" />
+              </div>
               <div className="w-24 shrink-0 text-right">
                 <RelativeTime value={run.started_at} className="block text-13 text-fg-2" />
                 {run.exit_code !== null ? (

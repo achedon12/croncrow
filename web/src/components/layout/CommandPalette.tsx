@@ -217,7 +217,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               className="h-13 min-w-0 flex-1 bg-transparent text-base text-fg placeholder:text-fg-3 focus:outline-none sm:text-sm"
             />
             {jobs.isFetching ? <Spinner className="size-4 text-fg-3" /> : null}
-            <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+            <span className="hidden sm:contents">
+              <Kbd>Esc</Kbd>
+            </span>
           </div>
           <ul id={listId} role="listbox" aria-label={t('palette.results')} className="scroll-thin max-h-[min(26rem,60dvh)] overflow-y-auto p-1.5">
             {commands.length === 0 ? (
