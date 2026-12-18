@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -83,7 +84,7 @@ func TestSendWebhooks(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	s := NewSender(false)
+	s := NewSender(Policy{AllowLoopback: true})
 	ctx := context.Background()
 
 	if err := s.Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/hook", "secret": "k"}}, msg); err != nil {
@@ -159,7 +160,7 @@ func fakeSMTP(t *testing.T) (addr string, received chan string) {
 func TestSendEmail(t *testing.T) {
 	addr, received := fakeSMTP(t)
 	host, port, _ := net.SplitHostPort(addr)
-	s := NewSender(false)
+	s := NewSender(Policy{AllowLoopback: true})
 	s.SMTP = SMTPConfig{Host: host, From: "croncrow@example.com", TLS: "none"}
 	_, _ = port, host
 	s.Dial = func(ctx context.Context, _ string) (net.Conn, error) { return net.Dial("tcp", addr) }
@@ -193,23 +194,54 @@ func TestNtfyURL(t *testing.T) {
 }
 
 func TestCheckIP(t *testing.T) {
-	always := []string{"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1"}
+	permissive := Policy{AllowLoopback: true}
+	always := []string{"169.254.169.254", "fe80::1", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "100.100.100.200", "fd00:ec2::254"}
 	for _, a := range always {
-		if CheckIP(net.ParseIP(a), false) == nil {
+		if permissive.CheckIP(net.ParseIP(a)) == nil {
 			t.Errorf("%s allowed", a)
 		}
 	}
-	private := []string{"127.0.0.1", "::1", "10.1.2.3", "192.168.1.10", "172.16.0.1", "fd00::1"}
-	for _, a := range private {
-		if CheckIP(net.ParseIP(a), false) != nil {
-			t.Errorf("%s refused by default", a)
+	def := Policy{}
+	for _, a := range []string{"127.0.0.1", "::1", "127.1.2.3"} {
+		if def.CheckIP(net.ParseIP(a)) == nil {
+			t.Errorf("loopback %s allowed by default", a)
 		}
-		if CheckIP(net.ParseIP(a), true) == nil {
-			t.Errorf("%s allowed with blocking on", a)
+		if permissive.CheckIP(net.ParseIP(a)) != nil {
+			t.Errorf("loopback %s refused with AllowLoopback", a)
 		}
 	}
-	if CheckIP(net.ParseIP("93.184.215.14"), true) != nil {
+	private := []string{"10.1.2.3", "192.168.1.10", "172.16.0.1", "fd00::1", "100.64.0.1", "100.101.102.103"}
+	for _, a := range private {
+		if def.CheckIP(net.ParseIP(a)) != nil {
+			t.Errorf("%s refused by default", a)
+		}
+		if (Policy{BlockPrivate: true}).CheckIP(net.ParseIP(a)) == nil {
+			t.Errorf("%s allowed with BlockPrivate", a)
+		}
+	}
+	if (Policy{BlockPrivate: true}).CheckIP(net.ParseIP("93.184.215.14")) != nil {
 		t.Error("public address refused")
+	}
+}
+
+func TestDeliveryLogsHideURLPath(t *testing.T) {
+	var buf strings.Builder
+	s := NewSender(Policy{})
+	s.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	srvURL := "http://127.0.0.1:9/api/webhooks/123/SECRET-TOKEN?key=SECRET2"
+	err := s.Send(context.Background(), &store.Channel{Type: TypeDiscord, Config: map[string]string{"url": srvURL}}, msg)
+	if err == nil {
+		t.Fatal("loopback must be refused by default")
+	}
+	if strings.Contains(buf.String(), "SECRET") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("secret leaked: log=%q err=%q", buf.String(), err.Error())
+	}
+	if !strings.Contains(buf.String(), "http://127.0.0.1:9") {
+		t.Errorf("log lacks target host: %s", buf.String())
+	}
+	var de *DeliveryError
+	if !errors.As(err, &de) || strings.Contains(de.Detail.Error(), "SECRET") {
+		t.Errorf("detail leaks URL: %v", de)
 	}
 }
 
@@ -225,23 +257,23 @@ func TestWebhookSSRFGuards(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Loopback refused when private blocking is on.
-	err := NewSender(true).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL}}, msg)
+	// Loopback refused by default.
+	err := NewSender(Policy{}).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL}}, msg)
 	if !errors.Is(err, ErrBlockedAddress) || err.Error() != "delivery failed (destination address not allowed)" {
 		t.Fatalf("blocked: %v", err)
 	}
 	// Link-local is always refused, before any connection.
-	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": "http://169.254.169.254/x"}}, msg)
+	err = NewSender(Policy{AllowLoopback: true}).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": "http://169.254.169.254/x"}}, msg)
 	if !errors.Is(err, ErrBlockedAddress) {
 		t.Fatalf("metadata endpoint: %v", err)
 	}
 	// Redirects are not followed and count as failures.
-	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/redirect"}}, msg)
+	err = NewSender(Policy{AllowLoopback: true}).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/redirect"}}, msg)
 	if err == nil || err.Error() != "delivery failed (HTTP 302)" {
 		t.Fatalf("redirect: %v", err)
 	}
 	// The remote body is never echoed.
-	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/x"}}, msg)
+	err = NewSender(Policy{AllowLoopback: true}).Send(ctx, &store.Channel{Type: TypeWebhook, Config: map[string]string{"url": srv.URL + "/x"}}, msg)
 	if err == nil || strings.Contains(err.Error(), "secret") || err.Error() != "delivery failed (HTTP 418)" {
 		t.Fatalf("error = %v", err)
 	}
@@ -249,7 +281,7 @@ func TestWebhookSSRFGuards(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close()
-	err = NewSender(false).Send(ctx, &store.Channel{Type: TypeSlack, Config: map[string]string{"url": "http://" + addr}}, msg)
+	err = NewSender(Policy{AllowLoopback: true}).Send(ctx, &store.Channel{Type: TypeSlack, Config: map[string]string{"url": "http://" + addr}}, msg)
 	if err == nil || err.Error() != "delivery failed (connection error)" {
 		t.Fatalf("conn error = %v", err)
 	}

@@ -78,16 +78,40 @@ type Sender struct {
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
 var ErrBlockedAddress = errors.New("destination address not allowed")
 
-// CheckIP refuses addresses a webhook must never reach: link-local (cloud
-// metadata endpoints live there), unspecified and multicast; loopback and
-// private ranges only when blockPrivate is set (self-hosters often notify
-// services on their own network).
-func CheckIP(ip net.IP, blockPrivate bool) error {
-	if ip == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
+// Policy decides which resolved addresses webhooks may reach.
+type Policy struct {
+	// AllowLoopback lets channels reach 127.0.0.0/8 and ::1. Off by
+	// default: loopback is the Croncrow container or host itself, and a
+	// channel could otherwise call its own API.
+	AllowLoopback bool
+	// BlockPrivate refuses RFC 1918, fc00::/7 and 100.64.0.0/10 (CGNAT,
+	// used by Tailscale). Off by default: self-hosters notify ntfy or
+	// webhooks on their LAN or tailnet.
+	BlockPrivate bool
+}
+
+var (
+	cgnat    = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+	metadata = []net.IP{net.ParseIP("100.100.100.200"), net.ParseIP("fd00:ec2::254")}
+)
+
+// CheckIP applies the policy. Unspecified, multicast and link-local
+// addresses (169.254.0.0/16 and fe80::/10, where cloud metadata services
+// live) and the known metadata addresses are always refused.
+func (p Policy) CheckIP(ip net.IP) error {
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() {
 		return ErrBlockedAddress
 	}
-	if blockPrivate && (ip.IsLoopback() || ip.IsPrivate()) {
+	for _, m := range metadata {
+		if ip.Equal(m) {
+			return ErrBlockedAddress
+		}
+	}
+	if ip.IsLoopback() && !p.AllowLoopback {
+		return ErrBlockedAddress
+	}
+	if p.BlockPrivate && (ip.IsPrivate() || cgnat.Contains(ip)) {
 		return ErrBlockedAddress
 	}
 	return nil
@@ -96,7 +120,7 @@ func CheckIP(ip net.IP, blockPrivate bool) error {
 // NewSender returns a sender whose HTTP client checks every resolved IP
 // at connect time (so DNS answers cannot sneak past the check), never
 // follows redirects and times out quickly.
-func NewSender(blockPrivate bool) *Sender {
+func NewSender(policy Policy) *Sender {
 	dialer := &net.Dialer{
 		Timeout: 5 * time.Second,
 		Control: func(network, address string, _ syscall.RawConn) error {
@@ -104,7 +128,7 @@ func NewSender(blockPrivate bool) *Sender {
 			if err != nil {
 				return err
 			}
-			return CheckIP(net.ParseIP(host), blockPrivate)
+			return policy.CheckIP(net.ParseIP(host))
 		},
 	}
 	transport := &http.Transport{
@@ -120,6 +144,25 @@ func NewSender(blockPrivate bool) *Sender {
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// redact keeps only scheme and host: webhook URLs often carry their
+// token in the path or query.
+func redact(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// innerError strips the *url.Error wrapper, whose message contains the
+// full URL.
+func innerError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // DeliveryError keeps the details for the server log and shows a generic
@@ -296,16 +339,17 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		s.logger().Warn("notification delivery failed", "type", format, "host", req.URL.Host, "err", err)
+		inner := innerError(err)
+		s.logger().Warn("notification delivery failed", "type", format, "target", redact(req.URL), "err", inner)
 		if errors.Is(err, ErrBlockedAddress) {
-			return &DeliveryError{Public: "delivery failed (destination address not allowed)", Detail: err}
+			return &DeliveryError{Public: "delivery failed (destination address not allowed)", Detail: inner}
 		}
-		return &DeliveryError{Public: "delivery failed (connection error)", Detail: err}
+		return &DeliveryError{Public: "delivery failed (connection error)", Detail: inner}
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4*1024))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		s.logger().Warn("notification delivery failed", "type", format, "host", req.URL.Host, "status", resp.StatusCode)
+		s.logger().Warn("notification delivery failed", "type", format, "target", redact(req.URL), "status", resp.StatusCode)
 		return &DeliveryError{Public: fmt.Sprintf("delivery failed (HTTP %d)", resp.StatusCode), Detail: fmt.Errorf("status %s", resp.Status)}
 	}
 	return nil
