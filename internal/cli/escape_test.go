@@ -44,15 +44,15 @@ func evilServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/incidents":
-			io.WriteString(w, `{"items":[{"id":7,"status":"open","hostname":"db\u001b[2J","job_label":"b\u001b]52;c;ZWNobyBwd25lZA==\u0007","title":"ok\rFAKE",
+			_, _ = io.WriteString(w, `{"items":[{"id":7,"status":"open","hostname":"db\u001b[2J","job_label":"b\u001b]52;c;ZWNobyBwd25lZA==\u0007","title":"ok\rFAKE",
 				"opened_at":"2026-12-18T03:31:00Z"}],"total":1}`)
 		case "/api/runs/9":
-			io.WriteString(w, `{"id":9,"status":"failed","ended_at":"2026-12-18T03:31:35Z","output":"\u001b[2Jline\n\u001b]52;c;ZWNobyBwd25lZA==\u0007ok\rFAKE\n"}`)
+			_, _ = io.WriteString(w, `{"id":9,"status":"failed","ended_at":"2026-12-18T03:31:35Z","output":"\u001b[2Jline\n\u001b]52;c;ZWNobyBwd25lZA==\u0007ok\rFAKE\n"}`)
 		case "/api/incidents/7/ack":
-			io.WriteString(w, `{"id":7,"status":"acknowledged","title":"t\u001b[2J"}`)
+			_, _ = io.WriteString(w, `{"id":7,"status":"acknowledged","title":"t\u001b[2J"}`)
 		default:
 			w.WriteHeader(400)
-			io.WriteString(w, `{"error":"bad \u001b[2J\u001b]52;c;ZWNobyBwd25lZA==\u0007ok\rFAKE"}`)
+			_, _ = io.WriteString(w, `{"error":"bad \u001b[2J\u001b]52;c;ZWNobyBwd25lZA==\u0007ok\rFAKE"}`)
 		}
 	}))
 	t.Cleanup(srv.Close)

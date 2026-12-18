@@ -39,48 +39,48 @@ func newFake(t *testing.T) *fake {
 			http.Error(w, `{"error":"unknown status"}`, 400)
 			return
 		}
-		io.WriteString(w, jobsJSON)
+		_, _ = io.WriteString(w, jobsJSON)
 	})
 	mux.HandleFunc("GET /api/jobs/1/runs", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"items":[{"id":9,"job_id":1,"status":"failed","started_at":"2026-12-18T03:30:00Z","duration_ms":95000,"exit_code":2,"manual":false},
+		_, _ = io.WriteString(w, `{"items":[{"id":9,"job_id":1,"status":"failed","started_at":"2026-12-18T03:30:00Z","duration_ms":95000,"exit_code":2,"manual":false},
 			{"id":8,"job_id":1,"status":"success","started_at":"2026-12-17T03:30:00Z","duration_ms":1200,"exit_code":0,"manual":true}],"total":2}`)
 	})
 	mux.HandleFunc("GET /api/runs/9", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"id":9,"status":"failed","ended_at":"2026-12-18T03:31:35Z","exit_code":2,"output":"dumping\nERROR: disk full\n"}`)
+		_, _ = io.WriteString(w, `{"id":9,"status":"failed","ended_at":"2026-12-18T03:31:35Z","exit_code":2,"output":"dumping\nERROR: disk full\n"}`)
 	})
 	mux.HandleFunc("GET /api/runs/10", func(w http.ResponseWriter, r *http.Request) {
 		switch f.runPolls.Add(1) {
 		case 1:
-			io.WriteString(w, `{"id":10,"status":"running","ended_at":null,"output":"step 1\n"}`)
+			_, _ = io.WriteString(w, `{"id":10,"status":"running","ended_at":null,"output":"step 1\n"}`)
 		case 2:
-			io.WriteString(w, `{"id":10,"status":"running","ended_at":null,"output":"step 1\nstep 2\n"}`)
+			_, _ = io.WriteString(w, `{"id":10,"status":"running","ended_at":null,"output":"step 1\nstep 2\n"}`)
 		default:
-			io.WriteString(w, `{"id":10,"status":"success","ended_at":"2026-12-18T03:31:35Z","exit_code":0,"output":"step 1\nstep 2\ndone\n"}`)
+			_, _ = io.WriteString(w, `{"id":10,"status":"success","ended_at":"2026-12-18T03:31:35Z","exit_code":0,"output":"step 1\nstep 2\ndone\n"}`)
 		}
 	})
 	mux.HandleFunc("GET /api/runs/11", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"id":11,"status":"running","ended_at":null,"output":""}`)
+		_, _ = io.WriteString(w, `{"id":11,"status":"running","ended_at":null,"output":""}`)
 	})
 	mux.HandleFunc("GET /api/runs/12", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
-		io.WriteString(w, `{"error":"this API token does not have the runs:output scope"}`)
+		_, _ = io.WriteString(w, `{"error":"this API token does not have the runs:output scope"}`)
 	})
 	mux.HandleFunc("GET /api/incidents", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("status") != "active" {
-			io.WriteString(w, `{"items":[],"total":0}`)
+			_, _ = io.WriteString(w, `{"items":[],"total":0}`)
 			return
 		}
-		io.WriteString(w, `{"items":[{"id":7,"status":"open","hostname":"db-1","job_label":"backup","title":"backup failed on db-1",
+		_, _ = io.WriteString(w, `{"items":[{"id":7,"status":"open","hostname":"db-1","job_label":"backup","title":"backup failed on db-1",
 			"opened_at":"2026-12-18T03:31:00Z","acknowledged_by":null}],"total":1}`)
 	})
 	var acked atomic.Bool
 	mux.HandleFunc("POST /api/incidents/7/ack", func(w http.ResponseWriter, r *http.Request) {
 		if acked.Swap(true) {
 			w.WriteHeader(409)
-			io.WriteString(w, `{"error":"this incident is not open"}`)
+			_, _ = io.WriteString(w, `{"error":"this incident is not open"}`)
 			return
 		}
-		io.WriteString(w, `{"id":7,"status":"acknowledged","title":"backup failed on db-1"}`)
+		_, _ = io.WriteString(w, `{"id":7,"status":"acknowledged","title":"backup failed on db-1"}`)
 	})
 	mux.HandleFunc("POST /api/incidents/7/notes", func(w http.ResponseWriter, r *http.Request) {
 		var b map[string]string
@@ -88,10 +88,10 @@ func newFake(t *testing.T) *fake {
 		if b["text"] != "swapping the disk" {
 			t.Errorf("note = %v", b)
 		}
-		io.WriteString(w, `{"id":7,"status":"acknowledged","title":"backup failed on db-1"}`)
+		_, _ = io.WriteString(w, `{"id":7,"status":"acknowledged","title":"backup failed on db-1"}`)
 	})
 	mux.HandleFunc("GET /api/config/export", func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "version: 1\nchannels: []\n")
+		_, _ = io.WriteString(w, "version: 1\nchannels: []\n")
 	})
 	mux.HandleFunc("POST /api/config/import", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -101,11 +101,11 @@ func newFake(t *testing.T) *fake {
 		f.imports = append(f.imports, r.URL.RawQuery)
 		if strings.Contains(string(body), "bad") {
 			w.WriteHeader(400)
-			io.WriteString(w, `{"error":"channels[1] (x): url must be an http(s) URL","problems":["channels[1] (x): url must be an http(s) URL","escalations[1] (p): target \"x\": no such channel"]}`)
+			_, _ = io.WriteString(w, `{"error":"channels[1] (x): url must be an http(s) URL","problems":["channels[1] (x): url must be an http(s) URL","escalations[1] (p): target \"x\": no such channel"]}`)
 			return
 		}
 		if strings.Contains(string(body), "same") {
-			io.WriteString(w, `{"dry_run":true,"changes":[],"created":0,"updated":0,"deleted":0,"unchanged":4}`)
+			_, _ = io.WriteString(w, `{"dry_run":true,"changes":[],"created":0,"updated":0,"deleted":0,"unchanged":4}`)
 			return
 		}
 		applied := r.URL.Query().Get("dry_run") == "false"
@@ -117,7 +117,7 @@ func newFake(t *testing.T) *fake {
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testToken {
 			w.WriteHeader(401)
-			io.WriteString(w, `{"error":"invalid API token"}`)
+			_, _ = io.WriteString(w, `{"error":"invalid API token"}`)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

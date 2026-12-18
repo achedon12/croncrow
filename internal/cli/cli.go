@@ -309,7 +309,7 @@ func readConfigFile(path string) (map[string]string, error) {
 			v = v[1 : len(v)-1]
 		}
 		if !ok || (k != "url" && k != "token") {
-			return nil, fmt.Errorf("%s:%d: expected url: or token:", path, n)
+			return nil, fmt.Errorf("%s:%d: expected a url or token key", path, n)
 		}
 		out[k] = v
 	}
