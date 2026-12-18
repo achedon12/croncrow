@@ -66,9 +66,17 @@ type Wrapper struct {
 	// Inbox is the inbox parent; results go to its <euid> directory.
 	Inbox     *Spool
 	MaxOutput int
-	Stdin     io.Reader
-	Stdout    io.Writer
-	Stderr    io.Writer
+	// Manual marks the run as started by hand (run now).
+	Manual bool
+	// Prepare, when set, adjusts the command before it starts (run now:
+	// the job's user and environment).
+	Prepare func(*exec.Cmd) error
+	// Fallback takes the result when the server cannot (run now: the
+	// agent's outbox).
+	Fallback *Spool
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
 }
 
 // wrapperRunID matches the run ids made by newRunID, the only ones the
@@ -99,9 +107,16 @@ func (w *Wrapper) Run(args []string) int {
 	cmd.Stderr = teeWriter{w.Stderr, out}
 
 	start := time.Now().UTC()
-	ev := protocol.RunEvent{RunID: newRunID(), JobKey: w.JobKey, Source: protocol.SourceWrapper, StartedAt: start}
+	ev := protocol.RunEvent{RunID: newRunID(), JobKey: w.JobKey, Source: protocol.SourceWrapper, StartedAt: start, Manual: w.Manual}
 
-	if err := cmd.Start(); err != nil {
+	err := error(nil)
+	if w.Prepare != nil {
+		err = w.Prepare(cmd)
+	}
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
 		fmt.Fprintf(w.Stderr, "%s: %v\n", args[0], err)
 		code := 127
 		end := time.Now().UTC()
@@ -137,7 +152,7 @@ func (w *Wrapper) Run(args []string) int {
 			}
 		}
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	close(done)
 	signal.Stop(sigs)
 
@@ -175,6 +190,10 @@ func (w *Wrapper) report(ev protocol.RunEvent, timeout time.Duration) {
 		if err == nil {
 			return
 		}
+	}
+	if w.Fallback != nil {
+		_ = w.Fallback.Put(batch)
+		return
 	}
 	if w.Inbox != nil {
 		if own, err := w.Inbox.Own(); err == nil {

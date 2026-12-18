@@ -41,8 +41,10 @@ type Agent struct {
 	// mode, where the host is the cluster.
 	Discoverer *discovery.Discoverer
 	Editor     *Editor
-	Logs       LogSource
-	Sources    []JobSource
+	// RunNow starts jobs on demand; nil where it cannot (cluster mode).
+	RunNow  *RunNow
+	Logs    LogSource
+	Sources []JobSource
 	// Host describes what the agent reports on; HostInfo of the machine
 	// when nil.
 	Host   func() protocol.HostInfo
@@ -154,6 +156,7 @@ func (a *Agent) Cycle(ctx context.Context) {
 	} else {
 		host = HostInfo("/", a.Config.Hostname)
 		host.AllowCrontabEdits = a.Config.AllowCrontabEdits
+		host.AllowRunNow = a.Config.AllowRunNow && a.RunNow != nil
 		if a.Logs != nil {
 			host.LogSource = a.Logs.Name()
 		}
@@ -558,6 +561,11 @@ func (a *Agent) Apply(in protocol.Instruction) protocol.InstructionResult {
 			return protocol.InstructionResult{Error: "crontab editor unavailable"}
 		}
 		if err := a.Editor.SetTracking(in.JobKey, in.Enabled); err != nil {
+			return protocol.InstructionResult{Error: err.Error()}
+		}
+		return protocol.InstructionResult{OK: true}
+	case protocol.InstructionRunNow:
+		if err := a.runNow(in.JobKey); err != nil {
 			return protocol.InstructionResult{Error: err.Error()}
 		}
 		return protocol.InstructionResult{OK: true}
