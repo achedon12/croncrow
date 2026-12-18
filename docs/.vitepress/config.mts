@@ -119,6 +119,7 @@ export default defineConfig({
           { text: 'The agent', link: '/agent' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
+          { text: 'Home Assistant', link: '/home-assistant' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },
         ],
