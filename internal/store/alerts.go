@@ -36,6 +36,7 @@ type Alert struct {
 	JobType    string `json:"-"`
 	JobCommand string `json:"-"`
 	JobUnit    string `json:"-"`
+	JobDesc    string `json:"-"`
 }
 
 func nullID(id int64) any {
@@ -76,7 +77,7 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 		return nil, 0, err
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at,
-		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, '')
+		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, '')
 		FROM alerts a LEFT JOIN hosts h ON h.id = a.host_id LEFT JOIN jobs j ON j.id = a.job_id
 		ORDER BY a.id DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
@@ -89,7 +90,7 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 		var host, job, run, resolved sql.NullInt64
 		var created int64
 		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved,
-			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit); err != nil {
+			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit, &a.JobDesc); err != nil {
 			return nil, 0, err
 		}
 		a.HostID, a.JobID, a.RunID = int64Ptr(host), int64Ptr(job), int64Ptr(run)

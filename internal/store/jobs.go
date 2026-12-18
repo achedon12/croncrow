@@ -28,6 +28,12 @@ const (
 	JobUnknown = "unknown" // never ran, or outcome unknown
 )
 
+// Push checks are jobs that report themselves through a ping URL.
+const (
+	JobPush    = "push" // job type of a push check
+	SourcePush = "push" // run source of a ping
+)
+
 // Job is a scheduled job on a host.
 type Job struct {
 	ID              int64      `json:"id"`
@@ -64,7 +70,14 @@ type Job struct {
 	ExpectedAt      *time.Time `json:"-"`
 	RemovedAt       *time.Time `json:"removed_at"`
 	RunCount        int        `json:"run_count"`
+	// Push checks only: the period (nil for a cron schedule) and the
+	// secret part of the ping URL.
+	PeriodSeconds *int   `json:"-"`
+	PushUUID      string `json:"-"`
 }
+
+// IsPush reports whether the job is a push check.
+func (j *Job) IsPush() bool { return j.Type == JobPush }
 
 // Zone returns the job's schedule time zone (CRON_TZ, else the host's).
 func (j *Job) Zone() *time.Location {
@@ -85,17 +98,19 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	j.checked_until, j.expected_at, j.removed_at,
 	(SELECT r.exit_code FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
 	(SELECT r.duration_ms FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
-	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id)`
+	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
+	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
+	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), '')`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
 	var hostOff, full, trackable, muted int
-	var next, trig, pending, grace, last, checked, expected, removed, exit, dur sql.NullInt64
+	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period sql.NullInt64
 	var first int64
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
-		&exit, &dur, &j.RunCount); err != nil {
+		&exit, &dur, &j.RunCount, &period, &j.PushUUID); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -104,6 +119,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
 	j.CheckedUntil, j.ExpectedAt, j.RemovedAt = timePtr(checked), timePtr(expected), timePtr(removed)
 	j.LastExitCode, j.LastDurationMs = intPtr(exit), int64Ptr(dur)
+	j.PeriodSeconds = intPtr(period)
 	return &j, nil
 }
 

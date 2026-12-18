@@ -401,3 +401,80 @@ func TestNotificationQueueIsFairAndNeverSilent(t *testing.T) {
 		t.Fatalf("alerts = %+v", alerts)
 	}
 }
+
+func TestMissedPushChecks(t *testing.T) {
+	e := setup(t)
+	every, err := e.s.CreatePushCheck(ctx, store.PushCheck{Name: "k8s backup", PeriodSeconds: 3600, GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily, err := e.s.CreatePushCheck(ctx, store.PushCheck{Name: "ci nightly", Schedule: "0 * * * *", GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := e.now.Add(-5 * time.Hour)
+	e.exec(t, `UPDATE jobs SET first_seen_at = ?, checked_until = ?`, start.Unix(), start.Unix())
+	// Never pinged: nothing is expected yet.
+	e.m.CheckMissed(ctx)
+	if r := e.runs(t, every); len(r) != 0 {
+		t.Fatalf("a new check got runs: %+v", r)
+	}
+	ping := func(j *store.Job, at time.Time) {
+		code := 0
+		up, err := e.s.ApplyRunEvent(ctx, j.HostID, j.ID, protocol.RunEvent{RunID: "p-" + at.String(), Source: store.SourcePush, StartedAt: at, EndedAt: &at, ExitCode: &code}, store.RunOptions{MaxOutput: 100, Grace: 5 * time.Minute, Now: e.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	ping(every, e.now.Add(-3*time.Hour-10*time.Minute))
+	ping(daily, start.Truncate(time.Hour).Add(time.Hour))
+	// (The sweep above moved the cron check's window past the slots it
+	// could not judge before its first ping: look at them again.)
+	e.exec(t, `UPDATE jobs SET checked_until = ? WHERE id = ?`, start.Unix(), daily.ID)
+	e.m.CheckMissed(ctx)
+	count := func(j *store.Job) (missed int) {
+		for _, r := range e.runs(t, j) {
+			if r.Status == store.StatusMissed {
+				missed++
+			}
+		}
+		return missed
+	}
+	// Due at -2h10, -1h10 and -10m: all past their grace.
+	if n := count(every); n != 3 {
+		t.Fatalf("period check missed = %d", n)
+	}
+	if n := count(daily); n != maxMissedPerSweep {
+		t.Fatalf("cron check missed = %d", n)
+	}
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 3 {
+		t.Fatalf("second sweep: %d", n)
+	}
+	e.hook.mu.Lock()
+	titles := []string{}
+	for _, m := range e.hook.msgs {
+		titles = append(titles, m.Title)
+	}
+	e.hook.mu.Unlock()
+	if len(titles) != 2 || titles[0] != "k8s backup missed a run (push check)" || !strings.Contains(e.hook.msgs[0].Text, "Expected every 1h0m0s") {
+		t.Fatalf("alerts = %v %q", titles, e.hook.msgs[0].Text)
+	}
+	// A ping recovers it; the next slot is one period later.
+	ping(every, e.now)
+	if j, _ := e.s.JobByID(ctx, every.ID); j.Status != store.JobOK {
+		t.Fatalf("status = %s", j.Status)
+	}
+	e.now = e.now.Add(time.Hour + 4*time.Minute)
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 3 {
+		t.Fatalf("missed within the grace period: %d", n)
+	}
+	e.now = e.now.Add(2 * time.Minute)
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 4 {
+		t.Fatalf("missed after the grace period: %d", n)
+	}
+}

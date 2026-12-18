@@ -318,7 +318,7 @@ func (m *Monitor) FlushThrottled(ctx context.Context) {
 		}
 		a := &store.Alert{
 			Type: kind, HostID: ptr(j.HostID), JobID: ptr(j.ID), Hostname: j.Hostname,
-			Title:   fmt.Sprintf("%s is flapping on %s", j.Label(), j.Hostname),
+			Title:   fmt.Sprintf("%s is flapping%s", j.Label(), where(j)),
 			Message: fmt.Sprintf("%s had %s within %s, not notified one by one: %s.\n%s", j.Label(), changes, m.Throttle, state, jobContext(j)),
 		}
 		m.raise(ctx, a, !j.Muted, jobLink(j))
@@ -327,9 +327,27 @@ func (m *Monitor) FlushThrottled(ctx context.Context) {
 
 func jobLink(j *store.Job) string { return fmt.Sprintf("/jobs/%d", j.ID) }
 
+// where says where a job runs, for alert titles: " on <host>", or that it
+// is a push check.
+func where(j *store.Job) string {
+	if j.IsPush() {
+		return " (push check)"
+	}
+	return " on " + j.Hostname
+}
+
 // jobContext describes a job for outbound alerts. The command itself is
 // left out: it can hold secrets and alerts leave the server.
 func jobContext(j *store.Job) string {
+	if j.IsPush() {
+		parts := []string{"Push check"}
+		if j.PeriodSeconds != nil {
+			parts = append(parts, "Expected every "+(time.Duration(*j.PeriodSeconds)*time.Second).String())
+		} else if j.Schedule != "" {
+			parts = append(parts, "Schedule: "+j.Schedule+" ("+j.Zone().String()+")")
+		}
+		return strings.Join(parts, "\n")
+	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
 		parts = append(parts, "Schedule: "+j.Schedule)
@@ -358,7 +376,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		}
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertFailure, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
-			Title:   fmt.Sprintf("%s failed on %s", job.Label(), job.Hostname),
+			Title:   fmt.Sprintf("%s failed%s", job.Label(), where(job)),
 			Message: fmt.Sprintf("%s failed%s at %s.\n%s", job.Label(), code, run.StartedAt.Format(time.RFC3339), jobContext(job)),
 		})
 	case store.StatusSuccess, store.StatusUnknown:
@@ -369,7 +387,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		_ = m.Store.ResolveJobAlerts(ctx, job.ID)
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
-			Title:   fmt.Sprintf("%s recovered on %s", job.Label(), job.Hostname),
+			Title:   fmt.Sprintf("%s recovered%s", job.Label(), where(job)),
 			Message: fmt.Sprintf("%s ran again at %s.\n%s", job.Label(), run.StartedAt.Format(time.RFC3339), jobContext(job)),
 		})
 	}
@@ -440,6 +458,16 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
+		if j.IsPush() {
+			// Pings come straight to the server: nothing can sit in a spool.
+			grace := m.Grace(ctx, j)
+			if j.PeriodSeconds != nil {
+				m.checkPeriod(ctx, j, now, grace)
+			} else {
+				m.checkCron(ctx, j, now, now, grace)
+			}
+			continue
+		}
 		seen, ok := lastSeen[j.HostID]
 		if !ok {
 			continue
@@ -452,6 +480,41 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 			m.checkTimer(ctx, j, now, seen, grace)
 		}
 	}
+}
+
+// checkPeriod records the runs missed by a push check expected every
+// period: a slot is due one period after the latest ping (and every period
+// after it) and missed once its grace period is over. Detection starts
+// with the first ping.
+func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, now time.Time, grace time.Duration) {
+	if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+		return
+	}
+	period := time.Duration(*j.PeriodSeconds) * time.Second
+	anchor := *j.LastRunAt
+	from := anchor
+	if j.CheckedUntil != nil && j.CheckedUntil.After(from) {
+		from = *j.CheckedUntil
+	}
+	until := now.Add(-grace)
+	if !until.After(from) {
+		return
+	}
+	// The slots anchor + k*period in (from, until], the last few only.
+	first := anchor.Add((from.Sub(anchor)/period + 1) * period)
+	if first.After(until) {
+		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+		return
+	}
+	last := anchor.Add((until.Sub(anchor) / period) * period)
+	var missed []time.Time
+	for slot := last; !slot.Before(first) && len(missed) < maxMissedPerSweep; slot = slot.Add(-period) {
+		missed = append([]time.Time{slot}, missed...)
+	}
+	for _, slot := range missed {
+		m.recordMissed(ctx, j, slot)
+	}
+	_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -553,7 +616,7 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	_ = m.Store.SetJobAlertState(ctx, j.ID, "missed")
 	m.raiseJob(ctx, j, &store.Alert{
 		Type: store.AlertMissed, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
-		Title:   fmt.Sprintf("%s missed a run on %s", j.Label(), j.Hostname),
+		Title:   fmt.Sprintf("%s missed a run%s", j.Label(), where(j)),
 		Message: fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
 	})
 }

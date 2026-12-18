@@ -537,3 +537,92 @@ func TestPendingInstructionsAreBatched(t *testing.T) {
 		t.Fatalf("batches = %d, %d", len(first), len(second))
 	}
 }
+
+func TestPushChecks(t *testing.T) {
+	s := newStore(t)
+	c, err := s.CreatePushCheck(ctx, PushCheck{Name: "k8s backup", PeriodSeconds: 3600, GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.IsPush() || c.Label() != "k8s backup" || c.PeriodSeconds == nil || *c.PeriodSeconds != 3600 || *c.GraceSeconds != 300 {
+		t.Fatalf("check = %+v", c)
+	}
+	if !pingUUIDForm(c.PushUUID) {
+		t.Fatalf("uuid = %q", c.PushUUID)
+	}
+	if hosts, _ := s.Hosts(ctx); len(hosts) != 0 {
+		t.Fatalf("the push host is listed: %+v", hosts)
+	}
+	if _, err := s.HostByID(ctx, c.HostID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("push host by id: %v", err)
+	}
+	if err := s.DeleteHost(ctx, c.HostID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("push host deleted: %v", err)
+	}
+	got, err := s.PushCheckByUUID(ctx, c.PushUUID)
+	if err != nil || got.ID != c.ID {
+		t.Fatalf("by uuid = %+v %v", got, err)
+	}
+	if _, err := s.PushCheckByUUID(ctx, NewUUID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown uuid: %v", err)
+	}
+
+	// A start ping opens a run that the next ping closes.
+	now := time.Now().UTC()
+	if _, err := s.ApplyRunEvent(ctx, c.HostID, c.ID, protocol.RunEvent{RunID: "p-1", Source: SourcePush, StartedAt: now.Add(-time.Minute)}, RunOptions{MaxOutput: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.OpenPushRun(ctx, c.ID, now.Add(-time.Hour)); err != nil || id != "p-1" {
+		t.Fatalf("open run = %q %v", id, err)
+	}
+	if id, _ := s.OpenPushRun(ctx, c.ID, now); id != "" {
+		t.Fatalf("a run older than since was paired: %q", id)
+	}
+
+	// Changing the period checks the new one from now on.
+	if _, err := s.DB.Exec(`UPDATE jobs SET checked_until = 0 WHERE id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePushCheck(ctx, c.ID, PushCheck{Name: "nightly", Schedule: "0 3 * * *", Timezone: "Europe/Paris", GraceSeconds: 600}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = s.JobByID(ctx, c.ID)
+	if c.Label() != "nightly" || c.PeriodSeconds != nil || c.Schedule != "0 3 * * *" || c.Timezone != "Europe/Paris" || c.CheckedUntil.Unix() < now.Unix()-5 {
+		t.Fatalf("updated = %+v", c)
+	}
+	old := c.PushUUID
+	if err := s.RotatePushUUID(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PushCheckByUUID(ctx, old); !errors.Is(err, ErrNotFound) {
+		t.Fatal("the old ping URL still works")
+	}
+	if err := s.DeletePushCheck(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JobByID(ctx, c.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("check not deleted")
+	}
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "true"}})
+	j, _ := s.JobByKey(ctx, h.ID, "a")
+	if err := s.DeletePushCheck(ctx, j.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a discovered job was deleted as a push check")
+	}
+}
+
+func pingUUIDForm(u string) bool {
+	if len(u) != 36 || u[14] != '4' || !strings.ContainsRune("89ab", rune(u[19])) {
+		return false
+	}
+	for i, c := range u {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+		} else if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
