@@ -180,13 +180,23 @@ func (m *Monitor) Prune(ctx context.Context) {
 
 func ptr(v int64) *int64 { return &v }
 
-// raise records an alert and notifies the subscribed channels.
+// raise records an alert and notifies the subscribed channels, unless a
+// silence covers it: then it is only recorded, marked silenced.
 func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
+	if notifyChannels {
+		silenced, err := m.Store.Silenced(ctx, a.HostID, a.JobID, m.now())
+		if err != nil {
+			m.log().Error("silences", "err", err)
+		}
+		if silenced {
+			a.Silenced, notifyChannels = true, false
+		}
+	}
 	if err := m.Store.CreateAlert(ctx, a); err != nil {
 		m.log().Error("alert not recorded", "err", err)
 		return
 	}
-	m.log().Info("alert", "kind", a.Type, "title", a.Title)
+	m.log().Info("alert", "kind", a.Type, "title", a.Title, "silenced", a.Silenced)
 	if !notifyChannels {
 		return
 	}

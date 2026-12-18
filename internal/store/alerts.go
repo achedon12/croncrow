@@ -33,6 +33,8 @@ type Alert struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	ResolvedAt *time.Time `json:"resolved_at"`
 	Hostname   string     `json:"hostname"`
+	// Silenced: recorded during a silence, and not sent.
+	Silenced bool `json:"silenced"`
 	// Job fields used to build the job label.
 	JobType    string `json:"-"`
 	JobCommand string `json:"-"`
@@ -62,8 +64,9 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now().UTC()
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt))
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at, silenced)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt), b2i(a.Silenced))
 	if err != nil {
 		return err
 	}
@@ -77,7 +80,7 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts`).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at,
+	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at, a.silenced,
 		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, '')
 		FROM alerts a LEFT JOIN hosts h ON h.id = a.host_id LEFT JOIN jobs j ON j.id = a.job_id
 		ORDER BY a.id DESC LIMIT ? OFFSET ?`, limit, offset)
@@ -90,13 +93,15 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 		var a Alert
 		var host, job, run, resolved sql.NullInt64
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved,
+		var silenced int
+		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved, &silenced,
 			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit, &a.JobDesc); err != nil {
 			return nil, 0, err
 		}
 		a.HostID, a.JobID, a.RunID = int64Ptr(host), int64Ptr(job), int64Ptr(run)
 		a.CreatedAt = time.Unix(created, 0).UTC()
 		a.ResolvedAt = timePtr(resolved)
+		a.Silenced = silenced != 0
 		out = append(out, a)
 	}
 	return out, total, rows.Err()

@@ -582,3 +582,40 @@ func TestDurationNotificationsAreThrottled(t *testing.T) {
 		t.Fatalf("alerts recorded = %d", total)
 	}
 }
+
+func TestSilencedAlertsAreRecordedNotSent(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "j", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/bin/j"}})
+	j := e.job(t, "j")
+	end := e.now.Add(time.Hour)
+	if err := e.s.CreateSilence(ctx, &store.Silence{HostID: &e.host.ID, StartsAt: e.now.Add(-time.Minute), EndsAt: &end}); err != nil {
+		t.Fatal(err)
+	}
+	fail := func(id string) {
+		start := e.now.Add(-time.Minute)
+		stop, code := e.now, 1
+		up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &stop, ExitCode: &code}, store.RunOptions{MaxOutput: 10})
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	fail("a")
+	if k := e.hook.kinds(); len(k) != 0 {
+		t.Fatalf("sent during a silence: %v", k)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if len(alerts) != 1 || !alerts[0].Silenced {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	// Offline alerts of that host too; the silence over, alerts are sent.
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Add(-time.Hour).Unix())
+	e.m.CheckOffline(ctx)
+	if k := e.hook.kinds(); len(k) != 0 {
+		t.Fatalf("offline sent during a silence: %v", k)
+	}
+	e.now = end.Add(time.Minute)
+	e.exec(t, `UPDATE jobs SET alert_state = 'ok'`)
+	fail("b")
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertFailure {
+		t.Fatalf("after the silence: %v", k)
+	}
+}

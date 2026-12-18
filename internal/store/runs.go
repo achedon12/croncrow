@@ -418,6 +418,10 @@ func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM instructions WHERE done_at IS NOT NULL AND done_at < ?`, before.Unix()); err != nil {
 		return n, err
 	}
+	// One-off silences, a day after they ended.
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM silences WHERE ends_at IS NOT NULL AND ends_at < ?`, time.Now().Add(-24*time.Hour).Unix()); err != nil {
+		return n, err
+	}
 	_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, time.Now().Unix())
 	return n, err
 }
