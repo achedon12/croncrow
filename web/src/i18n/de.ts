@@ -731,4 +731,16 @@ export const de: Messages = {
   'users.removeTitle': '{email} entfernen?',
   'users.removeBody': 'Die Sitzung endet sofort, eine Anmeldung ist nicht mehr möglich. Jobs, Läufe und Warnungen bleiben unverändert.',
   'users.roles': 'Der Eigentümer, das bei der Einrichtung angelegte Konto, bleibt immer Admin. Leser sehen nie Ping-URLs, Agent-Tokens, API-Tokens oder Benutzer, und der Server lehnt jede Änderung von ihnen ab.',
+
+  'login.sso': 'Mit {name} anmelden',
+  'login.or': 'oder',
+  'login.ssoLead': 'Melde dich mit dem Konto deiner Organisation an.',
+  'login.ssoError.unavailable': 'Single Sign-on ist gerade nicht verfügbar: Der Identitätsanbieter ist nicht erreichbar, oder die öffentliche URL von Croncrow ist nicht gesetzt. Versuche es später noch einmal oder frag deine Administratorin oder deinen Administrator.',
+  'login.ssoError.expired': 'Diese Anmeldung hat zu lange gedauert oder wurde in einem anderen Browser begonnen. Versuche es noch einmal.',
+  'login.ssoError.denied': 'Die Anmeldung wurde abgebrochen oder vom Identitätsanbieter abgelehnt.',
+  'login.ssoError.failed': 'Single Sign-on fehlgeschlagen: Die Antwort des Identitätsanbieters ließ sich nicht prüfen. Versuche es noch einmal; schlägt es weiter fehl, steht der Grund im Server-Log.',
+  'login.ssoError.unverified': 'Dein Identitätsanbieter bestätigt nicht, dass deine E-Mail-Adresse verifiziert ist, deshalb kann Croncrow dich damit nicht anmelden.',
+  'login.ssoError.not_allowed': 'Dieses Konto darf sich nicht bei Croncrow anmelden. Frag deine Administratorin oder deinen Administrator, ob du Zugriff haben solltest.',
+  'login.ssoError.no_account': 'Für diese E-Mail-Adresse gibt es kein Croncrow-Konto. Bitte eine Administratorin oder einen Administrator, dich hinzuzufügen.',
+  'users.passwordOptionalHelp': 'Optional: Ohne Passwort meldet sich das Konto nur per Single Sign-on an.',
 }

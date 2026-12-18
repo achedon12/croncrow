@@ -1,6 +1,7 @@
 import type {
   Alert,
   ApiToken,
+  AuthMethods,
   Calendar,
   JobSettingsInput,
   PushCheckInput,
@@ -135,6 +136,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
   setupStatus: () => request<{ needed: boolean }>('GET', '/api/setup'),
+  authMethods: () => request<AuthMethods>('GET', '/api/auth/methods'),
   setup: (setupToken: string, email: string, password: string) =>
     request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
   login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),

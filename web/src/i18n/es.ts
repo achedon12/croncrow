@@ -731,4 +731,16 @@ export const es: Messages = {
   'users.removeTitle': '¿Quitar a {email}?',
   'users.removeBody': 'Se cierra su sesión al instante y ya no podrá entrar. Las tareas, ejecuciones y alertas no cambian.',
   'users.roles': 'El propietario, la cuenta creada en la instalación, siempre sigue siendo administrador. Los lectores nunca ven URL de ping, tokens de agentes, tokens de API ni usuarios, y el servidor rechaza cualquier cambio que intenten.',
+
+  'login.sso': 'Iniciar sesión con {name}',
+  'login.or': 'o',
+  'login.ssoLead': 'Inicia sesión con la cuenta de tu organización.',
+  'login.ssoError.unavailable': 'El inicio de sesión único no está disponible ahora mismo: no se puede contactar con el proveedor de identidad o la URL pública de Croncrow no está configurada. Inténtalo más tarde o consulta a tu administrador.',
+  'login.ssoError.expired': 'Este inicio de sesión tardó demasiado o se empezó en otro navegador. Vuelve a intentarlo.',
+  'login.ssoError.denied': 'Se canceló el inicio de sesión o el proveedor de identidad lo rechazó.',
+  'login.ssoError.failed': 'El inicio de sesión único falló: no se pudo verificar la respuesta del proveedor de identidad. Vuelve a intentarlo; si sigue fallando, el registro del servidor indica por qué.',
+  'login.ssoError.unverified': 'Tu proveedor de identidad no confirma que tu dirección de correo esté verificada, así que Croncrow no puede iniciar tu sesión con ella.',
+  'login.ssoError.not_allowed': 'Esta cuenta no tiene permiso para entrar en Croncrow. Pregunta a tu administrador si deberías tener acceso.',
+  'login.ssoError.no_account': 'No hay ninguna cuenta de Croncrow con esta dirección de correo. Pide a un administrador que te añada.',
+  'users.passwordOptionalHelp': 'Opcional: sin ella, la cuenta solo entra con el inicio de sesión único.',
 }

@@ -731,4 +731,16 @@ export const nl: Messages = {
   'users.removeTitle': '{email} verwijderen?',
   'users.removeBody': 'Wordt meteen uitgelogd en kan niet meer inloggen. Taken, runs en meldingen blijven ongewijzigd.',
   'users.roles': 'De eigenaar, het account dat bij de installatie is gemaakt, blijft altijd beheerder. Kijkers zien nooit ping-URL’s, agent-tokens, API-tokens of gebruikers, en de server weigert elke wijziging die ze proberen.',
+
+  'login.sso': 'Inloggen met {name}',
+  'login.or': 'of',
+  'login.ssoLead': 'Log in met het account van je organisatie.',
+  'login.ssoError.unavailable': 'Single sign-on is nu niet beschikbaar: de identiteitsprovider is niet bereikbaar, of de publieke URL van Croncrow is niet ingesteld. Probeer het later opnieuw of vraag het je beheerder.',
+  'login.ssoError.expired': 'Deze aanmelding duurde te lang of is in een andere browser begonnen. Probeer het opnieuw.',
+  'login.ssoError.denied': 'De aanmelding is geannuleerd, of de identiteitsprovider heeft haar geweigerd.',
+  'login.ssoError.failed': 'Single sign-on mislukt: het antwoord van de identiteitsprovider kon niet worden gecontroleerd. Probeer het opnieuw; blijft het mislukken, dan staat de reden in het serverlog.',
+  'login.ssoError.unverified': 'Je identiteitsprovider bevestigt niet dat je e-mailadres geverifieerd is, dus Croncrow kan je daarmee niet aanmelden.',
+  'login.ssoError.not_allowed': 'Dit account mag niet inloggen bij Croncrow. Vraag je beheerder of je toegang zou moeten hebben.',
+  'login.ssoError.no_account': 'Er is geen Croncrow-account voor dit e-mailadres. Vraag een beheerder om je toe te voegen.',
+  'users.passwordOptionalHelp': 'Optioneel: zonder wachtwoord logt het account alleen in via single sign-on.',
 }

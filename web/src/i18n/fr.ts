@@ -731,4 +731,16 @@ export const fr: Messages = {
   'users.removeTitle': 'Retirer {email} ?',
   'users.removeBody': 'Il est déconnecté immédiatement et ne peut plus se connecter. Les tâches, exécutions et alertes ne changent pas.',
   'users.roles': 'Le propriétaire, le compte créé à l’installation, reste toujours administrateur. Les lecteurs ne voient jamais les URL de ping, les jetons d’agents, les jetons d’API ni les utilisateurs, et le serveur refuse toute modification de leur part.',
+
+  'login.sso': 'Se connecter avec {name}',
+  'login.or': 'ou',
+  'login.ssoLead': 'Connectez-vous avec le compte de votre organisation.',
+  'login.ssoError.unavailable': 'L’authentification unique n’est pas disponible pour le moment : le fournisseur d’identité est injoignable, ou l’URL publique de Croncrow n’est pas définie. Réessayez plus tard, ou contactez votre administrateur.',
+  'login.ssoError.expired': 'Cette connexion a pris trop de temps ou a été commencée dans un autre navigateur. Réessayez.',
+  'login.ssoError.denied': 'La connexion a été annulée, ou le fournisseur d’identité l’a refusée.',
+  'login.ssoError.failed': 'L’authentification unique a échoué : la réponse du fournisseur d’identité n’a pas pu être vérifiée. Réessayez ; si l’échec persiste, le journal du serveur en donne la raison.',
+  'login.ssoError.unverified': 'Votre fournisseur d’identité ne confirme pas que votre adresse e-mail est vérifiée : Croncrow ne peut donc pas vous connecter avec.',
+  'login.ssoError.not_allowed': 'Ce compte n’est pas autorisé à se connecter à Croncrow. Demandez à votre administrateur si vous devriez y avoir accès.',
+  'login.ssoError.no_account': 'Aucun compte Croncrow n’existe pour cette adresse e-mail. Demandez à un administrateur de vous ajouter.',
+  'users.passwordOptionalHelp': 'Facultatif : sans mot de passe, le compte se connecte uniquement par authentification unique.',
 }

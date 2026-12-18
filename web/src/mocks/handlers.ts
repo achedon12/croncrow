@@ -136,7 +136,11 @@ export function createHandlers(db: MockDb) {
       db.save()
       return HttpResponse.json({ email: body.email, csrf_token: csrf }, { status: 201 })
     }),
+    http.get('/api/auth/methods', () =>
+      HttpResponse.json(db.state.auth.sso ? db.state.auth : { password: true, sso: false }),
+    ),
     http.post('/api/login', async ({ request }) => {
+      if (!db.state.auth.password && db.state.auth.sso) return error(403, 'password sign-in is turned off: use single sign-on')
       const body = (await request.json()) as { email?: string; password?: string }
       if (body.email?.toLowerCase() !== db.state.email.toLowerCase() || body.password !== db.state.password) {
         return error(401, 'invalid email or password')
@@ -180,9 +184,11 @@ export function createHandlers(db: MockDb) {
         const email = body.email?.trim() ?? ''
         if (!/^[^\s@]+@[^\s@]+$/.test(email)) return error(400, 'a valid email is required')
         if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
-        if (!body.password || body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
+        // With single sign-on, an account may have no password.
+        const password = body.password ?? ''
+        if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
         if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
-        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: true, owner: false, password: body.password }
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, password }
         db.state.users.push(user)
         db.save()
         return HttpResponse.json(userView(user), { status: 201 })

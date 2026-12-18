@@ -731,4 +731,16 @@ export const it: Messages = {
   'users.removeTitle': 'Rimuovere {email}?',
   'users.removeBody': 'Viene disconnesso subito e non può più accedere. Job, esecuzioni e avvisi non cambiano.',
   'users.roles': 'Il proprietario, l’account creato all’installazione, resta sempre amministratore. I lettori non vedono mai URL di ping, token degli agent, token API o utenti, e il server rifiuta qualsiasi loro modifica.',
+
+  'login.sso': 'Accedi con {name}',
+  'login.or': 'oppure',
+  'login.ssoLead': 'Accedi con l’account della tua organizzazione.',
+  'login.ssoError.unavailable': 'L’accesso unico non è disponibile al momento: il provider di identità non risponde, oppure l’URL pubblico di Croncrow non è impostato. Riprova più tardi o rivolgiti all’amministratore.',
+  'login.ssoError.expired': 'Questo accesso ha richiesto troppo tempo o è stato avviato in un altro browser. Riprova.',
+  'login.ssoError.denied': 'L’accesso è stato annullato, oppure il provider di identità l’ha rifiutato.',
+  'login.ssoError.failed': 'Accesso unico non riuscito: non è stato possibile verificare la risposta del provider di identità. Riprova; se continua a fallire, il log del server ne indica il motivo.',
+  'login.ssoError.unverified': 'Il tuo provider di identità non conferma che il tuo indirizzo email è verificato, quindi Croncrow non può farti accedere con esso.',
+  'login.ssoError.not_allowed': 'Questo account non è autorizzato ad accedere a Croncrow. Chiedi all’amministratore se dovresti avere accesso.',
+  'login.ssoError.no_account': 'Non esiste un account Croncrow per questo indirizzo email. Chiedi a un amministratore di aggiungerti.',
+  'users.passwordOptionalHelp': 'Facoltativa: senza password, l’account accede solo con l’accesso unico (SSO).',
 }

@@ -729,6 +729,18 @@ export const en = {
   'users.removeTitle': 'Remove {email}?',
   'users.removeBody': 'They are signed out at once and can no longer sign in. Jobs, runs and alerts are not affected.',
   'users.roles': 'The owner, the account created at setup, always stays an admin. Viewers never see ping URLs, agent tokens, API tokens or users, and the server refuses any change they try.',
+
+  'login.sso': 'Sign in with {name}',
+  'login.or': 'or',
+  'login.ssoLead': 'Sign in with your organization’s account.',
+  'login.ssoError.unavailable': 'Single sign-on isn’t available right now: the identity provider can’t be reached, or Croncrow’s public URL isn’t set. Try again later, or ask your administrator.',
+  'login.ssoError.expired': 'This sign-in took too long or was started in another browser. Try again.',
+  'login.ssoError.denied': 'The sign-in was cancelled, or the identity provider refused it.',
+  'login.ssoError.failed': 'Single sign-on failed: the identity provider’s answer couldn’t be verified. Try again; if it keeps failing, the server log says why.',
+  'login.ssoError.unverified': 'Your identity provider doesn’t confirm that your email address is verified, so Croncrow can’t sign you in with it.',
+  'login.ssoError.not_allowed': 'This account isn’t allowed to sign in to Croncrow. Ask your administrator if you should have access.',
+  'login.ssoError.no_account': 'There’s no Croncrow account for this email address. Ask an administrator to add you.',
+  'users.passwordOptionalHelp': 'Optional: without one, the account signs in through single sign-on only.',
 } as const
 
 export type MessageKey = keyof typeof en

@@ -3,6 +3,7 @@
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type {
   Alert,
+  AuthMethods,
   Channel,
   EnrollmentToken,
   Host,
@@ -83,6 +84,8 @@ export interface MockState {
   role: Role
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { password: string })[]
+  /** How one may sign in: the server's configuration. */
+  auth: AuthMethods
 }
 
 function randomToken(length: number) {
@@ -112,6 +115,7 @@ export function freshState(now: Date, ready = false): MockState {
     stats: { enabled: true, notice: true },
     role: 'admin',
     users: initialUsers(now),
+    auth: { password: true, sso: false },
   }
 }
 
