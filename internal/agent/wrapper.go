@@ -106,15 +106,16 @@ func (w *Wrapper) Run(args []string) int {
 	}
 
 	// Tell the server the job is running, without delaying it.
+	// The goroutine gets its own copy: ev is filled in below while it may still run.
 	startSent := make(chan struct{})
-	go func() {
+	go func(started protocol.RunEvent) {
 		defer close(startSent)
 		if w.Client != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, _ = w.Client.Events(ctx, protocol.EventsRequest{Runs: []protocol.RunEvent{ev}})
+			_, _ = w.Client.Events(ctx, protocol.EventsRequest{Runs: []protocol.RunEvent{started}})
 		}
-	}()
+	}(ev)
 
 	// Forward termination signals to the command.
 	sigs := make(chan os.Signal, 4)
