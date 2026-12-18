@@ -91,7 +91,7 @@ export class MockDb {
     this.state = options.state ?? this.load(at)
     this.save()
     this.runs = buildRuns(at)
-    this.alerts = buildAlerts(at)
+    this.alerts = buildAlerts(at, this.runs)
   }
 
   private load(at: Date): MockState {

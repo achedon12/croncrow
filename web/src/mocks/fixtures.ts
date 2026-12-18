@@ -113,6 +113,10 @@ export interface JobSeed {
   description?: string
   /** Minutes between runs, to build the history and the next runs. */
   every: number
+  /** Local start time of daily or weekly jobs (dow: 0 = Sunday). */
+  at?: { h: number; m: number; dow?: number }
+  /** Minutes past local midnight of the first slot, for jobs that run several times a day. */
+  offset?: number
   status: JobStatus
   runSource: RunSource
   output: OutputKind
@@ -126,34 +130,34 @@ export interface JobSeed {
 
 export const JOBS: JobSeed[] = [
   // web-1
-  { id: 1, host_id: 1, label: 'artisan schedule:run', type: 'cron', source: '/var/spool/cron/crontabs/www-data', line: 3, user: 'www-data', schedule: '*/5 * * * *', command: 'cd /var/www/shop && php artisan schedule:run >> /dev/null 2>&1', every: 5, status: 'ok', runSource: 'wrapper', output: 'artisan', full_tracking: true },
-  { id: 2, host_id: 1, label: 'sitemap-generate.sh', type: 'cron', source: '/etc/cron.d/shop', line: 6, user: 'root', schedule: '30 2 * * *', command: '/usr/local/bin/sitemap-generate.sh --push', every: DAY / MIN, status: 'failing', runSource: 'wrapper', output: 'sitemap-fail', full_tracking: true, failures: 2 },
-  { id: 3, host_id: 1, label: 'purge-cache.sh', type: 'cron', source: '/var/spool/cron/crontabs/deploy', line: 2, user: 'deploy', schedule: '0 */2 * * *', command: '/home/deploy/bin/purge-cache.sh', every: 120, status: 'ok', runSource: 'wrapper', output: 'purge', full_tracking: true },
-  { id: 4, host_id: 1, label: 'sessionclean', type: 'cron', source: '/etc/cron.d/php', line: 14, user: 'root', schedule: '09,39 * * * *', command: '[ -x /usr/lib/php/sessionclean ] && if [ ! -d /run/systemd/system ]; then /usr/lib/php/sessionclean; fi', every: 30, status: 'unknown', runSource: 'cron-log', output: 'none' },
-  { id: 5, host_id: 1, label: 'logrotate.timer', type: 'timer', source: '/usr/lib/systemd/system/logrotate.timer', line: null, user: 'root', schedule: 'daily', command: '/usr/sbin/logrotate /etc/logrotate.conf', unit: 'logrotate.timer', service: 'logrotate.service', description: 'Daily rotation of log files', every: DAY / MIN, status: 'ok', runSource: 'journal', output: 'logrotate', trackable: false },
-  { id: 6, host_id: 1, label: 'certbot.timer', type: 'timer', source: '/usr/lib/systemd/system/certbot.timer', line: null, user: 'root', schedule: '*-*-* 00,12:00:00', command: '/usr/bin/certbot -q renew --no-random-sleep-on-renew', unit: 'certbot.timer', service: 'certbot.service', description: 'Run certbot twice daily', every: 12 * 60, status: 'ok', runSource: 'journal', output: 'certbot', trackable: false },
-  { id: 7, host_id: 1, label: 'apt-daily-upgrade.timer', type: 'timer', source: '/usr/lib/systemd/system/apt-daily-upgrade.timer', line: null, user: 'root', schedule: '*-*-* 6:00', command: '/usr/lib/apt/apt.systemd.daily install', unit: 'apt-daily-upgrade.timer', service: 'apt-daily-upgrade.service', description: 'Daily apt upgrade and clean activities', every: DAY / MIN, status: 'ok', runSource: 'journal', output: 'apt', trackable: false },
-  { id: 8, host_id: 1, label: 'cron.daily', type: 'run-parts', source: '/etc/crontab', line: 17, user: 'root', schedule: '25 6 * * *', command: 'test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }', every: DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
-  { id: 9, host_id: 1, label: 'cron.weekly', type: 'run-parts', source: '/etc/crontab', line: 18, user: 'root', schedule: '47 6 * * 7', command: 'test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }', every: 7 * DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
+  { id: 1, host_id: 1, label: 'artisan schedule:run', type: 'cron', source: '/var/spool/cron/crontabs/www-data', line: 3, user: 'www-data', schedule: '*/5 * * * *', command: 'cd /var/www/shop && php artisan schedule:run >> /dev/null 2>&1', every: 5, offset: 0, status: 'ok', runSource: 'wrapper', output: 'artisan', full_tracking: true },
+  { id: 2, host_id: 1, label: 'sitemap-generate.sh', type: 'cron', source: '/etc/cron.d/shop', line: 6, user: 'root', schedule: '30 2 * * *', command: '/usr/local/bin/sitemap-generate.sh --push', every: DAY / MIN, at: { h: 2, m: 30 }, status: 'failing', runSource: 'wrapper', output: 'sitemap-fail', full_tracking: true, failures: 2 },
+  { id: 3, host_id: 1, label: 'purge-cache.sh', type: 'cron', source: '/var/spool/cron/crontabs/deploy', line: 2, user: 'deploy', schedule: '0 */2 * * *', command: '/home/deploy/bin/purge-cache.sh', every: 120, offset: 0, status: 'ok', runSource: 'wrapper', output: 'purge', full_tracking: true },
+  { id: 4, host_id: 1, label: 'sessionclean', type: 'cron', source: '/etc/cron.d/php', line: 14, user: 'root', schedule: '09,39 * * * *', command: '[ -x /usr/lib/php/sessionclean ] && if [ ! -d /run/systemd/system ]; then /usr/lib/php/sessionclean; fi', every: 30, offset: 9, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  { id: 5, host_id: 1, label: 'logrotate.timer', type: 'timer', source: '/usr/lib/systemd/system/logrotate.timer', line: null, user: 'root', schedule: 'daily', command: '/usr/sbin/logrotate /etc/logrotate.conf', unit: 'logrotate.timer', service: 'logrotate.service', description: 'Daily rotation of log files', every: DAY / MIN, at: { h: 0, m: 0 }, status: 'ok', runSource: 'journal', output: 'logrotate', trackable: false },
+  { id: 6, host_id: 1, label: 'certbot.timer', type: 'timer', source: '/usr/lib/systemd/system/certbot.timer', line: null, user: 'root', schedule: '*-*-* 00,12:00:00', command: '/usr/bin/certbot -q renew --no-random-sleep-on-renew', unit: 'certbot.timer', service: 'certbot.service', description: 'Run certbot twice daily', every: 12 * 60, offset: 0, status: 'ok', runSource: 'journal', output: 'certbot', trackable: false },
+  { id: 7, host_id: 1, label: 'apt-daily-upgrade.timer', type: 'timer', source: '/usr/lib/systemd/system/apt-daily-upgrade.timer', line: null, user: 'root', schedule: '*-*-* 6:00', command: '/usr/lib/apt/apt.systemd.daily install', unit: 'apt-daily-upgrade.timer', service: 'apt-daily-upgrade.service', description: 'Daily apt upgrade and clean activities', every: DAY / MIN, at: { h: 6, m: 0 }, status: 'ok', runSource: 'journal', output: 'apt', trackable: false },
+  { id: 8, host_id: 1, label: 'cron.daily', type: 'run-parts', source: '/etc/crontab', line: 17, user: 'root', schedule: '25 6 * * *', command: 'test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }', every: DAY / MIN, at: { h: 6, m: 25 }, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
+  { id: 9, host_id: 1, label: 'cron.weekly', type: 'run-parts', source: '/etc/crontab', line: 18, user: 'root', schedule: '47 6 * * 7', command: 'test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }', every: 7 * DAY / MIN, at: { h: 6, m: 47, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
   // db-1
-  { id: 10, host_id: 2, label: 'pg-backup.sh', type: 'cron', source: '/etc/cron.d/postgres', line: 4, user: 'postgres', schedule: '30 3 * * *', command: '/usr/local/bin/pg-backup.sh --all --compress=zstd', every: DAY / MIN, status: 'ok', runSource: 'wrapper', output: 'pg-backup', full_tracking: true },
-  { id: 11, host_id: 2, label: 'vacuumdb', type: 'cron', source: '/etc/cron.d/postgres', line: 7, user: 'postgres', schedule: '0 4 * * 0', command: 'vacuumdb --all --analyze-in-stages --quiet', every: 7 * DAY / MIN, status: 'missed', runSource: 'cron-log', output: 'none' },
-  { id: 12, host_id: 2, label: 'check-replication.sh', type: 'cron', source: '/var/spool/cron/crontabs/root', line: 5, user: 'root', schedule: '*/15 * * * *', command: '/opt/scripts/check-replication.sh --max-lag 30s', every: 15, status: 'running', runSource: 'wrapper', output: 'replication', full_tracking: true },
-  { id: 13, host_id: 2, label: 'pg-dump-s3.timer', type: 'timer', source: '/etc/systemd/system/pg-dump-s3.timer', line: null, user: 'postgres', schedule: '*-*-* 01:30:00', command: '/usr/local/bin/pg-dump-s3 --bucket s3://acme-db-dumps', unit: 'pg-dump-s3.timer', service: 'pg-dump-s3.service', description: 'Nightly PostgreSQL dump to S3', every: DAY / MIN, status: 'failing', runSource: 'journal', output: 'pg-dump-fail', trackable: false, failures: 1 },
-  { id: 14, host_id: 2, label: 'fstrim.timer', type: 'timer', source: '/usr/lib/systemd/system/fstrim.timer', line: null, user: 'root', schedule: 'weekly', command: '/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported', unit: 'fstrim.timer', service: 'fstrim.service', description: 'Discard unused filesystem blocks once a week', every: 7 * DAY / MIN, status: 'ok', runSource: 'journal', output: 'fstrim', trackable: false },
+  { id: 10, host_id: 2, label: 'pg-backup.sh', type: 'cron', source: '/etc/cron.d/postgres', line: 4, user: 'postgres', schedule: '30 3 * * *', command: '/usr/local/bin/pg-backup.sh --all --compress=zstd', every: DAY / MIN, at: { h: 3, m: 30 }, status: 'ok', runSource: 'wrapper', output: 'pg-backup', full_tracking: true },
+  { id: 11, host_id: 2, label: 'vacuumdb', type: 'cron', source: '/etc/cron.d/postgres', line: 7, user: 'postgres', schedule: '0 4 * * 0', command: 'vacuumdb --all --analyze-in-stages --quiet', every: 7 * DAY / MIN, at: { h: 4, m: 0, dow: 0 }, status: 'missed', runSource: 'cron-log', output: 'none' },
+  { id: 12, host_id: 2, label: 'check-replication.sh', type: 'cron', source: '/var/spool/cron/crontabs/root', line: 5, user: 'root', schedule: '*/15 * * * *', command: '/opt/scripts/check-replication.sh --max-lag 30s', every: 15, offset: 0, status: 'running', runSource: 'wrapper', output: 'replication', full_tracking: true },
+  { id: 13, host_id: 2, label: 'pg-dump-s3.timer', type: 'timer', source: '/etc/systemd/system/pg-dump-s3.timer', line: null, user: 'postgres', schedule: '*-*-* 01:30:00', command: '/usr/local/bin/pg-dump-s3 --bucket s3://acme-db-dumps', unit: 'pg-dump-s3.timer', service: 'pg-dump-s3.service', description: 'Nightly PostgreSQL dump to S3', every: DAY / MIN, at: { h: 1, m: 30 }, status: 'failing', runSource: 'journal', output: 'pg-dump-fail', trackable: false, failures: 1 },
+  { id: 14, host_id: 2, label: 'fstrim.timer', type: 'timer', source: '/usr/lib/systemd/system/fstrim.timer', line: null, user: 'root', schedule: 'weekly', command: '/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported', unit: 'fstrim.timer', service: 'fstrim.service', description: 'Discard unused filesystem blocks once a week', every: 7 * DAY / MIN, at: { h: 0, m: 0, dow: 1 }, status: 'ok', runSource: 'journal', output: 'fstrim', trackable: false },
   { id: 15, host_id: 2, label: 'warm-cache.sh', type: 'cron', source: '/var/spool/cron/crontabs/root', line: 2, user: 'root', schedule: '@reboot', command: '/opt/scripts/warm-cache.sh', every: 0, status: 'unknown', runSource: 'cron-log', output: 'none' },
   { id: 16, host_id: 2, label: 'systemd-tmpfiles-clean.timer', type: 'timer', source: '/usr/lib/systemd/system/systemd-tmpfiles-clean.timer', line: null, user: 'root', schedule: 'OnUnitActiveSec=1d', command: 'systemd-tmpfiles --clean', unit: 'systemd-tmpfiles-clean.timer', service: 'systemd-tmpfiles-clean.service', description: 'Daily Cleanup of Temporary Directories', every: DAY / MIN, status: 'ok', runSource: 'journal', output: 'tmpfiles', trackable: false },
   // backup-1 (crontab edits not allowed)
-  { id: 17, host_id: 3, label: 'restic backup', type: 'cron', source: '/var/spool/cron/root', line: 1, user: 'root', schedule: '0 1 * * *', command: 'restic -r sftp:vault:/srv/restic backup /srv /etc --exclude-caches', every: DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none' },
-  { id: 18, host_id: 3, label: 'restic forget', type: 'cron', source: '/var/spool/cron/root', line: 2, user: 'root', schedule: '0 5 * * 1', command: 'restic -r sftp:vault:/srv/restic forget --keep-daily 7 --keep-weekly 5 --prune', every: 7 * DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none' },
-  { id: 19, host_id: 3, label: 'sync-offsite.sh', type: 'cron', source: '/etc/cron.d/offsite', line: 3, user: 'root', schedule: '15 */6 * * *', command: '/usr/local/sbin/sync-offsite.sh', every: 6 * 60, status: 'unknown', runSource: 'cron-log', output: 'none', muted: true },
+  { id: 17, host_id: 3, label: 'restic backup', type: 'cron', source: '/var/spool/cron/root', line: 1, user: 'root', schedule: '0 1 * * *', command: 'restic -r sftp:vault:/srv/restic backup /srv /etc --exclude-caches', every: DAY / MIN, at: { h: 1, m: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  { id: 18, host_id: 3, label: 'restic forget', type: 'cron', source: '/var/spool/cron/root', line: 2, user: 'root', schedule: '0 5 * * 1', command: 'restic -r sftp:vault:/srv/restic forget --keep-daily 7 --keep-weekly 5 --prune', every: 7 * DAY / MIN, at: { h: 5, m: 0, dow: 1 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  { id: 19, host_id: 3, label: 'sync-offsite.sh', type: 'cron', source: '/etc/cron.d/offsite', line: 3, user: 'root', schedule: '15 */6 * * *', command: '/usr/local/sbin/sync-offsite.sh', every: 6 * 60, offset: 15, status: 'unknown', runSource: 'cron-log', output: 'none', muted: true },
   { id: 20, host_id: 3, label: 'cron.weekly', type: 'anacron', source: '/etc/anacrontab', line: 12, user: 'root', schedule: '7', command: 'nice run-parts /etc/cron.weekly', every: 7 * DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
   { id: 21, host_id: 3, label: 'cron.monthly', type: 'anacron', source: '/etc/anacrontab', line: 13, user: 'root', schedule: '@monthly', command: 'nice run-parts /etc/cron.monthly', every: 30 * DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none', trackable: false },
   { id: 22, host_id: 3, label: 'dnf-makecache.timer', type: 'timer', source: '/usr/lib/systemd/system/dnf-makecache.timer', line: null, user: 'root', schedule: 'OnUnitInactiveSec=1h', command: '/usr/bin/dnf makecache --timer', unit: 'dnf-makecache.timer', service: 'dnf-makecache.service', description: 'dnf makecache --timer', every: 60, status: 'ok', runSource: 'journal', output: 'dnf', trackable: false },
   // pi-garage (offline)
-  { id: 23, host_id: 4, label: 'read.py', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 4, user: 'pi', schedule: '*/10 * * * *', command: 'python3 /home/pi/sensors/read.py --push http://10.0.0.12:8086', every: 10, status: 'ok', runSource: 'wrapper', output: 'sensors', full_tracking: true },
-  { id: 24, host_id: 4, label: 'garage-door-check.timer', type: 'timer', source: '/etc/systemd/system/garage-door-check.timer', line: null, user: 'pi', schedule: 'Mon..Fri *-*-* 07:00:00', command: '/home/pi/bin/garage-door-check', unit: 'garage-door-check.timer', service: 'garage-door-check.service', every: DAY / MIN, status: 'missed', runSource: 'journal', output: 'none', trackable: false },
-  { id: 25, host_id: 4, label: 'rotate-photos.sh', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 6, user: 'pi', schedule: '0 0 * * *', command: '/home/pi/bin/rotate-photos.sh /srv/camera', every: DAY / MIN, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  { id: 23, host_id: 4, label: 'read.py', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 4, user: 'pi', schedule: '*/10 * * * *', command: 'python3 /home/pi/sensors/read.py --push http://10.0.0.12:8086', every: 10, offset: 0, status: 'ok', runSource: 'wrapper', output: 'sensors', full_tracking: true },
+  { id: 24, host_id: 4, label: 'garage-door-check.timer', type: 'timer', source: '/etc/systemd/system/garage-door-check.timer', line: null, user: 'pi', schedule: 'Mon..Fri *-*-* 07:00:00', command: '/home/pi/bin/garage-door-check', unit: 'garage-door-check.timer', service: 'garage-door-check.service', every: DAY / MIN, at: { h: 7, m: 0 }, status: 'missed', runSource: 'journal', output: 'none', trackable: false },
+  { id: 25, host_id: 4, label: 'rotate-photos.sh', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 6, user: 'pi', schedule: '0 0 * * *', command: '/home/pi/bin/rotate-photos.sh /srv/camera', every: DAY / MIN, at: { h: 0, m: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
 ]
 
 /** Small deterministic PRNG so the demo looks the same on every load. */
@@ -301,6 +305,25 @@ export interface RunRecord extends Run {
 }
 
 /** Builds a run history for every job, newest first. */
+/** The latest scheduled start at or before `t`, in local time, or null for jobs without a fixed clock. */
+export function slotBefore(job: JobSeed, t: number): number | null {
+  if (job.at) {
+    const d = new Date(t)
+    d.setHours(job.at.h, job.at.m, 0, 0)
+    if (d.getTime() > t) d.setDate(d.getDate() - 1)
+    if (job.at.dow !== undefined) while (d.getDay() !== job.at.dow) d.setDate(d.getDate() - 1)
+    return d.getTime()
+  }
+  if (job.offset !== undefined && job.every > 0) {
+    const midnight = new Date(t)
+    midnight.setHours(0, 0, 0, 0)
+    const span = job.every * MIN
+    const k = Math.floor((t - midnight.getTime() - job.offset * MIN) / span)
+    return midnight.getTime() + job.offset * MIN + k * span
+  }
+  return null
+}
+
 export function buildRuns(now: Date, jobs: JobSeed[] = JOBS): Map<number, RunRecord[]> {
   const byJob = new Map<number, RunRecord[]>()
   let id = 10_000
@@ -315,8 +338,12 @@ export function buildRuns(now: Date, jobs: JobSeed[] = JOBS): Map<number, RunRec
       const span = job.every * MIN
       const firstAgo = Math.min(span * 0.6, 3 * HOUR) * (0.3 + random() * 0.7)
       const count = Math.min(30, Math.max(3, Math.floor((30 * DAY) / span)))
+      // Runs sit on the schedule when it has a fixed clock; a missed job lost its latest slot.
+      const missedSlot = job.status === 'missed' ? slotBefore(job, now.getTime() - (job.grace ?? 5) * MIN) : null
+      const latestSlot = missedSlot !== null ? missedSlot - span : slotBefore(job, end)
       for (let i = 0; i < count; i++) {
-        const started = new Date(end - firstAgo - i * span + Math.floor(random() * 40_000))
+        const base = latestSlot !== null ? latestSlot - i * span : end - firstAgo - i * span
+        const started = new Date(base + Math.floor(random() * (latestSlot !== null ? 3_000 : 40_000)))
         let status: RunStatus = job.runSource === 'cron-log' ? 'unknown' : 'success'
         if (job.failures && i < job.failures) status = 'failed'
         if (job.status === 'running' && i === 0) status = 'running'
@@ -340,16 +367,17 @@ export function buildRuns(now: Date, jobs: JobSeed[] = JOBS): Map<number, RunRec
       }
       if (job.status === 'missed') {
         // The expected run that never started, newest of all.
+        const scheduled = new Date(missedSlot ?? now.getTime() - 40 * MIN).toISOString()
         runs.unshift({
           id: id++,
           job_id: job.id,
           source: job.runSource,
-          started_at: new Date(now.getTime() - (job.id === 11 ? 2 * HOUR + 8 * MIN : 40 * MIN)).toISOString(),
+          started_at: scheduled,
           ended_at: null,
           duration_ms: null,
           exit_code: null,
           status: 'missed',
-          scheduled_at: new Date(now.getTime() - (job.id === 11 ? 2 * HOUR + 8 * MIN : 40 * MIN)).toISOString(),
+          scheduled_at: scheduled,
           output_size: 0,
           output_truncated: false,
           output: '',
@@ -374,14 +402,15 @@ export function buildRuns(now: Date, jobs: JobSeed[] = JOBS): Map<number, RunRec
   return byJob
 }
 
-/** Next start times for a job, from its interval (good enough for a demo). */
+/** Next start times for a job: its schedule slots when it has a fixed clock, else its interval. */
 export function nextRuns(job: JobSeed, runs: RunRecord[], now: Date, count = 5): string[] {
   if (job.every <= 0) return []
   const host = HOSTS.find((h) => h.id === job.host_id)
   if (host?.status === 'offline') return []
   const last = runs.find((r) => r.status !== 'missed')
   const span = job.every * MIN
-  let next = last ? new Date(last.started_at).getTime() + span : now.getTime() + span
+  const slot = slotBefore(job, now.getTime())
+  let next = slot !== null ? slot + span : last ? new Date(last.started_at).getTime() + span : now.getTime() + span
   while (next <= now.getTime()) next += span
   return Array.from({ length: count }, (_, i) => new Date(next + i * span).toISOString())
 }
@@ -422,30 +451,46 @@ export function toJob(job: JobSeed, runs: RunRecord[], now: Date): Job {
   }
 }
 
-export function buildAlerts(now: Date): Alert[] {
+export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRuns(now)): Alert[] {
   const at = (ago: number) => new Date(now.getTime() - ago).toISOString()
-  const list: Omit<Alert, 'id'>[] = [
-    { kind: 'missed', host_id: 2, hostname: 'db-1', job_id: 11, job_label: 'vacuumdb', message: 'vacuumdb did not start at 04:00 (grace period 5 min).', created_at: at(2 * HOUR + 3 * MIN), resolved_at: null },
+  // Job alerts follow the runs they are about, so times and durations agree everywhere.
+  const run = (jobId: number, index: number) => runs.get(jobId)?.[index]
+  const when = (r: RunRecord | undefined, fallback: number) =>
+    r ? (r.ended_at ?? new Date(new Date(r.scheduled_at ?? r.started_at).getTime() + 5 * MIN).toISOString()) : at(fallback)
+  const took = (r: RunRecord | undefined) => {
+    const ms = r?.duration_ms ?? 0
+    const sec = Math.round(ms / 1000)
+    return sec >= 60 ? `${Math.floor(sec / 60)} min ${sec % 60} s` : `${sec} s`
+  }
+  const vacuum = run(11, 0)
+  const sitemap0 = run(2, 0)
+  const sitemap1 = run(2, 1)
+  const dump0 = run(13, 0)
+  const dump3 = run(13, 3)
+  const dump4 = run(13, 4)
+  const list: (Omit<Alert, 'id' | 'title' | 'run_id'> & { run?: RunRecord })[] = [
+    { kind: 'missed', host_id: 2, hostname: 'db-1', job_id: 11, job_label: 'vacuumdb', message: 'vacuumdb did not start at 04:00 (grace period 5 min).', created_at: when(vacuum, 2 * HOUR), resolved_at: null, run: vacuum },
     { kind: 'host_offline', host_id: 4, hostname: 'pi-garage', job_id: null, job_label: null, message: 'pi-garage stopped reporting 3 hours ago.', created_at: at(3 * HOUR + 7 * MIN), resolved_at: null },
-    { kind: 'failure', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: 'pg-dump-s3.service failed with exit status 2 after 4 min 12 s.', created_at: at(6 * HOUR + 20 * MIN), resolved_at: null },
-    { kind: 'failure', host_id: 1, hostname: 'web-1', job_id: 2, job_label: 'sitemap-generate.sh', message: 'sitemap-generate.sh exited with code 1 after 52 s.', created_at: at(7 * HOUR + 31 * MIN), resolved_at: null },
-    { kind: 'failure', host_id: 1, hostname: 'web-1', job_id: 2, job_label: 'sitemap-generate.sh', message: 'sitemap-generate.sh exited with code 1 after 49 s.', created_at: at(DAY + 7 * HOUR + 30 * MIN), resolved_at: null },
-    { kind: 'recovered', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: 'pg-dump-s3.service succeeded again.', created_at: at(2 * DAY + 6 * HOUR), resolved_at: null },
-    { kind: 'failure', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: 'pg-dump-s3.service failed with exit status 2 after 5 min 40 s.', created_at: at(4 * DAY + 6 * HOUR + 25 * MIN), resolved_at: at(2 * DAY + 6 * HOUR) },
+    { kind: 'failure', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: `pg-dump-s3.service failed with exit status 2 after ${took(dump0)}.`, created_at: when(dump0, 6 * HOUR), resolved_at: null, run: dump0 },
+    { kind: 'failure', host_id: 1, hostname: 'web-1', job_id: 2, job_label: 'sitemap-generate.sh', message: `sitemap-generate.sh exited with code 1 after ${took(sitemap0)}.`, created_at: when(sitemap0, 7 * HOUR), resolved_at: null, run: sitemap0 },
+    { kind: 'failure', host_id: 1, hostname: 'web-1', job_id: 2, job_label: 'sitemap-generate.sh', message: `sitemap-generate.sh exited with code 1 after ${took(sitemap1)}.`, created_at: when(sitemap1, DAY + 7 * HOUR), resolved_at: null, run: sitemap1 },
+    { kind: 'recovered', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: 'pg-dump-s3.service succeeded again.', created_at: when(dump3, 3 * DAY), resolved_at: null, run: dump3 },
+    { kind: 'failure', host_id: 2, hostname: 'db-1', job_id: 13, job_label: 'pg-dump-s3.timer', message: `pg-dump-s3.service failed with exit status 2 after ${took(dump4)}.`, created_at: when(dump4, 4 * DAY), resolved_at: when(dump3, 3 * DAY), run: dump4 },
     { kind: 'host_offline', host_id: 3, hostname: 'backup-1', job_id: null, job_label: null, message: 'backup-1 stopped reporting for 14 minutes.', created_at: at(5 * DAY + 2 * HOUR), resolved_at: at(5 * DAY + 1 * HOUR + 46 * MIN) },
     { kind: 'recovered', host_id: 3, hostname: 'backup-1', job_id: null, job_label: null, message: 'backup-1 is reporting again.', created_at: at(5 * DAY + 1 * HOUR + 46 * MIN), resolved_at: null },
     { kind: 'missed', host_id: 1, hostname: 'web-1', job_id: 3, job_label: 'purge-cache.sh', message: 'purge-cache.sh did not start at 14:00 (grace period 5 min).', created_at: at(8 * DAY + 3 * HOUR), resolved_at: at(8 * DAY + 1 * HOUR) },
   ]
+  list.sort((a, b) => b.created_at.localeCompare(a.created_at))
   const titles: Record<Alert['kind'], (subject: string) => string> = {
     failure: (subject) => `${subject} failed`,
     missed: (subject) => `${subject} missed a run`,
     host_offline: (subject) => `${subject} is offline`,
     recovered: (subject) => `${subject} recovered`,
   }
-  return list.map((alert, index) => ({
+  return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,
     title: titles[alert.kind](alert.job_label ?? alert.hostname),
-    run_id: null,
+    run_id: source?.id ?? null,
     ...alert,
   }))
 }
@@ -458,8 +503,9 @@ export const INITIAL_CHANNELS: Channel[] = [
 
 export function initialTokens(now: Date): EnrollmentToken[] {
   return [
-    { id: 2, name: 'Raspberry Pi', token_prefix: 'cce_7Hq2', created_at: new Date(now.getTime() - 9 * DAY).toISOString(), expires_at: new Date(now.getTime() - 8 * DAY).toISOString(), used_count: 1, revoked: false },
-    { id: 1, name: 'Production servers', token_prefix: 'cce_K3vP', created_at: new Date(now.getTime() - 21 * DAY).toISOString(), expires_at: null, used_count: 3, revoked: true },
+    { id: 3, name: 'New web servers', token_prefix: 'ccen_Wm4d', created_at: new Date(now.getTime() - 2 * HOUR).toISOString(), expires_at: new Date(now.getTime() + 22 * HOUR).toISOString(), last_used_at: null, used_count: 0, revoked: false },
+    { id: 2, name: 'Raspberry Pi', token_prefix: 'ccen_7Hq2', created_at: new Date(now.getTime() - 9 * DAY).toISOString(), expires_at: new Date(now.getTime() - 8 * DAY).toISOString(), last_used_at: new Date(now.getTime() - 9 * DAY + 25 * MIN).toISOString(), used_count: 1, revoked: false },
+    { id: 1, name: 'Production servers', token_prefix: 'ccen_K3vP', created_at: new Date(now.getTime() - 21 * DAY).toISOString(), expires_at: null, last_used_at: new Date(now.getTime() - 20 * DAY).toISOString(), used_count: 3, revoked: true },
   ]
 }
 
