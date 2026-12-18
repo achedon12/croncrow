@@ -1,0 +1,125 @@
+# Croncrow architecture
+
+> Every scheduled job on every server, on one screen. Nothing to change on your servers.
+
+Croncrow finds the scheduled jobs that already exist on a fleet of Linux servers
+(crontabs and systemd timers), shows when they ran, whether they failed, which
+runs were missed, and their logs. It does not schedule anything itself.
+
+## Goals
+
+- **Discovery without changes.** An agent reads what already exists: system and
+  user crontabs, `/etc/cron.d`, anacron and `cron.{hourly,daily,weekly,monthly}`,
+  and systemd timers. Nothing is modified on the server by default.
+- **One screen for the whole fleet.** Every host, every job, its schedule in plain
+  words, last run, next run, status.
+- **Run history and logs.** Systemd timers: output, exit status and duration from
+  journald. Cron: start events from the system journal / syslog.
+- **Missed runs.** The server knows each schedule and flags a run that should have
+  happened and did not.
+- **Full tracking, opt-in per cron job.** One click wraps a single crontab line with
+  `croncrow-agent run --job <id> -- <command>` so its output, exit code and duration
+  are captured. A backup of the crontab is kept and the change is reversible in one
+  click. Output is re-emitted unchanged, so `MAILTO` and redirections keep working.
+- **Alerts.** Failure, missed run, host offline: email (SMTP) and webhooks
+  (generic JSON, Discord, Slack, ntfy formats).
+- **Light.** Server under ~50 MB RAM, agent under ~20 MB, one static binary each.
+
+## Non-goals (v1)
+
+- Scheduling or running new jobs (Croncrow is not a scheduler).
+- Kubernetes CronJobs, Windows, macOS launchd.
+- Agentless SSH mode (kept possible for later).
+- Multiple users and roles (one admin account in v1).
+
+## Anti-goals
+
+- Changing anything on a server without an explicit per-job opt-in.
+- Needing inbound access to the monitored servers.
+- A heavy stack (no external database, no message broker).
+
+## Approaches considered
+
+| Approach | Trade-off | Decision |
+|---|---|---|
+| Next.js server + Go agent | Familiar, but two languages for the protocol, heavier image | rejected |
+| **Go server with embedded React UI + Go agent** | One language for server and agent, shared protocol types, one small binary and image | **chosen** |
+| Go server with server-rendered HTML (htmx) | Lightest, but a weaker UI and harder to test | rejected |
+| Agentless SSH pull | Nothing to install, but the server holds SSH keys to the whole fleet and can't reach NATed hosts | later, maybe |
+
+## Components
+
+```
+           HTTPS (outbound only)
+┌──────────────┐  ───────────────▶  ┌─────────────────────────────┐
+│ croncrow-agent│  inventory, runs,  │ croncrow (server)           │
+│ (each host)   │  logs, heartbeats  │ API + embedded UI + SQLite  │
+└──────────────┘  ◀── instructions ─ └─────────────────────────────┘
+                  (in heartbeat reply)            ▲
+                                                  │ browser
+```
+
+### Server (`cmd/croncrow`)
+
+- Go, `net/http` with a small router, `modernc.org/sqlite` (pure Go, no CGO, so a
+  static binary and easy multi-arch builds), embedded migrations.
+- Serves the React UI from `embed.FS`, the REST API under `/api`, the agent API
+  under `/api/agent`, and `/install.sh`.
+- First launch: setup page creates the single admin account (email + password,
+  argon2id). Sessions in an HttpOnly cookie.
+- Enrollment: the admin creates an enrollment token in the UI; the install command
+  registers the agent, which receives its own API key (stored hashed).
+- Missed runs: the server parses cron expressions (5 fields, `@daily` etc.) and
+  uses the next elapse time systemd reports for timers; a run is missed when no
+  start event arrives within a grace period (default 5 min, per job override).
+- Retention: runs 30 days, output capped (256 KB per run) — configurable.
+- Configuration by environment variables, documented like guestroll
+  (`CRONCROW_*`).
+
+### Agent (`cmd/croncrow-agent`)
+
+- Runs as a systemd service, as root (needed to read every crontab and the journal).
+- Discovery every 60 s (cheap: file mtimes + `systemctl list-timers --all` and
+  `systemctl show` properties).
+- Cron sources: `/etc/crontab`, `/etc/cron.d/*`, `/var/spool/cron/crontabs/*`
+  (Debian/Ubuntu), `/var/spool/cron/*` (RHEL/Fedora/Alpine), `/etc/anacrontab`,
+  `run-parts` folders.
+- Runs: systemd services via journald (`journalctl -o json`, cursor kept on disk);
+  cron start lines (`CRON[pid]: (user) CMD (...)`, cronie variants) from the journal,
+  falling back to `/var/log/syslog` or `/var/log/cron`.
+- `croncrow-agent run --job <id> -- <cmd>`: full tracking wrapper; passes the exit
+  code through, tees output, spools the result locally if the server is down.
+- Sends batched events; keeps an on-disk spool when offline.
+- Applies crontab edits only when the server asks (full tracking on/off) and only
+  if `allow_crontab_edits` is true in its config (default true, documented).
+- Distributed as release binaries (linux amd64, arm64, armv7); `install.sh` downloads
+  the matching one from GitHub Releases, writes the config and the unit file.
+
+### UI (`web/`)
+
+- React + TypeScript + Vite + Tailwind, built into `web/dist` and embedded.
+- Pages: Overview (fleet health, failures, missed runs, hosts offline), Hosts,
+  Jobs (filters: host, type, status, search), Job detail (schedule in plain words,
+  next runs, run history, log viewer with ANSI colours and search), Alerts,
+  Settings (account, agents and enrollment, notifications, retention).
+- Works on phone and desktop. English and French at launch.
+
+## Repository and delivery (same conventions as guestroll)
+
+- Branches: `develop` (default) and `main`; PRs squash-merged; releases from `main`.
+- SemVer starting at `0.1.0`, `CHANGELOG.md` (Keep a Changelog), tags `vX.Y.Z`,
+  GitHub Release with the changelog section and agent binaries.
+- Docker Hub `achedon12/croncrow` (multi-arch amd64/arm64, `latest`, `X`, `X.Y`,
+  `X.Y.Z`), description synced from `docs/docker-hub.md`.
+- Docs: VitePress site on GitHub Pages.
+- CI: Go tests and `go vet`, golangci-lint, `govulncheck`; UI lint, typecheck,
+  Vitest; Playwright end-to-end against a real server with a fake agent;
+  CodeQL; image build; docs build.
+
+## Decisions taken by the builder
+
+- Cron start detection is best effort and depends on the cron daemon's logging;
+  the docs say exactly what each daemon logs and point to full tracking.
+- Agent ↔ server protocol is JSON over HTTPS, versioned (`/api/agent/v1`).
+- TLS is expected from the user's reverse proxy; the agent refuses plain HTTP
+  unless `insecure: true` is set.
