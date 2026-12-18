@@ -73,15 +73,24 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 // installScript serves the agent installer with this server's version
 // and download location filled in.
 func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
+	s.serveInstaller(w, s.InstallScript, "text/x-shellscript; charset=utf-8")
+}
+
+// installScriptWindows serves the Windows installer the same way.
+func (s *Server) installScriptWindows(w http.ResponseWriter, r *http.Request) {
+	s.serveInstaller(w, s.InstallScriptWindows, "text/plain; charset=utf-8")
+}
+
+func (s *Server) serveInstaller(w http.ResponseWriter, script []byte, contentType string) {
 	// Only release versions exist on the download site; development
 	// builds install the latest release.
 	v := strings.TrimPrefix(version.Version, "v")
 	if !releaseVersion.MatchString(v) {
 		v = "latest"
 	}
-	body := bytes.ReplaceAll(s.InstallScript, []byte("__CRONCROW_VERSION__"), []byte(v))
+	body := bytes.ReplaceAll(script, []byte("__CRONCROW_VERSION__"), []byte(v))
 	body = bytes.ReplaceAll(body, []byte("__CRONCROW_DOWNLOAD_URL__"), []byte(s.Config.AgentDownloadURL))
-	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write(body)
 }

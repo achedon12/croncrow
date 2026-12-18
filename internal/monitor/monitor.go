@@ -586,7 +586,9 @@ const maxMissedPerSweep = 3
 //
 // Cron schedules are evaluated in the job's time zone (CRON_TZ or the
 // CronJob's spec.timeZone, else the host's). Systemd timers use the next
-// elapse time reported by the agent. Suspended CronJobs are skipped.
+// elapse time reported by the agent. Suspended CronJobs and disabled
+// Windows tasks are skipped, and so are Windows tasks whose triggers have
+// no calendar (their schedule is a description, which does not parse).
 // Detection only starts once a job has been seen running at least once
 // (or is fully tracked): if the cron daemon does not log its starts, a
 // job would otherwise look missed forever. The window never goes past the
@@ -628,11 +630,12 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
-		case protocol.JobK8sCronJob, protocol.JobOfelia:
+		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask:
 			switch {
 			case j.Suspended:
-				// Nothing is expected while a CronJob is suspended, nor
-				// for the time it was: the check resumes from now.
+				// Nothing is expected while a CronJob is suspended (or a
+				// Windows task disabled), nor for the time it was: the
+				// check resumes from now.
 				until := minTime(now, seen).Add(-grace)
 				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
 			case j.Period() > 0:

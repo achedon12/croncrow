@@ -35,6 +35,9 @@ type Server struct {
 	UI fs.FS
 	// InstallScript is the agent installer served at /install.sh.
 	InstallScript []byte
+	// InstallScriptWindows is the Windows installer served at
+	// /install-windows.ps1.
+	InstallScriptWindows []byte
 	// Backups makes the database backups; nil turns them off.
 	Backups *backup.Manager
 
@@ -237,6 +240,7 @@ func (s *Server) routes() []route {
 		{"GET /status/{id}", accessPublic, s.publicStatus},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
+		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},
 		{"GET /", accessPublic, s.static},
 	}
 }

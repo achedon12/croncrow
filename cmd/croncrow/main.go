@@ -75,6 +75,7 @@ func run() error {
 	})
 	srv := api.New(cfg, st, mon, log)
 	srv.InstallScript = scripts.InstallSh
+	srv.InstallScriptWindows = scripts.InstallWindowsPs1
 	srv.Backups = mon.Backups
 	if ui, ok := web.Dist(); ok {
 		srv.UI = ui
