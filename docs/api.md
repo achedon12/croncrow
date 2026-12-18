@@ -145,8 +145,11 @@ more. Further changes are neither recorded nor notified one by one; when the
 window ends, one summary alert ("… is flapping on …") says how many changes
 there were and the state the job is in, with the kind of that state
 (`failure`, `missed` or `recovered`). Notifications are sent by a small pool of
-workers from a bounded queue; when the queue is full, a notification is dropped
-and logged.
+workers from a bounded queue (256 messages, at most 64 per host) that serves
+hosts in turn, so a flood from one host cannot hold back the alerts of the
+others. A notification that does not fit is logged, and once there is room
+again its host gets one summary alert ("N notifications suppressed for …"),
+recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
 "config":{…},"events":["failure","missed","host_offline","recovered"],"enabled"}`.

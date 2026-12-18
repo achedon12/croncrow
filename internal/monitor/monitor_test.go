@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -349,15 +350,18 @@ func TestFlappingJobIsThrottled(t *testing.T) {
 	}
 }
 
-func TestNotificationsUseABoundedQueue(t *testing.T) {
+func TestNotificationQueueIsFairAndNeverSilent(t *testing.T) {
 	e := setup(t)
 	block := make(chan struct{})
 	var mu sync.Mutex
-	got := 0
+	var titles []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-block
+		b, _ := io.ReadAll(r.Body)
+		var m notify.Message
+		_ = json.Unmarshal(b, &m)
 		mu.Lock()
-		got++
+		titles = append(titles, m.Title)
 		mu.Unlock()
 	}))
 	defer srv.Close()
@@ -366,17 +370,34 @@ func TestNotificationsUseABoundedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.m.Sync = false
-	e.m.Workers, e.m.QueueSize = 2, 3
+	e.m.Workers, e.m.QueueSize, e.m.HostQueueSize = 1, 8, 3
+	noisy, quiet := int64(1), int64(2)
 	for i := 0; i < 20; i++ {
-		e.m.Dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "x"})
+		e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "noisy " + strconv.Itoa(i), Hostname: "noisy"}, &noisy)
 	}
+	e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "quiet", Hostname: "quiet"}, &quiet)
 	close(block)
 	e.m.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	// Two in flight plus three queued: the rest is dropped, not piled up
-	// in goroutines.
-	if got < 3 || got > 5 {
-		t.Fatalf("delivered = %d", got)
+	got := strings.Join(titles, "|")
+	// The other host's alert gets through the flood...
+	if !strings.Contains(got, "|quiet") && !strings.HasPrefix(got, "quiet") {
+		t.Fatalf("quiet host's alert lost: %v", titles)
+	}
+	// ...and the noisy host's messages beyond its share are replaced by
+	// one summary, sent and recorded.
+	noisyN := 0
+	for _, ti := range titles {
+		if strings.HasPrefix(ti, "noisy ") {
+			noisyN++
+		}
+	}
+	if noisyN > 4 || !strings.Contains(got, "notifications suppressed for noisy") {
+		t.Fatalf("delivered = %v", titles)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Title, "suppressed for noisy") || alerts[0].HostID == nil || *alerts[0].HostID != noisy {
+		t.Fatalf("alerts = %+v", alerts)
 	}
 }

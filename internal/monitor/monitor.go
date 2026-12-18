@@ -71,22 +71,19 @@ type Monitor struct {
 	// window ends, one summary says how often the job flapped and where it
 	// stands. 0 notifies every change.
 	Throttle time.Duration
-	// Workers deliver notifications from a queue of QueueSize messages
-	// (defaults 4 and 256). When the queue is full, messages are dropped
-	// and logged rather than piling up.
-	Workers   int
-	QueueSize int
+	// Workers deliver notifications from a queue of QueueSize messages,
+	// at most HostQueueSize per host, served host by host in turn
+	// (defaults 4, 256 and 64). What does not fit is logged and replaced
+	// by one summary per host once there is room again.
+	Workers       int
+	QueueSize     int
+	HostQueueSize int
 
 	wg        sync.WaitGroup
 	startOnce sync.Once
-	queue     chan delivery
+	queue     *fairQueue
 	mu        sync.Mutex
 	flaps     map[int64]*flapState
-}
-
-type delivery struct {
-	channel store.Channel
-	msg     notify.Message
 }
 
 // flapState tracks a job's notifications during a throttle window.
@@ -181,11 +178,15 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
 		msg.URL = base + link
 	}
-	m.Dispatch(ctx, msg)
+	m.dispatch(ctx, msg, a.HostID)
 }
 
 // Dispatch sends a message to every enabled channel subscribed to its type.
 func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
+	m.dispatch(ctx, msg, nil)
+}
+
+func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64) {
 	channels, err := m.Store.Channels(ctx)
 	if err != nil {
 		m.log().Error("channels", "err", err)
@@ -196,35 +197,38 @@ func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
 		if !c.Enabled || !c.Wants(msg.Type) {
 			continue
 		}
-		d := delivery{channel: c, msg: msg}
+		d := delivery{channel: c, msg: msg, hostID: hostID}
 		if m.Sync {
 			m.deliver(d)
 			continue
 		}
 		m.startWorkers()
 		m.wg.Add(1)
-		select {
-		case m.queue <- d:
-		default:
+		if !m.queue.push(d) {
 			m.wg.Done()
-			m.log().Warn("notification queue full: notification dropped", "channel", c.Name, "title", msg.Title)
+			m.log().Warn("notification queue full for this host: notification replaced by a summary", "channel", c.Name, "host", msg.Hostname, "title", msg.Title)
 		}
 	}
 }
 
 func (m *Monitor) startWorkers() {
 	m.startOnce.Do(func() {
-		workers, size := m.Workers, m.QueueSize
+		workers, size, perHost := m.Workers, m.QueueSize, m.HostQueueSize
 		if workers <= 0 {
 			workers = 4
 		}
 		if size <= 0 {
 			size = 256
 		}
-		m.queue = make(chan delivery, size)
+		if perHost <= 0 {
+			perHost = 64
+		}
+		m.queue = newFairQueue(size, perHost)
 		for range workers {
 			go func() {
-				for d := range m.queue {
+				for {
+					d, due := m.queue.pop()
+					m.summarize(due)
 					m.deliver(d)
 					m.wg.Done()
 				}
