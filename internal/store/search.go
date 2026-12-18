@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Snippet markers around the matched words of an output search hit.
@@ -46,12 +47,18 @@ func FTSQuery(q string) (string, bool) {
 	if len(q) > MaxSearchLength {
 		q = q[:MaxSearchLength]
 	}
+	notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
 	var terms []string
+	last := ""
 	for _, w := range strings.Fields(q) {
-		if !strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		// The tokens of a word (backup.sh: backup, sh) make a phrase;
+		// quotes and operators are only punctuation.
+		tokens := strings.FieldsFunc(w, notWord)
+		if len(tokens) == 0 {
 			continue
 		}
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
+		terms = append(terms, `"`+strings.Join(tokens, " ")+`"`)
+		last = tokens[len(tokens)-1]
 		if len(terms) == MaxSearchTerms {
 			break
 		}
@@ -59,8 +66,9 @@ func FTSQuery(q string) (string, bool) {
 	if len(terms) == 0 {
 		return "", false
 	}
-	if last := terms[len(terms)-1]; len([]rune(last)) >= 4 {
-		terms[len(terms)-1] = last + "*"
+	// The word being typed matches as a prefix, once long enough.
+	if utf8.RuneCountInString(last) >= 4 {
+		terms[len(terms)-1] += "*"
 	}
 	return strings.Join(terms, " "), true
 }

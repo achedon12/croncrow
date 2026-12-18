@@ -74,7 +74,6 @@ type auditNote struct {
 	targetID   int64
 	target     string
 	details    []string
-	skip       bool
 }
 
 type auditKey struct{}
@@ -95,14 +94,6 @@ func auditTarget(r *http.Request, typ string, id int64, name string) {
 func auditDetail(r *http.Request, format string, args ...any) {
 	if n := noteFrom(r); n != nil {
 		n.details = append(n.details, fmt.Sprintf(format, args...))
-	}
-}
-
-// auditSkip keeps a successful request out of the log (it changed
-// nothing).
-func auditSkip(r *http.Request) {
-	if n := noteFrom(r); n != nil {
-		n.skip = true
 	}
 }
 
@@ -144,7 +135,7 @@ func (s *Server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 		note := &auditNote{}
 		rec := &statusRecorder{ResponseWriter: w}
 		h(rec, r.WithContext(context.WithValue(r.Context(), auditKey{}, note)))
-		if rec.status >= 400 || note.skip {
+		if rec.status >= 400 {
 			return
 		}
 		if note.targetID == 0 && note.targetType == "" {

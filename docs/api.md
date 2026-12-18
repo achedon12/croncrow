@@ -672,7 +672,7 @@ successful run (`recovered` in its timeline) or by an admin.
 | GET | `/api/incidents/{id}` | | `Incident` with `events` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
-| POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: the new event |
+| POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: `Incident` with `events` |
 
 `status`: `active` (open or acknowledged), `open`, `acknowledged`,
 `resolved`. `q` searches the title, the job and the host.
