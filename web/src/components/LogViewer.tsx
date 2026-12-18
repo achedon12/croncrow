@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronDown, ChevronUp, Search, TriangleAlert, WrapText } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, Download, Maximize2, Minimize2, Search, TriangleAlert, WrapText } from 'lucide-react'
 import { highlightSegments, parseAnsi, stripAnsi, type AnsiPiece } from '../lib/ansi'
 import { cn } from '../lib/cn'
 import { useFormat } from '../lib/useFormat'
@@ -25,17 +25,28 @@ interface LogViewerProps {
   output: string
   truncated: boolean
   size: number
+  /** Shown in the toolbar, e.g. the run's start time. */
+  title?: ReactNode
+  /** Name of the downloaded file, without extension. */
+  fileName?: string
 }
 
-/** Terminal output with ANSI colours, search, line wrapping and copy. Always dark, like a terminal. */
-export function LogViewer({ output, truncated, size }: LogViewerProps) {
+const toolButton = 'text-code-muted hover:bg-white/10 hover:text-code-fg focus-visible:outline-code-mark disabled:opacity-40'
+
+/**
+ * Terminal output with ANSI colours, line numbers, search with highlights,
+ * wrapping, copy, download and full screen. Dark in every theme, like a terminal.
+ */
+export function LogViewer({ output, truncated, size, title, fileName = 'output' }: LogViewerProps) {
   const { t, tn } = useI18n()
   const f = useFormat()
   const searchId = useId()
   const [query, setQuery] = useState('')
   const [current, setCurrent] = useState(0)
   const [wrap, setWrap] = useState(true)
+  const [fullscreen, setFullscreen] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
 
   const segments = useMemo(() => parseAnsi(output), [output])
   const { pieces, count } = useMemo(() => highlightSegments(segments, query), [segments, query])
@@ -50,6 +61,21 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
     const left = mark.offsetLeft - box.clientWidth / 3
     box.scrollTo({ top: Math.max(0, top), left: Math.max(0, left) })
   }, [active, count, query])
+
+  // Full screen: Escape leaves it, and the page behind doesn't scroll.
+  useEffect(() => {
+    if (!fullscreen) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setFullscreen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = previous
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [fullscreen])
 
   const step = (delta: number) => {
     if (!count) return
@@ -66,16 +92,42 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
     }
   }
 
+  const download = () => {
+    const blob = new Blob([stripAnsi(output)], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${fileName.replace(/[^\w.-]+/g, '-')}.txt`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   const gutter = String(lines.length).length
 
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-[#111216] text-[#e6e6e3] dark:border-line">
-      <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-2 py-2 sm:px-3">
-        <div className="relative min-w-0 flex-1 basis-48">
+    <div
+      ref={root}
+      className={cn(
+        'flex flex-col overflow-hidden border border-code-border bg-code text-code-fg',
+        fullscreen ? 'fixed inset-0 z-[70] rounded-none pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]' : 'rounded-xl',
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2 border-b border-code-border bg-code-bar px-2 py-1.5 sm:flex-nowrap sm:px-3">
+        <div className="flex min-w-0 items-center gap-2 pl-1 sm:max-w-[40%]">
+          <span aria-hidden="true" className="hidden gap-1.5 sm:flex">
+            <span className="size-2.5 rounded-full bg-white/15" />
+            <span className="size-2.5 rounded-full bg-white/15" />
+            <span className="size-2.5 rounded-full bg-white/15" />
+          </span>
+          {title ? <span className="truncate font-mono text-xs text-code-muted">{title}</span> : null}
+        </div>
+        <div className="relative order-last min-w-0 flex-1 basis-full sm:order-none sm:ml-auto sm:max-w-72 sm:basis-auto">
           <label htmlFor={searchId} className="sr-only">
             {t('log.search')}
           </label>
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-[#a9abb0]" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-code-muted" aria-hidden="true" />
           <input
             id={searchId}
             type="search"
@@ -88,60 +140,49 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
             placeholder={t('log.searchPlaceholder')}
             autoComplete="off"
             spellCheck={false}
-            className="h-10 w-full rounded-lg border border-white/15 bg-white/5 pl-8 pr-24 text-sm text-[#f6f4ef] placeholder:text-[#a9abb0] focus-visible:border-amber focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-amber/30 sm:h-9"
+            className="h-9 w-full rounded-md border border-code-border bg-code pl-8 pr-20 text-base text-code-fg placeholder:text-code-muted focus-visible:border-code-mark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-code-mark/30 sm:h-8 sm:text-13"
           />
           {query ? (
-            <span
-              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#a9abb0] tabular-nums"
-              aria-live="polite"
-            >
+            <span className="tabular pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-code-muted" aria-live="polite">
               {count ? t('log.matchPosition', { current: active + 1, count }) : t('log.noMatch')}
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-0.5">
-          <IconButton
-            label={t('log.prevMatch')}
-            size="sm"
-            onClick={() => step(-1)}
-            disabled={!count}
-            className="text-[#c9cacd] hover:bg-white/10 hover:text-white focus-visible:outline-amber"
-          >
+        <div className="ml-auto flex items-center gap-0.5 sm:ml-0">
+          <IconButton label={t('log.prevMatch')} size="sm" onClick={() => step(-1)} disabled={!count} className={toolButton}>
             <ChevronUp className="size-4" aria-hidden="true" />
           </IconButton>
-          <IconButton
-            label={t('log.nextMatch')}
-            size="sm"
-            onClick={() => step(1)}
-            disabled={!count}
-            className="text-[#c9cacd] hover:bg-white/10 hover:text-white focus-visible:outline-amber"
-          >
+          <IconButton label={t('log.nextMatch')} size="sm" onClick={() => step(1)} disabled={!count} className={toolButton}>
             <ChevronDown className="size-4" aria-hidden="true" />
           </IconButton>
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-code-border" />
           <IconButton
             label={t('log.wrap')}
             size="sm"
             aria-pressed={wrap}
             onClick={() => setWrap((w) => !w)}
-            className={cn(
-              'hover:bg-white/10 hover:text-white focus-visible:outline-amber',
-              wrap ? 'bg-white/10 text-amber' : 'text-[#c9cacd]',
-            )}
+            className={cn(toolButton, wrap && 'bg-white/10 text-code-fg')}
           >
             <WrapText className="size-4" aria-hidden="true" />
           </IconButton>
-          <CopyButton
-            iconOnly
-            text={() => stripAnsi(output)}
-            label={t('log.copy')}
-            className="text-[#c9cacd] hover:bg-white/10 hover:text-white focus-visible:outline-amber"
-          />
+          <CopyButton iconOnly text={() => stripAnsi(output)} label={t('log.copy')} className={toolButton} />
+          <IconButton label={t('log.download')} size="sm" onClick={download} className={toolButton}>
+            <Download className="size-4" aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={fullscreen ? t('log.exitFullscreen') : t('log.fullscreen')}
+            size="sm"
+            onClick={() => setFullscreen((value) => !value)}
+            className={toolButton}
+          >
+            {fullscreen ? <Minimize2 className="size-4" aria-hidden="true" /> : <Maximize2 className="size-4" aria-hidden="true" />}
+          </IconButton>
         </div>
       </div>
 
       {truncated ? (
-        <p className="flex items-start gap-2 border-b border-white/10 bg-amber/10 px-3 py-2 text-[0.8125rem] text-[#ffd58a]">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <p className="flex items-start gap-2 border-b border-code-border bg-[#f5a524]/10 px-3 py-2 text-xs text-[#ffd58a]">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
           {t('log.truncated', { size: f.bytes(size) })}
         </p>
       ) : null}
@@ -153,15 +194,18 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
         // Focusable so the output can be scrolled with the keyboard.
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        className="relative max-h-[28rem] overflow-auto overscroll-contain py-2 font-mono text-[0.8125rem] leading-[1.6] focus-visible:outline-offset-[-2px] focus-visible:outline-amber sm:max-h-[34rem]"
+        className={cn(
+          'scroll-code relative overflow-auto overscroll-contain py-2 font-mono text-[0.8125rem] leading-[1.65] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-code-mark',
+          fullscreen ? 'min-h-0 flex-1' : 'max-h-[28rem] sm:max-h-[36rem]',
+        )}
       >
         <div className={cn(wrap ? 'min-w-0' : 'w-max min-w-full')}>
           {lines.map((line, index) => (
-            <div key={index} className="flex hover:bg-white/[0.03]">
+            <div key={index} className="flex hover:bg-white/[0.035]">
               <span
                 aria-hidden="true"
-                className="sticky left-0 shrink-0 select-none bg-[#111216] pl-3 pr-3 text-right text-[#6b6e75] tabular-nums"
-                style={{ width: `${gutter + 2.5}ch` }}
+                className="tabular sticky left-0 shrink-0 select-none bg-code pr-4 pl-3 text-right text-code-gutter"
+                style={{ width: `${gutter + 3}ch` }}
               >
                 {index + 1}
               </span>
@@ -175,7 +219,7 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
                           data-match={piece.match}
                           className={cn(
                             'rounded-[2px]',
-                            piece.match === active ? 'bg-amber text-ink' : cn(piece.className, 'bg-amber/30 text-[inherit]'),
+                            piece.match === active ? 'bg-code-mark text-code-mark-fg' : cn(piece.className, 'bg-code-mark/30 text-[inherit]'),
                           )}
                           style={piece.match === active ? undefined : piece.style}
                         >
@@ -191,6 +235,10 @@ export function LogViewer({ output, truncated, size }: LogViewerProps) {
             </div>
           ))}
         </div>
+      </div>
+      <div className="tabular flex items-center justify-between gap-3 border-t border-code-border bg-code-bar px-3 py-1.5 text-[0.6875rem] text-code-muted">
+        <span>{tn('log.lines', lines.length)}</span>
+        <span>{f.bytes(size)}</span>
       </div>
       <p className="sr-only" aria-live="polite">
         {query && count ? tn('log.matches', count) : ''}

@@ -1,28 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { ListChecks, Search, SearchX, X } from 'lucide-react'
-import { useHosts, useJobs } from '../lib/queries'
+import { useHosts, useJobs, useOverview } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
-import {
-  JOB_STATUSES,
-  JOB_TYPES,
-  JOBS_PER_PAGE,
-  activeFilterCount,
-  jobFiltersToParams,
-  parseJobFilters,
-  updateJobFilters,
-} from '../lib/filters'
+import { JOB_STATUSES, JOB_TYPES, JOBS_PER_PAGE, activeFilterCount, jobFiltersToParams, parseJobFilters, updateJobFilters } from '../lib/filters'
 import { useI18n } from '../i18n/useI18n'
+import { useFormat } from '../lib/useFormat'
+import { cn } from '../lib/cn'
 import type { JobFilters, JobStatus, JobType } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Card } from '../components/ui/Card'
-import { Input, Select } from '../components/ui/Form'
-import { Button } from '../components/ui/Button'
+import { control, Select } from '../components/ui/Form'
+import { Button, ButtonLink } from '../components/ui/Button'
 import { EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../components/ui/Skeleton'
 import { Pagination } from '../components/ui/Pagination'
-import { JobList } from '../components/JobList'
-import { cn } from '../lib/cn'
+import { JOB_STATUS, toneText } from '../components/ui/status'
+import { JobTable } from '../components/jobs/JobTable'
 
 function useJobFilters() {
   const [params, setParams] = useSearchParams()
@@ -52,12 +46,12 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
   }, [text, value])
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0 flex-1">
       <label htmlFor={id} className="sr-only">
         {t('jobs.search')}
       </label>
-      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-      <Input
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-fg-3" aria-hidden="true" />
+      <input
         id={id}
         type="search"
         name="q"
@@ -66,8 +60,40 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
         placeholder={t('jobs.searchPlaceholder')}
         autoComplete="off"
         spellCheck={false}
-        className="pl-9"
+        className={cn(control, 'h-10 pl-9 sm:h-9 pointer-coarse:h-11')}
       />
+    </div>
+  )
+}
+
+/** Status filter as chips, with the fleet-wide count of each status. */
+function StatusChips({ value, onChange }: { value: JobStatus | undefined; onChange: (status: JobStatus | undefined) => void }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const overview = useOverview()
+  const counts = overview.data?.jobs
+  const chip = (active: boolean) =>
+    cn(
+      'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-13 font-medium transition-colors duration-150 pointer-coarse:h-10',
+      active ? 'border-fg bg-fg text-canvas' : 'border-border bg-surface text-fg-2 hover:border-border-strong hover:text-fg',
+    )
+  return (
+    <div role="group" aria-label={t('jobs.status')} className="flex flex-wrap gap-1.5">
+      <button type="button" aria-pressed={!value} onClick={() => onChange(undefined)} className={chip(!value)}>
+        {t('jobs.allStatuses')}
+        {counts ? <span className="tabular opacity-70">{f.number(counts.total)}</span> : null}
+      </button>
+      {JOB_STATUSES.map((status) => {
+        const active = value === status
+        const { icon: Icon, tone } = JOB_STATUS[status]
+        return (
+          <button key={status} type="button" aria-pressed={active} onClick={() => onChange(active ? undefined : status)} className={chip(active)}>
+            <Icon className={cn('size-3.5', active ? 'text-canvas' : toneText[tone])} aria-hidden="true" />
+            {t(`status.${status}`)}
+            {counts ? <span className="tabular opacity-70">{f.number(counts[status])}</span> : null}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -79,77 +105,51 @@ export function JobsPage() {
   const jobs = useJobs(filters)
   const hosts = useHosts()
   const active = activeFilterCount(filters)
-  const hostId = useId()
-  const typeId = useId()
-  const statusId = useId()
 
-  const change = (patch: Partial<Omit<JobFilters, 'page'>>, replace = false) =>
-    set(updateJobFilters(filters, patch), replace)
+  const change = (patch: Partial<Omit<JobFilters, 'page'>>, replace = false) => set(updateJobFilters(filters, patch), replace)
 
   return (
     <>
       <PageHeader title={t('jobs.title')} lead={t('jobs.lead')} />
 
-      <div role="search" className="mb-4 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-[minmax(0,1fr)_repeat(3,11rem)]">
-        <div className="col-span-2 lg:col-span-1">
+      <div role="search" aria-label={t('jobs.filters')} className="mb-4 space-y-3">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <SearchBox value={filters.q ?? ''} onChange={(q) => change({ q: q.trim() || undefined }, true)} />
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <Select
+              aria-label={t('jobs.host')}
+              value={filters.host ?? ''}
+              onChange={(event) => change({ host: event.target.value ? Number(event.target.value) : undefined })}
+              wrapperClassName="sm:w-44"
+            >
+              <option value="">{t('jobs.allHosts')}</option>
+              {hosts.data?.map((host) => (
+                <option key={host.id} value={host.id}>
+                  {host.hostname}
+                </option>
+              ))}
+            </Select>
+            <Select
+              aria-label={t('jobs.type')}
+              value={filters.type ?? ''}
+              onChange={(event) => change({ type: (event.target.value || undefined) as JobType | undefined })}
+              wrapperClassName="sm:w-44"
+            >
+              <option value="">{t('jobs.allTypes')}</option>
+              {JOB_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {t(`type.${type}`)}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
-        <div className="col-span-2 sm:col-span-1 lg:col-span-1">
-          <label htmlFor={hostId} className="sr-only">
-            {t('jobs.host')}
-          </label>
-          <Select
-            id={hostId}
-            value={filters.host ?? ''}
-            onChange={(event) => change({ host: event.target.value ? Number(event.target.value) : undefined })}
-          >
-            <option value="">{t('jobs.allHosts')}</option>
-            {hosts.data?.map((host) => (
-              <option key={host.id} value={host.id}>
-                {host.hostname}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="sm:col-span-1">
-          <label htmlFor={typeId} className="sr-only">
-            {t('jobs.type')}
-          </label>
-          <Select
-            id={typeId}
-            value={filters.type ?? ''}
-            onChange={(event) => change({ type: (event.target.value || undefined) as JobType | undefined })}
-          >
-            <option value="">{t('jobs.allTypes')}</option>
-            {JOB_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {t(`type.${type}`)}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="sm:col-span-1 lg:col-span-1">
-          <label htmlFor={statusId} className="sr-only">
-            {t('jobs.status')}
-          </label>
-          <Select
-            id={statusId}
-            value={filters.status ?? ''}
-            onChange={(event) => change({ status: (event.target.value || undefined) as JobStatus | undefined })}
-          >
-            <option value="">{t('jobs.allStatuses')}</option>
-            {JOB_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {t(`status.${status}`)}
-              </option>
-            ))}
-          </Select>
-        </div>
+        <StatusChips value={filters.status} onChange={(status) => change({ status })} />
       </div>
 
-      <div className="mb-3 flex min-h-9 items-center justify-between gap-3">
-        <p className="text-sm text-muted tabular-nums" aria-live="polite">
-          {jobs.data ? tn('jobs.count', jobs.data.total) : ' '}
+      <div className="mb-2.5 flex min-h-8 items-center justify-between gap-3">
+        <p className="tabular text-13 text-fg-3" aria-live="polite">
+          {jobs.data ? tn('jobs.count', jobs.data.total) : ' '}
         </p>
         {active > 0 ? (
           <Button size="sm" variant="ghost" onClick={() => set({ page: 1 })} icon={<X className="size-4" aria-hidden="true" />}>
@@ -158,7 +158,7 @@ export function JobsPage() {
         ) : null}
       </div>
 
-      <Card className={cn('overflow-hidden transition-opacity duration-150', jobs.isPlaceholderData && 'opacity-60')}>
+      <Card className={cn('overflow-clip transition-opacity duration-150', jobs.isPlaceholderData && 'opacity-60')}>
         {jobs.isPending ? (
           <LoadingRegion label={t('common.loading')}>
             <SkeletonRows rows={8} />
@@ -174,11 +174,20 @@ export function JobsPage() {
               action={<Button onClick={() => set({ page: 1 })}>{t('jobs.clear')}</Button>}
             />
           ) : (
-            <EmptyState icon={ListChecks} title={t('jobs.emptyTitle')} body={t('jobs.emptyBody')} />
+            <EmptyState
+              icon={ListChecks}
+              title={t('jobs.emptyTitle')}
+              body={t('jobs.emptyBody')}
+              action={
+                <ButtonLink to="/agents?create=1" variant="primary">
+                  {t('overview.emptyAction')}
+                </ButtonLink>
+              }
+            />
           )
         ) : (
           <>
-            <JobList jobs={jobs.data.items} />
+            <JobTable jobs={jobs.data.items} />
             <Pagination
               page={filters.page}
               perPage={JOBS_PER_PAGE}

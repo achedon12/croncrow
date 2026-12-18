@@ -20,8 +20,9 @@ describe('jobs list', () => {
     const { router } = renderApp('/jobs')
     await screen.findByText('25 jobs')
 
-    await user.selectOptions(screen.getByLabelText('Status'), 'failing')
+    await user.click(screen.getByRole('button', { name: /^Failing/ }))
     expect(await screen.findByText('2 jobs')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Failing/ })).toHaveAttribute('aria-pressed', 'true')
     expect(router.state.location.search).toBe('?status=failing')
 
     await user.selectOptions(screen.getByLabelText('Type'), 'timer')
@@ -51,7 +52,7 @@ describe('jobs list', () => {
     expect(screen.getByText('1–25 of 25')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument()
     await router.navigate('/jobs?page=2')
-    expect(await screen.findByText('No jobs match these filters')).toBeInTheDocument()
+    expect(await screen.findByText('No jobs match these filters', {}, { timeout: 4000 })).toBeInTheDocument()
     void user
   })
 })

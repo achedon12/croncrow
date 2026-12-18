@@ -1,17 +1,33 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Hourglass, Lock, Radar, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Check, Hourglass, Lock, Radar, ShieldCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import type { Host, JobDetail } from '../../lib/types'
-import { Section } from '../../components/ui/Card'
+import { Panel } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
+import { Callout } from '../../components/ui/States'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/toast-context'
 import { trackingBlocker, wrappedCommand } from '../../lib/tracking'
+
+/** What full tracking gives, in three short lines. */
+function Benefits() {
+  const { t } = useI18n()
+  return (
+    <ul className="space-y-1.5 text-13 text-fg-2">
+      {[t('tracking.benefit1'), t('tracking.benefit2'), t('tracking.benefit3')].map((line) => (
+        <li key={line} className="flex items-start gap-2">
+          <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
+          {line}
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undefined }) {
   const { t } = useI18n()
@@ -27,7 +43,7 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
       queryClient.setQueryData<JobDetail>(keys.job(job.id), (old) => (old ? { ...old, full_tracking_pending: true } : old))
       void queryClient.invalidateQueries({ queryKey: keys.job(job.id) })
       setConfirm(false)
-      toast.show(t('tracking.requested'))
+      toast.show(t('tracking.requested'), 'success')
     },
   })
 
@@ -36,7 +52,7 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
       {t('tracking.pending')}
     </Badge>
   ) : job.full_tracking ? (
-    <Badge tone="ok" icon={ShieldCheck}>
+    <Badge tone="success" icon={ShieldCheck}>
       {t('tracking.on')}
     </Badge>
   ) : (
@@ -46,31 +62,29 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
   )
 
   return (
-    <Section id="tracking" title={t('tracking.title')} actions={job.trackable ? status : null}>
+    <Panel
+      id="tracking"
+      title={t('tracking.title')}
+      icon={<Radar className="size-4" aria-hidden="true" />}
+      actions={job.trackable ? status : null}
+      className="h-full"
+    >
       {!job.trackable ? (
-        <p className="text-sm leading-relaxed text-muted">{blocker}</p>
+        <p className="text-sm text-fg-2">{blocker}</p>
       ) : (
-        <div className="space-y-4 text-sm leading-relaxed">
-          {job.full_tracking_pending ? (
-            <p className="text-muted">{t('tracking.pendingHelp')}</p>
-          ) : (
-            <p className="text-muted">{job.full_tracking ? t('tracking.activeWhat') : t('tracking.what')}</p>
-          )}
+        <div className="space-y-4 text-sm">
+          <p className="text-fg-2">
+            {job.full_tracking_pending ? t('tracking.pendingHelp') : job.full_tracking ? t('tracking.activeWhat') : t('tracking.what')}
+          </p>
+          {!job.full_tracking && !job.full_tracking_pending ? <Benefits /> : null}
           {job.tracking_error ? (
-            <p role="alert" className="flex items-start gap-2 rounded-lg bg-danger-soft px-3 py-2.5 text-danger">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span>{t('tracking.agentError', { error: job.tracking_error })}</span>
-            </p>
+            <Callout tone="danger" role="alert">
+              {t('tracking.agentError', { error: job.tracking_error })}
+            </Callout>
           ) : null}
-          {blocker ? (
-            <p className="flex items-start gap-2 rounded-lg bg-subtle px-3 py-2.5 text-fg">
-              <Lock className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
-              <span>{blocker}</span>
-            </p>
-          ) : null}
+          {blocker ? <Callout icon={Lock}>{blocker}</Callout> : null}
           <Button
             variant={enabling ? 'primary' : 'secondary'}
-            className="w-full"
             disabled={Boolean(blocker) || job.full_tracking_pending}
             onClick={() => {
               mutation.reset()
@@ -94,15 +108,18 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
         error={mutation.isError ? errorMessage(mutation.error, t) : null}
       >
         {enabling ? (
-          <div className="space-y-3 text-sm leading-relaxed text-muted">
+          <div className="space-y-3 text-sm text-fg-2">
             <p>{t('tracking.how')}</p>
-            <pre className="whitespace-pre-wrap break-all rounded-lg bg-subtle px-3 py-2.5 font-mono text-[0.8125rem] text-fg">
+            <pre
+              className="whitespace-pre-wrap break-all rounded-lg border border-code-border bg-code px-3 py-2.5 font-mono text-[0.8125rem] text-code-fg"
+              translate="no"
+            >
               {wrappedCommand(job)}
             </pre>
             <p>{t('tracking.keeps')}</p>
           </div>
         ) : null}
       </ConfirmDialog>
-    </Section>
+    </Panel>
   )
 }

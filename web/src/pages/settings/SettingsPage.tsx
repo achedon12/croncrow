@@ -1,4 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useSearchParams } from 'react-router'
+import { Palette, Server, UserRound } from 'lucide-react'
+import { cn } from '../../lib/cn'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
@@ -8,13 +11,13 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useI18n } from '../../i18n/useI18n'
 import type { Settings } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { Section } from '../../components/ui/Card'
+import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Field, Input } from '../../components/ui/Form'
 import { ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
-import { LanguageSwitcher, ThemeSwitcher } from '../../components/layout/Preferences'
+import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout/Appearance'
 import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 
@@ -32,7 +35,7 @@ function AccountForm() {
     onSuccess: async () => {
       await queryClient.fetchQuery({ queryKey: keys.session, queryFn: fetchSession })
       setFormKey((k) => k + 1)
-      toast.show(t('settings.accountSaved'))
+      toast.show(t('settings.accountSaved'), 'success')
     },
     onError: (error) => {
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -66,7 +69,7 @@ function AccountForm() {
   }
 
   return (
-    <Section id="account" title={t('settings.account')} description={t('settings.accountLead')}>
+    <Panel id="account" title={t('settings.account')} description={t('settings.accountLead')}>
       <form key={formKey} onSubmit={submit} className="space-y-4" noValidate>
         <Field label={t('settings.email')}>
           <Input
@@ -96,7 +99,7 @@ function AccountForm() {
           </Button>
         </div>
       </form>
-    </Section>
+    </Panel>
   )
 }
 
@@ -110,7 +113,7 @@ function ServerForm({ settings }: { settings: Settings }) {
     mutationFn: api.updateSettings,
     onSuccess: (updated, sent) => {
       queryClient.setQueryData(keys.settings, updated ?? sent)
-      toast.show(t('settings.serverSaved'))
+      toast.show(t('settings.serverSaved'), 'success')
     },
   })
 
@@ -136,7 +139,7 @@ function ServerForm({ settings }: { settings: Settings }) {
   }
 
   return (
-    <Section id="server" title={t('settings.server')} description={t('settings.serverLead')}>
+    <Panel id="server" title={t('settings.server')} description={t('settings.serverLead')}>
       <form onSubmit={submit} className="space-y-4" noValidate>
         <Field label={t('settings.publicUrl')} help={t('settings.publicUrlHelp')} error={errors.public_url}>
           <Input
@@ -153,7 +156,7 @@ function ServerForm({ settings }: { settings: Settings }) {
           <Field
             label={
               <>
-                {t('settings.retention')} <span className="font-normal text-muted">({t('settings.days')})</span>
+                {t('settings.retention')} <span className="font-normal text-fg-3">({t('settings.days')})</span>
               </>
             }
             help={t('settings.retentionHelp')}
@@ -166,14 +169,14 @@ function ServerForm({ settings }: { settings: Settings }) {
               min={RETENTION.min}
               max={RETENTION.max}
               defaultValue={settings.retention_days}
-              className="tabular-nums"
+              className="tabular"
               autoComplete="off"
             />
           </Field>
           <Field
             label={
               <>
-                {t('settings.defaultGrace')} <span className="font-normal text-muted">({t('job.minutes')})</span>
+                {t('settings.defaultGrace')} <span className="font-normal text-fg-3">({t('job.minutes')})</span>
               </>
             }
             help={t('settings.defaultGraceHelp')}
@@ -186,7 +189,7 @@ function ServerForm({ settings }: { settings: Settings }) {
               min={GRACE.min}
               max={GRACE.max}
               defaultValue={settings.default_grace_minutes}
-              className="tabular-nums"
+              className="tabular"
               autoComplete="off"
             />
           </Field>
@@ -198,56 +201,121 @@ function ServerForm({ settings }: { settings: Settings }) {
           </Button>
         </div>
       </form>
-    </Section>
+    </Panel>
   )
 }
 
-function Preferences() {
+function AppearancePanel() {
   const { t } = useI18n()
   const health = useHealth()
+  const languageId = useId()
   return (
-    <Section id="preferences" title={t('settings.preferences')} description={t('settings.preferencesLead')}>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-1.5">
-          <p className="text-sm font-medium text-fg">{t('prefs.language')}</p>
-          <LanguageSwitcher />
-        </div>
-        <div className="space-y-1.5">
-          <p className="text-sm font-medium text-fg">{t('prefs.theme')}</p>
-          <ThemeSwitcher />
-        </div>
+    <div className="space-y-5">
+      <Panel id="theme" title={t('prefs.theme')} description={t('settings.themeLead')}>
+        <ThemePicker />
+      </Panel>
+      <div className="grid gap-5 md:grid-cols-2">
+        <Panel id="mode" title={t('prefs.mode')} description={t('settings.modeLead')}>
+          <ModePicker className="w-full [&>button]:flex-1" />
+        </Panel>
+        <Panel id="language" title={t('prefs.language')} description={t('settings.languageLead')}>
+          <label htmlFor={languageId} className="sr-only">
+            {t('prefs.language')}
+          </label>
+          <LanguagePicker id={languageId} />
+        </Panel>
       </div>
-      {health.data ? (
-        <p className="mt-5 border-t border-line pt-4 text-xs text-muted tabular-nums">
-          {t('settings.version', { version: health.data.version })}
-        </p>
-      ) : null}
-    </Section>
+      {health.data ? <p className="tabular px-1 text-xs text-fg-3">{t('settings.version', { version: health.data.version })}</p> : null}
+    </div>
   )
 }
+
+const TABS = [
+  { id: 'appearance', icon: Palette, label: 'settings.appearance' },
+  { id: 'server', icon: Server, label: 'settings.server' },
+  { id: 'account', icon: UserRound, label: 'settings.account' },
+] as const
+
+type TabId = (typeof TABS)[number]['id']
 
 export function SettingsPage() {
   const { t } = useI18n()
   useDocumentTitle(t('settings.title'))
   const settings = useSettings()
+  const [params, setParams] = useSearchParams()
+  const tabs = useRef<HTMLDivElement>(null)
+  const current: TabId = TABS.some((tab) => tab.id === params.get('tab')) ? (params.get('tab') as TabId) : 'appearance'
+
+  const select = (id: TabId, focus = false) => {
+    setParams(id === 'appearance' ? {} : { tab: id }, { replace: true })
+    if (focus) tabs.current?.querySelector<HTMLButtonElement>(`#tab-${id}`)?.focus()
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const index = TABS.findIndex((tab) => tab.id === current)
+    let next = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % TABS.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + TABS.length) % TABS.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = TABS.length - 1
+    if (next < 0) return
+    event.preventDefault()
+    select(TABS[next]!.id, true)
+  }
 
   return (
     <>
-      <PageHeader title={t('settings.title')} />
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-        <div className="space-y-6">
-          {settings.isPending ? (
-            <LoadingRegion label={t('common.loading')}>
-              <Skeleton className="h-80 rounded-xl" />
-            </LoadingRegion>
-          ) : settings.isError ? (
-            <ErrorState error={settings.error} onRetry={() => settings.refetch()} />
-          ) : (
-            <ServerForm settings={settings.data} />
-          )}
-          <Preferences />
+      <PageHeader title={t('settings.title')} lead={t('settings.lead')} />
+      <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)] xl:gap-10">
+        <div
+          ref={tabs}
+          role="tablist"
+          aria-label={t('settings.title')}
+          className="scroll-thin -mx-4 flex gap-1 overflow-x-auto border-b border-border px-4 lg:sticky lg:top-24 lg:mx-0 lg:flex-col lg:overflow-visible lg:border-b-0 lg:px-0"
+        >
+          {TABS.map(({ id, icon: Icon, label }) => {
+            const active = id === current
+            return (
+              <button
+                key={id}
+                id={`tab-${id}`}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-controls={`panel-${id}`}
+                tabIndex={active ? 0 : -1}
+                onClick={() => select(id)}
+                onKeyDown={onKeyDown}
+                className={cn(
+                  'relative flex h-10 shrink-0 items-center gap-2 px-3 text-sm font-medium transition-colors duration-150 lg:h-9 lg:rounded-lg',
+                  active
+                    ? 'text-fg after:absolute after:inset-x-2 after:-bottom-px after:h-0.5 after:rounded-full after:bg-accent lg:bg-surface lg:shadow-xs lg:ring-1 lg:ring-border lg:after:hidden'
+                    : 'text-fg-3 hover:text-fg lg:hover:bg-surface-2',
+                )}
+              >
+                <Icon className={cn('size-4', active && 'text-accent-text')} aria-hidden="true" />
+                {t(label)}
+              </button>
+            )
+          })}
         </div>
-        <AccountForm />
+        <div id={`panel-${current}`} role="tabpanel" aria-labelledby={`tab-${current}`} className="min-w-0 max-w-3xl">
+          {current === 'appearance' ? (
+            <AppearancePanel />
+          ) : current === 'server' ? (
+            settings.isPending ? (
+              <LoadingRegion label={t('common.loading')}>
+                <Skeleton className="h-80 rounded-xl" />
+              </LoadingRegion>
+            ) : settings.isError ? (
+              <ErrorState error={settings.error} onRetry={() => settings.refetch()} />
+            ) : (
+              <ServerForm settings={settings.data} />
+            )
+          ) : (
+            <AccountForm />
+          )}
+        </div>
       </div>
     </>
   )

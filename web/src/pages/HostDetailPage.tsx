@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ListChecks, ServerOff, Trash2 } from 'lucide-react'
+import { Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
 import { api } from '../lib/api'
 import { errorMessage, isNotFound } from '../lib/errors'
 import { useHost } from '../lib/queries'
@@ -10,7 +10,7 @@ import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
 import type { HostDetail } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
-import { Card, Section } from '../components/ui/Card'
+import { Card, Panel } from '../components/ui/Card'
 import { HostStatusBadge } from '../components/ui/Badge'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
@@ -18,18 +18,18 @@ import { EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
-import { JobList } from '../components/JobList'
+import { JobTable } from '../components/jobs/JobTable'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
     // Wide values (the OS name) take the full row on phones and wrap instead of being cut.
     <div className={cn('min-w-0', wide && 'col-span-2 sm:col-span-1')}>
-      <dt className="text-xs text-muted">{label}</dt>
+      <dt className="text-xs text-fg-3">{label}</dt>
       <dd
         className={cn(
-          'mt-0.5 text-fg',
+          'mt-1 text-fg',
           mono ? 'font-mono text-[0.8125rem]' : 'text-sm',
-          wide ? 'break-words' : 'truncate',
+          wide ? 'wrap-break-word' : 'truncate',
         )}
       >
         {children}
@@ -41,9 +41,8 @@ function Info({ label, children, mono, wide }: { label: string; children: ReactN
 function HostInfo({ host }: { host: HostDetail }) {
   const { t } = useI18n()
   return (
-    <Card className="p-4 sm:p-5">
-      <h2 className="sr-only">{t('host.details')}</h2>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
+    <Panel id="host-info" title={t('host.details')} icon={<InfoIcon className="size-4" aria-hidden="true" />}>
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
         <Info label={t('host.os')} wide>{host.os || '—'}</Info>
         <Info label={t('host.kernel')} mono>
           {host.kernel || '—'}
@@ -63,12 +62,12 @@ function HostInfo({ host }: { host: HostDetail }) {
           {host.last_seen_at ? <RelativeTime value={host.last_seen_at} /> : t('common.never')}
         </Info>
       </dl>
-    </Card>
+    </Panel>
   )
 }
 
 export function HostDetailPage() {
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const id = Number(useParams().id)
   const host = useHost(id)
   const navigate = useNavigate()
@@ -76,7 +75,7 @@ export function HostDetailPage() {
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
   useDocumentTitle(host.data?.hostname ?? t('host.title'))
-  const back = { to: '/hosts', label: t('nav.hosts') }
+  const back = { to: '/hosts', label: t('hosts.title') }
 
   const remove = useMutation({
     mutationFn: () => api.deleteHost(id),
@@ -84,7 +83,7 @@ export function HostDetailPage() {
       const hostname = host.data?.hostname ?? ''
       queryClient.removeQueries({ queryKey: ['hosts', id] })
       void queryClient.invalidateQueries()
-      toast.show(t('host.deleted', { hostname }))
+      toast.show(t('host.deleted', { hostname }), 'success')
       navigate('/hosts', { replace: true })
     },
   })
@@ -95,7 +94,7 @@ export function HostDetailPage() {
         <Skeleton className="mb-3 h-4 w-16" />
         <Skeleton className="h-8 w-56" />
         <Skeleton className="mt-8 h-32 rounded-xl" />
-        <div className="mt-6 rounded-xl border border-line bg-surface">
+        <div className="mt-5 rounded-xl border border-border bg-surface">
           <SkeletonRows rows={5} />
         </div>
       </LoadingRegion>
@@ -107,7 +106,7 @@ export function HostDetailPage() {
         <PageHeader title={t('host.title')} back={back} />
         <Card>
           {isNotFound(host.error) ? (
-            <EmptyState icon={ServerOff} title={t('host.notFound')} action={<ButtonLink to="/hosts">{t('nav.hosts')}</ButtonLink>} />
+            <EmptyState icon={ServerOff} title={t('host.notFound')} action={<ButtonLink to="/hosts">{t('hosts.title')}</ButtonLink>} />
           ) : (
             <ErrorState error={host.error} onRetry={() => host.refetch()} />
           )}
@@ -123,10 +122,27 @@ export function HostDetailPage() {
       <PageHeader
         title={<span translate="no">{data.hostname}</span>}
         back={back}
-        meta={<HostStatusBadge status={data.status} />}
+        leading={
+          <span
+            className={cn(
+              'mt-0.5 hidden size-10 shrink-0 place-items-center rounded-xl sm:grid',
+              data.status === 'offline' ? 'bg-danger-soft text-danger' : 'bg-surface-2 text-fg-2',
+            )}
+          >
+            {data.status === 'offline' ? <ServerOff className="size-5" aria-hidden="true" /> : <Server className="size-5" aria-hidden="true" />}
+          </span>
+        }
+        meta={
+          <>
+            <HostStatusBadge status={data.status} />
+            <span className="text-13 text-fg-3">
+              {data.os} · <span className="font-mono">{data.arch}</span>
+            </span>
+          </>
+        }
         actions={
           <Button
-            variant="secondary"
+            variant="danger-ghost"
             onClick={() => {
               remove.reset()
               setConfirm(true)
@@ -137,16 +153,28 @@ export function HostDetailPage() {
           </Button>
         }
       />
-      <div className="space-y-6">
+      <div className="space-y-5">
         <HostInfo host={data} />
-        <Section id="host-jobs" title={t('host.jobs')} bodyClassName="p-0" actions={<span className="text-sm text-muted tabular-nums">{jobs.length}</span>}>
-          {jobs.length ? <JobList jobs={jobs} showHost={false} /> : <EmptyState compact icon={ListChecks} title={t('host.noJobs')} />}
-        </Section>
+        <Panel
+          id="host-jobs"
+          title={t('host.jobs')}
+          icon={<ListChecks className="size-4" aria-hidden="true" />}
+          bodyClassName="p-0 sm:p-0 overflow-clip rounded-b-xl"
+          actions={<span className="tabular rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-fg-2">{jobs.length}</span>}
+        >
+          {jobs.length ? (
+            <JobTable jobs={jobs} showHost={false} stickyHeader={false} />
+          ) : (
+            <div className="p-4">
+              <EmptyState compact icon={ListChecks} title={t('host.noJobs')} />
+            </div>
+          )}
+        </Panel>
       </div>
       <ConfirmDialog
         open={confirm}
         title={t('host.deleteTitle', { hostname: data.hostname })}
-        body={t('host.deleteBody', { count: data.jobs.length })}
+        body={tn('host.deleteBody', data.jobs.length)}
         confirmLabel={t('host.deleteConfirm')}
         onConfirm={() => remove.mutate()}
         onClose={() => setConfirm(false)}

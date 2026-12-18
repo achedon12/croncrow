@@ -9,7 +9,8 @@ import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useI18n } from '../i18n/useI18n'
 import { Button } from '../components/ui/Button'
 import { Field, Input } from '../components/ui/Form'
-import { InlineError } from '../components/ui/States'
+import { Callout, InlineError } from '../components/ui/States'
+import { Clock } from 'lucide-react'
 import { FullPageLoader } from '../components/layout/AppShell'
 import { AuthLayout } from './AuthLayout'
 
@@ -46,20 +47,20 @@ export function LoginPage() {
 
   return (
     <AuthLayout title={t('login.title')} lead={t('login.lead')}>
-      <form onSubmit={submit} className="space-y-4" noValidate={false}>
+      <form onSubmit={submit} className="space-y-4">
         {params.get('expired') && !error ? (
-          <p role="status" className="rounded-lg bg-accent-soft px-3 py-2.5 text-sm text-fg">
+          <Callout role="status" icon={Clock}>
             {t('login.expired')}
-          </p>
+          </Callout>
         ) : null}
         <Field label={t('login.email')}>
-          <Input name="email" type="email" autoComplete="username" required spellCheck={false} autoCapitalize="none" />
+          <Input name="email" type="email" autoComplete="username" required spellCheck={false} autoCapitalize="none" placeholder="you@example.com" />
         </Field>
         <Field label={t('login.password')}>
           <Input name="password" type="password" autoComplete="current-password" required />
         </Field>
         {error ? <InlineError>{error}</InlineError> : null}
-        <Button type="submit" variant="primary" className="w-full" loading={pending}>
+        <Button type="submit" variant="primary" className="h-10 w-full" loading={pending}>
           {pending ? t('login.submitting') : t('login.submit')}
         </Button>
       </form>

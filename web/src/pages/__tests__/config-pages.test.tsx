@@ -11,21 +11,39 @@ describe('agents', () => {
     renderApp('/agents')
     await user.click((await screen.findAllByRole('button', { name: 'Create Token' }))[0]!)
     const form = await screen.findByRole('dialog', { name: 'Create Token' })
+    expect(within(form).getByLabelText('Expires')).toHaveValue('1')
+    expect(within(form).getByRole('radio', { name: 'Single use' })).toBeChecked()
     await user.type(within(form).getByLabelText('Name'), 'Staging')
+    await user.click(within(form).getByRole('radio', { name: 'Several servers' }))
+    const uses = within(form).getByLabelText('Number of servers')
+    await user.clear(uses)
+    await user.type(uses, '1')
+    await user.click(within(form).getByRole('button', { name: 'Create Token' }))
+    expect(within(form).getByText('Between 2 and 1000.')).toBeInTheDocument()
+    await user.clear(uses)
+    await user.type(uses, '3')
     await user.selectOptions(within(form).getByLabelText('Expires'), 'never')
     await user.click(within(form).getByRole('button', { name: 'Create Token' }))
 
     const created = await screen.findByRole('dialog', { name: 'Token created' })
     const token = within(created).getByTestId('enrollment-token').textContent!
     expect(token).toMatch(/^ccen_/)
-    expect(within(created).getByTestId('install-command')).toHaveTextContent(`--token ${token}`)
-    expect(db.state.tokens[0]).toMatchObject({ name: 'Staging', expires_at: null })
+    expect(within(created).getByTestId('install-command')).toHaveTextContent(
+      `curl -fsSL 'https://croncrow.example.com/install.sh' | sudo CRONCROW_TOKEN='${token}' sh`,
+    )
+    expect(db.state.tokens[0]).toMatchObject({ name: 'Staging', expires_at: null, uses: 3 })
     await user.click(within(created).getByRole('button', { name: 'Done' }))
 
+    expect(await screen.findByText('0 of 3')).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Revoke Staging' }))
     const confirm = await screen.findByRole('alertdialog', { name: 'Revoke Staging?' })
     await user.click(within(confirm).getByRole('button', { name: 'Revoke' }))
     await waitFor(() => expect(db.state.tokens[0]?.revoked).toBe(true))
+  })
+
+  it('opens the form straight away from an empty state link', async () => {
+    renderApp('/agents?create=1')
+    expect(await screen.findByRole('dialog', { name: 'Create Token' })).toBeInTheDocument()
   })
 })
 
@@ -74,6 +92,32 @@ describe('notifications', () => {
     expect(db.state.channels.find((c) => c.name === 'Phone')?.config.token).toBe('••••')
   })
 
+  it('shows a masked webhook URL and keeps it unless it is changed', async () => {
+    const user = userEvent.setup()
+    renderApp('/notifications')
+    expect(await screen.findByText('discord.com/api/webhooks/1311/••••')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit #infra-alerts' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit channel' })
+    expect(within(dialog).getByLabelText('URL')).toHaveValue('https://discord.com/api/webhooks/1311/••••')
+    expect(within(dialog).getByText('Leave unchanged to keep the current URL.')).toBeInTheDocument()
+    let sent: Record<string, unknown> | undefined
+    server.events.on('request:start', async ({ request }) => {
+      if (request.method === 'PUT') sent = (await request.clone().json()) as Record<string, unknown>
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect((sent?.config as Record<string, string>).url).toBeUndefined()
+    expect(db.state.channels.find((c) => c.id === 2)?.config.url).toBe('https://discord.com/api/webhooks/1311/x8Jd2QmZp4')
+    server.events.removeAllListeners()
+
+    await user.click(screen.getByRole('button', { name: 'Edit #infra-alerts' }))
+    const again = await screen.findByRole('dialog', { name: 'Edit channel' })
+    await user.clear(within(again).getByLabelText('URL'))
+    await user.type(within(again).getByLabelText('URL'), 'https://discord.com/api/webhooks/42/abc')
+    await user.click(within(again).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(db.state.channels.find((c) => c.id === 2)?.config.url).toBe('https://discord.com/api/webhooks/42/abc'))
+  })
+
   it('warns that email needs SMTP when the server has none', async () => {
     db.state.settings.smtp_configured = false
     renderApp('/notifications')
@@ -84,7 +128,7 @@ describe('notifications', () => {
 describe('settings', () => {
   it('saves server settings', async () => {
     const user = userEvent.setup()
-    renderApp('/settings')
+    renderApp('/settings?tab=server')
     const retention = await screen.findByLabelText(/Keep run history for/)
     await user.clear(retention)
     await user.type(retention, '90')
@@ -97,7 +141,9 @@ describe('settings', () => {
 
   it('needs the current password and reports a wrong one', async () => {
     const user = userEvent.setup()
-    renderApp('/settings')
+    const { router } = renderApp('/settings')
+    await user.click(await screen.findByRole('tab', { name: 'Account' }))
+    expect(router.state.location.search).toBe('?tab=account')
     const account = await screen.findByRole('region', { name: 'Account' })
     await user.type(within(account).getByLabelText('New password'), 'a new password')
     await user.type(within(account).getByLabelText('Confirm new password'), 'a new password')
@@ -113,11 +159,27 @@ describe('settings', () => {
   })
 })
 
+describe('appearance', () => {
+  it('switches theme, mode and language, and remembers them', async () => {
+    const user = userEvent.setup()
+    renderApp('/settings')
+    await user.click(await screen.findByRole('radio', { name: /Forest/ }))
+    expect(document.documentElement.dataset.theme).toBe('forest')
+    expect(localStorage.getItem('croncrow.theme')).toBe('forest')
+    await user.click(screen.getByRole('radio', { name: 'Dark' }))
+    expect(document.documentElement.dataset.mode).toBe('dark')
+    expect(localStorage.getItem('croncrow.mode')).toBe('dark')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'de')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Einstellungen' })).toBeInTheDocument()
+    expect(localStorage.getItem('croncrow.locale')).toBe('de')
+  })
+})
+
 describe('hosts', () => {
   it('lists hosts and removes one after confirmation', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/hosts')
-    await user.click(within((await screen.findAllByRole('table'))[0]!).getByRole('link', { name: 'pi-garage' }))
+    await user.click(await screen.findByRole('link', { name: 'pi-garage' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'pi-garage' })).toBeInTheDocument()
     expect(screen.getByText('Raspberry Pi OS 12 (bookworm)')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Remove Host' }))

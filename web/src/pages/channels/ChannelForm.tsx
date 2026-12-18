@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react'
-import { TriangleAlert } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
@@ -9,7 +8,7 @@ import type { AlertEvent, Channel, ChannelInput, ChannelType } from '../../lib/t
 import { Dialog } from '../../components/ui/Dialog'
 import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form'
-import { InlineError } from '../../components/ui/States'
+import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
 import { ALERT_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, isHttpUrl } from '../../lib/channels'
 
@@ -38,12 +37,14 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
     mutationFn: (body: ChannelInput) => (channel ? api.updateChannel({ ...body, id: channel.id }) : api.createChannel(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.channels })
-      toast.show(channel ? t('channels.saved') : t('channels.created'))
+      toast.show(channel ? t('channels.saved') : t('channels.created'), 'success')
       onClose()
     },
   })
 
   const fields = CONFIG_FIELDS[type]
+  const unchangedMaskedUrl = (key: string) =>
+    key === 'url' && Boolean(channel?.config.url?.includes(SECRET_MASK)) && (config.url ?? '') === channel?.config.url
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -51,6 +52,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
     if (!name.trim()) next.name = t('channels.required')
     for (const field of fields) {
       const value = (config[field.key] ?? '').trim()
+      if (unchangedMaskedUrl(field.key)) continue
       if (field.required && !value) next[field.key] = t('channels.required')
       else if (field.type === 'url' && value && !isHttpUrl(value)) next[field.key] = t('channels.invalidUrl')
     }
@@ -64,6 +66,8 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
     const cleanConfig: Record<string, string> = {}
     for (const field of fields) {
       const value = (config[field.key] ?? '').trim()
+      // A masked URL left as it was is not sent: the server keeps the stored one.
+      if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
     }
     save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled })
@@ -118,28 +122,31 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
         </div>
 
         {type === 'email' && settings.data?.smtp_configured === false ? (
-          <p className="flex items-start gap-2.5 rounded-lg bg-warn-soft px-3 py-2.5 text-sm text-fg">
-            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />
-            <span>{t('channels.smtpMissing')}</span>
-          </p>
+          <Callout tone="warning">{t('channels.smtpMissing')}</Callout>
         ) : null}
 
         {fields.map((field) => {
           const kept = field.secret && channel && config[field.key] === SECRET_MASK
+          const urlKept = unchangedMaskedUrl(field.key)
           return (
             <Field
               key={`${type}-${field.key}`}
               label={t(field.label)}
               optional={field.required ? undefined : t('common.optional')}
-              help={kept ? t('channels.secretKept') : field.help ? t(field.help) : undefined}
+              help={urlKept ? t('channels.urlKept') : kept ? t('channels.secretKept') : field.help ? t(field.help) : undefined}
               error={errors[field.key]}
             >
               <Input
                 name={field.key}
                 type={field.type}
                 inputMode={field.type === 'url' ? 'url' : undefined}
+                className={field.type === 'url' || field.secret ? 'font-mono' : undefined}
                 value={config[field.key] ?? ''}
                 onChange={(event) => setConfig((c) => ({ ...c, [field.key]: event.target.value }))}
+                onFocus={(event) => {
+                  // A masked value is selected whole, so typing replaces it.
+                  if (urlKept || kept) event.currentTarget.select()
+                }}
                 placeholder={field.placeholder}
                 autoComplete={field.secret ? 'new-password' : 'off'}
                 spellCheck={false}
@@ -150,7 +157,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
         })}
 
         <fieldset>
-          <legend className="text-sm font-medium text-fg">{t('channels.events')}</legend>
+          <legend className="text-13 font-medium text-fg">{t('channels.events')}</legend>
           <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
             {ALERT_EVENTS.map((value, index) => (
               <Checkbox

@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
+import { BellRing } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import type { Job, JobDetail } from '../../lib/types'
-import { Section } from '../../components/ui/Card'
+import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Switch } from '../../components/ui/Form'
 import { useToast } from '../../components/ui/toast-context'
@@ -28,7 +29,7 @@ export function AlertingCard({ job }: { job: JobDetail }) {
         old && updated ? { ...old, ...updated, next_runs: old.next_runs } : old,
       )
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      toast.show(t('job.settingsSaved'))
+      toast.show(t('job.settingsSaved'), 'success')
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
@@ -47,12 +48,12 @@ export function AlertingCard({ job }: { job: JobDetail }) {
   const dirty = grace !== String(job.grace_minutes)
 
   return (
-    <Section id="alerting" title={t('job.settings')}>
+    <Panel id="alerting" title={t('job.settings')} icon={<BellRing className="size-4" aria-hidden="true" />} className="h-full">
       <form onSubmit={submit} className="space-y-3" noValidate>
         <Field
           label={
             <>
-              {t('job.grace')} <span className="font-normal text-muted">({t('job.minutes')})</span>
+              {t('job.grace')} <span className="font-normal text-fg-3">({t('job.minutes')})</span>
             </>
           }
           help={t('job.graceHelp')} error={graceError}>
@@ -64,7 +65,7 @@ export function AlertingCard({ job }: { job: JobDetail }) {
             max={GRACE_MAX}
             value={grace}
             onChange={(event) => setGrace(event.target.value)}
-            className="w-28 tabular-nums"
+            className="tabular w-28"
             autoComplete="off"
           />
         </Field>
@@ -74,7 +75,7 @@ export function AlertingCard({ job }: { job: JobDetail }) {
               {t('common.save')}
             </Button>
           ) : job.grace_is_default ? (
-            <span className="text-[0.8125rem] text-muted">{t('job.graceDefault')}</span>
+            <span className="text-[0.8125rem] text-fg-3">{t('job.graceDefault')}</span>
           ) : job.grace_is_default === false ? (
             <Button
               size="sm"
@@ -87,7 +88,7 @@ export function AlertingCard({ job }: { job: JobDetail }) {
           ) : null}
         </div>
       </form>
-      <div className="mt-5 border-t border-line pt-4">
+      <div className="mt-5 border-t border-border pt-4">
         <Switch
           checked={job.muted}
           onChange={(muted) => save.mutate({ muted })}
@@ -96,6 +97,6 @@ export function AlertingCard({ job }: { job: JobDetail }) {
           description={t('job.mutedHelp')}
         />
       </div>
-    </Section>
+    </Panel>
   )
 }

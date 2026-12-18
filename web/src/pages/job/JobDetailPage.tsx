@@ -1,23 +1,27 @@
-import { Fragment, type ReactNode } from 'react'
+import { Fragment } from 'react'
 import { Link, useParams } from 'react-router'
-import { Archive, CalendarClock, FileSearch, ServerOff } from 'lucide-react'
-import { useHosts, useJob } from '../../lib/queries'
+import { Archive, CalendarClock, ChartColumn, FileSearch, ServerOff, SquareTerminal } from 'lucide-react'
+import { CHART_RUNS, useHosts, useJob, useRecentRuns } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { isNotFound } from '../../lib/errors'
 import { useNow } from '../../lib/now'
+import { summarize } from '../../lib/activity'
+import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
+import { useScheduleText } from '../../lib/useScheduleText'
 import type { JobDetail } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
-import { Card, Section } from '../../components/ui/Card'
-import { Badge, JobStatusBadge, MutedBadge, TypeBadge } from '../../components/ui/Badge'
-import { EmptyState, ErrorState } from '../../components/ui/States'
+import { Card, Detail, Panel } from '../../components/ui/Card'
+import { Badge, JobStatusBadge, MutedTag, TypeTag } from '../../components/ui/Badge'
+import { Callout, EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { CopyButton } from '../../components/ui/CopyButton'
 import { ButtonLink } from '../../components/ui/Button'
-import { useScheduleText } from '../../lib/useScheduleText'
+import { Countdown } from '../../components/ui/RelativeTime'
+import { JOB_STATUS, toneSoft } from '../../components/ui/status'
+import { RunChart } from '../../components/runs/RunChart'
 import { TrackingCard } from './TrackingCard'
-import { cn } from '../../lib/cn'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 
@@ -40,94 +44,135 @@ function PathText({ path }: { path: string }) {
   ))
 }
 
-function Detail({ label, children, mono, className }: { label: string; children: ReactNode; mono?: boolean; className?: string }) {
+/** Four numbers over the latest runs. */
+function Stats({ job }: { job: JobDetail }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const runs = useRecentRuns(job.id, CHART_RUNS)
+  const summary = runs.data ? summarize(runs.data) : null
+  const items: { label: string; value: string | null; tone?: string }[] = [
+    {
+      label: t('job.stats.success'),
+      value: summary?.successRate != null ? f.percent(summary.successRate) : '—',
+      tone: summary?.successRate != null && summary.successRate < 0.9 ? 'text-danger' : undefined,
+    },
+    { label: t('job.stats.failures'), value: summary ? f.number(summary.failed) : null, tone: summary?.failed ? 'text-danger' : undefined },
+    { label: t('job.stats.missed'), value: summary ? f.number(summary.missed) : null, tone: summary?.missed ? 'text-warning' : undefined },
+    { label: t('job.stats.mean'), value: summary ? (summary.meanDuration !== null ? f.duration(summary.meanDuration) : '—') : null },
+  ]
   return (
-    <div className={cn('min-w-0', className)}>
-      <dt className="text-xs text-muted">{label}</dt>
-      {/* Paths and unit names wrap at slashes and dashes, and only mid-word when nothing else fits. */}
-      <dd className={mono ? 'mt-0.5 wrap-break-word font-mono text-[0.8125rem] text-fg' : 'mt-0.5 truncate text-sm text-fg'} translate={mono ? 'no' : undefined}>
-        {children}
-      </dd>
-    </div>
+    <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-border sm:grid-cols-4 [&>div]:bg-surface" style={{ gap: 1 }}>
+      {items.map(({ label, value, tone }) => (
+        <div key={label} className="min-w-0 px-4 py-3.5 sm:px-5">
+          <dt className="truncate text-xs text-fg-3">{label}</dt>
+          <dd className={cn('tabular mt-1 text-xl font-semibold tracking-tight text-fg', tone)}>
+            {value ?? <Skeleton className="h-7 w-14" />}
+          </dd>
+        </div>
+      ))}
+      <p className="sr-only">{t('job.stats.scope', { count: runs.data?.length ?? 0 })}</p>
+    </dl>
   )
 }
 
-function CommandCard({ job }: { job: JobDetail }) {
+function DurationPanel({ job }: { job: JobDetail }) {
+  const { t, tn } = useI18n()
+  const runs = useRecentRuns(job.id, CHART_RUNS)
+  return (
+    <Panel
+      id="durations"
+      title={t('chart.title')}
+      description={runs.data?.length ? tn('strip.lastRuns', Math.min(runs.data.length, CHART_RUNS)) : undefined}
+      icon={<ChartColumn className="size-4" aria-hidden="true" />}
+    >
+      {runs.isPending ? (
+        <Skeleton className="h-32" />
+      ) : runs.isError || !runs.data.length ? (
+        <p className="py-8 text-center text-sm text-fg-3">{t('job.noRuns')}</p>
+      ) : (
+        <RunChart runs={runs.data} count={Math.min(CHART_RUNS, 30)} />
+      )}
+    </Panel>
+  )
+}
+
+function CommandPanel({ job }: { job: JobDetail }) {
   const { t } = useI18n()
   return (
-    <Card>
-      <div className="p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-fg">{t('job.command')}</h2>
-          <CopyButton text={job.command} size="sm" variant="ghost" />
-        </div>
-        <pre
-          className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-subtle px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed text-fg"
-          translate="no"
-        >
-          {job.command}
-        </pre>
-        {job.description ? <p className="mt-3 text-sm text-muted">{job.description}</p> : null}
-        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-          <Detail label={t('job.host')}>
-            <Link to={`/hosts/${job.host_id}`} className="font-medium text-link hover:underline" translate="no">
-              {job.hostname}
-            </Link>
+    <Panel
+      id="command"
+      title={t('job.command')}
+      icon={<SquareTerminal className="size-4" aria-hidden="true" />}
+      actions={<CopyButton text={job.command} size="xs" variant="ghost" />}
+    >
+      <pre
+        className="scroll-thin max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-code-border bg-code px-3.5 py-3 font-mono text-[0.8125rem] leading-relaxed text-code-fg"
+        translate="no"
+      >
+        <span aria-hidden="true" className="select-none text-code-muted">
+          ${' '}
+        </span>
+        {job.command}
+      </pre>
+      {job.description ? <p className="mt-3 text-sm text-fg-2">{job.description}</p> : null}
+      <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+        <Detail label={t('job.host')}>
+          <Link to={`/hosts/${job.host_id}`} className="font-medium text-accent-text hover:underline" translate="no">
+            {job.hostname}
+          </Link>
+        </Detail>
+        <Detail label={t('job.user')} mono>
+          {job.user || '—'}
+        </Detail>
+        <Detail label={t('job.source')} mono wrap className="col-span-2">
+          <PathText path={sourceLocation(job)} />
+        </Detail>
+        {job.unit ? (
+          <Detail label={t('job.unit')} mono wrap className="col-span-2">
+            {job.unit}
           </Detail>
-          <Detail label={t('job.user')} mono>
-            {job.user || '—'}
+        ) : null}
+        {job.service ? (
+          <Detail label={t('job.service')} mono wrap className="col-span-2">
+            {job.service}
           </Detail>
-          <Detail label={t('job.source')} mono className="col-span-2">
-            <PathText path={sourceLocation(job)} />
-          </Detail>
-          {job.unit ? (
-            <Detail label={t('job.unit')} mono className="sm:col-span-2">
-              {job.unit}
-            </Detail>
-          ) : null}
-          {job.service ? (
-            <Detail label={t('job.service')} mono className="sm:col-span-2">
-              {job.service}
-            </Detail>
-          ) : null}
-        </dl>
-      </div>
-    </Card>
+        ) : null}
+      </dl>
+    </Panel>
   )
 }
 
-function ScheduleCard({ job }: { job: JobDetail }) {
+function SchedulePanel({ job }: { job: JobDetail }) {
   const { t } = useI18n()
   const f = useFormat()
   const now = useNow()
   const human = useScheduleText(job)
   return (
-    <Section id="schedule" title={t('job.schedule')}>
+    <Panel id="schedule" title={t('job.schedule')} icon={<CalendarClock className="size-4" aria-hidden="true" />}>
       <p className="text-[0.9375rem] font-medium text-pretty text-fg">{human ?? t('job.noPlainWords')}</p>
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted">{t('job.scheduleRaw')}</span>
-        <code className="rounded-md bg-subtle px-2 py-0.5 font-mono text-[0.8125rem] text-fg" translate="no">
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <code className="rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[0.8125rem] text-fg" translate="no">
           {job.schedule}
         </code>
+        {job.timezone ? <span className="text-xs text-fg-3">{job.timezone}</span> : null}
       </div>
-      {job.timezone ? <p className="mt-2 text-xs text-muted">{t('job.timezone', { tz: job.timezone })}</p> : null}
 
-      <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted">{t('job.nextRuns')}</h3>
+      <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.next_runs.length ? (
-        <ol className="mt-2 divide-y divide-line rounded-lg border border-line">
-          {job.next_runs.map((time) => (
-            <li key={time} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-              <time dateTime={time} className="text-fg tabular-nums">
+        <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
+          {job.next_runs.map((time, index) => (
+            <li key={time} className={cn('flex items-center justify-between gap-3 px-3 py-2 text-sm', index === 0 ? 'bg-accent-soft' : 'bg-surface-2/50')}>
+              <time dateTime={time} className={cn('tabular', index === 0 ? 'font-medium text-fg' : 'text-fg-2')}>
                 {f.shortDateTime(time)}
               </time>
-              <span className="text-muted tabular-nums">{f.relative(time, now)}</span>
+              <span className="tabular text-13 text-fg-3">{f.relative(time, now)}</span>
             </li>
           ))}
         </ol>
       ) : (
-        <p className="mt-2 text-sm text-muted">{t('job.noNextRuns')}</p>
+        <p className="mt-2 text-sm text-fg-3">{t('job.noNextRuns')}</p>
       )}
-    </Section>
+    </Panel>
   )
 }
 
@@ -141,9 +186,10 @@ function JobSkeleton() {
         <Skeleton className="h-6 w-20 rounded-full" />
         <Skeleton className="h-6 w-16 rounded-full" />
       </div>
-      <div className="mt-8 grid gap-6 lg:grid-cols-3">
-        <Skeleton className="h-48 rounded-xl lg:col-span-2" />
-        <Skeleton className="h-48 rounded-xl" />
+      <Skeleton className="mt-8 h-20 rounded-xl" />
+      <div className="mt-5 grid gap-5 lg:grid-cols-3">
+        <Skeleton className="h-56 rounded-xl lg:col-span-2" />
+        <Skeleton className="h-56 rounded-xl" />
       </div>
     </LoadingRegion>
   )
@@ -154,21 +200,17 @@ export function JobDetailPage() {
   const id = Number(useParams().id)
   const job = useJob(id)
   const hosts = useHosts()
-  useDocumentTitle(job.data?.label ?? t('nav.jobs'))
-  const back = { to: '/jobs', label: t('nav.jobs') }
+  useDocumentTitle(job.data?.label ?? t('jobs.title'))
+  const back = { to: '/jobs', label: t('jobs.title') }
 
   if (job.isPending) return <JobSkeleton />
   if (job.isError) {
     return (
       <>
-        <PageHeader title={t('nav.jobs')} back={back} />
+        <PageHeader title={t('jobs.title')} back={back} />
         <Card>
           {isNotFound(job.error) ? (
-            <EmptyState
-              icon={FileSearch}
-              title={t('job.notFound')}
-              action={<ButtonLink to="/jobs">{t('nav.jobs')}</ButtonLink>}
-            />
+            <EmptyState icon={FileSearch} title={t('job.notFound')} action={<ButtonLink to="/jobs">{t('jobs.title')}</ButtonLink>} />
           ) : (
             <ErrorState error={job.error} onRetry={() => job.refetch()} />
           )}
@@ -179,66 +221,64 @@ export function JobDetailPage() {
 
   const data = job.data
   const host = hosts.data?.find((h) => h.id === data.host_id)
+  const { icon: StatusIcon, tone } = JOB_STATUS[data.status]
 
   return (
     <>
       <PageHeader
         title={<span translate="no">{data.label}</span>}
         back={back}
+        leading={
+          <span className={cn('mt-0.5 hidden size-10 shrink-0 place-items-center rounded-xl sm:grid', toneSoft[tone])}>
+            <StatusIcon className={cn('size-5', data.status === 'running' && 'motion-safe:animate-spin')} aria-hidden="true" />
+          </span>
+        }
         meta={
           <>
             <JobStatusBadge status={data.status} />
-            <TypeBadge type={data.type} />
-            {data.muted ? <MutedBadge /> : null}
+            <TypeTag type={data.type} />
+            {data.muted ? <MutedTag /> : null}
             {data.host_status === 'offline' ? (
               <Badge tone="danger" icon={ServerOff}>
                 {t('job.hostOffline')}
               </Badge>
             ) : null}
+            <span className="text-13 text-fg-3" translate="no">
+              <Link to={`/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
+                {data.hostname}
+              </Link>
+            </span>
             {data.next_run_at ? (
-              <span className="inline-flex items-center gap-1.5 text-sm text-muted">
-                <CalendarClock className="size-4" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-13 text-fg-3">
+                <CalendarClock className="size-3.5" aria-hidden="true" />
                 {t('jobs.nextRun')}
-                <NextRun at={data.next_run_at} />
+                <Countdown value={data.next_run_at} className="font-medium text-fg" />
               </span>
             ) : null}
           </>
         }
       />
 
-      <div className="space-y-6">
+      <div className="space-y-5">
         {data.removed ? (
-          <p className="flex items-start gap-2.5 rounded-xl border border-line bg-subtle px-4 py-3 text-sm text-fg">
-            <Archive className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
-            {t('job.removed')}
-          </p>
+          <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-          <div className="min-w-0 space-y-6 lg:col-span-2">
-            <CommandCard job={data} />
-            <TrackingCard job={data} host={host} />
+        <Stats job={data} />
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-5">
+            <CommandPanel job={data} />
+            <DurationPanel job={data} />
           </div>
-          <div className="min-w-0 space-y-6">
-            <ScheduleCard job={data} />
+          <div className="min-w-0 space-y-5">
+            <SchedulePanel job={data} />
           </div>
         </div>
         <RunsPanel job={data} />
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-          <div className="min-w-0 lg:col-span-2">
-            <AlertingCard key={`${data.id}-${data.grace_minutes}`} job={data} />
-          </div>
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+          <TrackingCard job={data} host={host} />
+          <AlertingCard key={`${data.id}-${data.grace_minutes}`} job={data} />
         </div>
       </div>
     </>
-  )
-}
-
-function NextRun({ at }: { at: string }) {
-  const f = useFormat()
-  const now = useNow()
-  return (
-    <time dateTime={at} title={f.dateTime(at)} className="font-medium text-fg tabular-nums">
-      {f.relative(at, now)}
-    </time>
   )
 }
