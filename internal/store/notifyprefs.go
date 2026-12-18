@@ -54,6 +54,15 @@ type NotifyPrefs struct {
 	Set bool `json:"set"`
 	// The account's email, for the personal route.
 	Address string `json:"-"`
+	// Verified: the address in the account is the one confirmed by a link
+	// sent to it; personal email goes nowhere else.
+	Verified bool `json:"email_verified"`
+}
+
+// SendsEmail reports whether personal email may go to p.Address: turned
+// on and confirmed for that very address.
+func (p NotifyPrefs) SendsEmail() bool {
+	return p.Email && p.Verified && p.Address != ""
 }
 
 // DefaultNotifyPrefs are the preferences of an account that saved none.
@@ -63,9 +72,10 @@ func DefaultNotifyPrefs(userID int64) NotifyPrefs {
 
 func scanPrefs(row interface{ Scan(...any) error }) (NotifyPrefs, error) {
 	var p NotifyPrefs
-	var tags, sev string
-	err := row.Scan(&p.UserID, &p.Email, &tags, &sev, &p.QuietStart, &p.QuietEnd, &p.QuietTimezone, &p.QuietCritical, &p.Address)
+	var tags, sev, verified string
+	err := row.Scan(&p.UserID, &p.Email, &verified, &tags, &sev, &p.QuietStart, &p.QuietEnd, &p.QuietTimezone, &p.QuietCritical, &p.Address)
 	p.Tags, p.Severities, p.Set = splitNonEmpty(tags), splitNonEmpty(sev), true
+	p.Verified = verified != "" && verified == strings.ToLower(p.Address)
 	return p, err
 }
 
@@ -79,15 +89,94 @@ func splitNonEmpty(s string) []string {
 	return out
 }
 
-const prefsCols = `p.user_id, p.email, p.tags, p.severities, p.quiet_start, p.quiet_end, p.quiet_timezone, p.quiet_critical, u.email`
+const prefsCols = `p.user_id, p.email, p.email_verified, p.tags, p.severities, p.quiet_start, p.quiet_end, p.quiet_timezone, p.quiet_critical, u.email`
 
 // NotifyPrefsOf returns an account's preferences, or the defaults.
 func (s *Store) NotifyPrefsOf(ctx context.Context, userID int64) (NotifyPrefs, error) {
 	p, err := scanPrefs(s.DB.QueryRowContext(ctx, `SELECT `+prefsCols+` FROM notification_prefs p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?`, userID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultNotifyPrefs(userID), nil
+		p = DefaultNotifyPrefs(userID)
+		err = s.DB.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, userID).Scan(&p.Address)
+		if errors.Is(err, sql.ErrNoRows) {
+			return p, ErrNotFound
+		}
 	}
 	return p, err
+}
+
+// Confirmation links of personal email addresses.
+const (
+	EmailVerificationTTL = 24 * time.Hour
+	// MaxEmailVerifications is the most links sent to an account in
+	// EmailVerificationWindow.
+	MaxEmailVerifications   = 3
+	EmailVerificationWindow = time.Hour
+)
+
+// ErrTooMany: too many confirmation links were sent lately.
+var ErrTooMany = errors.New("too many requests")
+
+// CreateEmailVerification records a confirmation link for an account's
+// address (ErrTooMany past MaxEmailVerifications an hour).
+func (s *Store) CreateEmailVerification(ctx context.Context, hash string, userID int64, address string, now time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM email_verifications WHERE user_id = ? AND created_at > ?`,
+		userID, now.Add(-EmailVerificationWindow).Unix()).Scan(&n); err != nil {
+		return err
+	}
+	if n >= MaxEmailVerifications {
+		return ErrTooMany
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM email_verifications WHERE expires_at < ?`, now.Add(-EmailVerificationTTL).Unix()); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO email_verifications (token_hash, user_id, address, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		hash, userID, strings.ToLower(address), now.Unix(), now.Add(EmailVerificationTTL).Unix()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ConfirmEmailVerification spends a confirmation link, once and before it
+// expires, and marks its address confirmed if it is still the account's
+// email. It returns the account (ErrNotFound: unknown, used, expired, or
+// the account's email changed since).
+func (s *Store) ConfirmEmailVerification(ctx context.Context, hash string, now time.Time) (int64, string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var userID int64
+	var address string
+	err = tx.QueryRowContext(ctx, `UPDATE email_verifications SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
+		RETURNING user_id, address`, now.Unix(), hash, now.Unix()).Scan(&userID, &address)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrNotFound
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO notification_prefs (user_id, email_verified, updated_at)
+		SELECT id, ?, ? FROM users WHERE id = ? AND lower(email) = ?
+		ON CONFLICT (user_id) DO UPDATE SET email_verified = excluded.email_verified, updated_at = excluded.updated_at`,
+		address, now.Unix(), userID, address)
+	if err != nil {
+		return 0, "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		// The link was spent: the account's email is another one now.
+		if err := tx.Commit(); err != nil {
+			return 0, "", err
+		}
+		return 0, "", ErrNotFound
+	}
+	return userID, address, tx.Commit()
 }
 
 // AllNotifyPrefs returns the saved preferences of every account.
@@ -108,7 +197,9 @@ func (s *Store) AllNotifyPrefs(ctx context.Context) ([]NotifyPrefs, error) {
 	return out, rows.Err()
 }
 
-// SetNotifyPrefs saves an account's preferences (validated by the caller).
+// SetNotifyPrefs saves an account's preferences (validated by the
+// caller). The confirmed address is kept: only ConfirmEmailVerification
+// sets it.
 func (s *Store) SetNotifyPrefs(ctx context.Context, p NotifyPrefs) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_prefs
 		(user_id, email, tags, severities, quiet_start, quiet_end, quiet_timezone, quiet_critical, updated_at)

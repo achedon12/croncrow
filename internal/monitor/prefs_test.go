@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,11 @@ func TestPersonalRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Personal email goes only to confirmed addresses: "none" is not
+	// confirmed (and has no email turned on), the others are.
+	e.exec(t, `UPDATE notification_prefs SET email_verified = (SELECT lower(email) FROM users WHERE users.id = user_id)`)
+	unconfirmed := mk("unconfirmed@example.com")
+	_ = e.s.SetNotifyPrefs(ctx, store.NotifyPrefs{UserID: unconfirmed, Email: true, Severities: store.Severities})
 	// 23:30 in Paris (22:30 UTC in December): quiet hours for "night".
 	e.now = time.Date(2026, 12, 10, 22, 30, 0, 0, time.UTC)
 	route := func(typ string, tags ...string) (map[string]bool, map[int64]bool) {
@@ -41,6 +47,9 @@ func TestPersonalRoutes(t *testing.T) {
 	}
 
 	to, skip := route(store.AlertFailure, "web")
+	if to["unconfirmed@example.com"] {
+		t.Fatal("an unconfirmed address was mailed")
+	}
 	if !to["all@example.com"] || to["db@example.com"] || !to["night@example.com"] || to["none@example.com"] || !skip[dbOnly] || skip[all] {
 		t.Fatalf("failure on web: to %v, skip %v", to, skip)
 	}
@@ -79,5 +88,16 @@ func TestQuietHours(t *testing.T) {
 	}
 	if (store.NotifyPrefs{QuietStart: "10:00", QuietEnd: "10:00"}).Quiet(time.Now()) {
 		t.Fatal("equal start and end mean no quiet hours")
+	}
+}
+
+func TestPersonalMessageCarriesNoOutput(t *testing.T) {
+	msg := notify.Message{Type: store.AlertFailure, Title: "backup failed", Text: "ERROR: password=hunter2 in the output",
+		Hostname: "db-1", Job: "backup", Status: "failed", URL: "https://cron.example.com/jobs/4"}
+	p := personalMessage(msg)
+	body := string(notify.EmailBody("from@example.com", []string{"to@example.com"}, p))
+	if strings.Contains(body, "hunter2") || !strings.Contains(body, "backup failed") || !strings.Contains(body, "Host: db-1") ||
+		!strings.Contains(body, "https://cron.example.com/jobs/4") {
+		t.Fatalf("body = %s", body)
 	}
 }

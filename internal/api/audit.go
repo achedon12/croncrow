@@ -19,6 +19,7 @@ var auditActions = map[string]string{
 	"POST /api/account/sso":                   "account.sso_link",
 	"DELETE /api/account/sso":                 "account.sso_unlink",
 	"PUT /api/account/notifications":          "account.notifications",
+	"POST /api/account/notifications/verify":  "account.email_verify",
 	"POST /api/account/2fa/totp":              "",
 	"POST /api/account/2fa/totp/confirm":      "account.totp_on",
 	"DELETE /api/account/2fa/totp":            "account.totp_off",

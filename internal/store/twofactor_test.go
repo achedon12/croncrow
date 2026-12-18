@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestUpgradeFrom040TwoFactor(t *testing.T) {
 	s, err := Open(openV040(t))
@@ -84,6 +87,19 @@ func TestUpgradeFrom040NotifyPrefs(t *testing.T) {
 	all, err := s.AllNotifyPrefs(ctx)
 	if err != nil || len(all) != 1 || all[0].Address != "viewer@example.com" || !all[0].Email || all[0].Tags[0] != "db" {
 		t.Fatalf("all = %+v %v", all, err)
+	}
+	if all[0].SendsEmail() {
+		t.Fatal("unconfirmed address used")
+	}
+	now := time.Now()
+	if err := s.CreateEmailVerification(ctx, "h1", 2, "Viewer@example.com", now); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, err := s.ConfirmEmailVerification(ctx, "h1", now); err != nil || id != 2 {
+		t.Fatalf("confirm: %d %v", id, err)
+	}
+	if all, _ = s.AllNotifyPrefs(ctx); !all[0].SendsEmail() {
+		t.Fatalf("confirmed address not used: %+v", all[0])
 	}
 	if err := s.DeleteUser(ctx, 2); err != nil {
 		t.Fatal(err)

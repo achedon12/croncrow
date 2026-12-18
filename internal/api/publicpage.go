@@ -19,6 +19,8 @@ var publicLangs = []string{"en", "fr", "it", "es", "de", "pt", "nl"}
 // publicText holds the public pages' words in every language.
 var publicText = map[string]map[string]string{
 	"en": {
+		"verify.title": "Confirm your email address", "verify.lead": "Confirming lets Croncrow send the alerts you chose to this address.", "verify.button": "Confirm",
+		"verify.done": "Address confirmed: personal email can be turned on in your settings.", "verify.invalid": "This link is not valid, it was already used, it has expired, or the account’s email changed since.",
 		"ack.status": "Status", "ack.title": "Acknowledge an incident", "ack.lead": "Acknowledging tells the others that someone is on it: no further escalation is sent for this incident.",
 		"ack.button": "Acknowledge", "ack.done": "Incident acknowledged. Thank you.", "ack.already": "This incident is already acknowledged.",
 		"ack.resolved": "This incident is resolved.", "ack.used": "This link was already used.", "ack.invalid": "This link is not valid, or it has expired.",
@@ -30,6 +32,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "no run", "day.runs": "runs", "day.failed": "failed", "day.missed": "missed", "page.notFound": "This status page does not exist.",
 	},
 	"fr": {
+		"verify.title": "Confirmer votre adresse email", "verify.lead": "Confirmer permet à Croncrow d’envoyer les alertes choisies à cette adresse.", "verify.button": "Confirmer",
+		"verify.done": "Adresse confirmée : l’email personnel peut être activé dans vos paramètres.", "verify.invalid": "Ce lien n’est pas valide, il a déjà servi, il a expiré, ou l’email du compte a changé depuis.",
 		"ack.status": "État", "ack.title": "Prendre en charge un incident", "ack.lead": "Prendre en charge indique aux autres que quelqu’un s’en occupe : plus aucune escalade n’est envoyée pour cet incident.",
 		"ack.button": "Prendre en charge", "ack.done": "Incident pris en charge. Merci.", "ack.already": "Cet incident est déjà pris en charge.",
 		"ack.resolved": "Cet incident est résolu.", "ack.used": "Ce lien a déjà servi.", "ack.invalid": "Ce lien n’est pas valide, ou il a expiré.",
@@ -41,6 +45,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "aucune exécution", "day.runs": "exécutions", "day.failed": "en échec", "day.missed": "manquées", "page.notFound": "Cette page d’état n’existe pas.",
 	},
 	"it": {
+		"verify.title": "Conferma il tuo indirizzo email", "verify.lead": "Confermando, Croncrow potrà inviare a questo indirizzo gli avvisi che hai scelto.", "verify.button": "Conferma",
+		"verify.done": "Indirizzo confermato: puoi attivare l’email personale nelle impostazioni.", "verify.invalid": "Questo link non è valido, è già stato usato, è scaduto, oppure l’email dell’account è cambiata nel frattempo.",
 		"ack.status": "Stato", "ack.title": "Prendi in carico un incidente", "ack.lead": "Prendere in carico dice agli altri che qualcuno se ne occupa: per questo incidente non parte più nessuna escalation.",
 		"ack.button": "Prendi in carico", "ack.done": "Incidente preso in carico. Grazie.", "ack.already": "Questo incidente è già stato preso in carico.",
 		"ack.resolved": "Questo incidente è risolto.", "ack.used": "Questo link è già stato usato.", "ack.invalid": "Questo link non è valido, oppure è scaduto.",
@@ -52,6 +58,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "nessuna esecuzione", "day.runs": "esecuzioni", "day.failed": "fallite", "day.missed": "mancate", "page.notFound": "Questa pagina di stato non esiste.",
 	},
 	"es": {
+		"verify.title": "Confirma tu dirección de correo", "verify.lead": "Al confirmar, Croncrow podrá enviar a esta dirección las alertas que elegiste.", "verify.button": "Confirmar",
+		"verify.done": "Dirección confirmada: puedes activar el correo personal en tus ajustes.", "verify.invalid": "Este enlace no es válido, ya se usó, ha caducado o el correo de la cuenta ha cambiado desde entonces.",
 		"ack.status": "Estado", "ack.title": "Atender un incidente", "ack.lead": "Atenderlo avisa a los demás de que alguien se encarga: ya no se envía ninguna escalada para este incidente.",
 		"ack.button": "Atender", "ack.done": "Incidente atendido. Gracias.", "ack.already": "Alguien ya atiende este incidente.",
 		"ack.resolved": "Este incidente está resuelto.", "ack.used": "Este enlace ya se usó.", "ack.invalid": "Este enlace no es válido o ha caducado.",
@@ -63,6 +71,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "ninguna ejecución", "day.runs": "ejecuciones", "day.failed": "fallidas", "day.missed": "perdidas", "page.notFound": "Esta página de estado no existe.",
 	},
 	"de": {
+		"verify.title": "E-Mail-Adresse bestätigen", "verify.lead": "Nach der Bestätigung kann Croncrow die gewählten Warnungen an diese Adresse senden.", "verify.button": "Bestätigen",
+		"verify.done": "Adresse bestätigt: Persönliche E-Mails lassen sich in deinen Einstellungen einschalten.", "verify.invalid": "Dieser Link ist ungültig, wurde schon benutzt, ist abgelaufen, oder die E-Mail des Kontos hat sich seitdem geändert.",
 		"ack.status": "Status", "ack.title": "Vorfall übernehmen", "ack.lead": "Mit dem Übernehmen sehen die anderen, dass sich jemand darum kümmert: Für diesen Vorfall wird nicht weiter eskaliert.",
 		"ack.button": "Übernehmen", "ack.done": "Vorfall übernommen. Danke.", "ack.already": "Dieser Vorfall wurde bereits übernommen.",
 		"ack.resolved": "Dieser Vorfall ist behoben.", "ack.used": "Dieser Link wurde bereits verwendet.", "ack.invalid": "Dieser Link ist ungültig oder abgelaufen.",
@@ -74,6 +84,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "kein Lauf", "day.runs": "Läufe", "day.failed": "fehlgeschlagen", "day.missed": "verpasst", "page.notFound": "Diese Statusseite gibt es nicht.",
 	},
 	"pt": {
+		"verify.title": "Confirme o seu endereço de email", "verify.lead": "Ao confirmar, o Croncrow pode enviar para este endereço os alertas que escolheu.", "verify.button": "Confirmar",
+		"verify.done": "Endereço confirmado: pode ativar o email pessoal nas suas definições.", "verify.invalid": "Esta ligação não é válida, já foi usada, expirou, ou o email da conta mudou entretanto.",
 		"ack.status": "Status", "ack.title": "Assumir um incidente", "ack.lead": "Assumir avisa os outros de que alguém está tratando dele: nenhuma escalação é mais enviada para este incidente.",
 		"ack.button": "Assumir", "ack.done": "Incidente assumido. Obrigado.", "ack.already": "Este incidente já foi assumido.",
 		"ack.resolved": "Este incidente está resolvido.", "ack.used": "Este link já foi usado.", "ack.invalid": "Este link não é válido ou expirou.",
@@ -85,6 +97,8 @@ var publicText = map[string]map[string]string{
 		"day.none": "nenhuma execução", "day.runs": "execuções", "day.failed": "com falha", "day.missed": "perdidas", "page.notFound": "Esta página de status não existe.",
 	},
 	"nl": {
+		"verify.title": "Bevestig je e-mailadres", "verify.lead": "Na bevestiging kan Croncrow de gekozen waarschuwingen naar dit adres sturen.", "verify.button": "Bevestigen",
+		"verify.done": "Adres bevestigd: persoonlijke e-mail kun je aanzetten in je instellingen.", "verify.invalid": "Deze link is ongeldig, al gebruikt, verlopen, of het e-mailadres van het account is sindsdien gewijzigd.",
 		"ack.status": "Status", "ack.title": "Incident oppakken", "ack.lead": "Door het op te pakken zien de anderen dat iemand ermee bezig is: voor dit incident wordt niet verder geëscaleerd.",
 		"ack.button": "Oppakken", "ack.done": "Incident opgepakt. Bedankt.", "ack.already": "Dit incident is al opgepakt.",
 		"ack.resolved": "Dit incident is opgelost.", "ack.used": "Deze link is al gebruikt.", "ack.invalid": "Deze link is ongeldig of verlopen.",

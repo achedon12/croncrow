@@ -338,7 +338,7 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
 	}
 	for _, p := range personal {
-		deliveries = append(deliveries, delivery{channel: p, msg: msg, hostID: hostID})
+		deliveries = append(deliveries, delivery{channel: p, msg: personalMessage(msg), hostID: hostID})
 	}
 	for _, d := range deliveries {
 		c := d.channel
