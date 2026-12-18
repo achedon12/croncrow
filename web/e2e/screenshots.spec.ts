@@ -86,7 +86,11 @@ for (const size of SIZES) {
       }
 
       await page.getByRole('main').waitFor()
-      await page.evaluate(() => localStorage.setItem('croncrow.mock', JSON.stringify({ signedIn: false })))
+      // Sign out in the mock data only, keeping the account.
+      await page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('croncrow.mock') ?? '{}') as { signedIn?: boolean }
+        localStorage.setItem('croncrow.mock', JSON.stringify({ ...state, signedIn: false }))
+      })
       await page.goto('/login')
       await page.getByRole('heading', { level: 1 }).waitFor()
       await page.screenshot({ path: `e2e/screenshots/${size.name}-${theme}-login.png`, fullPage: true })
