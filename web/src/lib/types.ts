@@ -881,3 +881,25 @@ export interface Heatmap {
   runs: number[][]
   failed: number[][]
 }
+
+export type Severity = 'critical' | 'warning' | 'info'
+
+/** The signed-in account's own notification preferences. */
+export interface NotifyPrefs {
+  email: boolean
+  tags: string[]
+  severities: Severity[]
+  quiet_start: string
+  quiet_end: string
+  quiet_timezone: string
+  quiet_critical: boolean
+  /** Saved at least once (otherwise these are the defaults). */
+  set: boolean
+  /** Where personal emails go: the account's own email. */
+  address: string
+  /** That address was confirmed with the link sent to it: personal email goes nowhere else. */
+  email_verified: boolean
+  smtp_configured: boolean
+}
+
+export type NotifyPrefsInput = Omit<NotifyPrefs, 'set' | 'address' | 'email_verified' | 'smtp_configured'>

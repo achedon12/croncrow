@@ -1,6 +1,7 @@
 // MSW handlers of the 0.5.0 endpoints (docs/api.md), against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { MockDb } from './db'
+import type { NotifyPrefs, NotifyPrefsInput } from '../lib/types'
 import { DEMO_TOTP_QR, DEMO_TOTP_SECRET, DEMO_TOTP_URL, buildHeatmap, buildTrend, newRecoveryCodes, twoFactorEnabled, validDemoCode } from './v05'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
@@ -53,7 +54,52 @@ export function v05Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
     return ['7', '30', '90'].includes(v) ? Number(v) : null
   }
 
+  const prefs = (): NotifyPrefs => {
+    const me = db.state.users[0]!
+    const saved = db.state.notifyPrefs
+    return {
+      email: false,
+      tags: [],
+      severities: ['critical', 'warning', 'info'],
+      quiet_start: '',
+      quiet_end: '',
+      quiet_timezone: '',
+      quiet_critical: true,
+      email_verified: false,
+      ...saved,
+      set: Boolean(saved),
+      address: me.email,
+      smtp_configured: true,
+    }
+  }
+
   return [
+    http.get(
+      '/api/account/notifications',
+      authed(() => HttpResponse.json(prefs())),
+    ),
+    http.put(
+      '/api/account/notifications',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as NotifyPrefsInput
+        if (body.severities.some((s) => !['critical', 'warning', 'info'].includes(s))) return error(400, 'severities must be among critical, warning and info')
+        if ((body.quiet_start === '') !== (body.quiet_end === '')) return error(400, 'quiet_start and quiet_end must both be HH:MM, or both empty')
+        db.state.notifyPrefs = { ...body, email_verified: db.state.notifyPrefs?.email_verified ?? false }
+        db.save()
+        return HttpResponse.json(prefs())
+      }),
+    ),
+    http.post(
+      '/api/account/notifications/verify',
+      authed(() => {
+        if (prefs().email_verified) return error(409, 'this address is already confirmed')
+        // The demo "opens" the link at once.
+        const { set: _set, address: _address, smtp_configured: _smtp, ...current } = prefs()
+        db.state.notifyPrefs = { ...current, email_verified: true }
+        db.save()
+        return new HttpResponse(null, { status: 202 })
+      }),
+    ),
     http.get(
       '/api/jobs/:id/trends',
       authed(({ request, params }) => {

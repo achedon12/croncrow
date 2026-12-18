@@ -1,4 +1,6 @@
 import type {
+  NotifyPrefs,
+  NotifyPrefsInput,
   AuditEntry,
   AuditFilters,
   Backup,
@@ -192,6 +194,9 @@ export const api = {
   loginTwoFactor: (body: { code?: string; recovery_code?: string }) => request<undefined>('POST', '/api/login/2fa', body),
   loginPasskeyOptions: () => request<PasskeyRequestOptions>('POST', '/api/login/2fa/passkey/options'),
   loginPasskey: (assertion: PasskeyAssertion) => request<undefined>('POST', '/api/login/2fa/passkey', assertion),
+  notifyPrefs: () => request<NotifyPrefs>('GET', '/api/account/notifications'),
+  saveNotifyPrefs: (input: NotifyPrefsInput) => request<NotifyPrefs>('PUT', '/api/account/notifications', input),
+  sendEmailConfirmation: () => request<undefined>('POST', '/api/account/notifications/verify'),
   twoFactor: () => request<TwoFactorState>('GET', '/api/account/2fa'),
   setupTotp: (currentPassword: string) => request<TotpSetup>('POST', '/api/account/2fa/totp', { current_password: currentPassword }),
   confirmTotp: (code: string) => request<RecoveryCodes>('POST', '/api/account/2fa/totp/confirm', { code }),

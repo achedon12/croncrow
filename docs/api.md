@@ -542,6 +542,30 @@ Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 address checks. Web push channels send to the [subscribed browsers](#web-push)
 (see below).
 
+### Personal notification preferences
+
+| Method | Path | Access | Body | Response |
+|---|---|---|---|---|
+| GET | `/api/account/notifications` | any user | | `NotifyPrefs`, the caller's |
+| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical"}` | `NotifyPrefs` |
+| POST | `/api/account/notifications/verify` | any user | | `202`; `409` already confirmed, no SMTP or no public URL; `429` |
+| GET, POST | `/verify-email/{token}` | the link | | a server-rendered page; the POST (same origin) confirms |
+
+`NotifyPrefs` adds `set` (saved at least once), `address` (the account's
+email), `email_verified` and `smtp_configured`. `severities` are among
+`critical` (failures, missed runs, hosts offline), `warning` (durations) and
+`info` (recoveries); `tags` are the tags of the jobs or hosts wanted (empty:
+all); quiet hours are `HH:MM` in an IANA zone (UTC when empty), both empty
+for none, and `quiet_critical` lets critical alerts through them. An account
+that turns an alert down gets no web push for it; with `email` on, alerts go
+to the account's own email too, only once that address is confirmed with the
+link `verify` mails to it (single use, 24 hours, at most 3 an hour and 10 a
+day per account, 3 a day per address). Changing the account's email turns
+personal email off until the new address is confirmed, and is limited to 5
+changes a day. A personal email carries the title, job, host, status and a
+link, never the run's output. `email` true is refused (`409`) when the
+server has no SMTP.
+
 ### Web push
 
 | Method | Path | Access | Body | Response |

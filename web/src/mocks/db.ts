@@ -23,6 +23,7 @@ import type {
   Settings,
   TagCount,
   User,
+  NotifyPrefsInput,
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
@@ -126,6 +127,8 @@ export interface MockState {
   users: (Omit<User, 'self'> & { password: string })[]
   /** The signed-in account's second factors. */
   twoFactor: MockTwoFactor
+  /** The signed-in account's notification preferences (undefined: never saved). */
+  notifyPrefs?: NotifyPrefsInput & { email_verified: boolean }
   /** How one may sign in: the server's configuration. */
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */

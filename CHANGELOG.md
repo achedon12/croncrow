@@ -25,6 +25,10 @@ always run on their own at startup; back up the data folder first all the same.
   marked (much slower, quicker, larger or smaller than the runs before
   them). Each host's page shows a heatmap of failures and missed runs by
   weekday and hour.
+- **Personal notification preferences**: in Settings → My notifications,
+  everyone chooses which alerts reach them (by severity and tag), sets quiet
+  hours, and can also get them by email at their own address once it is
+  confirmed. Personal emails never include the run's output.
 
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
   Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,

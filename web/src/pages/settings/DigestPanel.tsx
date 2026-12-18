@@ -13,14 +13,7 @@ import { Button } from '../../components/ui/Button'
 import { Field, Input, Select } from '../../components/ui/Form'
 import { InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
-
-function timeZones(): string[] {
-  try {
-    return (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.('timeZone') ?? []
-  } catch {
-    return []
-  }
-}
+import { timeZones } from '../../lib/timezones'
 
 /** When the weekly digest goes out, and a button to send it now. */
 export function DigestPanel({ settings }: { settings: Settings }) {

@@ -54,8 +54,27 @@ generic webhook can send a body of your own instead: see
 Native notifications on phones and computers, straight from Croncrow: no
 account with a third-party service. Add a **Web push** channel for everyone
 who turned notifications on, or for chosen people; each person turns them on,
-per device, in **Settings → Push notifications**. Tapping a notification opens
+per device, in **Settings → My notifications**. Tapping a notification opens
 the job's page. See [App and push notifications](./pwa.md).
+
+### Personal preferences
+
+In **Settings → My notifications → What reaches me**, each person (viewers
+too) chooses for themselves:
+
+- the **severities** wanted: critical (failures, missed runs, hosts offline),
+  warnings (durations) and recoveries;
+- **only some tags** (the jobs or hosts carrying them);
+- **quiet hours**, in their time zone, with critical alerts let through or
+  not;
+- **email to their own address**, with the same choices. The address must
+  first be confirmed with a link mailed to it; changing the account's email
+  turns it off until the new one is confirmed. These emails say what happened
+  (job, host, status) and link to Croncrow, without the run's output.
+
+These choices filter the web push the channels send to that person's
+browsers and their personal email; the channels themselves (a team's Slack,
+an on-call email list) are not affected.
 
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.
