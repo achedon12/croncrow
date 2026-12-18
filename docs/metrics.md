@@ -59,20 +59,20 @@ Times are Unix times in seconds.
 
 A **Stat** panel with the number of jobs that need a look:
 
-```promql
+```txt
 count(croncrow_job_status{status=~"failing|missed"}) or vector(0)
 ```
 
 A **Table** panel of the jobs that have not succeeded for over a day (set the
 unit of the value to *Duration (s)*):
 
-```promql
+```txt
 time() - croncrow_job_last_success_timestamp_seconds > 86400
 ```
 
 A **Time series** panel of the duration of the backup jobs:
 
-```promql
+```txt
 croncrow_job_last_duration_seconds{job=~".*backup.*"}
 ```
 
