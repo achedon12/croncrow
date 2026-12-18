@@ -478,3 +478,107 @@ func TestMissedPushChecks(t *testing.T) {
 		t.Fatalf("missed after the grace period: %d", n)
 	}
 }
+
+func TestDurationAlerts(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		{Key: "backup", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/backup.sh"},
+		{Key: "report", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/report.sh"},
+	})
+	backup, report := e.job(t, "backup"), e.job(t, "report")
+	hour := 3600
+	if err := e.s.SetJobMaxRuntime(ctx, backup.ID, &hour); err != nil {
+		t.Fatal(err)
+	}
+	run := func(j *store.Job, id string, start time.Time, took time.Duration) *store.RunUpdate {
+		t.Helper()
+		ev := protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: start}
+		if took > 0 {
+			end, code := start.Add(took), 0
+			ev.EndedAt, ev.ExitCode = &end, &code
+		}
+		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, ev, store.RunOptions{MaxOutput: 100, Now: e.now.Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+		return up
+	}
+	// Still running past its maximum: alerted once, resolved at its end.
+	start := e.now.Add(-61 * time.Minute)
+	run(backup, "b1", start, 0)
+	e.m.CheckDurations(ctx)
+	e.m.CheckDurations(ctx)
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertDuration || e.hook.msgs[0].Title != "backup is still running on db-1" {
+		t.Fatalf("notifications = %v %+v", k, e.hook.msgs)
+	}
+	run(backup, "b1", start, 70*time.Minute)
+	if k := e.hook.kinds(); len(k) != 1 {
+		t.Fatalf("the end of an alerted run was alerted again: %v", k)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if alerts[0].ResolvedAt == nil {
+		t.Fatal("overrun alert not resolved at the end of the run")
+	}
+	// A run only seen at its end, past the maximum.
+	run(backup, "b2", e.now.Add(-3*time.Hour), 2*time.Hour)
+	if k := e.hook.kinds(); len(k) != 2 || e.hook.msgs[1].Title != "backup ran too long on db-1" {
+		t.Fatalf("notifications = %v", k)
+	}
+
+	// Slow runs: off by default, then 3 times the median.
+	for i := 0; i < 6; i++ {
+		run(report, "r"+strconv.Itoa(i), e.now.Add(-time.Duration(10-i)*time.Hour), 2*time.Minute)
+	}
+	run(report, "slow1", e.now.Add(-3*time.Hour), 10*time.Minute)
+	if k := e.hook.kinds(); len(k) != 2 {
+		t.Fatalf("slow run alerted while off: %v", k)
+	}
+	if err := e.s.SetSetting(ctx, KeySlowFactor, "3"); err != nil {
+		t.Fatal(err)
+	}
+	run(report, "fine", e.now.Add(-2*time.Hour), 5*time.Minute)
+	if k := e.hook.kinds(); len(k) != 2 {
+		t.Fatalf("a run under 3 times the median was alerted: %v", k)
+	}
+	run(report, "slow2", e.now.Add(-time.Hour), 20*time.Minute)
+	if k := e.hook.kinds(); len(k) != 3 || !strings.Contains(e.hook.msgs[2].Text, "the median of its last") || e.hook.msgs[2].Title != "report was unusually slow on db-1" {
+		t.Fatalf("notifications = %v %+v", k, e.hook.msgs)
+	}
+	// Turned off for this job.
+	off := 0.0
+	_ = e.s.SetJobSlowFactor(ctx, report.ID, &off)
+	run(report, "slow3", e.now.Add(-30*time.Minute), 30*time.Minute)
+	if k := e.hook.kinds(); len(k) != 3 {
+		t.Fatalf("slow run alerted with the job's factor at 0: %v", k)
+	}
+	// A short job is never "slow" by a few seconds.
+	_ = e.s.SetJobSlowFactor(ctx, report.ID, nil)
+	median, n, _ := e.s.MedianDuration(ctx, report.ID, 0, 20)
+	if n != 10 || median != 2*time.Minute {
+		t.Fatalf("median = %s of %d", median, n)
+	}
+}
+
+func TestDurationNotificationsAreThrottled(t *testing.T) {
+	e := setup(t)
+	e.m.Throttle = 15 * time.Minute
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "j", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/bin/j"}})
+	j := e.job(t, "j")
+	minute := 60
+	_ = e.s.SetJobMaxRuntime(ctx, j.ID, &minute)
+	for i := 0; i < 3; i++ {
+		start := e.now.Add(-time.Duration(10-i) * time.Minute)
+		end, code := start.Add(2*time.Minute), 0
+		up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "x" + strconv.Itoa(i), Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 10})
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	if k := e.hook.kinds(); len(k) != 1 {
+		t.Fatalf("notifications = %v", k)
+	}
+	if _, total, _ := e.s.Alerts(ctx, 10, 0); total != 3 {
+		t.Fatalf("alerts recorded = %d", total)
+	}
+}

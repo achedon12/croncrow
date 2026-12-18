@@ -15,10 +15,11 @@ const (
 	AlertMissed    = "missed"
 	AlertOffline   = "host_offline"
 	AlertRecovered = "recovered"
+	AlertDuration  = "duration" // a run past its maximum runtime, or unusually slow
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration}
 
 // Alert is an event worth notifying.
 type Alert struct {
@@ -61,8 +62,8 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now().UTC()
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix())
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt))
 	if err != nil {
 		return err
 	}
@@ -106,6 +107,14 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 func (s *Store) ResolveJobAlerts(ctx context.Context, jobID int64) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE job_id = ? AND resolved_at IS NULL AND type IN ('failure', 'missed')`,
 		time.Now().Unix(), jobID)
+	return err
+}
+
+// ResolveRunAlerts marks the open duration alerts of a run resolved (the
+// run ended).
+func (s *Store) ResolveRunAlerts(ctx context.Context, runID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE run_id = ? AND resolved_at IS NULL AND type = 'duration'`,
+		time.Now().Unix(), runID)
 	return err
 }
 

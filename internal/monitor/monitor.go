@@ -22,6 +22,10 @@ type Settings struct {
 	RetentionDays int
 	DefaultGrace  time.Duration
 	PublicURL     string
+	// SlowFactor: a run taking more than this many times the median of
+	// its job's recent runs is alerted (0: off), unless the job says
+	// otherwise.
+	SlowFactor float64
 }
 
 // Setting keys in the store.
@@ -29,6 +33,7 @@ const (
 	KeyRetentionDays = "retention_days"
 	KeyDefaultGrace  = "default_grace_minutes"
 	KeyPublicURL     = "public_url"
+	KeySlowFactor    = "slow_factor"
 )
 
 // Defaults holds the values used when a setting was never saved (from the
@@ -52,7 +57,16 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		RetentionDays: atoi(KeyRetentionDays, d.RetentionDays),
 		DefaultGrace:  time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
 		PublicURL:     strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
+		SlowFactor:    slowFactor(s.Setting(ctx, KeySlowFactor, "0")),
 	}
+}
+
+func slowFactor(v string) float64 {
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 0 {
+		return 0
+	}
+	return f
 }
 
 // Monitor watches the fleet.
@@ -84,6 +98,7 @@ type Monitor struct {
 	queue     *fairQueue
 	mu        sync.Mutex
 	flaps     map[int64]*flapState
+	durations map[int64]time.Time // job -> last duration notification
 }
 
 // flapState tracks a job's notifications during a throttle window.
@@ -129,6 +144,7 @@ func (m *Monitor) Run(ctx context.Context) {
 	for {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
+		m.CheckDurations(ctx)
 		m.FlushThrottled(ctx)
 		if time.Since(lastPrune) > time.Hour {
 			m.Prune(ctx)
@@ -364,6 +380,9 @@ func jobContext(j *store.Job) string {
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
+	if up.Finished {
+		m.checkFinishedDuration(ctx, job, run)
+	}
 	switch run.Status {
 	case store.StatusFailed:
 		if !up.Finished || job.AlertState == "failing" {
@@ -619,4 +638,126 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 		Title:   fmt.Sprintf("%s missed a run%s", j.Label(), where(j)),
 		Message: fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
 	})
+}
+
+// Bounds of slow-run detection: a run is only compared with the median of
+// the last slowSample runs once there are slowMinRuns of them, and only
+// alerted when it also took slowMinExtra longer than that median (a job of
+// one second that takes three is not worth a message).
+const (
+	slowSample   = 20
+	slowMinRuns  = 5
+	slowMinExtra = time.Minute
+	// overrunLookback: runs that started longer ago are not watched for
+	// their maximum runtime (their end was most likely lost).
+	overrunLookback = 7 * 24 * time.Hour
+)
+
+// SlowFactorOf returns the slow-run factor that applies to a job (0: off).
+func (m *Monitor) SlowFactorOf(ctx context.Context, j *store.Job) float64 {
+	if j.SlowFactor != nil {
+		return *j.SlowFactor
+	}
+	return m.Settings(ctx).SlowFactor
+}
+
+// CheckDurations alerts on runs still going past their job's maximum
+// runtime, once per run.
+func (m *Monitor) CheckDurations(ctx context.Context) {
+	now := m.now()
+	runs, err := m.Store.OverrunningRuns(ctx, now, now.Add(-overrunLookback))
+	if err != nil {
+		m.log().Error("duration check", "err", err)
+		return
+	}
+	for _, o := range runs {
+		j, err := m.Store.JobByID(ctx, o.JobID)
+		if err != nil || j.MaxRuntimeSeconds == nil {
+			continue
+		}
+		if first, err := m.Store.MarkDurationAlerted(ctx, o.RunID); err != nil || !first {
+			continue
+		}
+		limit := time.Duration(*j.MaxRuntimeSeconds) * time.Second
+		m.raiseDuration(ctx, j, o.RunID,
+			fmt.Sprintf("%s is still running%s", j.Label(), where(j)),
+			fmt.Sprintf("%s started at %s and has been running for %s, longer than its maximum of %s.\n%s",
+				j.Label(), o.StartedAt.Format(time.RFC3339), roundDuration(now.Sub(o.StartedAt)), roundDuration(limit), jobContext(j)), false)
+	}
+}
+
+// checkFinishedDuration alerts on a run that just ended past its job's
+// maximum runtime (when it was not seen running), or that took much longer
+// than usual.
+func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *store.Run) {
+	_ = m.Store.ResolveRunAlerts(ctx, run.ID)
+	if run.DurationMs == nil {
+		return
+	}
+	took := time.Duration(*run.DurationMs) * time.Millisecond
+	if j.MaxRuntimeSeconds != nil {
+		limit := time.Duration(*j.MaxRuntimeSeconds) * time.Second
+		if took > limit {
+			if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err == nil && first {
+				m.raiseDuration(ctx, j, run.ID,
+					fmt.Sprintf("%s ran too long%s", j.Label(), where(j)),
+					fmt.Sprintf("%s started at %s and took %s, longer than its maximum of %s.\n%s",
+						j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), roundDuration(limit), jobContext(j)), true)
+			}
+			return
+		}
+	}
+	factor := m.SlowFactorOf(ctx, j)
+	if factor <= 0 {
+		return
+	}
+	median, n, err := m.Store.MedianDuration(ctx, j.ID, run.ID, slowSample)
+	if err != nil || n < slowMinRuns || median <= 0 {
+		return
+	}
+	if float64(took) <= factor*float64(median) || took-median < slowMinExtra {
+		return
+	}
+	if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err != nil || !first {
+		return
+	}
+	m.raiseDuration(ctx, j, run.ID,
+		fmt.Sprintf("%s was unusually slow%s", j.Label(), where(j)),
+		fmt.Sprintf("%s started at %s and took %s, %.1f times its usual %s (the median of its last %d runs).\n%s",
+			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), float64(took)/float64(median), roundDuration(median), n, jobContext(j)), true)
+}
+
+// raiseDuration records a duration alert. Within the throttle window of
+// the job's previous duration notification, it is recorded but not sent.
+// A duration alert never changes the job's state, so it stays out of the
+// failure and missed-run throttle.
+func (m *Monitor) raiseDuration(ctx context.Context, j *store.Job, runID int64, title, text string, over bool) {
+	a := &store.Alert{Type: store.AlertDuration, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(runID), Hostname: j.Hostname,
+		Title: title, Message: text}
+	now := m.now()
+	if over {
+		t := now.UTC()
+		a.ResolvedAt = &t
+	}
+	send := !j.Muted
+	if m.Throttle > 0 {
+		m.mu.Lock()
+		if m.durations == nil {
+			m.durations = map[int64]time.Time{}
+		}
+		if last, ok := m.durations[j.ID]; ok && now.Sub(last) < m.Throttle {
+			send = false
+		} else if send {
+			m.durations[j.ID] = now
+		}
+		m.mu.Unlock()
+	}
+	m.raise(ctx, a, send, jobLink(j))
+}
+
+func roundDuration(d time.Duration) time.Duration {
+	if d >= time.Minute {
+		return d.Round(time.Second)
+	}
+	return d.Round(100 * time.Millisecond)
 }

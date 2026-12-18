@@ -87,6 +87,13 @@ func TestUpgradeFrom010(t *testing.T) {
 	if err != nil || total != 1 || *alerts[0].RunID != 7 {
 		t.Fatalf("alerts = %+v %v", alerts, err)
 	}
+	chs, err := s.Channels(ctx)
+	if err != nil || len(chs) != 2 || !chs[0].Wants(AlertDuration) || chs[1].Wants(AlertDuration) || !chs[0].Wants(AlertMissed) {
+		t.Fatalf("channels = %+v %v", chs, err)
+	}
+	if j.MaxRuntimeSeconds != nil || j.SlowFactor != nil {
+		t.Fatalf("duration settings on an old job: %+v", j)
+	}
 	if _, err := s.PushHostID(ctx); err != nil {
 		t.Fatalf("no host for push checks: %v", err)
 	}
