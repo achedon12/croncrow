@@ -40,6 +40,8 @@ What Croncrow defends against, and how:
 | A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
 | A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
+| A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
+| A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -251,6 +253,9 @@ hashed keys, every job definition (including its full command line), the run
 history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
+With web push, it also holds the VAPID private key (in the settings table) and
+each subscribed browser's endpoint and encryption keys: together, they let
+whoever has them send notifications to those browsers.
 
 ## Anonymous statistics
 
@@ -311,6 +316,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Agent registrations | 20 per 15 minutes per address | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
+| Web push devices | 20 per account, 1000 per server; endpoint 2048 characters, label 100, request 8 KB; message 3 KB before encryption, kept 24 hours by the push service | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
 | Instructions per heartbeat | 20 | fixed |

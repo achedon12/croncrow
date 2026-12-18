@@ -119,6 +119,7 @@ export default defineConfig({
           { text: 'The agent', link: '/agent' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
+          { text: 'App and push notifications', link: '/pwa' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },
         ],
