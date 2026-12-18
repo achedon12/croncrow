@@ -10,6 +10,8 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
 The first release.
 
 ### Added
@@ -55,4 +57,5 @@ The first release.
 - **Docker image** `achedon12/croncrow` for linux/amd64 and linux/arm64,
   running as an unprivileged user, with a health check.
 
-[Unreleased]: https://github.com/achedon12/croncrow/commits/develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.1.0...develop
+[0.1.0]: https://github.com/achedon12/croncrow/releases/tag/v0.1.0
