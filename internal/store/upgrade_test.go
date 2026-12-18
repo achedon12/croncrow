@@ -200,6 +200,22 @@ func TestUpgradeFrom020(t *testing.T) {
 	if toks, err := s.APITokens(ctx); err != nil || len(toks) != 1 {
 		t.Fatalf("api tokens = %+v %v", toks, err)
 	}
+	// Tags: none yet, channels and silences keep covering what they did.
+	if len(j.Tags) != 0 || len(j.HostTags) != 0 {
+		t.Fatalf("job tags = %v %v", j.Tags, j.HostTags)
+	}
+	if chs, _ := s.Channels(ctx); len(chs[0].Tags) != 0 || len(chs[0].ExcludeTags) != 0 || !chs[0].Routes([]string{"backups"}) {
+		t.Fatalf("channel tags = %+v", chs[0])
+	}
+	if sil, _ := s.Silences(ctx); sil[0].Tag != "" || !sil[0].Covers(sil[0].HostID, nil, nil) {
+		t.Fatalf("silence = %+v", sil[0])
+	}
+	if err := s.SetJobTags(ctx, 1, []string{"backups"}); err != nil {
+		t.Fatal(err)
+	}
+	if tags, err := s.Tags(ctx); err != nil || len(tags) != 1 || tags[0].Jobs != 1 {
+		t.Fatalf("tags = %+v %v", tags, err)
+	}
 	// Opening it again changes nothing.
 	s.Close()
 	if s, err = Open(dir); err != nil {

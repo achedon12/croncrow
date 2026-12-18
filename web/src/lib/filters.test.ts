@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeFilterCount, jobFiltersToParams, pageCount, parseJobFilters, updateJobFilters } from './filters'
+import { activeFilterCount, isValidTag, jobFiltersToParams, normalizeTag, pageCount, parseJobFilters, parseTag, updateJobFilters } from './filters'
 
 describe('job filters', () => {
   it('reads valid filters from the URL', () => {
@@ -32,5 +32,28 @@ describe('job filters', () => {
     expect(activeFilterCount({ host: 1, q: 'a', page: 1 })).toBe(2)
     expect(pageCount(0, 25)).toBe(1)
     expect(pageCount(51, 25)).toBe(3)
+  })
+
+  it('reads and writes the tag filter', () => {
+    expect(parseJobFilters(new URLSearchParams('tag=Backups&status=ok'))).toEqual({ tag: 'backups', status: 'ok', page: 1 })
+    expect(parseJobFilters(new URLSearchParams('tag=two%20words'))).toEqual({ page: 1 })
+    expect(parseJobFilters(new URLSearchParams('tag=-x'))).toEqual({ page: 1 })
+    expect(jobFiltersToParams({ tag: 'db', status: 'failing', page: 1 }).toString()).toBe('status=failing&tag=db')
+    expect(updateJobFilters({ tag: 'db', page: 3 }, { status: 'ok' })).toEqual({ tag: 'db', status: 'ok', page: 1 })
+    expect(updateJobFilters({ tag: 'db', page: 1 }, { tag: undefined })).toEqual({ page: 1 })
+    expect(activeFilterCount({ tag: 'db', page: 1 })).toBe(1)
+  })
+})
+
+describe('tags', () => {
+  it('validates like the server', () => {
+    for (const tag of ['backups', 'db', 'project-x', 'eu_west', '2024', 'a'.repeat(32)]) expect(isValidTag(tag)).toBe(true)
+    for (const tag of ['', 'Backups', '-x', '_x', 'a b', 'émoji', 'a,b', 'a'.repeat(33)]) expect(isValidTag(tag)).toBe(false)
+  })
+
+  it('normalizes what is typed', () => {
+    expect(normalizeTag('  Nightly Backups ')).toBe('nightly-backups')
+    expect(parseTag(new URLSearchParams('tag=%20WEB%20'))).toBe('web')
+    expect(parseTag(new URLSearchParams(''))).toBeUndefined()
   })
 })
