@@ -117,3 +117,68 @@ test('the host page lists its jobs', async () => {
   await expect(page.getByRole('heading', { level: 1, name: 'e2e-web-1' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Scheduled jobs' })).toContainText('certbot')
 })
+
+test('a push check records pings, with their output', async () => {
+  await page.goto('/checks')
+  await page.getByRole('button', { name: 'New Check' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'New Check' })
+  await dialog.getByLabel('Name').fill('e2e push')
+  await dialog.getByRole('button', { name: 'Create Check' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'e2e push' })).toBeVisible()
+  const url = (await page.getByTestId('ping-url').textContent())!.trim()
+  expect(url).toMatch(/\/ping\/[0-9a-f-]{36}$/)
+
+  const failed = await page.request.post(`${url}/3`, { data: 'disk full' })
+  expect(failed.status()).toBe(200)
+  await page.reload()
+  await expect(page.getByRole('main').getByText('Failing').first()).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Run output' })).toContainText('disk full')
+
+  expect((await page.request.get(url)).status()).toBe(200)
+  expect((await page.request.get(url.replace(/[0-9a-f]{12}$/, '000000000000'))).status()).toBe(404)
+  await page.reload()
+  await expect(page.getByRole('main').getByText('OK').first()).toBeVisible()
+})
+
+test('a read-only API token reads but cannot change anything', async ({ playwright, baseURL }) => {
+  await page.goto('/settings?tab=tokens')
+  await page.getByRole('button', { name: 'Create Token' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Create Token' })
+  await dialog.getByLabel('Name').fill('e2e script')
+  await dialog.getByRole('button', { name: 'Create Token' }).click()
+  const created = page.getByRole('dialog', { name: 'Token created' })
+  const token = (await created.getByTestId('api-token').textContent())!.trim()
+  expect(token).toMatch(/^ccro_/)
+  await created.getByRole('button', { name: 'Done' }).click()
+
+  const api = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { Authorization: `Bearer ${token}` } })
+  const jobs = await api.get('/api/jobs')
+  expect(jobs.status()).toBe(200)
+  expect(((await jobs.json()) as { total: number }).total).toBeGreaterThan(0)
+  expect((await api.get('/api/settings')).status()).toBe(401)
+  expect((await api.post('/api/silences', { data: { scope: 'all', duration_minutes: 60 } })).status()).not.toBe(201)
+  await api.dispose()
+})
+
+test('silences, the calendar and a status badge', async () => {
+  await page.goto('/silences')
+  await page.getByRole('button', { name: 'New Silence' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'New Silence' })
+  await dialog.getByLabel(/Reason/).fill('e2e maintenance')
+  await dialog.getByRole('button', { name: 'Start Silence' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('status').filter({ hasText: 'All alerts are silenced until' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Silences' })).toContainText('e2e maintenance')
+
+  await page.goto('/calendar')
+  await expect(page.getByRole('region', { name: 'e2e-web-1' })).toBeVisible()
+
+  await page.goto('/jobs')
+  await page.getByRole('main').getByRole('link', { name: /certbot/ }).first().click()
+  await page.getByRole('region', { name: 'Status badge' }).getByRole('button', { name: 'Turn On' }).click()
+  const code = (await page.getByTestId('badge-code').textContent())!
+  const badge = code.match(/\((.+\.svg)\)/)![1]!
+  const svg = await page.request.get(badge)
+  expect(svg.status()).toBe(200)
+  expect(svg.headers()['content-type']).toContain('image/svg+xml')
+})

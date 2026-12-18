@@ -7,11 +7,11 @@ import { server } from '../../test/server'
 describe('overview', () => {
   it('shows the health summary, failures, missed runs and offline hosts', async () => {
     renderApp('/')
-    const health = await screen.findByRole('region', { name: '2 jobs failing, 2 missed runs, 1 host offline' })
+    const health = await screen.findByRole('region', { name: '3 jobs failing, 2 missed runs, 1 host offline' })
     const failing = within(health).getByRole('link', { name: /^Failing/ })
     expect(failing).toHaveAttribute('href', '/jobs?status=failing')
-    expect(failing).toHaveTextContent('2')
-    expect(within(health).getByText('25 jobs on 4 hosts')).toBeInTheDocument()
+    expect(failing).toHaveTextContent('3')
+    expect(within(health).getByText('28 jobs on 4 hosts')).toBeInTheDocument()
 
     const failures = screen.getByRole('region', { name: 'Recent failures' })
     expect(within(failures).getAllByRole('link', { name: 'sitemap-generate.sh' }).length).toBeGreaterThan(0)
