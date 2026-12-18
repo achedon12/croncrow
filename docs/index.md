@@ -55,3 +55,11 @@ features:
     link: /security
     linkText: Security model
 ---
+
+<div class="vp-doc" style="max-width: 1152px; margin: 48px auto 0; padding: 0 24px;">
+
+![Croncrow overview: hosts online, failing and missed jobs, recent failures](/screenshots/overview.png)
+
+![A job in dark mode: schedule, run history and the log viewer](/screenshots/job-dark.png)
+
+</div>

@@ -63,9 +63,13 @@ Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 
 ## Screenshots
 
-> **TODO (screenshots):** the overview, a job's run history and the log viewer,
-> to be captured from the finished interface and added here (and to the docs'
-> home page) before the first release.
+<p align="center">
+  <img src="docs/public/screenshots/overview.png" alt="Croncrow overview: hosts online, failing and missed jobs, recent failures" width="100%">
+</p>
+
+| Every job of the fleet | A job, its runs and its output | On a phone |
+|---|---|---|
+| <img src="docs/public/screenshots/jobs.png" alt="Jobs list with filters"> | <img src="docs/public/screenshots/job-dark.png" alt="Job detail in dark mode with run history and log viewer"> | <img src="docs/public/screenshots/mobile-overview.png" alt="Overview on a phone" width="220"> |
 
 ## Quick start
 
