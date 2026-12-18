@@ -426,8 +426,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
-	s.loginLimiter.Reset(ipKey)
-	s.loginLimiter.Reset(ipEmailKey)
 	s.loginGuard.reset(email)
 	tf, err := s.Store.TwoFactorOf(r.Context(), u.ID)
 	if err != nil {
@@ -435,10 +433,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tf.Enabled() {
-		// The password is right: the second factor finishes the sign-in.
-		s.startTwoFactorLogin(w, r, u, tf)
+		// The password is right: the second factor finishes the sign-in,
+		// and only then are the address's attempts forgiven.
+		s.startTwoFactorLogin(w, r, u, tf, ipKey, ipEmailKey)
 		return
 	}
+	s.loginLimiter.Reset(ipKey)
+	s.loginLimiter.Reset(ipEmailKey)
 	s.finishLogin(w, r, u)
 }
 

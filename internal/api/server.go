@@ -60,8 +60,10 @@ type Server struct {
 	deviceKeyCache []byte
 	budgets        budgets
 
-	// twoFactor: pending two-factor sign-ins and passkey setups.
-	twoFactor *twoFactorFlows
+	// loginFlows: pending two-factor sign-ins; passkeySetups: passkey
+	// registrations in progress, in a store of their own.
+	loginFlows    *twoFactorFlows
+	passkeySetups *twoFactorFlows
 
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
@@ -93,7 +95,8 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
-		twoFactor:     newTwoFactorFlows(),
+		loginFlows:    newTwoFactorFlows(),
+		passkeySetups: newTwoFactorFlows(),
 	}
 }
 

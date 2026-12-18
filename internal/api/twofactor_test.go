@@ -12,6 +12,12 @@ import (
 	"github.com/achedon12/croncrow/internal/webauthn/webauthntest"
 )
 
+// codeAfter is the authenticator code steps time steps from now (the
+// current step is spent by the setup).
+func codeAfter(secret string, steps int) string {
+	return auth.TOTPCode(secret, time.Now().Add(time.Duration(steps)*30*time.Second))
+}
+
 // fresh is a new browser without any cookie.
 func (e *testEnv) fresh() *testEnv {
 	jar, _ := cookiejar.New(nil)
@@ -48,6 +54,8 @@ func setupTOTP(t *testing.T, b *testEnv, password string) (string, []string) {
 func TestTwoFactorTOTPAndRecoveryCodes(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
+	// Many sign-ins from one address: the limits have their own test.
+	e.server.loginLimiter = auth.NewLimiter(1000, time.Minute)
 	expect(t, e.do("POST", "/api/users", map[string]string{"email": "v@example.com", "role": "viewer", "password": "long enough pw"}), 201)
 	v := e.as("v@example.com", "long enough pw")
 
@@ -87,7 +95,7 @@ func TestTwoFactorTOTPAndRecoveryCodes(t *testing.T) {
 	expect(t, b.do("POST", "/api/login/2fa", map[string]string{"code": next}), 204)
 	b.signedIn()
 	// The pending sign-in is gone, and the same code is refused next time.
-	expect(t, b.do("POST", "/api/login/2fa", map[string]string{"code": next}), 401)
+	expect(t, b.do("POST", "/api/login/2fa", map[string]string{"code": next}), 410)
 	c := e.fresh()
 	expect(t, c.do("POST", "/api/login", map[string]string{"email": "v@example.com", "password": "long enough pw"}), 200)
 	expect(t, c.do("POST", "/api/login/2fa", map[string]string{"code": next}), 401)
@@ -108,7 +116,7 @@ func TestTwoFactorTOTPAndRecoveryCodes(t *testing.T) {
 	for range twoFactorAttempts {
 		expect(t, f.do("POST", "/api/login/2fa", map[string]string{"code": "000000"}), 401)
 	}
-	expect(t, f.do("POST", "/api/login/2fa", map[string]string{"recovery_code": codes[1]}), 401)
+	expect(t, f.do("POST", "/api/login/2fa", map[string]string{"recovery_code": codes[1]}), 410)
 
 	// New codes replace the old ones.
 	var fresh recoveryCodesDTO

@@ -32,9 +32,13 @@ const (
 	twoFactorTTL = 5 * time.Minute
 	// twoFactorAttempts: wrong codes allowed on one pending sign-in.
 	twoFactorAttempts = 5
-	// maxTwoFactorFlows bounds the pending sign-ins and challenges kept
-	// in memory.
+	// maxTwoFactorFlows bounds the pending sign-ins, and separately the
+	// passkey setups, kept in memory.
 	maxTwoFactorFlows = 10000
+	// maxPendingPerIP bounds the pending sign-ins of one client address:
+	// beyond it, its oldest one is dropped, so one address cannot fill
+	// the store and block everyone else's second step.
+	maxPendingPerIP = 5
 	// twoFactorIssuer names the account in authenticator apps.
 	twoFactorIssuer = "Croncrow"
 	maxPasskeyName  = 64
@@ -42,38 +46,99 @@ const (
 
 const errTwoFactorSetup = "two-factor authentication is required on this server: set it up in Settings, Account"
 
-// twoFactorFlow is a pending sign-in (kind "login", keyed by the hash of
-// its cookie) or a passkey registration (kind "register", keyed by the
-// session).
+// twoFactorFlow is a pending sign-in or a passkey setup.
 type twoFactorFlow struct {
 	userID    int64
 	expires   time.Time
 	attempts  int
 	challenge []byte
+	// For pending sign-ins: the client address, and the login limiter
+	// keys only reset once the second factor is right.
+	ip       string
+	limitKey []string
+	created  time.Time
 }
 
+// twoFactorFlows holds flows by key, expiring strictly. Pending sign-ins
+// are one per account (a new password sign-in replaces the previous one)
+// and at most maxPendingPerIP per client address; passkey setups live in
+// a store of their own, so a flood of sign-ins never blocks them.
 type twoFactorFlows struct {
-	mu sync.Mutex
-	m  map[string]*twoFactorFlow
+	mu     sync.Mutex
+	m      map[string]*twoFactorFlow
+	byUser map[int64]string
+	now    func() time.Time
 }
 
-func newTwoFactorFlows() *twoFactorFlows { return &twoFactorFlows{m: map[string]*twoFactorFlow{}} }
+func newTwoFactorFlows() *twoFactorFlows {
+	return &twoFactorFlows{m: map[string]*twoFactorFlow{}, byUser: map[int64]string{}, now: time.Now}
+}
 
+// remove deletes key; the caller holds f.mu.
+func (f *twoFactorFlows) remove(key string) {
+	if fl, ok := f.m[key]; ok {
+		if f.byUser[fl.userID] == key {
+			delete(f.byUser, fl.userID)
+		}
+		delete(f.m, key)
+	}
+}
+
+// prune drops the expired flows; the caller holds f.mu.
+func (f *twoFactorFlows) prune(now time.Time) {
+	for k, v := range f.m {
+		if !now.Before(v.expires) {
+			f.remove(k)
+		}
+	}
+}
+
+// put stores a flow; false when the store is full of live flows.
 func (f *twoFactorFlows) put(key string, fl *twoFactorFlow) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now := time.Now()
+	now := f.now()
+	f.prune(now)
+	fl.created = now
 	if len(f.m) >= maxTwoFactorFlows {
-		for k, v := range f.m {
-			if now.After(v.expires) {
-				delete(f.m, k)
-			}
-		}
-		if len(f.m) >= maxTwoFactorFlows {
-			return false
-		}
+		return false
 	}
 	f.m[key] = fl
+	return true
+}
+
+// putLogin stores a pending sign-in: it replaces the account's previous
+// one, and the oldest of its address's beyond maxPendingPerIP.
+func (f *twoFactorFlows) putLogin(key string, fl *twoFactorFlow) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := f.now()
+	f.prune(now)
+	if old, ok := f.byUser[fl.userID]; ok {
+		f.remove(old)
+	}
+	for {
+		var oldest string
+		n := 0
+		for k, v := range f.m {
+			if v.ip == fl.ip {
+				n++
+				if oldest == "" || v.created.Before(f.m[oldest].created) {
+					oldest = k
+				}
+			}
+		}
+		if n < maxPendingPerIP {
+			break
+		}
+		f.remove(oldest)
+	}
+	if len(f.m) >= maxTwoFactorFlows {
+		return false
+	}
+	fl.created = now
+	f.m[key] = fl
+	f.byUser[fl.userID] = key
 	return true
 }
 
@@ -83,20 +148,29 @@ func (f *twoFactorFlows) with(key string, fn func(*twoFactorFlow) bool) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fl, ok := f.m[key]
-	if !ok || time.Now().After(fl.expires) {
-		delete(f.m, key)
+	if !ok || !f.now().Before(fl.expires) {
+		f.remove(key)
 		return false
 	}
 	if !fn(fl) {
-		delete(f.m, key)
+		f.remove(key)
 	}
 	return true
 }
 
-func (f *twoFactorFlows) drop(key string) {
+// take removes the flow under key and returns it, if live.
+func (f *twoFactorFlows) take(key string) (*twoFactorFlow, bool) {
 	f.mu.Lock()
-	delete(f.m, key)
-	f.mu.Unlock()
+	defer f.mu.Unlock()
+	fl, ok := f.m[key]
+	f.remove(key)
+	return fl, ok && f.now().Before(fl.expires)
+}
+
+func (f *twoFactorFlows) size() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.m)
 }
 
 func randomChallenge() []byte {
@@ -133,9 +207,14 @@ type twoFactorMethods struct {
 	Recovery bool `json:"recovery"`
 }
 
-func (s *Server) startTwoFactorLogin(w http.ResponseWriter, r *http.Request, u *store.User, tf store.TwoFactor) {
+// startTwoFactorLogin opens a pending sign-in. limitKeys are the login
+// limiter keys of the password step: they are reset only once the second
+// factor is right, so abandoned or failed second steps count against the
+// address.
+func (s *Server) startTwoFactorLogin(w http.ResponseWriter, r *http.Request, u *store.User, tf store.TwoFactor, limitKeys ...string) {
 	tok := auth.Token("")
-	if !s.twoFactor.put("login:"+auth.HashToken(tok), &twoFactorFlow{userID: u.ID, expires: time.Now().Add(twoFactorTTL)}) {
+	fl := &twoFactorFlow{userID: u.ID, expires: time.Now().Add(twoFactorTTL), ip: limitKey(s.clientIP(r)), limitKey: limitKeys}
+	if !s.loginFlows.putLogin("login:"+auth.HashToken(tok), fl) {
 		writeError(w, http.StatusServiceUnavailable, "too many sign-ins in progress, try again in a few minutes")
 		return
 	}
@@ -181,14 +260,14 @@ func (s *Server) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	var userID int64
 	allowed := false
-	if key == "" || !s.twoFactor.with(key, func(fl *twoFactorFlow) bool {
+	if key == "" || !s.loginFlows.with(key, func(fl *twoFactorFlow) bool {
 		userID = fl.userID
 		fl.attempts++
 		allowed = fl.attempts <= twoFactorAttempts
 		return allowed
 	}) || !allowed {
 		s.clearTwoFactorCookie(w, r)
-		writeError(w, http.StatusUnauthorized, errTwoFactorExpired)
+		writeError(w, http.StatusGone, errTwoFactorExpired)
 		return
 	}
 	if s.rateLimited(w, "2fa:"+strconv.FormatInt(userID, 10)) {
@@ -196,8 +275,8 @@ func (s *Server) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.Store.UserByID(r.Context(), userID)
 	if err != nil {
-		s.twoFactor.drop(key)
-		writeError(w, http.StatusUnauthorized, errTwoFactorExpired)
+		s.loginFlows.take(key)
+		writeError(w, http.StatusGone, errTwoFactorExpired)
 		return
 	}
 	ok, err := s.checkSecondFactor(r.Context(), u, body.Code, body.RecoveryCode)
@@ -215,9 +294,12 @@ func (s *Server) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
 
 // twoFactorDone ends a pending sign-in whose second factor was right.
 func (s *Server) twoFactorDone(w http.ResponseWriter, r *http.Request, key string, u *store.User) {
-	s.twoFactor.drop(key)
+	if fl, ok := s.loginFlows.take(key); ok {
+		for _, k := range fl.limitKey {
+			s.loginLimiter.Reset(k)
+		}
+	}
 	s.clearTwoFactorCookie(w, r)
-	s.loginLimiter.Reset("ip:" + limitKey(s.clientIP(r)))
 	s.loginLimiter.Reset("2fa:" + strconv.FormatInt(u.ID, 10))
 	s.finishLogin(w, r, u)
 }
@@ -275,11 +357,11 @@ func (s *Server) loginPasskeyOptions(w http.ResponseWriter, r *http.Request) {
 	key := twoFactorLoginKey(r)
 	ch := randomChallenge()
 	var userID int64
-	if key == "" || !s.twoFactor.with(key, func(fl *twoFactorFlow) bool {
+	if key == "" || !s.loginFlows.with(key, func(fl *twoFactorFlow) bool {
 		userID, fl.challenge = fl.userID, ch
 		return true
 	}) {
-		writeError(w, http.StatusUnauthorized, errTwoFactorExpired)
+		writeError(w, http.StatusGone, errTwoFactorExpired)
 		return
 	}
 	exp, ok := webauthnExpect(r, ch)
@@ -325,14 +407,14 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 	var ch []byte
 	// A challenge signs one attempt: it is spent whatever the outcome.
 	allowed := false
-	if key == "" || !s.twoFactor.with(key, func(fl *twoFactorFlow) bool {
+	if key == "" || !s.loginFlows.with(key, func(fl *twoFactorFlow) bool {
 		userID, ch, fl.challenge = fl.userID, fl.challenge, nil
 		fl.attempts++
 		allowed = fl.attempts <= twoFactorAttempts
 		return allowed
 	}) || !allowed {
 		s.clearTwoFactorCookie(w, r)
-		writeError(w, http.StatusUnauthorized, errTwoFactorExpired)
+		writeError(w, http.StatusGone, errTwoFactorExpired)
 		return
 	}
 	exp, ok := webauthnExpect(r, ch)
@@ -342,8 +424,8 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := s.Store.UserByID(r.Context(), userID)
 	if err != nil {
-		s.twoFactor.drop(key)
-		writeError(w, http.StatusUnauthorized, errTwoFactorExpired)
+		s.loginFlows.take(key)
+		writeError(w, http.StatusGone, errTwoFactorExpired)
 		return
 	}
 	if err := s.verifyPasskey(r.Context(), u.ID, exp, body); err != nil {
@@ -642,7 +724,7 @@ func (s *Server) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "this account already has 20 passkeys")
 		return
 	}
-	if !s.twoFactor.put("register:"+sess.idHash, &twoFactorFlow{userID: sess.user.ID, expires: time.Now().Add(twoFactorTTL), challenge: ch}) {
+	if !s.passkeySetups.put("register:"+sess.idHash, &twoFactorFlow{userID: sess.user.ID, expires: time.Now().Add(twoFactorTTL), challenge: ch}) {
 		writeError(w, http.StatusServiceUnavailable, "too many setups in progress, try again in a few minutes")
 		return
 	}
@@ -671,7 +753,7 @@ func (s *Server) addPasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var ch []byte
-	if !s.twoFactor.with("register:"+sess.idHash, func(fl *twoFactorFlow) bool {
+	if !s.passkeySetups.with("register:"+sess.idHash, func(fl *twoFactorFlow) bool {
 		ch = fl.challenge
 		return false
 	}) {
