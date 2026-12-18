@@ -1,0 +1,407 @@
+// Package monitor raises alerts: failed runs, missed runs, hosts going
+// offline and recoveries. It also applies the retention policy.
+package monitor
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/cronexpr"
+	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+// Settings are the admin-editable settings the monitor needs.
+type Settings struct {
+	RetentionDays int
+	DefaultGrace  time.Duration
+	PublicURL     string
+}
+
+// Setting keys in the store.
+const (
+	KeyRetentionDays = "retention_days"
+	KeyDefaultGrace  = "default_grace_minutes"
+	KeyPublicURL     = "public_url"
+)
+
+// Defaults holds the values used when a setting was never saved (from the
+// environment).
+type Defaults struct {
+	RetentionDays int
+	GraceMinutes  int
+	PublicURL     string
+}
+
+// LoadSettings reads settings with fallbacks.
+func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
+	atoi := func(key string, def int) int {
+		n, err := strconv.Atoi(s.Setting(ctx, key, strconv.Itoa(def)))
+		if err != nil {
+			return def
+		}
+		return n
+	}
+	return Settings{
+		RetentionDays: atoi(KeyRetentionDays, d.RetentionDays),
+		DefaultGrace:  time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
+		PublicURL:     strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
+	}
+}
+
+// Monitor watches the fleet.
+type Monitor struct {
+	Store    *store.Store
+	Sender   *notify.Sender
+	Log      *slog.Logger
+	Defaults Defaults
+	// Now is replaceable in tests.
+	Now func() time.Time
+	// Sync makes notification delivery synchronous (tests).
+	Sync bool
+
+	wg sync.WaitGroup
+}
+
+func (m *Monitor) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now()
+}
+
+func (m *Monitor) log() *slog.Logger {
+	if m.Log != nil {
+		return m.Log
+	}
+	return slog.Default()
+}
+
+// Settings returns the current settings.
+func (m *Monitor) Settings(ctx context.Context) Settings {
+	return LoadSettings(ctx, m.Store, m.Defaults)
+}
+
+// Grace returns the grace period of a job.
+func (m *Monitor) Grace(ctx context.Context, j *store.Job) time.Duration {
+	if j.GraceSeconds != nil {
+		return time.Duration(*j.GraceSeconds) * time.Second
+	}
+	return m.Settings(ctx).DefaultGrace
+}
+
+// Run loops until ctx is done: offline and missed checks every 30 s,
+// retention every hour.
+func (m *Monitor) Run(ctx context.Context) {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	lastPrune := time.Time{}
+	for {
+		m.CheckOffline(ctx)
+		m.CheckMissed(ctx)
+		if time.Since(lastPrune) > time.Hour {
+			m.Prune(ctx)
+			lastPrune = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			m.wg.Wait()
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// Wait blocks until pending notifications are sent.
+func (m *Monitor) Wait() { m.wg.Wait() }
+
+// Prune applies the retention policy.
+func (m *Monitor) Prune(ctx context.Context) {
+	days := m.Settings(ctx).RetentionDays
+	if days <= 0 {
+		return
+	}
+	n, err := m.Store.Prune(ctx, m.now().AddDate(0, 0, -days))
+	if err != nil {
+		m.log().Error("retention", "err", err)
+		return
+	}
+	if n > 0 {
+		m.log().Info("retention: old runs deleted", "runs", n)
+	}
+}
+
+func ptr(v int64) *int64 { return &v }
+
+// raise records an alert and notifies the subscribed channels.
+func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
+	if err := m.Store.CreateAlert(ctx, a); err != nil {
+		m.log().Error("alert not recorded", "err", err)
+		return
+	}
+	m.log().Info("alert", "kind", a.Type, "title", a.Title)
+	if !notifyChannels {
+		return
+	}
+	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt}
+	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
+		msg.URL = base + link
+	}
+	m.Dispatch(ctx, msg)
+}
+
+// Dispatch sends a message to every enabled channel subscribed to its type.
+func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
+	channels, err := m.Store.Channels(ctx)
+	if err != nil {
+		m.log().Error("channels", "err", err)
+		return
+	}
+	for i := range channels {
+		c := channels[i]
+		if !c.Enabled || !c.Wants(msg.Type) {
+			continue
+		}
+		send := func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			err := m.Sender.Send(sctx, &c, msg)
+			if err != nil {
+				m.log().Warn("notification failed", "channel", c.Name, "err", err)
+			}
+			_ = m.Store.ChannelDelivered(sctx, c.ID, err)
+		}
+		if m.Sync {
+			send()
+			continue
+		}
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			send()
+		}()
+	}
+}
+
+func jobLink(j *store.Job) string { return fmt.Sprintf("/jobs/%d", j.ID) }
+
+// OnRun reacts to a run update coming from an agent.
+func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
+	run := up.Run
+	switch run.Status {
+	case store.StatusFailed:
+		if !up.Finished || job.AlertState == "failing" {
+			return
+		}
+		_ = m.Store.SetJobAlertState(ctx, job.ID, "failing")
+		code := ""
+		if run.ExitCode != nil {
+			code = fmt.Sprintf(" with exit code %d", *run.ExitCode)
+		}
+		m.raise(ctx, &store.Alert{
+			Type: store.AlertFailure, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
+			Title:   fmt.Sprintf("%s failed on %s", job.Label(), job.Hostname),
+			Message: fmt.Sprintf("%s failed%s at %s.\nCommand: %s", job.Label(), code, run.StartedAt.Format(time.RFC3339), job.Command),
+		}, !job.Muted, jobLink(job))
+	case store.StatusSuccess, store.StatusUnknown:
+		if job.AlertState == "ok" || job.AlertState == "" {
+			return
+		}
+		_ = m.Store.SetJobAlertState(ctx, job.ID, "ok")
+		_ = m.Store.ResolveJobAlerts(ctx, job.ID)
+		m.raise(ctx, &store.Alert{
+			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
+			Title:   fmt.Sprintf("%s recovered on %s", job.Label(), job.Hostname),
+			Message: fmt.Sprintf("%s ran again at %s.", job.Label(), run.StartedAt.Format(time.RFC3339)),
+		}, !job.Muted, jobLink(job))
+	}
+}
+
+// OnHostBack reports a host that comes back after being offline.
+func (m *Monitor) OnHostBack(ctx context.Context, h *store.Host) {
+	_ = m.Store.ResolveHostAlerts(ctx, h.ID)
+	m.raise(ctx, &store.Alert{
+		Type: store.AlertRecovered, HostID: ptr(h.ID), Hostname: h.Hostname,
+		Title:   fmt.Sprintf("%s is back online", h.Hostname),
+		Message: fmt.Sprintf("The agent on %s reported again.", h.Hostname),
+	}, true, fmt.Sprintf("/hosts/%d", h.ID))
+}
+
+// CheckOffline flags hosts silent for three heartbeat intervals.
+func (m *Monitor) CheckOffline(ctx context.Context) {
+	hosts, err := m.Store.StaleHosts(ctx, m.now())
+	if err != nil {
+		m.log().Error("offline check", "err", err)
+		return
+	}
+	for i := range hosts {
+		h := &hosts[i]
+		if err := m.Store.SetHostOffline(ctx, h.ID); err != nil {
+			continue
+		}
+		last := "never"
+		if h.LastSeenAt != nil {
+			last = h.LastSeenAt.Format(time.RFC3339)
+		}
+		m.raise(ctx, &store.Alert{
+			Type: store.AlertOffline, HostID: ptr(h.ID), Hostname: h.Hostname,
+			Title:   fmt.Sprintf("%s is offline", h.Hostname),
+			Message: fmt.Sprintf("No heartbeat from %s since %s.", h.Hostname, last),
+		}, true, fmt.Sprintf("/hosts/%d", h.ID))
+	}
+}
+
+// maxMissedPerSweep caps how many missed runs one check records for a
+// job (a host that was down for a day would otherwise flood the history).
+const maxMissedPerSweep = 3
+
+// CheckMissed records runs that should have started and did not.
+//
+// Cron schedules are evaluated in the job's time zone (CRON_TZ, else the
+// host's). Systemd timers use the next elapse time reported by the agent.
+// Detection only starts once a job has been seen running at least once
+// (or is fully tracked): if the cron daemon does not log its starts, a
+// job would otherwise look missed forever. The window never goes past the
+// host's last heartbeat, so runs still sitting in an offline agent's spool
+// are not reported as missed.
+func (m *Monitor) CheckMissed(ctx context.Context) {
+	hosts, err := m.Store.Hosts(ctx)
+	if err != nil {
+		return
+	}
+	lastSeen := map[int64]time.Time{}
+	for _, h := range hosts {
+		if h.LastSeenAt != nil && !h.Offline {
+			lastSeen[h.ID] = *h.LastSeenAt
+		}
+	}
+	jobs, err := m.Store.Jobs(ctx, store.JobFilter{})
+	if err != nil {
+		return
+	}
+	now := m.now()
+	for i := range jobs {
+		j := &jobs[i]
+		seen, ok := lastSeen[j.HostID]
+		if !ok {
+			continue
+		}
+		grace := m.Grace(ctx, j)
+		switch j.Type {
+		case protocol.JobCron:
+			m.checkCron(ctx, j, now, seen, grace)
+		case protocol.JobTimer:
+			m.checkTimer(ctx, j, now, seen, grace)
+		}
+	}
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Time, grace time.Duration) {
+	sched, err := cronexpr.Parse(j.Schedule)
+	if err != nil || sched.IsReboot() {
+		return
+	}
+	from := j.FirstSeenAt
+	if j.CheckedUntil != nil {
+		from = *j.CheckedUntil
+	}
+	until := minTime(now, seen).Add(-grace)
+	if !until.After(from) {
+		return
+	}
+	if j.LastRunAt == nil && !j.FullTracking {
+		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+		return
+	}
+	loc := j.Zone()
+	slots := sched.Between(from.In(loc), until.In(loc), 1000)
+	if len(slots) == 0 {
+		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+		return
+	}
+	starts, err := m.Store.RunStartsBetween(ctx, j.ID, slots[0].Add(-time.Minute), slots[len(slots)-1].Add(grace))
+	if err != nil {
+		return
+	}
+	var missed []time.Time
+	for _, slot := range slots {
+		ran := false
+		for _, st := range starts {
+			if !st.Before(slot.Add(-time.Minute)) && !st.After(slot.Add(grace)) {
+				ran = true
+				break
+			}
+		}
+		if !ran {
+			missed = append(missed, slot)
+		}
+	}
+	if len(missed) > maxMissedPerSweep {
+		missed = missed[len(missed)-maxMissedPerSweep:]
+	}
+	for _, slot := range missed {
+		m.recordMissed(ctx, j, slot)
+	}
+	_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+}
+
+func (m *Monitor) checkTimer(ctx context.Context, j *store.Job, now, seen time.Time, grace time.Duration) {
+	expected := j.ExpectedAt
+	if expected == nil {
+		if j.NextRunAt != nil {
+			_ = m.Store.SetJobCheck(ctx, j.ID, j.CheckedUntil, j.NextRunAt)
+		}
+		return
+	}
+	deadline := expected.Add(grace)
+	if !now.After(deadline) || !seen.After(deadline) {
+		return
+	}
+	ran := j.LastTriggerAt != nil && !j.LastTriggerAt.Before(expected.Add(-time.Minute))
+	if !ran {
+		var err error
+		ran, err = m.Store.HasRunSince(ctx, j.ID, expected.Add(-time.Minute))
+		if err != nil {
+			return
+		}
+	}
+	if !ran {
+		m.recordMissed(ctx, j, *expected)
+	}
+	var next *time.Time
+	if j.NextRunAt != nil && j.NextRunAt.After(*expected) {
+		next = j.NextRunAt
+	}
+	_ = m.Store.SetJobCheck(ctx, j.ID, j.CheckedUntil, next)
+}
+
+func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time) {
+	run, err := m.Store.RecordMissed(ctx, j, slot)
+	if err != nil {
+		m.log().Error("missed run not recorded", "job", j.ID, "err", err)
+		return
+	}
+	if j.AlertState == "missed" {
+		return
+	}
+	j.AlertState = "missed"
+	_ = m.Store.SetJobAlertState(ctx, j.ID, "missed")
+	m.raise(ctx, &store.Alert{
+		Type: store.AlertMissed, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
+		Title:   fmt.Sprintf("%s missed a run on %s", j.Label(), j.Hostname),
+		Message: fmt.Sprintf("%s was expected at %s (%s) and did not start.", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), j.Schedule),
+	}, !j.Muted, jobLink(j))
+}

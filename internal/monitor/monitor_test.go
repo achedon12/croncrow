@@ -1,0 +1,283 @@
+package monitor
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+var ctx = context.Background()
+
+type hook struct {
+	mu   sync.Mutex
+	msgs []notify.Message
+}
+
+func (h *hook) server(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var m notify.Message
+		_ = json.Unmarshal(b, &m)
+		h.mu.Lock()
+		h.msgs = append(h.msgs, m)
+		h.mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (h *hook) kinds() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []string
+	for _, m := range h.msgs {
+		out = append(out, m.Type)
+	}
+	return out
+}
+
+type env struct {
+	s    *store.Store
+	m    *Monitor
+	host *store.Host
+	hook *hook
+	now  time.Time
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	s, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	_, _ = s.CreateEnrollmentToken(ctx, "t", "th", "p", nil)
+	h, err := s.RegisterHost(ctx, "th", protocol.HostInfo{Hostname: "db-1", Timezone: "UTC"}, "kh", 60, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hk := &hook{}
+	srv := hk.server(t)
+	if err := s.SaveChannel(ctx, &store.Channel{Name: "hook", Type: notify.TypeWebhook, Config: map[string]string{"url": srv.URL},
+		Events: store.AlertTypes, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	e := &env{s: s, host: h, hook: hk, now: time.Now().UTC().Truncate(time.Minute)}
+	e.m = &Monitor{Store: s, Sender: notify.NewSender(notify.Policy{AllowLoopback: true}), Defaults: Defaults{RetentionDays: 30, GraceMinutes: 5, PublicURL: "https://cron.example.com"},
+		Now: func() time.Time { return e.now }, Sync: true}
+	return e
+}
+
+func (e *env) exec(t *testing.T, q string, args ...any) {
+	t.Helper()
+	if _, err := e.s.DB.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *env) job(t *testing.T, key string) *store.Job {
+	t.Helper()
+	j, err := e.s.JobByKey(ctx, e.host.ID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+func (e *env) runs(t *testing.T, j *store.Job) []store.Run {
+	runs, _, err := e.s.RunsForJob(ctx, j.ID, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs
+}
+
+func TestMissedCronRuns(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		{Key: "hourly", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/sync.sh"},
+		{Key: "silent", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/quiet.sh"},
+	})
+	start := e.now.Add(-6 * time.Hour)
+	e.exec(t, `UPDATE jobs SET first_seen_at = ?, checked_until = ?`, start.Unix(), start.Unix())
+	hourly := e.job(t, "hourly")
+	// One observed run activates detection; it covers the first slot.
+	firstSlot := start.Truncate(time.Hour).Add(time.Hour)
+	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r1", Source: protocol.SourceCronLog, StartedAt: firstSlot.Add(2 * time.Second)}, 1000, 0)
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Unix())
+
+	e.m.CheckMissed(ctx)
+	runs := e.runs(t, hourly)
+	missed := 0
+	for _, r := range runs {
+		if r.Status == store.StatusMissed {
+			missed++
+		}
+	}
+	if missed != maxMissedPerSweep {
+		t.Fatalf("missed = %d (runs %+v)", missed, runs)
+	}
+	if j := e.job(t, "hourly"); j.Status != store.JobMissed {
+		t.Fatalf("status = %s", j.Status)
+	}
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertMissed {
+		t.Fatalf("notifications = %v", k)
+	}
+	if e.hook.msgs[0].URL != "https://cron.example.com/jobs/"+itoa(hourly.ID) {
+		t.Errorf("link = %s", e.hook.msgs[0].URL)
+	}
+	// The job that never ran is not flagged.
+	if r := e.runs(t, e.job(t, "silent")); len(r) != 0 {
+		t.Fatalf("silent job got runs: %+v", r)
+	}
+	// A second sweep at the same time adds nothing.
+	e.m.CheckMissed(ctx)
+	if n := len(e.runs(t, hourly)); n != len(runs) {
+		t.Fatalf("second sweep added runs: %d -> %d", len(runs), n)
+	}
+	// The next run recovers the job.
+	code := 0
+	end := e.now.Add(time.Second)
+	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r2", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &end, ExitCode: &code}, 1000, 0)
+	e.m.OnRun(ctx, e.job(t, "hourly"), up)
+	if k := e.hook.kinds(); len(k) != 2 || k[1] != store.AlertRecovered {
+		t.Fatalf("notifications = %v", k)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if alerts[1].ResolvedAt == nil {
+		t.Error("missed alert not resolved")
+	}
+}
+
+func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestMissedStopsAtLastHeartbeat(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "q", Type: protocol.JobCron, Schedule: "*/10 * * * *", FullTracking: true}})
+	e.exec(t, `UPDATE jobs SET first_seen_at = ?, checked_until = ?`, e.now.Add(-time.Hour).Unix(), e.now.Add(-time.Hour).Unix())
+	// Host last seen an hour ago: nothing can be judged yet.
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Add(-time.Hour).Unix())
+	e.m.CheckMissed(ctx)
+	if r := e.runs(t, e.job(t, "q")); len(r) != 0 {
+		t.Fatalf("runs = %+v", r)
+	}
+}
+
+func TestMissedTimer(t *testing.T) {
+	e := setup(t)
+	expected := e.now.Add(-20 * time.Minute)
+	next := e.now.Add(40 * time.Minute)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		{Key: "t1", Type: protocol.JobTimer, Unit: "backup.timer", NextRunAt: &next},
+		{Key: "t2", Type: protocol.JobTimer, Unit: "certbot.timer", NextRunAt: &next, LastRunAt: &expected},
+	})
+	e.exec(t, `UPDATE jobs SET expected_at = ?`, expected.Unix())
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Unix())
+	e.m.CheckMissed(ctx)
+	t1, t2 := e.job(t, "t1"), e.job(t, "t2")
+	if t1.Status != store.JobMissed || len(e.runs(t, t1)) != 1 {
+		t.Fatalf("t1 = %s", t1.Status)
+	}
+	if len(e.runs(t, t2)) != 0 {
+		t.Fatal("t2 triggered, must not be missed")
+	}
+	if t1.ExpectedAt == nil || !t1.ExpectedAt.Equal(next) {
+		t.Errorf("expected_at = %v", t1.ExpectedAt)
+	}
+	// Brand new timer: expected_at is taken from next_run_at.
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "t3", Type: protocol.JobTimer, NextRunAt: &next}})
+	e.m.CheckMissed(ctx)
+	if j := e.job(t, "t3"); j.ExpectedAt == nil || !j.ExpectedAt.Equal(next) {
+		t.Errorf("t3 expected_at = %v", j.ExpectedAt)
+	}
+}
+
+func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/opt/backup.sh"}})
+	j := e.job(t, "a")
+	fail := func(id string) {
+		code := 3
+		end := e.now
+		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: e.now.Add(-time.Second), EndedAt: &end, ExitCode: &code}, 1000, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.m.OnRun(ctx, e.job(t, "a"), up)
+	}
+	fail("1")
+	fail("2")
+	k := e.hook.kinds()
+	if len(k) != 1 || k[0] != store.AlertFailure {
+		t.Fatalf("notifications = %v", k)
+	}
+	if e.hook.msgs[0].Title != "backup failed on db-1" {
+		t.Errorf("title = %q", e.hook.msgs[0].Title)
+	}
+	// Muted jobs record alerts but do not notify.
+	_ = e.s.SetJobMuted(ctx, j.ID, true)
+	code := 0
+	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "3", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &e.now, ExitCode: &code}, 1000, 0)
+	e.m.OnRun(ctx, e.job(t, "a"), up)
+	if len(e.hook.kinds()) != 1 {
+		t.Fatal("muted job notified")
+	}
+	if alerts, total, _ := e.s.Alerts(ctx, 10, 0); total != 2 || alerts[0].Type != store.AlertRecovered {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+}
+
+func TestOfflineAndBack(t *testing.T) {
+	e := setup(t)
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Add(-4*time.Minute).Unix())
+	e.m.Now = func() time.Time { return time.Now() }
+	e.m.CheckOffline(ctx)
+	e.m.CheckOffline(ctx)
+	h, _ := e.s.HostByID(ctx, e.host.ID)
+	if !h.Offline {
+		t.Fatal("host not offline")
+	}
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertOffline {
+		t.Fatalf("notifications = %v", k)
+	}
+	e.m.OnHostBack(ctx, h)
+	if k := e.hook.kinds(); len(k) != 2 || k[1] != store.AlertRecovered {
+		t.Fatalf("notifications = %v", k)
+	}
+}
+
+func TestSettingsAndPrune(t *testing.T) {
+	e := setup(t)
+	st := e.m.Settings(ctx)
+	if st.RetentionDays != 30 || st.DefaultGrace != 5*time.Minute || st.PublicURL != "https://cron.example.com" {
+		t.Fatalf("defaults = %+v", st)
+	}
+	_ = e.s.SetSetting(ctx, KeyRetentionDays, "1")
+	_ = e.s.SetSetting(ctx, KeyDefaultGrace, "15")
+	_ = e.s.SetSetting(ctx, KeyPublicURL, "https://x.example.com/")
+	st = e.m.Settings(ctx)
+	if st.RetentionDays != 1 || st.DefaultGrace != 15*time.Minute || st.PublicURL != "https://x.example.com" {
+		t.Fatalf("settings = %+v", st)
+	}
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron}})
+	j := e.job(t, "a")
+	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: e.now.Add(-48 * time.Hour)}, 10, 0)
+	e.m.Prune(ctx)
+	if len(e.runs(t, j)) != 0 {
+		t.Fatal("old run kept")
+	}
+	g := 120
+	j.GraceSeconds = &g
+	if e.m.Grace(ctx, j) != 2*time.Minute {
+		t.Fatal("grace override ignored")
+	}
+}
