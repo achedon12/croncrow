@@ -10,6 +10,58 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Added
+
+- **Run now**: an admin can start a job immediately from its page, after a
+  confirmation that says what will run, where and as whom. The agent runs it
+  as the job's user, the way cron would, captures its output, and the run is
+  marked as manual (left out of reports and missed-run checks). Off on every
+  host until `allow_run_now: true` is set in its `agent.yml`; never for
+  viewers or API tokens, rate-limited, and recorded in the audit log.
+- **Output assertions**: give a job a "success must contain" or a "failure if
+  it contains" pattern, and a run whose output breaks it counts as failed,
+  with the reason on the run, even if its exit code was 0.
+- **Incidents**: consecutive failures and missed runs of a job are grouped
+  into one incident, open until someone acknowledges it and resolved by the
+  next successful run. Each has a timeline (failures, notes, who
+  acknowledged it, escalations), and a new **Incidents** page lists them
+  with filters. Notifications link to the incident, and carry a single-use
+  link that acknowledges it without signing in.
+- **Escalation**: rules that send an incident to another channel when nobody
+  acknowledged it after a number of minutes, for every incident, those of a
+  channel or those of a tag.
+- **Reliability reports**: success and on-time rates per job, host and tag
+  over 7, 30 or 90 days, the slowest and most failing jobs, CSV export and a
+  printable page.
+- **Audit log**: every change made in Croncrow (accounts, roles, channels,
+  tokens, settings, full tracking, run now, silences, deletions…) is recorded
+  with who, when and what, never with a secret. Admins search it on its own
+  page; it is kept 365 days by default.
+- **Backups**: the server backs its database up every day by default and
+  keeps the 3 newest copies in the data folder; admins can make one at once
+  and download it. The documentation explains how to restore one.
+- **Search**: the command palette finds jobs, hosts and tags, and a new
+  **Search** page also looks through run output.
+- **Storage page**: database size, output volume per host and job, the oldest
+  data, retention rules per job or tag that override the global one, and a
+  button to clean up now.
+- **Public status pages**, off until you make one: a page at a secret,
+  revocable address showing the jobs and tags you choose, each under the
+  label you give it, with its state and 30 days of daily bars, and nothing
+  else.
+
+### Upgrading
+
+- Run output is indexed for search once, at the first start: on a large
+  database that start takes a little longer.
+- Scheduled backups start right away, in `<data folder>/backups`, and take
+  disk space (about the size of the database, times 3). Set
+  `CRONCROW_BACKUP_INTERVAL_HOURS=0` to turn them off.
+- Run now needs agents of this version, with `allow_run_now: true`; older
+  agents keep working and simply never offer it.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
@@ -100,43 +152,6 @@ always run on their own at startup; back up the data folder first all the same.
   package stops it and lists the crontabs that still have wrapped lines.
   Tested in Debian 12, Ubuntu 24.04 and Rocky Linux 9. The install script
   stops on a host where the agent comes from a package.
-- **Run now**: an admin can start a job immediately from its page, after a
-  confirmation that says what will run, where and as whom. The agent runs it
-  as the job's user, the way cron would, captures its output, and the run is
-  marked as manual (left out of reports and missed-run checks). Off on every
-  host until `allow_run_now: true` is set in its `agent.yml`; never for
-  viewers or API tokens, rate-limited, and recorded in the audit log.
-- **Output assertions**: give a job a "success must contain" or a "failure if
-  it contains" pattern, and a run whose output breaks it counts as failed,
-  with the reason on the run, even if its exit code was 0.
-- **Incidents**: consecutive failures and missed runs of a job are grouped
-  into one incident, open until someone acknowledges it and resolved by the
-  next successful run. Each has a timeline (failures, notes, who
-  acknowledged it, escalations), and a new **Incidents** page lists them
-  with filters. Notifications link to the incident, and carry a single-use
-  link that acknowledges it without signing in.
-- **Escalation**: rules that send an incident to another channel when nobody
-  acknowledged it after a number of minutes, for every incident, those of a
-  channel or those of a tag.
-- **Reliability reports**: success and on-time rates per job, host and tag
-  over 7, 30 or 90 days, the slowest and most failing jobs, CSV export and a
-  printable page.
-- **Audit log**: every change made in Croncrow (accounts, roles, channels,
-  tokens, settings, full tracking, run now, silences, deletions…) is recorded
-  with who, when and what, never with a secret. Admins search it on its own
-  page; it is kept 365 days by default.
-- **Backups**: the server backs its database up every day by default and
-  keeps the 3 newest copies in the data folder; admins can make one at once
-  and download it. The documentation explains how to restore one.
-- **Search**: the command palette finds jobs, hosts and tags, and a new
-  **Search** page also looks through run output.
-- **Storage page**: database size, output volume per host and job, the oldest
-  data, retention rules per job or tag that override the global one, and a
-  button to clean up now.
-- **Public status pages**, off until you make one: a page at a secret,
-  revocable address showing the jobs and tags you choose, each under the
-  label you give it, with its state and 30 days of daily bars, and nothing
-  else.
 
 ### Upgrading
 
@@ -144,13 +159,6 @@ always run on their own at startup; back up the data folder first all the same.
   agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
   still come through). Agents without them send exactly what they sent
   before.
-- Run output is indexed for search once, at the first start: on a large
-  database that start takes a little longer.
-- Scheduled backups start right away, in `<data folder>/backups`, and take
-  disk space (about the size of the database, times 3). Set
-  `CRONCROW_BACKUP_INTERVAL_HOURS=0` to turn them off.
-- Run now needs agents of this version, with `allow_run_now: true`; older
-  agents keep working and simply never offer it.
 
 ## [0.2.0] - 2026-12-18
 
@@ -303,7 +311,8 @@ The first release.
 - **Secrets stay hidden**: channel URLs are returned with their tokens masked,
   and the agent never follows a redirect away from its server.
 
-[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.3.0...develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.4.0...develop
+[0.4.0]: https://github.com/achedon12/croncrow/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/achedon12/croncrow/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/achedon12/croncrow/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/achedon12/croncrow/releases/tag/v0.1.0
