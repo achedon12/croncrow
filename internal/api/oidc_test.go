@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/cookiejar"
@@ -214,6 +215,10 @@ func newSSOEnv(t *testing.T, f *fakeIdP, edit func(*Config)) *testEnv {
 		t.Fatal(err)
 	}
 	e.setup()
+	// The owner's identity at f is u-1, linked from its settings.
+	if err := e.server.Store.LinkUserOIDC(t.Context(), 1, f.srv.URL, "u-1"); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 
@@ -283,6 +288,54 @@ func (e *testEnv) user(email string) *store.User {
 	return u
 }
 
+// passwordBrowser signs in with a password in a fresh browser that does
+// not follow redirects; it returns the browser and its CSRF token.
+func (e *testEnv) passwordBrowser(email, password string) (*http.Client, string) {
+	e.t.Helper()
+	b := e.browser()
+	res, err := b.Post(e.srv.URL+"/api/login", "application/json", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 204 {
+		e.t.Fatalf("password sign-in: %d", res.StatusCode)
+	}
+	s, _ := e.sessionOf(b)
+	return b, s.CSRFToken
+}
+
+// send makes a request in browser b with its CSRF token.
+func send(t *testing.T, b *http.Client, method, u, csrf, body string) (int, []byte) {
+	t.Helper()
+	req, _ := http.NewRequest(method, u, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", csrf)
+	res, err := b.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, out
+}
+
+// linkFromSettings links the account signed in in b to the provider's
+// current user, as Settings → Account does; it returns where it ends.
+func (e *testEnv) linkFromSettings(b *http.Client, csrf, password string) string {
+	e.t.Helper()
+	status, body := send(e.t, b, "POST", e.srv.URL+"/api/account/sso", csrf, `{"current_password":"`+password+`"}`)
+	if status != 200 {
+		e.t.Fatalf("link start: %d %s", status, body)
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	_ = json.Unmarshal(body, &out)
+	cb := location(e.t, get(e.t, b, out.URL))
+	return location(e.t, get(e.t, b, cb))
+}
+
 func TestSSOExistingAccount(t *testing.T) {
 	f := newFakeIdP(t)
 	e := newSSOEnv(t, f, nil)
@@ -291,7 +344,33 @@ func TestSSOExistingAccount(t *testing.T) {
 		f.user = map[string]any{"sub": "bob-sub", "email": "bob@example.com", "email_verified": true}
 	})
 
-	b := e.browser()
+	// Holding bob's email at the provider does not give bob's account.
+	if loc, b := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("password account taken by email: %s", loc)
+	} else if _, status := e.sessionOf(b); status != 401 {
+		t.Fatal("session started")
+	}
+	bob := e.user("bob@example.com")
+	if l, _ := e.server.Store.UserOIDC(t.Context(), bob.ID); l.Linked() {
+		t.Fatalf("linked without confirmation: %+v", l)
+	}
+
+	// Bob links it himself: password, then the provider, in one browser.
+	b, csrf := e.passwordBrowser("bob@example.com", "long enough pw")
+	if status, _ := send(t, b, "POST", e.srv.URL+"/api/account/sso", csrf, `{"current_password":"wrong"}`); status != 403 {
+		t.Fatalf("link with a wrong password: %d", status)
+	}
+	if status, _ := send(t, b, "POST", e.srv.URL+"/api/account/sso", "", `{"current_password":"long enough pw"}`); status != 403 {
+		t.Fatalf("link without CSRF token: %d", status)
+	}
+	if loc := e.linkFromSettings(b, csrf, "long enough pw"); loc != "/settings?tab=account&sso=linked" {
+		t.Fatalf("link: %s", loc)
+	}
+	if s, _ := e.sessionOf(b); !s.SSOLinked || !s.HasPassword || s.ID != bob.ID {
+		t.Fatalf("session after linking = %+v", s)
+	}
+
+	b = e.browser()
 	cb := e.startSSO(b, "/jobs?status=failed")
 	if !strings.HasPrefix(cb, e.srv.URL+"/api/oidc/callback?") {
 		t.Fatalf("redirect URI = %s", cb)
@@ -321,38 +400,162 @@ func TestSSOExistingAccount(t *testing.T) {
 	if status != 200 || s.Email != "Bob@Example.com" || s.Role != store.RoleViewer || s.CSRFToken == "" {
 		t.Fatalf("session = %d %+v", status, s)
 	}
-	u := e.user("bob@example.com")
-	if u.LastLoginAt == nil || u.PasswordHash == "" {
+	if u := e.user("bob@example.com"); u.LastLoginAt == nil {
 		t.Fatalf("user = %+v", u)
 	}
-	if iss, sub, _ := e.server.Store.UserOIDC(t.Context(), u.ID); iss != f.srv.URL || sub != "bob-sub" {
-		t.Fatalf("identity = %q %q", iss, sub)
-	}
 	// The CSRF token of the session guards changes, as with a password.
-	req, _ := http.NewRequest("PUT", e.srv.URL+"/api/account", strings.NewReader(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-	res, err := b.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != 403 {
-		t.Fatalf("change without CSRF token: %d", res.StatusCode)
+	if status, _ := send(t, b, "PUT", e.srv.URL+"/api/account", "", `{}`); status != 403 {
+		t.Fatalf("change without CSRF token: %d", status)
 	}
 
 	// Next time the subject finds the account, whatever the email says.
 	f.set(func(f *fakeIdP) { f.user["email"] = "robert@example.com" })
 	if loc, b := e.sso("/"); loc != "/" {
 		t.Fatalf("second sign-in: %s", loc)
-	} else if s, _ := e.sessionOf(b); s.ID != u.ID {
+	} else if s, _ := e.sessionOf(b); s.ID != bob.ID {
 		t.Fatalf("second sign-in is %+v", s)
 	}
 	// Another identity with bob's email does not get bob's account.
 	f.set(func(f *fakeIdP) {
 		f.user = map[string]any{"sub": "mallory", "email": "bob@example.com", "email_verified": true}
 	})
-	if loc, _ := e.sso("/"); loc != "/login?sso_error=not_allowed" {
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=identity_taken" {
 		t.Fatalf("email reused by another identity: %s", loc)
+	}
+	// Nor can it be linked to a second account.
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "carl@example.com", "role": "viewer", "password": "long enough pw"}), 201)
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "bob-sub", "email": "bob@example.com", "email_verified": true}
+	})
+	c, ccsrf := e.passwordBrowser("carl@example.com", "long enough pw")
+	if loc := e.linkFromSettings(c, ccsrf, "long enough pw"); loc != "/settings?tab=account&sso_error=identity_taken" {
+		t.Fatalf("identity linked twice: %s", loc)
+	}
+
+	// Bob unlinks it; an account without a password cannot.
+	if status, _ := send(t, e.browser(), "DELETE", e.srv.URL+"/api/account/sso", "", ""); status != 401 {
+		t.Fatalf("unlink without a session: %d", status)
+	}
+	b, csrf = e.passwordBrowser("bob@example.com", "long enough pw")
+	if status, _ := send(t, b, "DELETE", e.srv.URL+"/api/account/sso", csrf, ""); status != 204 {
+		t.Fatalf("unlink: %d", status)
+	}
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("after unlinking: %s", loc)
+	}
+}
+
+func TestSSOLinkFlowChecks(t *testing.T) {
+	f := newFakeIdP(t)
+	e := newSSOEnv(t, f, nil)
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "bob@example.com", "role": "viewer", "password": "long enough pw"}), 201)
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "bob-sub", "email": "bob@example.com", "email_verified": true}
+	})
+
+	// Signed out between the start and the return: nothing is linked.
+	b, csrf := e.passwordBrowser("bob@example.com", "long enough pw")
+	status, body := send(t, b, "POST", e.srv.URL+"/api/account/sso", csrf, `{"current_password":"long enough pw"}`)
+	if status != 200 {
+		t.Fatalf("link start: %d %s", status, body)
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	_ = json.Unmarshal(body, &out)
+	cb := location(t, get(t, b, out.URL))
+	if status, _ := send(t, b, "POST", e.srv.URL+"/api/logout", csrf, ""); status != 204 {
+		t.Fatalf("logout: %d", status)
+	}
+	if loc := location(t, get(t, b, cb)); loc != "/settings?tab=account&sso_error=expired" {
+		t.Fatalf("link without the session: %s", loc)
+	}
+	if l, _ := e.server.Store.UserOIDC(t.Context(), e.user("bob@example.com").ID); l.Linked() {
+		t.Fatal("linked without the session")
+	}
+
+	// An account without a password has nothing to link from.
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "sso@example.com", "role": "viewer"}), 201)
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "sso-sub", "email": "sso@example.com", "email_verified": true}
+	})
+	loc, sb := e.sso("/")
+	if loc != "/" {
+		t.Fatalf("sign-in: %s", loc)
+	}
+	s, _ := e.sessionOf(sb)
+	if status, _ := send(t, sb, "POST", e.srv.URL+"/api/account/sso", s.CSRFToken, `{"current_password":""}`); status != 409 {
+		t.Fatalf("link of an SSO-only account: %d", status)
+	}
+	if status, _ := send(t, sb, "DELETE", e.srv.URL+"/api/account/sso", s.CSRFToken, ""); status != 409 {
+		t.Fatalf("unlink of an SSO-only account: %d", status)
+	}
+}
+
+func TestSSOAdminAllowsLink(t *testing.T) {
+	f := newFakeIdP(t)
+	e := newSSOEnv(t, f, nil)
+	// An account created without a password links at its first sign-in
+	// with its verified email.
+	r := e.do("POST", "/api/users", map[string]string{"email": "Dana@example.com", "role": "viewer"})
+	expect(t, r, 201)
+	var dana userDTO
+	r.json(t, &dana)
+	if dana.HasPassword || dana.SSOLinked || !dana.SSOLinkAllowed {
+		t.Fatalf("created = %+v", dana)
+	}
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "dana", "email": "dana@EXAMPLE.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/" {
+		t.Fatalf("first sign-in: %s", loc)
+	}
+	var list []userDTO
+	e.do("GET", "/api/users", nil).json(t, &list)
+	if d := list[len(list)-1]; !d.SSOLinked || d.SSOLinkAllowed {
+		t.Fatalf("after linking = %+v", d)
+	}
+	// An account with a password: only once an admin allows it.
+	r = e.do("POST", "/api/users", map[string]string{"email": "erin@example.com", "role": "viewer", "password": "long enough pw"})
+	expect(t, r, 201)
+	var erin userDTO
+	r.json(t, &erin)
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "erin", "email": "erin@example.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("before the admin allows it: %s", loc)
+	}
+	r = e.do("PATCH", "/api/users/"+itoa(erin.ID), map[string]any{"sso_link": true})
+	expect(t, r, 200)
+	r.json(t, &erin)
+	if !erin.SSOLinkAllowed || erin.SSOLinked {
+		t.Fatalf("allowed = %+v", erin)
+	}
+	if loc, _ := e.sso("/"); loc != "/" {
+		t.Fatalf("after the admin allows it: %s", loc)
+	}
+	// Unlinking: the identity no longer finds the account.
+	r = e.do("PATCH", "/api/users/"+itoa(erin.ID), map[string]any{"sso_link": false})
+	expect(t, r, 200)
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("after unlinking: %s", loc)
+	}
+	// An account without a password keeps a way to sign in.
+	expect(t, e.do("PATCH", "/api/users/"+itoa(dana.ID), map[string]any{"sso_link": false}), 409)
+	// A changed email is not the one the admin allowed.
+	r = e.do("POST", "/api/users", map[string]string{"email": "fay@example.com", "role": "viewer"})
+	expect(t, r, 201)
+	var fay userDTO
+	r.json(t, &fay)
+	if err := e.server.Store.UpdateUser(t.Context(), fay.ID, "fay@other.example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "fay", "email": "fay@other.example.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("changed email: %s", loc)
 	}
 }
 
@@ -374,12 +577,12 @@ func TestSSOCreatesAccounts(t *testing.T) {
 	if u.Role != store.RoleViewer || u.PasswordHash != "" {
 		t.Fatalf("created = %+v", u)
 	}
-	if s, _ := e.sessionOf(b); s.ID != u.ID {
+	if s, _ := e.sessionOf(b); s.ID != u.ID || s.HasPassword || !s.SSOLinked {
 		t.Fatalf("session = %+v", s)
 	}
 	var list []userDTO
 	e.do("GET", "/api/users", nil).json(t, &list)
-	if len(list) != 2 || list[1].HasPassword {
+	if len(list) != 2 || list[1].HasPassword || !list[1].SSOLinked {
 		t.Fatalf("users = %+v", list)
 	}
 	// An account without a password cannot sign in with one.
@@ -399,6 +602,16 @@ func TestSSOCreatesAccounts(t *testing.T) {
 	}
 	if _, err := e.server.Store.UserByEmail(t.Context(), "eve@example.org.evil.net"); err == nil {
 		t.Fatal("account created for an email not allowed")
+	}
+	// No account for an unverified email.
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "gil", "email": "gil@example.org", "email_verified": false}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=unverified" {
+		t.Fatalf("unverified email: %s", loc)
+	}
+	if _, err := e.server.Store.UserByEmail(t.Context(), "gil@example.org"); err == nil {
+		t.Fatal("account created for an unverified email")
 	}
 }
 
@@ -421,32 +634,40 @@ func TestSSORolesFromGroups(t *testing.T) {
 		c.OIDC.ViewerGroups = []string{"staff", "contractors"}
 		c.OIDC.GroupsClaim = "roles"
 	})
-	signIn := func(groups ...string) string {
+	signIn := func(sub, email string, groups ...string) string {
 		f.set(func(f *fakeIdP) {
-			f.user = map[string]any{"sub": "gina", "email": "gina@example.com", "email_verified": true, "roles": groups}
+			f.user = map[string]any{"sub": sub, "email": email, "email_verified": true, "roles": groups}
 		})
 		loc, _ := e.sso("/")
 		return loc
 	}
-	if loc := signIn("staff", "ops"); loc != "/" || e.user("gina@example.com").Role != store.RoleAdmin {
+	if loc := signIn("gina", "gina@example.com", "staff", "ops"); loc != "/" || e.user("gina@example.com").Role != store.RoleAdmin {
 		t.Fatalf("admin group: %s %+v", loc, e.user("gina@example.com"))
 	}
 	// The role follows the groups at every sign-in.
-	if loc := signIn("contractors"); loc != "/" || e.user("gina@example.com").Role != store.RoleViewer {
+	if loc := signIn("gina", "gina@example.com", "contractors"); loc != "/" || e.user("gina@example.com").Role != store.RoleViewer {
 		t.Fatalf("viewer group: %s %+v", loc, e.user("gina@example.com"))
 	}
-	if loc := signIn("marketing"); loc != "/login?sso_error=not_allowed" {
+	if loc := signIn("gina", "gina@example.com", "marketing"); loc != "/login?sso_error=not_allowed" {
 		t.Fatalf("in no group: %s", loc)
 	}
-	if loc := signIn(); loc != "/login?sso_error=not_allowed" {
+	if loc := signIn("gina", "gina@example.com"); loc != "/login?sso_error=not_allowed" {
 		t.Fatalf("no groups: %s", loc)
 	}
+	// The sign-in that links an existing account leaves its role alone;
+	// the next one applies the groups.
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "hugo@example.com", "role": "viewer"}), 201)
+	if loc := signIn("hugo", "hugo@example.com", "ops"); loc != "/" || e.user("hugo@example.com").Role != store.RoleViewer {
+		t.Fatalf("first link: %s %+v", loc, e.user("hugo@example.com"))
+	}
+	if loc := signIn("hugo", "hugo@example.com", "ops"); loc != "/" || e.user("hugo@example.com").Role != store.RoleAdmin {
+		t.Fatalf("second sign-in: %s %+v", loc, e.user("hugo@example.com"))
+	}
 	// The owner may sign in whatever the groups say, and stays an admin.
-	f.set(func(f *fakeIdP) {
-		f.user = map[string]any{"sub": "owner", "email": "admin@example.com", "email_verified": true, "roles": []string{"staff"}}
-	})
-	if loc, _ := e.sso("/"); loc != "/" || e.user("admin@example.com").Role != store.RoleAdmin {
-		t.Fatalf("owner: %s %+v", loc, e.user("admin@example.com"))
+	for _, groups := range [][]string{{"staff"}, {"marketing"}, nil} {
+		if loc := signIn("u-1", "admin@example.com", groups...); loc != "/" || e.user("admin@example.com").Role != store.RoleAdmin {
+			t.Fatalf("owner with %v: %s %+v", groups, loc, e.user("admin@example.com"))
+		}
 	}
 	// The scopes configured are asked for.
 	f.mu.Lock()
@@ -478,6 +699,33 @@ func TestSSOGroupsFromUserinfo(t *testing.T) {
 	if loc, _ := e.sso("/"); loc != "/login?sso_error=unverified" {
 		t.Fatalf("userinfo over the ID token: %s", loc)
 	}
+	// Its email_verified only vouches for its own email: an ID token email
+	// that userinfo does not repeat stays unverified, so it matches no
+	// account and creates none.
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "kim", "email": "kim@example.com", "groups": []string{"ops"}}
+		f.userinfo = map[string]any{"sub": "kim", "email": "someone-else@example.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=unverified" {
+		t.Fatalf("mismatched userinfo email: %s", loc)
+	}
+	if _, err := e.server.Store.UserByEmail(t.Context(), "kim@example.com"); err == nil {
+		t.Fatal("account created for an unverified email")
+	}
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "kim", "email": "kim@example.com", "groups": []string{"ops"}}
+		f.userinfo = map[string]any{"sub": "kim", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=unverified" {
+		t.Fatalf("userinfo without email: %s", loc)
+	}
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "kim", "email": "kim@example.com", "groups": []string{"ops"}}
+		f.userinfo = map[string]any{"sub": "kim", "email": "KIM@example.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/" {
+		t.Fatalf("same email in userinfo: %s", loc)
+	}
 	// Nor answers for another subject.
 	f.set(func(f *fakeIdP) {
 		f.user = map[string]any{"sub": "jay"}
@@ -491,30 +739,44 @@ func TestSSOGroupsFromUserinfo(t *testing.T) {
 func TestSSOEmailVerified(t *testing.T) {
 	f := newFakeIdP(t)
 	e := newSSOEnv(t, f, nil)
+	expect(t, e.do("POST", "/api/users", map[string]string{"email": "una@example.com", "role": "viewer"}), 201)
 	for name, user := range map[string]map[string]any{
-		"false":   {"sub": "u-1", "email": "admin@example.com", "email_verified": false},
-		"missing": {"sub": "u-1", "email": "admin@example.com"},
+		"false":   {"sub": "una", "email": "una@example.com", "email_verified": false},
+		"missing": {"sub": "una", "email": "una@example.com"},
 	} {
 		f.set(func(f *fakeIdP) {
 			f.user = user
-			f.userinfo = map[string]any{"sub": "u-1"}
+			f.userinfo = map[string]any{"sub": "una"}
 		})
 		if loc, _ := e.sso("/"); loc != "/login?sso_error=unverified" {
 			t.Fatalf("%s: %s", name, loc)
 		}
 	}
 	f.set(func(f *fakeIdP) {
-		f.user = map[string]any{"sub": "u-1", "email": "admin@example.com", "email_verified": "true"}
+		f.user = map[string]any{"sub": "una", "email": "una@example.com", "email_verified": "true"}
 	})
 	if loc, _ := e.sso("/"); loc != "/" {
 		t.Fatalf("verified as a string: %s", loc)
 	}
+	// Once linked, the subject finds the account: the email is not used.
+	f.set(func(f *fakeIdP) { f.user["email_verified"] = false })
+	if loc, _ := e.sso("/"); loc != "/" {
+		t.Fatalf("linked account, unverified email: %s", loc)
+	}
 
+	// Unless allowed emails or domains are set: they need it verified.
 	f2 := newFakeIdP(t)
-	e2 := newSSOEnv(t, f2, func(c *Config) { c.OIDC.AllowUnverifiedEmail = true })
-	f2.set(func(f *fakeIdP) { f.user["email_verified"] = false })
+	e2 := newSSOEnv(t, f2, func(c *Config) { c.OIDC.AllowedDomains = []string{"example.com"} })
+	expect(t, e2.do("POST", "/api/users", map[string]string{"email": "una@example.com", "role": "viewer"}), 201)
+	f2.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "una", "email": "una@example.com", "email_verified": true}
+	})
 	if loc, _ := e2.sso("/"); loc != "/" {
-		t.Fatalf("unverified email allowed: %s", loc)
+		t.Fatalf("first sign-in: %s", loc)
+	}
+	f2.set(func(f *fakeIdP) { f.user["email_verified"] = false })
+	if loc, _ := e2.sso("/"); loc != "/login?sso_error=unverified" {
+		t.Fatalf("email filter, unverified email: %s", loc)
 	}
 }
 
@@ -816,7 +1078,7 @@ func TestOIDCConfigFromEnv(t *testing.T) {
 	}
 	o := c.OIDC
 	if !o.Enabled() || o.Name != "SSO" || o.GroupsClaim != "groups" || strings.Join(o.Scopes, " ") != "openid email profile" ||
-		o.CreateUsers || o.AllowUnverifiedEmail || !c.PasswordLogin {
+		o.CreateUsers || !c.PasswordLogin {
 		t.Fatalf("defaults = %+v", o)
 	}
 	if strings.Contains(fmt.Sprint(o), "very-secret-value") || strings.Contains(fmt.Sprintf("%+v", *c), "very-secret-value") {
@@ -847,20 +1109,22 @@ func TestOIDCConfigFromEnv(t *testing.T) {
 	}
 
 	for k, v := range map[string]string{
-		"CRONCROW_OIDC_ISSUER":                 "http://auth.example.com",
-		"CRONCROW_OIDC_CLIENT_ID":              "",
-		"CRONCROW_OIDC_NAME":                   strings.Repeat("x", 41),
-		"CRONCROW_OIDC_GROUPS_CLAIM":           "a b",
-		"CRONCROW_OIDC_ALLOWED_EMAILS":         "not-an-email",
-		"CRONCROW_OIDC_ALLOWED_DOMAINS":        "exa mple.com",
-		"CRONCROW_OIDC_SCOPES":                 `openid "x"`,
-		"CRONCROW_OIDC_CREATE_USERS":           "true",
-		"CRONCROW_OIDC_ALLOW_UNVERIFIED_EMAIL": "maybe",
-		"CRONCROW_PASSWORD_LOGIN":              "nope",
+		"CRONCROW_OIDC_ISSUER":          "http://auth.example.com",
+		"CRONCROW_OIDC_CLIENT_ID":       "",
+		"CRONCROW_OIDC_NAME":            strings.Repeat("x", 41),
+		"CRONCROW_OIDC_GROUPS_CLAIM":    "a b",
+		"CRONCROW_OIDC_ALLOWED_EMAILS":  "not-an-email",
+		"CRONCROW_OIDC_ALLOWED_DOMAINS": "exa mple.com",
+		"CRONCROW_OIDC_SCOPES":          `openid "x"`,
+		"CRONCROW_OIDC_CREATE_USERS":    "true",
+		"CRONCROW_PASSWORD_LOGIN":       "nope",
 	} {
 		if _, err := read(map[string]string{k: v}); err == nil {
 			t.Errorf("%s=%q accepted", k, v)
 		}
+	}
+	if _, err := read(map[string]string{"CRONCROW_OIDC_CREATE_USERS": "maybe", "CRONCROW_OIDC_ALLOWED_DOMAINS": "example.com"}); err == nil {
+		t.Error("CRONCROW_OIDC_CREATE_USERS=maybe accepted")
 	}
 	// Without an issuer: the other variables are a mistake, and password
 	// sign-in cannot be turned off.

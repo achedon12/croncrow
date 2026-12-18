@@ -38,9 +38,6 @@ type OIDCConfig struct {
 	// CreateUsers creates the account of an allowed user at their first
 	// sign-in.
 	CreateUsers bool
-	// AllowUnverifiedEmail accepts an email the provider does not say is
-	// verified.
-	AllowUnverifiedEmail bool
 }
 
 // Enabled reports whether single sign-on is configured.
@@ -145,18 +142,9 @@ func oidcConfigFromEnv(getenv func(string) string) (OIDCConfig, error) {
 			c.Scopes = append([]string{"openid"}, c.Scopes...)
 		}
 	}
-	bools := []struct {
-		key string
-		dst *bool
-	}{
-		{"CRONCROW_OIDC_CREATE_USERS", &c.CreateUsers},
-		{"CRONCROW_OIDC_ALLOW_UNVERIFIED_EMAIL", &c.AllowUnverifiedEmail},
-	}
-	for _, b := range bools {
-		if v := getenv(b.key); v != "" {
-			if *b.dst, err = strconv.ParseBool(v); err != nil {
-				return OIDCConfig{}, fmt.Errorf("%s: %q is not a boolean", b.key, v)
-			}
+	if v := getenv("CRONCROW_OIDC_CREATE_USERS"); v != "" {
+		if c.CreateUsers, err = strconv.ParseBool(v); err != nil {
+			return OIDCConfig{}, fmt.Errorf("CRONCROW_OIDC_CREATE_USERS: %q is not a boolean", v)
 		}
 	}
 	// Creating accounts for whoever the provider knows would open the

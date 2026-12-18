@@ -453,7 +453,13 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "not logged in")
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf})
+	link, err := s.Store.UserOIDC(r.Context(), sess.user.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf,
+		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked()})
 }
 
 func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {

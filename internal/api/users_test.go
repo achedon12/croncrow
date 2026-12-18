@@ -91,6 +91,10 @@ func TestUsersAPI(t *testing.T) {
 // call: they touch the caller's own account and nothing else.
 var selfServiceRoutes = map[string]bool{
 	"PUT /api/account": true,
+	// Linking or unlinking the caller's own single sign-on identity; the
+	// link needs the current password, then signing in at the provider.
+	"POST /api/account/sso":   true,
+	"DELETE /api/account/sso": true,
 }
 
 // TestRouteTableAuthorization walks every route of the table and checks

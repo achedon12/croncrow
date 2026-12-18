@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,12 @@ const (
 	ssoNoAccount = "no_account"
 	// ssoRateLimited: too many sign-ins from this address.
 	ssoRateLimited = "rate_limited"
+	// ssoLinkRequired: an account has this email, but nobody allowed
+	// single sign-on to link it: its owner signs in with the password and
+	// links it in Settings, or an admin allows the link.
+	ssoLinkRequired = "link_required"
+	// ssoIdentityTaken: the identity is linked to another account.
+	ssoIdentityTaken = "identity_taken"
 )
 
 // oidcFlow is a sign-in in progress, kept under the hash of its state.
@@ -72,6 +79,9 @@ type oidcFlow struct {
 	nonce    string
 	next     string
 	created  time.Time
+	// linkUser, when not 0, is the signed-in account that asked to link
+	// its identity: the flow links it instead of signing in.
+	linkUser int64
 }
 
 // oidcClient talks to the provider. Discovery happens at the first
@@ -199,9 +209,17 @@ func safeNext(next string) string {
 	return next
 }
 
-// ssoRedirect sends the browser back to the login page with an error
-// code, keeping where it was going.
-func ssoRedirect(w http.ResponseWriter, r *http.Request, code, next string) {
+// accountPage is where a link flow comes back to.
+const accountPage = "/settings?tab=account"
+
+// ssoRedirect sends the browser back with an error code: to the login
+// page, keeping where it was going, or to the account settings for a
+// link flow.
+func ssoRedirect(w http.ResponseWriter, r *http.Request, code string, flow *oidcFlow, next string) {
+	if flow != nil && flow.linkUser != 0 {
+		http.Redirect(w, r, accountPage+"&sso_error="+code, http.StatusFound)
+		return
+	}
 	target := "/login?sso_error=" + code
 	if next != "/" {
 		target += "&next=" + url.QueryEscape(next)
@@ -227,8 +245,33 @@ func (s *Server) authMethods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// oidcLogin starts a sign-in: it remembers the flow and sends the browser
-// to the provider.
+// startOIDC remembers a new flow, sets the browser's cookie and returns
+// the provider's address to send the browser to, or an error code.
+func (s *Server) startOIDC(w http.ResponseWriter, r *http.Request, next string, linkUser int64) (string, string) {
+	// The redirect URI is built from the configured public URL only,
+	// never from the request's Host header.
+	base := s.Monitor.Settings(r.Context()).PublicURL
+	if base == "" {
+		s.Log.Warn("single sign-on needs the public URL: set CRONCROW_PUBLIC_URL or Settings → Public URL")
+		return "", ssoUnavailable
+	}
+	p, _, style, err := s.oidc.discover()
+	if err != nil {
+		s.Log.Warn("single sign-on provider unreachable", "issuer", s.oidc.cfg.Issuer, "err", err)
+		return "", ssoUnavailable
+	}
+	state, nonce, binding := auth.Token(""), auth.Token(""), auth.Token("")
+	verifier := oauth2.GenerateVerifier()
+	s.oidc.putFlow(state, &oidcFlow{binding: sha256.Sum256([]byte(binding)), verifier: verifier, nonce: nonce, next: next,
+		created: s.oidc.now(), linkUser: linkUser})
+	http.SetCookie(w, &http.Cookie{
+		Name: oidcCookie, Value: binding, Path: oidcCookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+		Secure: s.secureCookie(r), MaxAge: int(oidcFlowTTL.Seconds()),
+	})
+	return s.oidc.oauth2Config(p, style, base).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), ""
+}
+
+// oidcLogin starts a sign-in: it sends the browser to the provider.
 func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	if s.oidc == nil {
 		writeError(w, http.StatusNotFound, "single sign-on is not configured")
@@ -236,35 +279,74 @@ func (s *Server) oidcLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	next := safeNext(r.URL.Query().Get("next"))
 	if s.ssoRateLimited(r) {
-		ssoRedirect(w, r, ssoRateLimited, next)
+		ssoRedirect(w, r, ssoRateLimited, nil, next)
 		return
 	}
-	// The redirect URI is built from the configured public URL only,
-	// never from the request's Host header.
-	base := s.Monitor.Settings(r.Context()).PublicURL
-	if base == "" {
-		s.Log.Warn("single sign-on needs the public URL: set CRONCROW_PUBLIC_URL or Settings → Public URL")
-		ssoRedirect(w, r, ssoUnavailable, next)
+	to, code := s.startOIDC(w, r, next, 0)
+	if code != "" {
+		ssoRedirect(w, r, code, nil, next)
 		return
 	}
-	p, _, style, err := s.oidc.discover()
-	if err != nil {
-		s.Log.Warn("single sign-on provider unreachable", "issuer", s.oidc.cfg.Issuer, "err", err)
-		ssoRedirect(w, r, ssoUnavailable, next)
-		return
-	}
-	state, nonce, binding := auth.Token(""), auth.Token(""), auth.Token("")
-	verifier := oauth2.GenerateVerifier()
-	s.oidc.putFlow(state, &oidcFlow{binding: sha256.Sum256([]byte(binding)), verifier: verifier, nonce: nonce, next: next, created: s.oidc.now()})
-	http.SetCookie(w, &http.Cookie{
-		Name: oidcCookie, Value: binding, Path: oidcCookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode,
-		Secure: s.secureCookie(r), MaxAge: int(oidcFlowTTL.Seconds()),
-	})
-	http.Redirect(w, r, s.oidc.oauth2Config(p, style, base).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)), http.StatusFound)
+	http.Redirect(w, r, to, http.StatusFound)
 }
 
-// oidcCallback ends a sign-in: the provider sends the browser back here
-// with a code, exchanged for an ID token that says who the user is.
+// linkOIDC starts a flow that links the caller's account to their
+// identity at the provider. Proving both is the only way to link an
+// account that has a password, short of an admin allowing it: the
+// current password, then signing in at the provider in this browser.
+func (s *Server) linkOIDC(w http.ResponseWriter, r *http.Request) {
+	if s.oidc == nil {
+		writeError(w, http.StatusNotFound, "single sign-on is not configured")
+		return
+	}
+	sess := sessionFrom(r.Context())
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+	}
+	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	if s.rateLimited(w, "account:"+strconv.FormatInt(sess.user.ID, 10)) {
+		return
+	}
+	if sess.user.PasswordHash == "" {
+		writeError(w, http.StatusConflict, "this account already signs in through single sign-on")
+		return
+	}
+	if ok, err := auth.VerifyPassword(body.CurrentPassword, sess.user.PasswordHash); err != nil || !ok {
+		writeError(w, http.StatusForbidden, "the current password is wrong")
+		return
+	}
+	if s.ssoRateLimited(r) {
+		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
+		return
+	}
+	to, code := s.startOIDC(w, r, accountPage, sess.user.ID)
+	if code != "" {
+		writeError(w, http.StatusServiceUnavailable, "single sign-on is unavailable: see the server log")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": to})
+}
+
+// unlinkOIDC unlinks the caller's identity. An account without a password
+// keeps it: it would have no way to sign in left.
+func (s *Server) unlinkOIDC(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r.Context())
+	if sess.user.PasswordHash == "" {
+		writeError(w, http.StatusConflict, "this account signs in through single sign-on only")
+		return
+	}
+	if err := s.Store.AllowUserOIDCLink(r.Context(), sess.user.ID, ""); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	s.Log.Info("single sign-on unlinked", "id", sess.user.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// oidcCallback ends a flow: the provider sends the browser back here with
+// a code, exchanged for an ID token that says who the user is.
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	if s.oidc == nil {
 		writeError(w, http.StatusNotFound, "single sign-on is not configured")
@@ -273,39 +355,41 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Value: "", Path: oidcCookiePath, HttpOnly: true, SameSite: http.SameSiteLaxMode,
 		Secure: s.secureCookie(r), MaxAge: -1})
 	if s.ssoRateLimited(r) {
-		ssoRedirect(w, r, ssoRateLimited, "/")
+		ssoRedirect(w, r, ssoRateLimited, nil, "/")
 		return
 	}
 	q := r.URL.Query()
 	flow := s.oidc.takeFlow(q.Get("state"))
 	if flow == nil {
 		s.Log.Warn("single sign-on refused: unknown, used or expired state", "ip", s.clientIP(r))
-		ssoRedirect(w, r, ssoExpired, "/")
+		ssoRedirect(w, r, ssoExpired, nil, "/")
 		return
 	}
-	next := flow.next
 	c, err := r.Cookie(oidcCookie)
 	if err != nil {
 		s.Log.Warn("single sign-on refused: the browser that started it is not this one", "ip", s.clientIP(r))
-		ssoRedirect(w, r, ssoExpired, next)
+		ssoRedirect(w, r, ssoExpired, flow, flow.next)
 		return
 	}
 	if got := sha256.Sum256([]byte(c.Value)); subtle.ConstantTimeCompare(got[:], flow.binding[:]) != 1 {
 		s.Log.Warn("single sign-on refused: the browser that started it is not this one", "ip", s.clientIP(r))
-		ssoRedirect(w, r, ssoExpired, next)
+		ssoRedirect(w, r, ssoExpired, flow, flow.next)
 		return
 	}
 	if e := q.Get("error"); e != "" {
 		s.Log.Info("single sign-on refused by the provider", "error", shorten(e, 64))
-		ssoRedirect(w, r, ssoDenied, next)
+		ssoRedirect(w, r, ssoDenied, flow, flow.next)
 		return
 	}
-	code := s.oidcSignIn(w, r, q.Get("code"), flow)
-	if code != "" {
-		ssoRedirect(w, r, code, next)
+	if code := s.oidcSignIn(w, r, q.Get("code"), flow); code != "" {
+		ssoRedirect(w, r, code, flow, flow.next)
 		return
 	}
-	http.Redirect(w, r, next, http.StatusFound)
+	if flow.linkUser != 0 {
+		http.Redirect(w, r, accountPage+"&sso=linked", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, flow.next, http.StatusFound)
 }
 
 // shorten bounds a value written to the log.
@@ -316,8 +400,8 @@ func shorten(v string, n int) string {
 	return v
 }
 
-// oidcSignIn verifies the provider's answer and signs the user in. It
-// returns an error code, or "" once the session is started.
+// oidcSignIn verifies the provider's answer, then signs the user in, or
+// links the identity for a link flow. It returns an error code, or "".
 func (s *Server) oidcSignIn(w http.ResponseWriter, r *http.Request, code string, flow *oidcFlow) string {
 	if code == "" || len(code) > 4096 {
 		return ssoFailed
@@ -347,13 +431,12 @@ func (s *Server) oidcSignIn(w http.ResponseWriter, r *http.Request, code string,
 		s.Log.Warn("single sign-on: the ID token does not verify", "err", reason)
 		return ssoFailed
 	}
+	if flow.linkUser != 0 {
+		return s.oidcLinkAccount(r, idt, flow.linkUser)
+	}
 	id, ok := s.oidcIdentity(ctx, p, tok, idt)
 	if !ok {
 		return ssoFailed
-	}
-	if !id.verified && !s.oidc.cfg.AllowUnverifiedEmail {
-		s.Log.Warn("single sign-on refused: the provider does not say the email is verified", "email", id.email)
-		return ssoUnverified
 	}
 	u, errCode := s.oidcAccount(r.Context(), idt.Issuer, idt.Subject, id)
 	if errCode != "" {
@@ -366,6 +449,34 @@ func (s *Server) oidcSignIn(w http.ResponseWriter, r *http.Request, code string,
 		return ssoFailed
 	}
 	s.Log.Info("signed in through single sign-on", "id", u.ID)
+	return ""
+}
+
+// oidcLinkAccount links the identity to the account that started the
+// flow, still signed in in this browser. Its role does not change.
+func (s *Server) oidcLinkAccount(r *http.Request, idt *oidc.IDToken, userID int64) string {
+	sess := s.loadSession(r)
+	if sess == nil || sess.user.ID != userID {
+		s.Log.Warn("single sign-on link refused: the account that asked is not signed in here", "ip", s.clientIP(r))
+		return ssoExpired
+	}
+	other, err := s.Store.UserByOIDC(r.Context(), idt.Issuer, idt.Subject)
+	switch {
+	case err == nil && other.ID != userID:
+		s.Log.Warn("single sign-on link refused: the identity is linked to another account", "id", userID)
+		return ssoIdentityTaken
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		s.Log.Error("single sign-on", "err", err)
+		return ssoFailed
+	}
+	if err := s.Store.LinkUserOIDC(r.Context(), userID, idt.Issuer, idt.Subject); err != nil {
+		if errors.Is(err, store.ErrIdentityTaken) {
+			return ssoIdentityTaken
+		}
+		s.Log.Error("single sign-on", "err", err)
+		return ssoFailed
+	}
+	s.Log.Info("single sign-on linked by the account's owner", "id", userID)
 	return ""
 }
 
@@ -398,7 +509,8 @@ func (o *oidcClient) checkToken(idt *oidc.IDToken, tok *oauth2.Token, flow *oidc
 
 // oidcIdent is who the provider says the user is.
 type oidcIdent struct {
-	email    string
+	email string
+	// verified: the provider says this very email is verified.
 	verified bool
 	groups   []string
 }
@@ -441,10 +553,12 @@ func readClaims(m map[string]any, groupsClaim string) claimSet {
 }
 
 // oidcIdentity reads the email, whether it is verified and the groups
-// from the ID token. A claim the ID token lacks (some providers only put
-// them in the userinfo answer) is taken from the userinfo endpoint, asked
+// from the ID token. Claims the ID token lacks (some providers only put
+// them in the userinfo answer) are taken from the userinfo endpoint, asked
 // with the access token just received and only when it answers for the
-// same subject; it never replaces a claim of the ID token.
+// same subject; it never replaces a claim of the ID token. The email and
+// email_verified go together: userinfo's email_verified only counts for
+// the same email.
 func (s *Server) oidcIdentity(ctx context.Context, p *oidc.Provider, tok *oauth2.Token, idt *oidc.IDToken) (oidcIdent, bool) {
 	var m map[string]any
 	if err := idt.Claims(&m); err != nil {
@@ -463,10 +577,10 @@ func (s *Server) oidcIdentity(ctx context.Context, p *oidc.Provider, tok *oauth2
 			s.Log.Warn("single sign-on: userinfo is about another subject, ignored")
 		case ui.Claims(&um) == nil:
 			u := readClaims(um, gc)
-			if !c.hasEmail {
-				c.email, c.hasEmail = u.email, u.hasEmail
-			}
-			if !c.hasVerified {
+			switch {
+			case !c.hasEmail:
+				c.email, c.hasEmail, c.verified, c.hasVerified = u.email, u.hasEmail, u.verified, u.hasVerified
+			case !c.hasVerified && u.hasEmail && strings.EqualFold(u.email, c.email):
 				c.verified, c.hasVerified = u.verified, u.hasVerified
 			}
 			if !c.hasGroups {
@@ -478,12 +592,12 @@ func (s *Server) oidcIdentity(ctx context.Context, p *oidc.Provider, tok *oauth2
 		s.Log.Warn("single sign-on: the provider sent no usable email (is the email scope granted?)")
 		return oidcIdent{}, false
 	}
-	return oidcIdent{email: c.email, verified: c.verified, groups: c.groups}, true
+	return oidcIdent{email: c.email, verified: c.hasVerified && c.verified, groups: c.groups}, true
 }
 
 // allowed applies the allowed emails, domains and groups.
 func (c OIDCConfig) allowed(email string, groups []string) bool {
-	if len(c.AllowedEmails) > 0 || len(c.AllowedDomains) > 0 {
+	if c.emailFilter() {
 		e := strings.ToLower(email)
 		_, domain, _ := strings.Cut(e, "@")
 		if !slices.Contains(c.AllowedEmails, e) && !slices.Contains(c.AllowedDomains, domain) {
@@ -495,6 +609,8 @@ func (c OIDCConfig) allowed(email string, groups []string) bool {
 	}
 	return true
 }
+
+func (c OIDCConfig) emailFilter() bool { return len(c.AllowedEmails) > 0 || len(c.AllowedDomains) > 0 }
 
 // role is the role the groups give: admin in an admin group, else viewer.
 func (c OIDCConfig) role(groups []string) string {
@@ -513,28 +629,39 @@ func inAny(groups, wanted []string) bool {
 	return false
 }
 
-// oidcAccount finds the account of an identity: the one linked to it,
-// else the one with its email (then linked), else a new one when allowed.
-// It applies the allowed emails, domains and groups, and the role the
-// groups give. The owner may always sign in, and stays an admin.
+// oidcAccount finds the account of an identity: the one linked to it;
+// else, with a verified email, the account an admin allowed to be linked
+// by this email (then linked), or a new one when allowed. It applies the
+// allowed emails, domains and groups, and the role the groups give. The
+// owner may always sign in, and its role never changes; neither does the
+// role of an account on the sign-in that links it.
 func (s *Server) oidcAccount(ctx context.Context, issuer, sub string, id oidcIdent) (*store.User, string) {
 	cfg := s.oidc.cfg
 	link := false
 	u, err := s.Store.UserByOIDC(ctx, issuer, sub)
 	if errors.Is(err, store.ErrNotFound) {
+		// Matching or creating by email trusts the email: it must be
+		// verified.
+		if !id.verified {
+			s.Log.Warn("single sign-on refused: the provider does not say the email is verified", "email", id.email)
+			return nil, ssoUnverified
+		}
 		u, err = s.Store.UserByEmail(ctx, id.email)
 		if err == nil {
-			iss, linked, err := s.Store.UserOIDC(ctx, u.ID)
+			l, err := s.Store.UserOIDC(ctx, u.ID)
 			if err != nil {
 				s.Log.Error("single sign-on", "err", err)
 				return nil, ssoFailed
 			}
-			// The account is someone else's at this provider: an email
-			// that moved from one person to another there must not give
-			// the new holder the old one's account.
-			if linked != "" && iss == issuer {
+			if l.Linked() {
 				s.Log.Warn("single sign-on refused: the account with this email is linked to another identity", "id", u.ID)
-				return nil, ssoNotAllowed
+				return nil, ssoIdentityTaken
+			}
+			// Holding the email at the provider is not enough to take an
+			// account: an admin must have allowed it for this email.
+			if !l.LinkableBy(u.Email, id.email) {
+				s.Log.Warn("single sign-on refused: the account with this email must be linked from its settings first", "id", u.ID)
+				return nil, ssoLinkRequired
 			}
 			link = true
 		} else if errors.Is(err, store.ErrNotFound) {
@@ -551,6 +678,11 @@ func (s *Server) oidcAccount(ctx context.Context, issuer, sub string, id oidcIde
 		return nil, ssoFailed
 	}
 	isOwner := u != nil && u.ID == owner
+	// An email filter needs a verified email, even for a linked account.
+	if !isOwner && cfg.emailFilter() && !id.verified {
+		s.Log.Warn("single sign-on refused: the provider does not say the email is verified", "email", id.email)
+		return nil, ssoUnverified
+	}
 	if !isOwner && !cfg.allowed(id.email, id.groups) {
 		s.Log.Warn("single sign-on refused: not among the allowed emails, domains or groups", "email", id.email)
 		return nil, ssoNotAllowed
@@ -570,13 +702,19 @@ func (s *Server) oidcAccount(ctx context.Context, issuer, sub string, id oidcIde
 			return nil, ssoFailed
 		}
 		s.Log.Info("account created at its first single sign-on", "id", u.ID, "role", u.Role)
-		link = true
+		if err := s.Store.LinkUserOIDC(ctx, u.ID, issuer, sub); err != nil {
+			s.Log.Warn("single sign-on: identity not linked", "id", u.ID, "err", err)
+			return nil, ssoFailed
+		}
+		return u, ""
 	}
 	if link {
 		if err := s.Store.LinkUserOIDC(ctx, u.ID, issuer, sub); err != nil {
 			s.Log.Warn("single sign-on: identity not linked", "id", u.ID, "err", err)
 			return nil, ssoFailed
 		}
+		s.Log.Info("single sign-on linked as an admin allowed", "id", u.ID)
+		return u, ""
 	}
 	if cfg.GroupMapping() && !isOwner && u.Role != role {
 		if err := s.Store.SetUserRole(ctx, u.ID, role); err != nil {

@@ -18,6 +18,11 @@ type sessionDTO struct {
 	Email     string `json:"email"`
 	Role      string `json:"role"`
 	CSRFToken string `json:"csrf_token"`
+	// HasPassword is false for an account that only signs in through
+	// single sign-on.
+	HasPassword bool `json:"has_password"`
+	// SSOLinked: an identity at the provider is linked to the account.
+	SSOLinked bool `json:"sso_linked"`
 }
 
 type userDTO struct {
@@ -33,6 +38,17 @@ type userDTO struct {
 	Owner bool `json:"owner"`
 	// Self: the account of the caller.
 	Self bool `json:"self"`
+	// SSOLinked: an identity at the provider is linked to the account.
+	SSOLinked bool `json:"sso_linked"`
+	// SSOLinkAllowed: the next single sign-on with the account's
+	// verified email links it.
+	SSOLinkAllowed bool `json:"sso_link_allowed"`
+}
+
+// withOIDC adds the single sign-on state to an account.
+func (d userDTO) withOIDC(l store.OIDCLink) userDTO {
+	d.SSOLinked, d.SSOLinkAllowed = l.Linked(), l.LinkableBy(d.Email, d.Email)
+	return d
 }
 
 func toUser(u *store.User, owner, self int64) userDTO {
@@ -51,10 +67,15 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	links, err := s.Store.OIDCLinks(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	self := sessionFrom(r.Context()).user.ID
 	out := make([]userDTO, 0, len(list))
 	for i := range list {
-		out = append(out, toUser(&list[i], owner, self))
+		out = append(out, toUser(&list[i], owner, self).withOIDC(links[list[i].ID]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -112,9 +133,19 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	// An account created without a password is for single sign-on: the
+	// first sign-in with this verified email links it.
+	var link store.OIDCLink
+	if hash == "" {
+		if err := s.Store.AllowUserOIDCLink(r.Context(), u.ID, u.Email); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		link.LinkEmail = u.Email
+	}
 	s.Log.Info("account created", "id", u.ID, "role", u.Role, "by", sessionFrom(r.Context()).user.ID)
 	owner, _ := s.Store.OwnerID(r.Context())
-	writeJSON(w, http.StatusCreated, toUser(u, owner, sessionFrom(r.Context()).user.ID))
+	writeJSON(w, http.StatusCreated, toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link))
 }
 
 // loadOtherUser reads the {id} account, refusing the caller's own (an
@@ -150,6 +181,9 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Role     *string `json:"role"`
 		Password *string `json:"password"`
+		// SSOLink true unlinks the account's identity and lets the next
+		// single sign-on with its verified email link it; false unlinks.
+		SSOLink *bool `json:"sso_link"`
 	}
 	if !readJSON(w, r, 4096, &body) {
 		return
@@ -167,6 +201,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "the account created at setup stays an admin")
 			return
 		}
+	}
+	if body.SSOLink != nil && !s.oidcEnabled() {
+		writeError(w, http.StatusBadRequest, "single sign-on is not configured")
+		return
+	}
+	if body.SSOLink != nil && !*body.SSOLink && u.PasswordHash == "" && body.Password == nil {
+		writeError(w, http.StatusConflict, "an account without a password needs single sign-on: set a password first")
+		return
 	}
 	var hash string
 	if body.Password != nil {
@@ -197,7 +239,23 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		u.PasswordHash = hash
 		s.Log.Info("account password reset", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
 	}
-	writeJSON(w, http.StatusOK, toUser(u, owner, sessionFrom(r.Context()).user.ID))
+	if body.SSOLink != nil {
+		email := ""
+		if *body.SSOLink {
+			email = u.Email
+		}
+		if err := s.Store.AllowUserOIDCLink(r.Context(), u.ID, email); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		s.Log.Info("account single sign-on link reset", "id", u.ID, "allowed", *body.SSOLink, "by", sessionFrom(r.Context()).user.ID)
+	}
+	link, err := s.Store.UserOIDC(r.Context(), u.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link))
 }
 
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {

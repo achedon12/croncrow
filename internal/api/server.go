@@ -117,6 +117,8 @@ func (s *Server) routes() []route {
 		{"POST /api/logout", accessPublic, s.logout},
 		{"GET /api/session", accessPublic, s.getSession},
 		{"PUT /api/account", accessUser, s.putAccount},
+		{"POST /api/account/sso", accessUser, s.linkOIDC},
+		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
 
 		{"GET /api/users", accessAdmin, s.listUsers},
 		{"POST /api/users", accessAdmin, s.createUser},
