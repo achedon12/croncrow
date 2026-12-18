@@ -288,6 +288,25 @@ before 0.2.0 were subscribed to them when upgrading. Within the throttle
 window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
 notification, a new one is recorded in the alerts list but not sent.
 
+## Output assertions
+
+Some jobs exit with 0 when they failed: a script that prints `ERROR` and
+carries on, a backup tool that reports "0 files copied". On the job's page,
+under **Output assertions**, two optional patterns catch them:
+
+- **Success must contain**: the run fails when its output does **not** match.
+  For example `Backup completed` or `(?m)^OK$`.
+- **Failure if it contains**: the run fails when its output matches. For
+  example `(?i)error|fatal`.
+
+They are regular expressions in the [RE2 syntax](https://github.com/google/re2/wiki/Syntax)
+(no back-references, always fast), 512 characters at most, checked when
+saved. They apply to the output Croncrow captures: fully tracked cron jobs,
+systemd timers, Kubernetes and Ofelia jobs, push checks that send a body.
+A run that breaks one is recorded as **failed**, with the reason on the run
+("its output did not match /Backup completed/"), and alerts and incidents
+follow as for any failure.
+
 ## Silences
 
 Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
