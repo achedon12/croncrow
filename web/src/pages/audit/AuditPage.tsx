@@ -36,6 +36,7 @@ const ACTIONS = [
   'storage.',
   'backup.',
   'config.',
+  'ssh_host.',
 ] as const
 
 function parseParams(params: URLSearchParams) {

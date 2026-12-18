@@ -11,6 +11,7 @@ import { backupView, patternError, settingsError, v04Handlers } from './v04Handl
 import { passwordAccepted, twoFactorSetupRequired, v05Handlers } from './v05Handlers'
 import { twoFactorEnabled } from './v05'
 import { v05CliHandlers } from './v05cli'
+import { sshHostHandlers } from './sshHosts'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -162,6 +163,8 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
+    // Before the hosts' own routes: SSH hosts join the host list and pages.
+    ...sshHostHandlers(db, authed, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

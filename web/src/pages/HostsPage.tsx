@@ -1,5 +1,6 @@
-import { Link } from 'react-router'
-import { ArrowUpCircle, Cpu, Plus, Server, ServerOff } from 'lucide-react'
+import { useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { ArrowUpCircle, Cpu, Plus, Server, ServerOff, Terminal } from 'lucide-react'
 import { useHosts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { cn } from '../lib/cn'
@@ -11,8 +12,11 @@ import { Badge, HostStatusBadge } from '../components/ui/Badge'
 import { EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, Skeleton } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
-import { ButtonLink } from '../components/ui/Button'
+import { Button, ButtonLink } from '../components/ui/Button'
 import { TagChips } from '../components/tags/TagChips'
+import { useIsAdmin } from '../lib/session'
+import { SshBadge } from './ssh/SshBadge'
+import { SshHostForm } from './ssh/SshHostForm'
 
 /** Job health of a host as a three-part bar: failing, missed, fine. */
 function JobBar({ host }: { host: Host }) {
@@ -54,6 +58,7 @@ function HostCard({ host }: { host: Host }) {
             <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="shrink-0 font-mono">{host.arch}</span>
           </p>
+          {host.ssh ? <SshBadge className="mt-2" /> : null}
           <TagChips tags={host.tags} link className="mt-2" />
         </div>
         <HostStatusBadge status={host.status} />
@@ -88,7 +93,7 @@ function HostCard({ host }: { host: Host }) {
                 {t('hosts.outdated')}
               </Badge>
             ) : null}
-            {host.agent_version || '—'}
+            {host.ssh ? <span className="font-sans">{t('ssh.short')}</span> : host.agent_version || '—'}
           </dd>
         </div>
       </dl>
@@ -100,6 +105,9 @@ export function HostsPage() {
   const { t, tn } = useI18n()
   useDocumentTitle(t('hosts.title'))
   const hosts = useHosts()
+  const isAdmin = useIsAdmin()
+  const navigate = useNavigate()
+  const [addingSsh, setAddingSsh] = useState(0)
   const sorted = hosts.data
     ? [...hosts.data].sort((a, b) => (a.status === b.status ? a.hostname.localeCompare(b.hostname) : a.status === 'offline' ? -1 : 1))
     : []
@@ -111,11 +119,21 @@ export function HostsPage() {
         title={t('hosts.title')}
         lead={hosts.data?.length ? `${tn('hosts.count', sorted.length)}${offline ? ` · ${tn('health.offline', offline)}` : ''}` : t('hosts.lead')}
         actions={
-          <ButtonLink to="/agents?create=1" icon={<Plus className="size-4" aria-hidden="true" />}>
-            {t('hosts.emptyAction')}
-          </ButtonLink>
+          <>
+            {isAdmin ? (
+              <Button icon={<Terminal className="size-4" aria-hidden="true" />} onClick={() => setAddingSsh(Date.now())}>
+                {t('ssh.add')}
+              </Button>
+            ) : null}
+            <ButtonLink to="/agents?create=1" icon={<Plus className="size-4" aria-hidden="true" />}>
+              {t('hosts.emptyAction')}
+            </ButtonLink>
+          </>
         }
       />
+      {addingSsh ? (
+        <SshHostForm key={addingSsh} open onClose={() => setAddingSsh(0)} onSaved={(host) => navigate(`/hosts/${host.id}`)} />
+      ) : null}
       {hosts.isPending ? (
         <LoadingRegion label={t('common.loading')} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (

@@ -24,6 +24,8 @@ import { useToast } from '../components/ui/toast-context'
 import { useIsAdmin } from '../lib/session'
 import { JobTable } from '../components/jobs/JobTable'
 import { TagsPanel } from '../components/tags/TagsPanel'
+import { SshBadge } from './ssh/SshBadge'
+import { SshHostPanel } from './ssh/SshHostPanel'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
@@ -56,13 +58,15 @@ function HostInfo({ host }: { host: HostDetail }) {
           {host.arch || '—'}
         </Info>
         <Info label={t('host.timezone')}>{host.timezone || '—'}</Info>
-        <Info label={t('host.agentVersion')} mono>
-          {host.agent_version || '—'}
+        <Info label={t('host.agentVersion')} mono={!host.ssh}>
+          {host.ssh ? t('ssh.badge') : host.agent_version || '—'}
         </Info>
         <Info label={t('host.logSource')} mono>
           {host.log_source || '—'}
         </Info>
-        <Info label={t('host.edits')}>{host.allow_crontab_edits ? t('host.editsAllowed') : t('host.editsDisallowed')}</Info>
+        <Info label={t('host.edits')}>
+          {host.allow_crontab_edits ? t('host.editsAllowed') : host.ssh ? t('ssh.noEdits') : t('host.editsDisallowed')}
+        </Info>
         <Info label={t('host.lastSeen')}>
           {host.last_seen_at ? <RelativeTime value={host.last_seen_at} /> : t('common.never')}
         </Info>
@@ -152,6 +156,7 @@ export function HostDetailPage() {
         meta={
           <>
             <HostStatusBadge status={data.status} />
+            {data.ssh ? <SshBadge /> : null}
             <span className="text-13 text-fg-3">
               {data.os} · <span className="font-mono">{data.arch}</span>
             </span>
@@ -188,6 +193,7 @@ export function HostDetailPage() {
             ) : null}
           </Callout>
         ) : null}
+        {data.ssh ? <SshHostPanel hostId={data.id} /> : null}
         <HostInfo host={data} />
         <TagsPanel kind="host" tags={data.tags ?? []} onSave={isAdmin ? saveTags : undefined} />
         <Panel
@@ -211,7 +217,7 @@ export function HostDetailPage() {
       <ConfirmDialog
         open={confirm}
         title={t('host.deleteTitle', { hostname: data.hostname })}
-        body={tn('host.deleteBody', data.jobs.length)}
+        body={data.ssh ? t('ssh.deleteBody') : tn('host.deleteBody', data.jobs.length)}
         confirmLabel={t('host.deleteConfirm')}
         onConfirm={() => remove.mutate()}
         onClose={() => setConfirm(false)}

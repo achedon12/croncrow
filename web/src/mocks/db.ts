@@ -1,6 +1,7 @@
 // In-memory state of the mock API. Mutable parts (account, channels, tokens,
 // settings, job changes) are kept in localStorage in the browser so the demo
 // survives a reload; fixtures are rebuilt from the current time on each load.
+import type { MockSshHost } from './sshHosts'
 import type {
   Alert,
   AuditEntry,
@@ -143,6 +144,8 @@ export interface MockState {
   retentionRules: Omit<RetentionRule, 'job'>[]
   backups: Backup[]
   audit: AuditEntry[]
+  /** Agentless SSH hosts (mocks/sshHosts.ts); seeded on first use. */
+  sshHosts?: MockSshHost[]
 }
 
 function randomToken(length: number) {
