@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CircleAlert, CircleCheck, X } from 'lucide-react'
-import { cn } from '../../lib/cn'
+import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
 import { ToastContext, type ToastTone } from './toast-context'
 
@@ -8,6 +7,12 @@ interface Toast {
   id: number
   message: string
   tone: ToastTone
+}
+
+const ICONS = {
+  success: <CircleCheck className="mt-px size-4 shrink-0 text-success" aria-hidden="true" />,
+  error: <CircleAlert className="mt-px size-4 shrink-0 text-danger" aria-hidden="true" />,
+  info: <Info className="mt-px size-4 shrink-0 text-info" aria-hidden="true" />,
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -33,24 +38,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex flex-col items-center gap-2 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-end sm:p-6"
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 sm:bottom-0 sm:items-end sm:p-6"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
             role={toast.tone === 'error' ? 'alert' : 'status'}
-            className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-fg shadow-lg motion-safe:animate-[toast-in_160ms_ease-out]"
+            className="pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border border-border bg-surface py-3 pl-4 pr-2.5 text-sm text-fg shadow-lg motion-safe:animate-[rise-in_180ms_var(--ease-out-soft)]"
           >
-            {toast.tone === 'error' ? (
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-            ) : (
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden="true" />
-            )}
-            <p className="min-w-0 flex-1 break-words">{toast.message}</p>
+            {ICONS[toast.tone]}
+            <p className="min-w-0 flex-1 wrap-break-word">{toast.message}</p>
             <button
               type="button"
               onClick={() => dismiss(toast.id)}
-              className={cn('-m-1 rounded-md p-1 text-muted hover:bg-subtle hover:text-fg')}
+              className="-my-1 grid size-7 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-surface-2 hover:text-fg"
               aria-label={t('common.close')}
             >
               <X className="size-4" aria-hidden="true" />

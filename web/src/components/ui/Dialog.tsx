@@ -14,15 +14,16 @@ interface DialogProps {
   size?: 'sm' | 'md' | 'lg'
   /** Role "alertdialog" for confirmations of destructive actions. */
   alert?: boolean
+  icon?: ReactNode
 }
 
 const widths = { sm: 'sm:max-w-md', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl' }
 
 /**
- * A modal built on <dialog>: the browser traps focus, closes it on Escape and
- * returns focus to the opener. On phones it sits at the bottom like a sheet.
+ * A modal built on <dialog>: the browser keeps focus inside it, closes it on
+ * Escape and gives focus back to the opener. On phones it rises as a sheet.
  */
-export function Dialog({ open, onClose, title, description, children, footer, size = 'md', alert }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, footer, size = 'md', alert, icon }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const descriptionId = useId()
@@ -53,36 +54,37 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         onClose()
       }}
       onClick={(event) => {
-        // A click on the backdrop lands on the <dialog> element itself.
         if (event.target === event.currentTarget) onClose()
       }}
       className={cn(
-        'm-0 mt-auto max-h-[92dvh] w-full max-w-none overflow-hidden rounded-t-2xl border border-line bg-surface p-0 text-fg shadow-2xl',
-        'sm:m-auto sm:rounded-2xl',
+        'm-0 mt-auto max-h-[92dvh] w-full max-w-none overflow-hidden rounded-t-2xl border border-border bg-surface p-0 text-fg shadow-lg',
+        'motion-safe:open:animate-[sheet-up_200ms_var(--ease-out-soft)] sm:motion-safe:open:animate-[pop-in_160ms_var(--ease-out-soft)]',
+        'sm:m-auto sm:rounded-xl',
         'open:flex open:flex-col overscroll-contain',
         widths[size],
       )}
     >
       {open ? (
         <>
-          <header className="flex items-start gap-3 px-5 pb-1 pt-5 sm:px-6">
+          <header className="flex items-start gap-3 px-5 pt-5 pb-1 sm:px-6">
+            {icon ? <span className="mt-0.5 shrink-0">{icon}</span> : null}
             <div className="min-w-0 flex-1">
-              <h2 id={titleId} className="text-lg font-semibold text-fg">
+              <h2 id={titleId} className="text-base font-semibold text-fg">
                 {title}
               </h2>
               {description ? (
-                <div id={descriptionId} className="mt-1.5 text-sm leading-relaxed text-muted">
+                <div id={descriptionId} className="mt-1.5 text-sm leading-relaxed text-fg-3">
                   {description}
                 </div>
               ) : null}
             </div>
             <IconButton label={t('common.close')} size="sm" onClick={onClose} className="-mr-2 -mt-1">
-              <X className="size-5" aria-hidden="true" />
+              <X className="size-4" aria-hidden="true" />
             </IconButton>
           </header>
-          {children ? <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">{children}</div> : null}
+          {children ? <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">{children}</div> : <div className="h-3" />}
           {footer ? (
-            <footer className="flex flex-col-reverse gap-2 border-t border-line bg-bg/60 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:px-6">
+            <footer className="flex flex-col-reverse gap-2 border-t border-border bg-surface-2/60 px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:flex-row sm:justify-end sm:px-6">
               {footer}
             </footer>
           ) : null}

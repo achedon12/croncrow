@@ -4,41 +4,59 @@ import {
   CircleDashed,
   CircleHelp,
   Clock3,
-
   FolderCog,
   Hourglass,
   LoaderCircle,
   RotateCcw,
   ServerOff,
-
   Timer,
   type LucideIcon,
 } from 'lucide-react'
 import type { AlertKind, JobStatus, JobType, RunStatus } from '../../lib/types'
 
-export type Tone = 'ok' | 'danger' | 'warn' | 'info' | 'neutral' | 'accent'
+export type Tone = 'success' | 'danger' | 'warning' | 'info' | 'neutral' | 'accent'
 
 export const toneText: Record<Tone, string> = {
-  ok: 'text-ok',
+  success: 'text-success',
   danger: 'text-danger',
-  warn: 'text-warn',
+  warning: 'text-warning',
   info: 'text-info',
-  neutral: 'text-neutral',
-  accent: 'text-link',
+  neutral: 'text-fg-3',
+  accent: 'text-accent-text',
+}
+
+/** Soft background and text colour of a pill. */
+export const toneSoft: Record<Tone, string> = {
+  success: 'bg-success-soft text-success',
+  danger: 'bg-danger-soft text-danger',
+  warning: 'bg-warning-soft text-warning',
+  info: 'bg-info-soft text-info',
+  neutral: 'bg-surface-2 text-fg-2',
+  accent: 'bg-accent-soft text-accent-text',
+}
+
+/** Solid fill, for ticks, dots and bars. */
+export const toneFill: Record<Tone, string> = {
+  success: 'bg-success',
+  danger: 'bg-danger',
+  warning: 'bg-warning',
+  info: 'bg-info',
+  neutral: 'bg-fg-3',
+  accent: 'bg-accent',
 }
 
 export const JOB_STATUS: Record<JobStatus, { tone: Tone; icon: LucideIcon }> = {
-  ok: { tone: 'ok', icon: CircleCheck },
+  ok: { tone: 'success', icon: CircleCheck },
   failing: { tone: 'danger', icon: CircleAlert },
-  missed: { tone: 'warn', icon: Hourglass },
+  missed: { tone: 'warning', icon: Hourglass },
   running: { tone: 'info', icon: LoaderCircle },
   unknown: { tone: 'neutral', icon: CircleHelp },
 }
 
 export const RUN_STATUS: Record<RunStatus, { tone: Tone; icon: LucideIcon }> = {
-  success: { tone: 'ok', icon: CircleCheck },
+  success: { tone: 'success', icon: CircleCheck },
   failed: { tone: 'danger', icon: CircleAlert },
-  missed: { tone: 'warn', icon: Hourglass },
+  missed: { tone: 'warning', icon: Hourglass },
   running: { tone: 'info', icon: LoaderCircle },
   unknown: { tone: 'neutral', icon: CircleDashed },
 }
@@ -52,7 +70,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
 
 export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   failure: { tone: 'danger', icon: CircleAlert },
-  missed: { tone: 'warn', icon: Hourglass },
+  missed: { tone: 'warning', icon: Hourglass },
   host_offline: { tone: 'danger', icon: ServerOff },
-  recovered: { tone: 'ok', icon: CircleCheck },
+  recovered: { tone: 'success', icon: CircleCheck },
 }

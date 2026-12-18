@@ -1,31 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { writeClipboard } from '../../lib/clipboard'
 import { useI18n } from '../../i18n/useI18n'
 import { Button, IconButton } from './Button'
-
-async function writeClipboard(text: string) {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  // Fallback for plain-HTTP deployments where the Clipboard API is unavailable.
-  const area = document.createElement('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  const ok = document.execCommand('copy')
-  area.remove()
-  if (!ok) throw new Error('copy failed')
-}
 
 interface CopyButtonProps {
   text: string | (() => string)
   label?: string
   iconOnly?: boolean
-  size?: 'sm' | 'md'
+  size?: 'xs' | 'sm' | 'md'
   variant?: 'secondary' | 'ghost'
   className?: string
 }
@@ -49,12 +32,7 @@ export function CopyButton({ text, label, iconOnly, size = 'sm', variant = 'seco
 
   const name = label ?? t('common.copy')
   const feedback = state === 'copied' ? t('common.copied') : state === 'failed' ? t('common.copyFailed') : null
-  const icon =
-    state === 'copied' ? (
-      <Check className="size-4 text-ok" aria-hidden="true" />
-    ) : (
-      <Copy className="size-4" aria-hidden="true" />
-    )
+  const icon = state === 'copied' ? <Check className="size-4 text-success" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />
 
   return (
     <>

@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
+import { TriangleAlert } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
 import { Button } from './Button'
 import { Dialog } from './Dialog'
+import { InlineError } from './States'
 
 interface ConfirmDialogProps {
   open: boolean
@@ -14,6 +16,7 @@ interface ConfirmDialogProps {
   danger?: boolean
   error?: string | null
   children?: ReactNode
+  size?: 'sm' | 'md'
 }
 
 export function ConfirmDialog({
@@ -27,6 +30,7 @@ export function ConfirmDialog({
   danger = true,
   error,
   children,
+  size = 'sm',
 }: ConfirmDialogProps) {
   const { t } = useI18n()
   return (
@@ -36,7 +40,14 @@ export function ConfirmDialog({
       title={title}
       description={body}
       alert={danger}
-      size="sm"
+      size={size}
+      icon={
+        danger ? (
+          <span className="grid size-9 place-items-center rounded-full bg-danger-soft text-danger">
+            <TriangleAlert className="size-[1.125rem]" aria-hidden="true" />
+          </span>
+        ) : null
+      }
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -49,11 +60,7 @@ export function ConfirmDialog({
       {children || error ? (
         <div className="space-y-3">
           {children}
-          {error ? (
-            <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
-              {error}
-            </p>
-          ) : null}
+          {error ? <InlineError>{error}</InlineError> : null}
         </div>
       ) : null}
     </Dialog>
