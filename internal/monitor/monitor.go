@@ -201,7 +201,7 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if !notifyChannels {
 		return
 	}
-	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt}
+	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, Link: link}
 	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
 		msg.URL = base + link
 	}

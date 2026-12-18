@@ -38,6 +38,9 @@ export const keys = {
   stats: ['stats'] as const,
   users: ['users'] as const,
   scheduleWarnings: (schedule: string, timezone: string) => ['schedule-warnings', schedule, timezone] as const,
+  pushKey: ['push', 'key'] as const,
+  pushDevices: ['push', 'devices'] as const,
+  allPushDevices: ['push', 'all-devices'] as const,
 }
 
 const LIVE = 30_000
@@ -105,7 +108,7 @@ export const useCalendar = (hours: 24 | 168, tag?: string) =>
 export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, queryFn: api.tags, staleTime: 30_000, enabled })
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
-export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: api.users })
+export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */
 export const useScheduleWarnings = (schedule: string, timezone: string) =>
   useQuery({
@@ -115,6 +118,9 @@ export const useScheduleWarnings = (schedule: string, timezone: string) =>
     retry: false,
     staleTime: Infinity,
   })
+export const usePushKey = (enabled = true) => useQuery({ queryKey: keys.pushKey, queryFn: api.pushKey, staleTime: Infinity, enabled })
+export const usePushDevices = () => useQuery({ queryKey: keys.pushDevices, queryFn: api.pushDevices })
+export const useAllPushDevices = (enabled = true) => useQuery({ queryKey: keys.allPushDevices, queryFn: api.allPushDevices, enabled })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

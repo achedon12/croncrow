@@ -165,6 +165,12 @@ func (s *Server) routes() []route {
 		{"DELETE /api/api-tokens/{id}", accessAdmin, s.deleteAPIToken},
 		{"GET /api/settings", accessUser, s.getSettings},
 		{"PUT /api/settings", accessAdmin, s.putSettings},
+		{"GET /api/push/key", accessUser, s.pushKey},
+		{"GET /api/push/subscriptions", accessUser, s.myPushSubscriptions},
+		{"POST /api/push/subscriptions", accessUser, s.createPushSubscription},
+		{"DELETE /api/push/subscriptions/{id}", accessUser, s.deleteMyPushSubscription},
+		{"GET /api/push/all-subscriptions", accessAdmin, s.allPushSubscriptions},
+		{"DELETE /api/push/all-subscriptions/{id}", accessAdmin, s.deleteAnyPushSubscription},
 		{"POST /api/jobs/{id}/badge", accessAdmin, s.enableBadge},
 		{"DELETE /api/jobs/{id}/badge", accessAdmin, s.disableBadge},
 
@@ -235,7 +241,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			h.Set("Cache-Control", "no-store")
 			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		} else {
-			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		}
 		if s.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")

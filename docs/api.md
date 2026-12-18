@@ -395,7 +395,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -405,7 +405,9 @@ cannot be in both lists, and left out they are empty.
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
-pushover `{"token","user_key"}`. Secrets (`secret`, `token`, `user_key`)
+pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
+by commas, at most 100: only their devices get the messages; empty or left out:
+every subscribed device). Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -423,7 +425,57 @@ Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 `m.room.message`, `/1/messages.json`); those requests go through the same
-address checks.
+address checks. Web push channels send to the [subscribed browsers](#web-push)
+(see below).
+
+### Web push
+
+| Method | Path | Access | Body | Response |
+|---|---|---|---|---|
+| GET | `/api/push/key` | any user | | `{"public_key","subject_set"}` |
+| GET | `/api/push/subscriptions` | any user | | `[PushDevice]`, the caller's |
+| POST | `/api/push/subscriptions` | any user | `{"endpoint","keys":{"p256dh","auth"},"label"?}` | `201` `PushDevice` |
+| DELETE | `/api/push/subscriptions/{id}` | any user, own devices | | `204`, `404` for another account's |
+| GET | `/api/push/all-subscriptions` | admin | | `[PushDevice]`, every account's |
+| DELETE | `/api/push/all-subscriptions/{id}` | admin | | `204` |
+
+`public_key` is the server's VAPID public key ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)),
+an uncompressed P-256 point in base64url, to pass as `applicationServerKey` to
+`PushManager.subscribe()`. The key pair is made on the first call and kept in
+the database; the private key is never returned nor logged. `subject_set` is
+`false` while neither `CRONCROW_WEBPUSH_SUBJECT` nor an `https://` public URL
+gives push services a contact (Safari refuses messages then).
+
+The `POST` body is what `PushSubscription.toJSON()` returns, plus an optional
+`label` (at most 100 characters, control characters dropped; by default the
+browser and system read from the `User-Agent`, like *Chrome on Android*). The
+request is limited to 8 KB. `endpoint` must be an `https://` URL of at most
+2048 characters, without user info, whose host is not `localhost` nor a
+loopback, private, CGNAT, link-local or metadata address; `keys.p256dh` must be
+a P-256 public key (65 bytes) and `keys.auth` 16 bytes, both base64url. Sending
+an endpoint that is already known updates it and gives it to the caller (a
+browser belongs to whoever subscribed it last). At most 20 devices per account
+and 1000 per server (`409` beyond).
+
+`PushDevice`: `{"id","label","service","user_id","created_at","last_success_at"|null,"failures"}`,
+plus `endpoint` in the caller's own list (so a browser can find itself) and
+`user_email` in the admins' list (which never returns endpoints). `service` is
+the push service's host; `failures` counts the deliveries that failed since the
+last success.
+
+Each message is encrypted for its device ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291),
+`Content-Encoding: aes128gcm`) and signed with an ES256 VAPID token for the
+push service's origin, valid 12 hours, with `TTL: 86400` and `Urgency: high`
+for failures and offline hosts (`normal` otherwise). It decrypts to
+`{"title","body","url","tag","event"}`: the alert's title (120 characters at
+most), the first line of its text (240), the page to open (`/jobs/<id>`,
+`/hosts/<id>` or `/alerts`), a tag that groups notifications about the same job
+or host, and the alert kind (`test` for the test button). A `404` or `410` from
+the push service deletes the subscription. Push endpoints are reached through
+the same connect-time checks as other channels, with private, loopback and
+CGNAT addresses always refused whatever `CRONCROW_NOTIFY_*` say, since any
+user, viewers included, can register one. The test of a web push channel
+fails with `502` when no device is covered, or names how many failed.
 
 Outbound requests check the resolved address at connect time. Always refused:
 unspecified, multicast, link-local (169.254.0.0/16, fe80::/10, where cloud
@@ -650,6 +702,7 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration
 

@@ -17,7 +17,7 @@ import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
 import { ALERT_KIND } from '../../components/ui/status'
 import { ChannelFormDialog } from './ChannelForm'
-import { CHANNEL_ICON, channelTarget } from '../../lib/channels'
+import { CHANNEL_ICON, channelTarget, parseUserIds } from '../../lib/channels'
 import { useIsAdmin } from '../../lib/session'
 import { TagChips } from '../../components/tags/TagChips'
 
@@ -34,9 +34,12 @@ function ChannelCard({
   onEdit: () => void
   onDelete: () => void
 }) {
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const toast = useToast()
   const Icon = CHANNEL_ICON[channel.type]
+  const pushUsers = parseUserIds(channel.config.users).length
+  const target =
+    channel.type !== 'webpush' ? channelTarget(channel) : pushUsers ? tn('channels.webpushTargetSome', pushUsers) : t('channels.webpushTargetAll')
   const test = useMutation({
     mutationFn: () => api.testChannel(channel.id),
     onSuccess: () => toast.show(t('channels.testSent', { name: channel.name }), 'success'),
@@ -71,8 +74,8 @@ function ChannelCard({
       </div>
 
       <div className="flex-1 space-y-3 px-4 pb-4 sm:px-5">
-        <p className="truncate rounded-md border border-border bg-surface-2/60 px-2.5 py-1.5 font-mono text-xs text-fg-2" translate="no" title={channelTarget(channel)}>
-          {channelTarget(channel)}
+        <p className="truncate rounded-md border border-border bg-surface-2/60 px-2.5 py-1.5 font-mono text-xs text-fg-2" translate="no" title={target}>
+          {target}
         </p>
         {channel.last_error ? (
           <p className="flex items-start gap-1.5 text-13 text-danger">

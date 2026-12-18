@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
-import { KeyRound, Palette, Server, UserRound, Users } from 'lucide-react'
+import { BellRing, KeyRound, Palette, Server, UserRound, Users } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../lib/api'
@@ -22,6 +22,7 @@ import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
 import { SsoPanel } from './SsoPanel'
+import { NotificationsPanel } from './NotificationsPanel'
 import { StatsPanel } from './StatsPanel'
 import { UsersPanel } from './UsersPanel'
 
@@ -249,6 +250,7 @@ function AppearancePanel() {
 
 const ALL_TABS = [
   { id: 'appearance', icon: Palette, label: 'settings.appearance', adminOnly: false },
+  { id: 'notifications', icon: BellRing, label: 'push.tab', adminOnly: false },
   { id: 'server', icon: Server, label: 'settings.server', adminOnly: true },
   { id: 'users', icon: Users, label: 'users.title', adminOnly: true },
   { id: 'tokens', icon: KeyRound, label: 'apiTokens.title', adminOnly: true },
@@ -336,6 +338,8 @@ export function SettingsPage() {
                 <StatsPanel />
               </div>
             )
+          ) : current === 'notifications' ? (
+            <NotificationsPanel />
           ) : current === 'users' ? (
             <UsersPanel />
           ) : current === 'tokens' ? (

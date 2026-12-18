@@ -979,7 +979,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC()}
+	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC(), Link: "/alerts"}
 	if base := s.Monitor.Settings(r.Context()).PublicURL; base != "" {
 		msg.URL = base + "/alerts"
 	}

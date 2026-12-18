@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router/dom'
 import { Providers } from './Providers'
 import { routes } from './routes'
 import { detectLocale, loadLocale } from './i18n/messages'
+import { registerServiceWorker } from './lib/webpush'
 import '@fontsource-variable/ibm-plex-sans/wght.css'
 import '@fontsource-variable/jetbrains-mono/wght.css'
 import './index.css'
@@ -17,6 +18,7 @@ async function start() {
   }
   // Load the reader's language before the first render, so English never flashes.
   await loadLocale(detectLocale()).catch(() => undefined)
+  registerServiceWorker()
   const router = createBrowserRouter(routes)
   createRoot(document.getElementById('root')!).render(
     <StrictMode>

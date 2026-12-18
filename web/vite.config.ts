@@ -3,7 +3,8 @@ import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { msw } from 'msw/vite'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // The Go server embeds web/dist and needs it to exist in a clean checkout, so the
@@ -20,10 +21,27 @@ function keepDistPlaceholder(): Plugin {
   }
 }
 
+// The service worker (public/sw.js) names its cache after the build, so each
+// release installs a new worker that drops the previous caches: the id is a hash
+// of the built index.html, which changes with every asset hash.
+function stampServiceWorker(): Plugin {
+  return {
+    name: 'croncrow-stamp-service-worker',
+    apply: 'build',
+    closeBundle() {
+      const dist = resolve(import.meta.dirname, 'dist')
+      const sw = resolve(dist, 'sw.js')
+      if (!existsSync(sw)) return
+      const build = createHash('sha256').update(readFileSync(resolve(dist, 'index.html'))).digest('hex').slice(0, 12)
+      writeFileSync(sw, readFileSync(sw, 'utf8').replace(`'__CRONCROW_BUILD__'`, `'${build}'`))
+    },
+  }
+}
+
 // `vite --mode mock` serves the UI against in-browser mocks (src/mocks) instead of
 // a running server; every other mode proxies /api to the Go server.
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), keepDistPlaceholder(), ...(mode === 'mock' ? [msw({ mode: 'worker-only' })] : [])],
+  plugins: [react(), tailwindcss(), keepDistPlaceholder(), stampServiceWorker(), ...(mode === 'mock' ? [msw({ mode: 'worker-only' })] : [])],
   server: {
     port: 5173,
     proxy: mode === 'mock' ? undefined : { '/api': 'http://localhost:8080', '/install.sh': 'http://localhost:8080' },

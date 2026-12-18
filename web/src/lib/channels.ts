@@ -1,8 +1,8 @@
-import { BellRing, Hash, Mail, Megaphone, MessageSquare, MessagesSquare, Send, Smartphone, Webhook, type LucideIcon } from 'lucide-react'
+import { BellRing, Hash, Mail, Megaphone, MessageSquare, MessagesSquare, MonitorSmartphone, Send, Smartphone, Webhook, type LucideIcon } from 'lucide-react'
 import type { MessageKey } from '../i18n/en'
 import type { AlertEvent, Channel, ChannelType } from './types'
 
-export const CHANNEL_TYPES: ChannelType[] = ['email', 'webhook', 'discord', 'slack', 'ntfy', 'telegram', 'gotify', 'matrix', 'pushover']
+export const CHANNEL_TYPES: ChannelType[] = ['email', 'webhook', 'discord', 'slack', 'ntfy', 'telegram', 'gotify', 'matrix', 'pushover', 'webpush']
 export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'duration', 'host_offline', 'recovered']
 export const SECRET_MASK = '••••'
 
@@ -73,6 +73,16 @@ export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
     { key: 'token', label: 'channels.appToken', help: 'channels.pushoverTokenHelp', type: 'password', required: true, secret: true },
     { key: 'user_key', label: 'channels.userKey', help: 'channels.userKeyHelp', type: 'password', required: true, secret: true },
   ],
+  // Recipients are chosen with WebPushRecipients (the "users" setting).
+  webpush: [],
+}
+
+/** Ids from a web push channel's "users" setting: account ids separated by commas; none means everyone. */
+export function parseUserIds(value: string | undefined): number[] {
+  return (value ?? '')
+    .split(',')
+    .map((part) => Number(part.trim()))
+    .filter((id) => Number.isInteger(id) && id > 0)
 }
 
 export function isHttpUrl(value: string) {
@@ -94,6 +104,7 @@ export const CHANNEL_ICON: Record<ChannelType, LucideIcon> = {
   gotify: Megaphone,
   matrix: MessagesSquare,
   pushover: Smartphone,
+  webpush: MonitorSmartphone,
 }
 
 /** What the channel points at, without secrets. */

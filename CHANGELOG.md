@@ -45,6 +45,18 @@ always run on their own at startup; back up the data folder first all the same.
   the rest on Discord. A channel without tags still gets everything. In the
   API: `tags` and `effective_tags` on jobs, `tags` on hosts and channels,
   `PATCH /api/hosts/{id}`, `GET /api/tags` and `?tag=` filters.
+- **Installable app and push notifications.** The interface installs as an
+  app on Android, iPhone and iPad (iOS 16.4 or later, from Safari's **Add to
+  Home Screen**) and desktop browsers, and a new **Web push** channel sends
+  alerts as native notifications to the devices where people turned them on,
+  in **Settings → Push notifications**: everyone's or chosen people's, viewers
+  included. Tapping one opens the job's page. No third-party account: the
+  server makes its own VAPID key pair and encrypts each message for its
+  device; a message holds the alert's title and first line and a link, never
+  output or commands. Set `CRONCROW_WEBPUSH_SUBJECT` (a `mailto:` address)
+  unless the public URL is `https://`: Safari needs a contact. The app's
+  service worker caches static files only, never API data. See
+  [App and push notifications](https://achedon12.github.io/croncrow/pwa).
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
 - **Push checks** for the jobs an agent cannot discover: other machines,

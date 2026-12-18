@@ -1,6 +1,6 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
-// Discord, Slack, ntfy) and push services (Telegram, Gotify, Matrix,
-// Pushover).
+// Discord, Slack, ntfy), push services (Telegram, Gotify, Matrix,
+// Pushover) and web push to browsers.
 package notify
 
 import (
@@ -39,6 +39,10 @@ type Message struct {
 	Job      string    `json:"job,omitempty"`
 	URL      string    `json:"url,omitempty"`
 	Time     time.Time `json:"time"`
+	// Link is the page of the interface about the message (/jobs/12,
+	// /hosts/3, /alerts), set even without a public URL: web push opens
+	// it in the app.
+	Link string `json:"-"`
 }
 
 // Channel types.
@@ -52,10 +56,11 @@ const (
 	TypeGotify   = "gotify"
 	TypeMatrix   = "matrix"
 	TypePushover = "pushover"
+	TypeWebPush  = "webpush"
 )
 
 // Types lists every channel type.
-var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover}
+var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush}
 
 // SecretKeys are config keys returned masked by the API.
 var SecretKeys = []string{"secret", "token", "user_key"}
@@ -89,6 +94,11 @@ type Sender struct {
 	// TelegramAPI and PushoverAPI replace the services' addresses (tests).
 	TelegramAPI string
 	PushoverAPI string
+	// WebPush holds the VAPID key and the browser subscriptions; nil: no
+	// web push.
+	WebPush *WebPush
+	// PushHTTP sends web push messages, under PushPolicy.
+	PushHTTP *http.Client
 }
 
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
@@ -137,6 +147,10 @@ func (p Policy) CheckIP(ip net.IP) error {
 // at connect time (so DNS answers cannot sneak past the check), never
 // follows redirects and times out quickly.
 func NewSender(policy Policy) *Sender {
+	return &Sender{HTTP: guardedClient(policy), PushHTTP: guardedClient(PushPolicy)}
+}
+
+func guardedClient(policy Policy) *http.Client {
 	dialer := &net.Dialer{
 		Timeout: 5 * time.Second,
 		Control: func(network, address string, _ syscall.RawConn) error {
@@ -155,11 +169,11 @@ func NewSender(policy Policy) *Sender {
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
 	}
-	return &Sender{HTTP: &http.Client{
+	return &http.Client{
 		Transport:     transport,
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
 }
 
 // redact keeps only scheme and host: webhook URLs often carry their
@@ -258,8 +272,12 @@ func Validate(c *store.Channel) error {
 		if !pushoverKey.MatchString(c.Config["user_key"]) {
 			return errors.New("user_key must be a Pushover user or group key (30 letters and digits)")
 		}
+	case TypeWebPush:
+		if _, err := ParseUserIDs(c.Config["users"]); err != nil {
+			return err
+		}
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush")
 	}
 	return nil
 }
@@ -296,6 +314,8 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 			return &DeliveryError{Public: "delivery failed (invalid configuration)", Detail: err}
 		}
 		return s.do(req, c.Type)
+	case TypeWebPush:
+		return s.sendWebPush(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }

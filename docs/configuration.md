@@ -118,3 +118,14 @@ To send nothing at all, not even a first ping, set
 
 Set `CRONCROW_METRICS_TOKEN` to serve Prometheus metrics at `/metrics` to
 requests that bear it: see [Prometheus metrics](./metrics.md).
+
+## Web push
+
+Push notifications to the installed app need no setting, only HTTPS. One
+variable gives push services a contact, which Safari requires:
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_WEBPUSH_SUBJECT` | the public URL, when it is `https://` | A `mailto:` address or an `https://` URL, sent with every push message. |
+
+See [App and push notifications](./pwa.md).

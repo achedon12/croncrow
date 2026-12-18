@@ -5,6 +5,8 @@ import type {
   Calendar,
   JobSettingsInput,
   PushCheckInput,
+  PushDevice,
+  PushKey,
   Silence,
   SilenceInput,
   StatsState,
@@ -211,6 +213,13 @@ export const api = {
 
   calendar: (hours: 24 | 168, tag?: string) => request<Calendar>('GET', '/api/calendar', undefined, { hours, tag }),
 
+  pushKey: () => request<PushKey>('GET', '/api/push/key'),
+  pushDevices: () => request<PushDevice[]>('GET', '/api/push/subscriptions'),
+  addPushDevice: (body: { endpoint: string; keys: { p256dh: string; auth: string }; label?: string }) =>
+    request<PushDevice>('POST', '/api/push/subscriptions', body),
+  removePushDevice: (id: number) => request<undefined>('DELETE', `/api/push/subscriptions/${id}`),
+  allPushDevices: () => request<PushDevice[]>('GET', '/api/push/all-subscriptions'),
+  removeAnyPushDevice: (id: number) => request<undefined>('DELETE', `/api/push/all-subscriptions/${id}`),
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
   createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),

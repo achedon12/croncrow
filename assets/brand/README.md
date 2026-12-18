@@ -27,6 +27,7 @@ One accent only: no second colour, no gradients.
 | `favicon.svg` | Browser tab icon: amber crow on an ink tile, readable on light and dark tabs |
 | `favicon-32.png` | The same, for browsers without SVG favicons |
 | `apple-touch-icon.png` | 180 × 180, full bleed (iOS rounds the corners itself) |
+| `icon-maskable.svg` | The installed app's icon for launchers that crop it (Android): full-bleed ink tile, the crow inside the central safe circle |
 | `social-preview.png` (`.svg` source) | 1280 × 640, the GitHub repository's social preview and the docs' `og:image` |
 
 The name in the wordmarks and the social preview is set in
@@ -40,6 +41,16 @@ for example:
 
 ```bash
 npx @resvg/resvg-js-cli --fit-width 32 favicon.svg favicon-32.png
+```
+
+The installable app's icons, in `web/public/icons/`, are rendered the same way
+(here with `rsvg-convert` from librsvg): `icon-192.png` and `icon-512.png` from
+`favicon.svg`, `maskable-192.png` and `maskable-512.png` from
+`icon-maskable.svg`, and `badge-96.png` (the small monochrome icon Android shows
+in the status bar, only its transparency counts) from `logo.svg`:
+
+```bash
+rsvg-convert -w 512 -h 512 icon-maskable.svg -o ../../web/public/icons/maskable-512.png
 ```
 
 The docs site uses copies of `logo.svg`, `logo-dark.svg`, the favicons and the

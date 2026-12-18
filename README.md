@@ -54,8 +54,9 @@ to touch a single job:
   line to capture its output, exit code and duration. The crontab is backed up
   first, output passes through unchanged (`MAILTO` and redirections keep
   working), and one click reverts it.
-- 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP) and
-  webhooks (generic JSON, Discord, Slack, ntfy).
+- 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
+  webhooks (generic JSON, Discord, Slack, ntfy), or as notifications on your
+  phone through the installable app.
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

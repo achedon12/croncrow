@@ -52,6 +52,10 @@ type Config struct {
 	// PasswordLogin: whether accounts may sign in with a password
 	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on.
 	PasswordLogin bool
+	// WebPushSubject is the contact given to push services with web push
+	// messages, a mailto: or https: URL (CRONCROW_WEBPUSH_SUBJECT); empty:
+	// the public URL when it is https.
+	WebPushSubject string
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -68,6 +72,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		AgentDownloadURL: strings.TrimRight(str(getenv, "CRONCROW_AGENT_DOWNLOAD_URL", "https://github.com/achedon12/croncrow/releases"), "/"),
 		SetupToken:       strings.TrimSpace(getenv("CRONCROW_SETUP_TOKEN")),
 		MetricsToken:     strings.TrimSpace(getenv("CRONCROW_METRICS_TOKEN")),
+		WebPushSubject:   strings.TrimSpace(getenv("CRONCROW_WEBPUSH_SUBJECT")),
 		SMTP: notify.SMTPConfig{
 			Host:     getenv("CRONCROW_SMTP_HOST"),
 			Username: getenv("CRONCROW_SMTP_USERNAME"),
@@ -155,6 +160,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	if !c.PasswordLogin && !c.OIDC.Enabled() {
 		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER): nobody could sign in")
 	}
+	if c.WebPushSubject != "" && !validVAPIDSubject(c.WebPushSubject) {
+		return nil, fmt.Errorf("CRONCROW_WEBPUSH_SUBJECT must be a mailto: address (mailto:ops@example.com) or an https URL")
+	}
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {
 		return nil, fmt.Errorf("CRONCROW_AGENT_DOWNLOAD_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
@@ -188,3 +196,34 @@ var safeURL = regexp.MustCompile(`^https?://[A-Za-z0-9._~:/%\[\]-]+$`)
 
 // SafeURL reports whether u only uses the characters safeURL allows.
 func SafeURL(u string) bool { return safeURL.MatchString(u) }
+
+// validVAPIDSubject accepts what RFC 8292 asks for: a mailto: address or
+// an https URL.
+func validVAPIDSubject(v string) bool {
+	if len(v) > 256 || strings.ContainsAny(v, " \t\r\n\"<>") {
+		return false
+	}
+	if addr, ok := strings.CutPrefix(v, "mailto:"); ok {
+		local, domain, found := strings.Cut(addr, "@")
+		return found && local != "" && domain != "" && !strings.Contains(domain, "@")
+	}
+	u, err := url.Parse(v)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
+}
+
+// fallbackVAPIDSubject is sent when neither CRONCROW_WEBPUSH_SUBJECT nor an
+// https public URL is set. Chrome and Firefox accept it; Safari wants a
+// real contact.
+const fallbackVAPIDSubject = "mailto:croncrow@localhost"
+
+// VAPIDSubject is the contact sent to push services: the configured one,
+// else the public URL when it is https, else a placeholder.
+func VAPIDSubject(configured, publicURL string) string {
+	if configured != "" {
+		return configured
+	}
+	if strings.HasPrefix(publicURL, "https://") && validVAPIDSubject(publicURL) {
+		return publicURL
+	}
+	return fallbackVAPIDSubject
+}

@@ -140,7 +140,7 @@ func (m *Monitor) summarize(due []*dropped) {
 			m.log().Error("alert not recorded", "err", err)
 		}
 		cancel()
-		msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: dr.hostname, Time: a.CreatedAt}
+		msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: dr.hostname, Time: a.CreatedAt, Link: "/alerts"}
 		if base := m.Settings(context.Background()).PublicURL; base != "" {
 			msg.URL = base + "/alerts"
 		}

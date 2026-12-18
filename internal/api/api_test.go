@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -55,6 +56,7 @@ func newEnvWith(t *testing.T, edit func(*Config)) *testEnv {
 	mon := &monitor.Monitor{Store: st, Sender: notify.NewSender(notify.Policy{AllowLoopback: true}), Sync: true,
 		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
 	cfg.SetupToken = testSetupToken
+	mon.Sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string { return VAPIDSubject(cfg.WebPushSubject, mon.Settings(ctx).PublicURL) })
 	s := New(cfg, st, mon, nil)
 	if _, _, err := s.PrepareSetup(t.Context()); err != nil {
 		t.Fatal(err)
