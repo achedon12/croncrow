@@ -128,7 +128,7 @@ function parse(source: string): Node[] {
   const parts = source.split(/\{\{-?\s*([\s\S]*?)\s*-?\}\}/)
   if (parts.some((part, i) => i % 2 === 0 && part.includes('{{'))) throw new TemplateError('template: body: unclosed action')
   let pos = 0
-  const list = (stop: boolean): { nodes: Node[]; end: 'end' | 'else' | null } => {
+  const list = (stop: boolean, inRange = false): { nodes: Node[]; end: 'end' | 'else' | null } => {
     const nodes: Node[] = []
     while (pos < parts.length) {
       const part = parts[pos]!
@@ -139,13 +139,20 @@ function parse(source: string): Node[] {
         continue
       }
       const [word, ...rest] = part.split(/\s+/)
+      // One range level, without with or variables inside, like the server.
+      if (inRange && word === 'range') throw new TemplateError('template: a range cannot contain another range')
+      if (inRange && word === 'with') throw new TemplateError('template: with is not available inside a range')
+      if ((inRange || word === 'range') && /\$\w*\s*:?=/.test(part)) {
+        throw new TemplateError('template: variables ($x := …) are not available in or inside a range')
+      }
       if (word === 'end' || word === 'else') {
         if (!stop) throw new TemplateError(`template: body: unexpected {{${word}}}`)
         return { nodes, end: word }
       }
       if (word === 'if' || word === 'with' || word === 'range') {
-        const body = list(true)
-        const otherwise = body.end === 'else' ? list(true) : { nodes: [], end: 'end' as const }
+        const nested = inRange || word === 'range'
+        const body = list(true, nested)
+        const otherwise = body.end === 'else' ? list(true, nested) : { nodes: [], end: 'end' as const }
         if (!body.end || !otherwise.end) throw new TemplateError('template: body: unexpected EOF')
         nodes.push({ kind: 'block', word, expr: rest.join(' '), body: body.nodes, otherwise: otherwise.nodes })
         continue

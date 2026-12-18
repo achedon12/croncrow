@@ -86,6 +86,13 @@ describe('webhook body templates', () => {
     expect(renderTemplate('{{.command}}', 'text/plain', 'failure', now)).toEqual({ error: expect.stringContaining('no entry for key') })
     expect(renderTemplate('{{range .job_id}}{{end}}', 'text/plain', 'failure', now)).toEqual({ error: expect.stringContaining('range only') })
     expect(renderTemplate('{{json (upper .title)}}', 'text/plain', 'failure', now)).toEqual({ error: expect.any(String) })
+    const refused = [
+      '{{range .digest.slowest}}{{range $.digest.top_failing}}{{end}}{{end}}',
+      '{{range .digest.slowest}}{{with $.digest}}{{end}}{{end}}',
+      '{{range .digest.slowest}}{{$d := .host}}{{end}}',
+      '{{range $i, $h := .digest.slowest}}{{end}}',
+    ]
+    for (const template of refused) expect(renderTemplate(template, 'text/plain', 'digest', now)).toEqual({ error: expect.stringContaining('range') })
   })
 })
 

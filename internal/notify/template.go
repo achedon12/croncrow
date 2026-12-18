@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"text/template"
 	"text/template/parse"
 	"time"
@@ -31,10 +32,12 @@ const (
 	MaxHeadersSize  = 8 * 1024 // the whole headers field
 	maxHeaderValue  = 1024
 	maxContentType  = 200
-	// renderTimeout bounds one rendering. With flat data, ranges limited to
-	// the digest's short lists and no printf, a template cannot loop for
-	// long, but the writer still gives up past this time.
+	// renderTimeout bounds one rendering. With flat data, a single range
+	// level over the digest's short lists and no printf, the work of a
+	// template is bounded by its size; the deadline holds on top of that.
 	renderTimeout = time.Second
+	// MaxListItems caps each of the digest's lists as templates see them.
+	MaxListItems = 10
 )
 
 // ConfigLimit returns the longest value accepted for a channel config key.
@@ -116,44 +119,81 @@ func ParseTemplate(src string) (*template.Template, error) {
 		return nil, errors.New("template: define and block are not available")
 	}
 	if t.Tree != nil {
-		if err := checkNode(t.Root); err != nil {
+		if err := checkNode(t.Root, false); err != nil {
 			return nil, err
 		}
 	}
 	return t, nil
 }
 
-func checkNode(n parse.Node) error {
+// Errors of the template rules.
+var (
+	errRangeList   = errors.New("template: range only works over .digest.top_failing, .digest.slowest and .digest.offline_hosts")
+	errNestedRange = errors.New("template: a range cannot contain another range")
+	errRangeWith   = errors.New("template: with is not available inside a range")
+	errRangeVar    = errors.New("template: variables ($x := …) are not available in or inside a range")
+)
+
+// checkNode applies the template rules to a node. inRange is true within
+// a range (its body and its else): there, another range, with and
+// variables are refused, so the work of a template stays one pass over a
+// short list.
+func checkNode(n parse.Node, inRange bool) error {
 	switch n := n.(type) {
 	case *parse.ListNode:
 		if n == nil {
 			return nil
 		}
 		for _, c := range n.Nodes {
-			if err := checkNode(c); err != nil {
+			if err := checkNode(c, inRange); err != nil {
 				return err
 			}
 		}
 	case *parse.TemplateNode:
 		return errors.New("template: {{template}} is not available")
+	case *parse.ActionNode:
+		return checkPipe(n.Pipe, inRange)
 	case *parse.IfNode:
-		return checkBranch(&n.BranchNode)
-	case *parse.WithNode:
-		return checkBranch(&n.BranchNode)
-	case *parse.RangeNode:
-		if !rangesOverList(n.Pipe) {
-			return errors.New("template: range only works over .digest.top_failing, .digest.slowest and .digest.offline_hosts")
+		if err := checkPipe(n.Pipe, inRange); err != nil {
+			return err
 		}
-		return checkBranch(&n.BranchNode)
+		return checkBranch(&n.BranchNode, inRange)
+	case *parse.WithNode:
+		if inRange {
+			return errRangeWith
+		}
+		if err := checkPipe(n.Pipe, inRange); err != nil {
+			return err
+		}
+		return checkBranch(&n.BranchNode, inRange)
+	case *parse.RangeNode:
+		if inRange {
+			return errNestedRange
+		}
+		if n.Pipe != nil && len(n.Pipe.Decl) > 0 {
+			return errRangeVar
+		}
+		if !rangesOverList(n.Pipe) {
+			return errRangeList
+		}
+		return checkBranch(&n.BranchNode, true)
 	}
 	return nil
 }
 
-func checkBranch(b *parse.BranchNode) error {
-	if err := checkNode(b.List); err != nil {
+// checkPipe refuses variable declarations and assignments inside a range.
+func checkPipe(p *parse.PipeNode, inRange bool) error {
+	if inRange && p != nil && (len(p.Decl) > 0 || p.IsAssign) {
+		return errRangeVar
+	}
+	return nil
+}
+
+func checkBranch(b *parse.BranchNode, inRange bool) error {
+	if err := checkNode(b.List, inRange); err != nil {
 		return err
 	}
-	return checkNode(b.ElseList)
+	return checkNode(b.ElseList, inRange)
 }
 
 // rangesOverList reports whether a range pipeline is a plain field that
@@ -167,18 +207,22 @@ func rangesOverList(p *parse.PipeNode) bool {
 	return ok && len(f.Ident) > 0 && listFields[f.Ident[len(f.Ident)-1]]
 }
 
-// limitedWriter fails once the body grows past max or the time is up.
+// limitedWriter fails once the body grows past max, or once the
+// rendering was given up.
 type limitedWriter struct {
-	buf      bytes.Buffer
-	max      int
-	deadline time.Time
+	buf       bytes.Buffer
+	max       int
+	abandoned atomic.Bool
 }
 
-var errTooLarge = fmt.Errorf("the rendered body is larger than %d KB", MaxRenderedSize/1024)
+var (
+	errTooLarge = fmt.Errorf("the rendered body is larger than %d KB", MaxRenderedSize/1024)
+	errTooLong  = fmt.Errorf("the template took too long to render (%s at most)", renderTimeout)
+)
 
 func (w *limitedWriter) Write(p []byte) (int, error) {
-	if time.Now().After(w.deadline) {
-		return 0, errors.New("the template took too long to render")
+	if w.abandoned.Load() {
+		return 0, errTooLong
 	}
 	if w.buf.Len()+len(p) > w.max {
 		return 0, errTooLarge
@@ -200,15 +244,10 @@ func RenderTemplate(src, contentType string, m Message) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &limitedWriter{max: MaxRenderedSize, deadline: time.Now().Add(renderTimeout)}
-	if err := t.Execute(w, TemplateData(m)); err != nil {
-		var ee template.ExecError
-		if errors.As(err, &ee) && errors.Is(ee.Err, errTooLarge) {
-			return nil, errTooLarge
-		}
+	out, err := execute(t, TemplateData(m), renderTimeout)
+	if err != nil {
 		return nil, err
 	}
-	out := w.buf.Bytes()
 	if contentType == "" {
 		contentType = DefaultContentType
 	}
@@ -223,6 +262,31 @@ func RenderTemplate(src, contentType string, m Message) ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// execute renders t in a goroutine and gives up at the deadline, whether
+// or not the template writes anything. An abandoned rendering stops at its
+// next write; the template rules bound its work in any case.
+func execute(t *template.Template, data any, timeout time.Duration) ([]byte, error) {
+	w := &limitedWriter{max: MaxRenderedSize}
+	done := make(chan error, 1)
+	go func() { done <- t.Execute(w, data) }()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			var ee template.ExecError
+			if errors.As(err, &ee) && errors.Is(ee.Err, errTooLarge) {
+				return nil, errTooLarge
+			}
+			return nil, err
+		}
+		return w.buf.Bytes(), nil
+	case <-timer.C:
+		w.abandoned.Store(true)
+		return nil, errTooLong
+	}
 }
 
 func rfc3339(t *time.Time) string {
@@ -267,18 +331,26 @@ func formatDuration(ms int64) string {
 	return d.Round(100 * time.Millisecond).String()
 }
 
+// capped returns at most MaxListItems items of a list.
+func capped[T any](list []T) []T {
+	if len(list) > MaxListItems {
+		return list[:MaxListItems]
+	}
+	return list
+}
+
 func digestData(g *store.Digest) map[string]any {
 	failing := make([]any, 0, len(g.TopFailing))
-	for _, j := range g.TopFailing {
+	for _, j := range capped(g.TopFailing) {
 		failing = append(failing, map[string]any{"job_id": j.JobID, "job_label": j.Label, "host": j.Hostname, "failures": int64(j.Failures)})
 	}
 	slowest := make([]any, 0, len(g.Slowest))
-	for _, j := range g.Slowest {
+	for _, j := range capped(g.Slowest) {
 		slowest = append(slowest, map[string]any{"job_id": j.JobID, "job_label": j.Label, "host": j.Hostname,
 			"longest_ms": j.LongestMs, "longest": formatDuration(j.LongestMs), "median_ms": j.MedianMs, "median": formatDuration(j.MedianMs)})
 	}
 	offline := make([]any, 0, len(g.OfflineHosts))
-	for _, h := range g.OfflineHosts {
+	for _, h := range capped(g.OfflineHosts) {
 		offline = append(offline, map[string]any{"host_id": h.HostID, "host": h.Hostname, "times": int64(h.Times)})
 	}
 	return map[string]any{

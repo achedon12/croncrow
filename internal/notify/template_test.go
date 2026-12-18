@@ -38,6 +38,17 @@ func TestRenderTemplate(t *testing.T) {
 		t.Fatalf("offline: %s %v", out, err)
 	}
 
+	// The examples of the documentation work.
+	for _, src := range []string{
+		`{"text": {{json (print .title "\n" .url)}}}`,
+		`{"runs": {{with .digest}}{{.runs}}{{else}}0{{end}}}`,
+		`{"job": {{json (default "none" .job_label)}}, "event": {{json (upper .event)}}, "code": {{json .exit_code}}}`,
+	} {
+		if _, err := RenderTemplate(src, "", m); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+
 	// Plain text bodies are not checked as JSON.
 	out, err = RenderTemplate(`{{.event}}: {{.title}}`, "text/plain; charset=utf-8", m)
 	if err != nil || string(out) != "failure: backup failed on db-1" {
@@ -82,6 +93,14 @@ func TestTemplateSandbox(t *testing.T) {
 		"range over num":  `{{range .digest.runs}}x{{end}}`,
 		"range variable":  `{{$n := 1000000000}}{{range $n}}{{end}}`,
 		"range pipeline":  `{{range len .title}}{{end}}`,
+		"nested range":    `{{range .digest.top_failing}}{{range $.digest.slowest}}{{end}}{{end}}`,
+		"range in else":   `{{range .digest.slowest}}{{else}}{{range .digest.slowest}}{{end}}{{end}}`,
+		"range in if":     `{{range .digest.slowest}}{{if .host}}{{range $.digest.offline_hosts}}{{end}}{{end}}{{end}}`,
+		"with in range":   `{{range .digest.slowest}}{{with $.digest}}{{.runs}}{{end}}{{end}}`,
+		"var in range":    `{{range .digest.slowest}}{{$d := $.digest}}{{end}}`,
+		"assign in range": `{{$d := 1}}{{range .digest.slowest}}{{$d = 2}}{{end}}`,
+		"var in if pipe":  `{{range .digest.slowest}}{{if $x := .host}}{{end}}{{end}}`,
+		"range variables": `{{range $i, $h := .digest.offline_hosts}}{{$i}}{{end}}`,
 		"unknown func":    `{{env "HOME"}}`,
 		"too long":        strings.Repeat("x", MaxTemplateSize+1),
 		"unclosed action": `{{.title`,
@@ -115,8 +134,8 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 
 	// Ranging over the digest's lists works, inside with too.
-	out, err = RenderTemplate(`{{range .digest.top_failing}}{{.job_label}}={{.failures}};{{end}}{{with .digest}}{{range $i, $h := .offline_hosts}}{{$i}}:{{$h.host}}{{end}}{{end}}`, "text/plain", m)
-	if err != nil || string(out) != "backup=3;nightly-report=1;0:web-2" {
+	out, err = RenderTemplate(`{{range .digest.top_failing}}{{.job_label}}={{.failures}};{{end}}{{with .digest}}{{range .offline_hosts}}{{.host}}:{{$.event}}{{end}}{{end}}`, "text/plain", m)
+	if err != nil || string(out) != "backup=3;nightly-report=1;web-2:digest" {
 		t.Fatalf("ranges: %s %v", out, err)
 	}
 }
@@ -316,5 +335,43 @@ func TestDigestMessages(t *testing.T) {
 	_ = req.ParseForm()
 	if n := len([]rune(req.PostForm.Get("message"))); n != 1024 {
 		t.Fatalf("pushover message of %d characters", n)
+	}
+}
+
+func TestTemplateDeadline(t *testing.T) {
+	// A template the rules allow, over a list far longer than any digest
+	// has, writing nothing: the deadline stops waiting for it all the same.
+	tmpl, err := ParseTemplate(`{{range .top_failing}}{{if eq .job_label "never"}}x{{end}}{{end}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := make([]any, 5_000_000)
+	for i := range long {
+		long[i] = map[string]any{"job_label": "backup"}
+	}
+	start := time.Now()
+	_, err = execute(tmpl, map[string]any{"top_failing": long}, 20*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Fatalf("err = %v", err)
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Fatalf("returned after %s", took)
+	}
+
+	// The digest's lists are capped as templates see them.
+	m := SampleDigest(time.Now())
+	for range 30 {
+		m.Digest.TopFailing = append(m.Digest.TopFailing, store.DigestFailing{Label: "x"})
+	}
+	out, err := RenderTemplate(`{{range .digest.top_failing}}.{{end}}`, "text/plain", m)
+	if err != nil || len(out) != MaxListItems {
+		t.Fatalf("rendered %q, %v", out, err)
+	}
+
+	// The largest template allowed still renders well within the deadline.
+	big := strings.Repeat(`{{range .digest.slowest}}{{.job_label}}{{.longest}}{{end}}`, MaxTemplateSize/60)
+	start = time.Now()
+	if _, err := RenderTemplate(big, "text/plain", SampleDigest(time.Now())); err != nil || time.Since(start) > renderTimeout/2 {
+		t.Fatalf("big template: %v after %s", err, time.Since(start))
 	}
 }
