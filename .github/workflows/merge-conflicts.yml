@@ -1,0 +1,46 @@
+name: Merge conflicts
+
+# "merge conflict" label on pull requests that no longer apply cleanly to their
+# target branch: to rebase before review. Every run checks all open pull
+# requests: a push to develop or main, which can make others conflict, and a
+# push to a pull request's branch, which can resolve its conflict. GitHub does
+# not run pull_request workflows on a pull request that already conflicts, so
+# one that starts conflicting is labelled on the next push to develop or main.
+#
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on
+# public repositories by default, and these runs ended in startup_failure. A
+# pull request from a fork only gets a read-only token: it is skipped, and
+# checked on the next push to develop or main. So does a push by Dependabot:
+# the label is then left as it is, with a warning, rather than failing the run.
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+# One run at a time: two runs labelling the same pull request at once would
+# both post the conflict comment. A newer run checks every pull request again.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  label:
+    name: Label conflicts
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: eps1lon/actions-label-merge-conflict@0273be72a0bbd58fcd71d0d6c02c209b50d1e5e1 # v3.1.0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          dirtyLabel: merge conflict
+          continueOnMissingPermissions: true
+          commentOnDirty: >
+            This pull request conflicts with its target branch. Rebase it
+            (`git fetch origin && git rebase origin/develop`) so it can be
+            reviewed.
