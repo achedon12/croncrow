@@ -2,15 +2,17 @@ name: Release
 
 # A version tag (v1.2.3), pushed from main, publishes the release:
 #
-# 1. the agent binaries (linux amd64, arm64, armv7) and their checksums, the
-#    files scripts/install.sh downloads, with a signed build provenance
-#    attestation for each (keyless, through GitHub's OIDC token and
-#    Sigstore: `gh attestation verify checksums.txt --repo achedon12/croncrow`);
+# 1. the agent binaries (linux amd64, arm64, armv7), the files
+#    scripts/install.sh downloads; the agent's .deb and .rpm packages, built
+#    from those binaries; and checksums.txt for all of them, with a signed
+#    build provenance attestation for each file (keyless, through GitHub's
+#    OIDC token and Sigstore:
+#    `gh attestation verify checksums.txt --repo achedon12/croncrow`);
 # 2. the multi-arch server image on Docker Hub (achedon12/croncrow) and on
 #    GitHub Container Registry (ghcr.io/achedon12/croncrow), tagged X.Y.Z, X.Y,
 #    X and latest, and its Docker Hub description;
 # 3. the GitHub release, with CHANGELOG.md's section for the version as notes
-#    and the binaries attached.
+#    and the binaries and packages attached.
 on:
   push:
     tags: ["v*.*.*"]
@@ -23,7 +25,7 @@ concurrency:
 
 jobs:
   agent:
-    name: Agent binaries
+    name: Agent binaries and packages
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -56,8 +58,18 @@ jobs:
           build amd64 "" amd64
           build arm64 "" arm64
           build arm 7 armv7
-          cd dist
-          sha256sum croncrow-agent-linux-* > checksums.txt
+
+      # .deb and .rpm for each architecture, around the binaries built above
+      # (nfpm from its official image, pinned by digest in packaging/build.sh).
+      - name: Packages
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh packaging/build.sh dist dist "${TAG#v}"
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm > checksums.txt
           cat checksums.txt
 
       # Signs where each file comes from (this repository, this workflow, this
@@ -67,6 +79,8 @@ jobs:
         with:
           subject-path: |
             dist/croncrow-agent-linux-*
+            dist/croncrow-agent*.deb
+            dist/croncrow-agent*.rpm
             dist/checksums.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -191,7 +205,7 @@ jobs:
           name: agent-binaries
           path: dist
 
-      - name: Create the release with the changelog's notes and the binaries
+      - name: Create the release with the changelog's notes, the binaries and the packages
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -204,8 +218,8 @@ jobs:
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* checksums.txt
+            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           else
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
-              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* checksums.txt
+              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           fi
