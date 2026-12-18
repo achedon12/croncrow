@@ -2,3 +2,4 @@
 export const MIN_PASSWORD = 10
 export const RETENTION = { min: 1, max: 3650 }
 export const GRACE = { min: 1, max: 1440 }
+export const AUDIT_RETENTION = { min: 1, max: 3650 }

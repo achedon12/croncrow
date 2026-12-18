@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -30,6 +31,11 @@ type Settings struct {
 	DigestWeekday  int
 	DigestHour     int
 	DigestTimezone string
+	// AuditRetentionDays: how long the audit log is kept.
+	AuditRetentionDays int
+	// Backups: one every BackupIntervalHours (0: off), BackupKeep kept.
+	BackupIntervalHours int
+	BackupKeep          int
 }
 
 // Setting keys in the store.
@@ -43,6 +49,9 @@ const (
 	KeyDigestZone    = "digest_timezone"
 	// KeyDigestLastSent holds the slot (Unix time) of the last digest sent.
 	KeyDigestLastSent = "digest_last_sent"
+	KeyAuditRetention = "audit_retention_days"
+	KeyBackupInterval = "backup_interval_hours"
+	KeyBackupKeep     = "backup_keep"
 )
 
 // Default digest slot: Monday at 08:00.
@@ -54,9 +63,12 @@ const (
 // Defaults holds the values used when a setting was never saved (from the
 // environment).
 type Defaults struct {
-	RetentionDays int
-	GraceMinutes  int
-	PublicURL     string
+	RetentionDays       int
+	GraceMinutes        int
+	PublicURL           string
+	AuditRetentionDays  int
+	BackupIntervalHours int
+	BackupKeep          int
 }
 
 // LoadSettings reads settings with fallbacks.
@@ -76,7 +88,18 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		DigestWeekday:  atoi(KeyDigestWeekday, DefaultDigestWeekday),
 		DigestHour:     atoi(KeyDigestHour, DefaultDigestHour),
 		DigestTimezone: s.Setting(ctx, KeyDigestZone, ""),
+
+		AuditRetentionDays:  atoi(KeyAuditRetention, orDefault(d.AuditRetentionDays, 365)),
+		BackupIntervalHours: atoi(KeyBackupInterval, d.BackupIntervalHours),
+		BackupKeep:          atoi(KeyBackupKeep, orDefault(d.BackupKeep, 3)),
 	}
+}
+
+func orDefault(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
 }
 
 func slowFactor(v string) float64 {
@@ -110,6 +133,8 @@ type Monitor struct {
 	Workers       int
 	QueueSize     int
 	HostQueueSize int
+	// Backups makes the scheduled database backups; nil: none.
+	Backups *backup.Manager
 
 	wg        sync.WaitGroup
 	startOnce sync.Once
@@ -165,6 +190,11 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.CheckDurations(ctx)
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
+		m.CheckEscalations(ctx)
+		if m.Backups != nil {
+			st := m.Settings(ctx)
+			m.Backups.Tick(ctx, time.Duration(st.BackupIntervalHours)*time.Hour, st.BackupKeep)
+		}
 		if time.Since(lastPrune) > time.Hour {
 			m.Prune(ctx)
 			lastPrune = time.Now()
@@ -183,18 +213,34 @@ func (m *Monitor) Wait() { m.wg.Wait() }
 
 // Prune applies the retention policy.
 func (m *Monitor) Prune(ctx context.Context) {
-	days := m.Settings(ctx).RetentionDays
+	if _, err := m.PruneNow(ctx); err != nil {
+		m.log().Error("retention", "err", err)
+	}
+}
+
+// PruneNow applies the retention policy and returns how many runs it
+// deleted.
+func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
+	st := m.Settings(ctx)
+	if st.AuditRetentionDays > 0 {
+		if n, err := m.Store.PruneAudit(ctx, m.now().AddDate(0, 0, -st.AuditRetentionDays)); err != nil {
+			return 0, err
+		} else if n > 0 {
+			m.log().Info("retention: old audit log entries deleted", "entries", n)
+		}
+	}
+	days := st.RetentionDays
 	if days <= 0 {
-		return
+		return 0, nil
 	}
 	n, err := m.Store.Prune(ctx, m.now().AddDate(0, 0, -days))
 	if err != nil {
-		m.log().Error("retention", "err", err)
-		return
+		return n, err
 	}
 	if n > 0 {
 		m.log().Info("retention: old runs deleted", "runs", n)
 	}
+	return n, nil
 }
 
 func ptr(v int64) *int64 { return &v }
@@ -212,6 +258,12 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 			a.Silenced, notifyChannels = true, false
 		}
 	}
+	// Failures and missed runs belong to the job's incident.
+	if a.IncidentID == nil && a.JobID != nil && (a.Type == store.AlertFailure || a.Type == store.AlertMissed) {
+		if inc, err := m.Store.ActiveIncident(ctx, *a.JobID); err == nil {
+			a.IncidentID = &inc.ID
+		}
+	}
 	if err := m.Store.CreateAlert(ctx, a); err != nil {
 		m.log().Error("alert not recorded", "err", err)
 		return
@@ -224,6 +276,13 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
 	if base != "" && link != "" {
 		msg.URL = base + link
+	}
+	if a.IncidentID != nil {
+		msg.IncidentID = *a.IncidentID
+		if base != "" {
+			msg.IncidentURL = fmt.Sprintf("%s/incidents/%d", base, *a.IncidentID)
+			msg.Text += "\nIncident: " + msg.IncidentURL
+		}
 	}
 	m.describe(ctx, &msg, a)
 	// The tags of the job (its own and its host's), or of the host.
@@ -269,7 +328,7 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
 			continue
 		}
-		d := delivery{channel: c, msg: msg, hostID: hostID}
+		d := delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID}
 		if m.Sync {
 			m.deliver(d)
 			continue
@@ -441,7 +500,11 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 	}
 	switch run.Status {
 	case store.StatusFailed:
-		if !up.Finished || job.AlertState == "failing" {
+		if !up.Finished {
+			return
+		}
+		inc := m.recordIncident(ctx, job, store.EventFailure, run.ID)
+		if job.AlertState == "failing" {
 			return
 		}
 		_ = m.Store.SetJobAlertState(ctx, job.ID, "failing")
@@ -449,10 +512,18 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		if run.ExitCode != nil {
 			code = fmt.Sprintf(" with exit code %d", *run.ExitCode)
 		}
+		if rule, pattern, ok := store.SplitReason(run.FailureReason); ok {
+			if rule == store.ReasonMatched {
+				code += fmt.Sprintf(" (its output matched /%s/)", pattern)
+			} else {
+				code += fmt.Sprintf(" (its output did not match /%s/)", pattern)
+			}
+		}
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertFailure, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
-			Title:   fmt.Sprintf("%s failed%s", job.Label(), where(job)),
-			Message: fmt.Sprintf("%s failed%s at %s.\n%s", job.Label(), code, run.StartedAt.Format(time.RFC3339), jobContext(job)),
+			Title:      fmt.Sprintf("%s failed%s", job.Label(), where(job)),
+			Message:    fmt.Sprintf("%s failed%s at %s.\n%s", job.Label(), code, run.StartedAt.Format(time.RFC3339), jobContext(job)),
+			IncidentID: incidentID(inc),
 		})
 	case store.StatusSuccess, store.StatusUnknown:
 		if job.AlertState == "ok" || job.AlertState == "" {
@@ -460,10 +531,15 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		}
 		_ = m.Store.SetJobAlertState(ctx, job.ID, "ok")
 		_ = m.Store.ResolveJobAlerts(ctx, job.ID)
+		var incID *int64
+		if inc, err := m.Store.RecoverIncident(ctx, job.ID, ptr(run.ID), m.now().UTC()); err == nil {
+			incID = &inc.ID
+		}
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
-			Title:   fmt.Sprintf("%s recovered%s", job.Label(), where(job)),
-			Message: fmt.Sprintf("%s ran again at %s.\n%s", job.Label(), run.StartedAt.Format(time.RFC3339), jobContext(job)),
+			Title:      fmt.Sprintf("%s recovered%s", job.Label(), where(job)),
+			Message:    fmt.Sprintf("%s ran again at %s.\n%s", job.Label(), run.StartedAt.Format(time.RFC3339), jobContext(job)),
+			IncidentID: incID,
 		})
 	}
 }
@@ -697,6 +773,7 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 		m.log().Error("missed run not recorded", "job", j.ID, "err", err)
 		return
 	}
+	inc := m.recordIncident(ctx, j, store.EventMissed, run.ID)
 	if j.AlertState == "missed" {
 		return
 	}
@@ -704,8 +781,9 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	_ = m.Store.SetJobAlertState(ctx, j.ID, "missed")
 	m.raiseJob(ctx, j, &store.Alert{
 		Type: store.AlertMissed, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
-		Title:   fmt.Sprintf("%s missed a run%s", j.Label(), where(j)),
-		Message: fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
+		Title:      fmt.Sprintf("%s missed a run%s", j.Label(), where(j)),
+		Message:    fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
+		IncidentID: incidentID(inc),
 	})
 }
 

@@ -32,6 +32,10 @@ const (
 // Instruction types.
 const (
 	InstructionFullTracking = "full_tracking"
+	// Since 0.4.0: start a job at once, outside its schedule. Only sent
+	// to agents that report allow_run_now; older agents answer that the
+	// instruction is unknown.
+	InstructionRunNow = "run_now"
 )
 
 // MaxOutputBytes is the default cap for captured output per run.
@@ -61,6 +65,10 @@ type HostInfo struct {
 	AgentVersion      string `json:"agent_version"`
 	LogSource         string `json:"log_source"`
 	AllowCrontabEdits bool   `json:"allow_crontab_edits"`
+	// AllowRunNow (0.4.0) is true when the agent's configuration lets the
+	// server start jobs at once (allow_run_now). Left out when false, so
+	// an older server sees what earlier agents sent.
+	AllowRunNow bool `json:"allow_run_now,omitempty"`
 }
 
 // HeartbeatRequest is sent every interval.
@@ -167,6 +175,9 @@ type RunEvent struct {
 	ExitCode        *int       `json:"exit_code,omitempty"`
 	Output          string     `json:"output,omitempty"`
 	OutputTruncated bool       `json:"output_truncated,omitempty"`
+	// Manual (0.4.0) marks a run started by "Run now" rather than by its
+	// schedule. Older servers ignore it.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // ErrorResponse is returned with any non-2xx status.

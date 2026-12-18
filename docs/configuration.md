@@ -20,7 +20,14 @@ you are most likely to look for.
 
 Everything the server stores is in that one folder: back it up, and the whole
 instance can be restored from it. In the Docker image it is the `/data`
-volume. To take a consistent copy, stop the container first.
+volume. The server also makes [backups](./backups.md) of its database on its
+own, every day by default, in `<data folder>/backups`; to copy the database
+file itself instead, stop the container first.
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_BACKUP_INTERVAL_HOURS` | `24` | Hours between backups, `0` to turn them off. Also in **Settings → Backups**. |
+| `CRONCROW_BACKUP_KEEP` | `3` | Backups kept. |
 
 The server listens on port `8080`. Behind a reverse proxy, publish it on the
 loopback interface only (`127.0.0.1:8080:8080`), so it is only reachable
@@ -35,6 +42,11 @@ variables (see the [reference](./api.md)).
 A rough sizing: a job that runs every five minutes produces about 8,600 runs in
 30 days. Without full tracking a run is a few hundred bytes; with full tracking,
 it is mostly the size of its output.
+
+Jobs and tags can keep their runs longer or shorter than that with
+[retention rules](./storage.md), and the **Storage** page shows where the
+space goes. The [audit log](./audit-log.md) is kept 365 days
+(`CRONCROW_AUDIT_RETENTION_DAYS`).
 
 ## Missed runs
 

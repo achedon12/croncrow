@@ -22,6 +22,9 @@ type Entry struct {
 	Command  string // command as written (still wrapped when tracked)
 	Timezone string // CRON_TZ in effect, if any
 	Shell    string // SHELL in effect, if any (cron's default is /bin/sh)
+	// Env holds the NAME=value assignments in effect for the line, in
+	// order (at most MaxEnv of them).
+	Env []string
 
 	// Set when the command is wrapped by croncrow-agent run.
 	Tracked    bool
@@ -37,6 +40,9 @@ func (e Entry) EffectiveCommand() string {
 	return e.Command
 }
 
+// MaxEnv bounds the environment assignments kept for a crontab line.
+const MaxEnv = 64
+
 var envLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
 // ParseCrontab parses crontab content. system is true for /etc/crontab
@@ -45,6 +51,7 @@ var envLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 func ParseCrontab(content string, system bool, owner string) []Entry {
 	var out []Entry
 	tz, shell := "", ""
+	var env []string
 	sc := bufio.NewScanner(strings.NewReader(content))
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	n := 0
@@ -62,6 +69,9 @@ func ParseCrontab(content string, system bool, owner string) []Entry {
 			case "SHELL":
 				shell = unquote(strings.TrimSpace(m[2]))
 			}
+			if len(env) < MaxEnv {
+				env = append(env, m[1]+"="+unquote(strings.TrimSpace(m[2])))
+			}
 			continue
 		}
 		e, ok := parseJobLine(line, system)
@@ -75,6 +85,7 @@ func ParseCrontab(content string, system bool, owner string) []Entry {
 		e.Raw = raw
 		e.Timezone = tz
 		e.Shell = shell
+		e.Env = env[:len(env):len(env)]
 		if key, inner, ok := Unwrap(e.Command); ok {
 			e.Tracked = true
 			e.TrackedKey = key

@@ -56,7 +56,7 @@ describe('job settings', () => {
     renderApp('/jobs/10')
     const runtime = await screen.findByLabelText(/Maximum duration/)
     await user.type(runtime, '30')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await user.click(within(runtime.closest('form')!).getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(db.state.jobPatches[10]?.max_runtime_minutes).toBe(30))
 
     await user.selectOptions(screen.getByLabelText('Unusually slow runs'), '3')

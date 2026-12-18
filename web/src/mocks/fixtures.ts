@@ -612,7 +612,20 @@ export function initialTokens(now: Date): EnrollmentToken[] {
   ]
 }
 
-export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0, digest_weekday: 1, digest_hour: 8, digest_timezone: 'UTC', digest_last_sent_at: null }
+export const INITIAL_SETTINGS: Settings = {
+  retention_days: 30,
+  default_grace_minutes: 5,
+  public_url: 'https://croncrow.example.com',
+  smtp_configured: true,
+  slow_factor: 0,
+  digest_weekday: 1,
+  digest_hour: 8,
+  digest_timezone: 'UTC',
+  digest_last_sent_at: null,
+  audit_retention_days: 365,
+  backup_interval_hours: 24,
+  backup_keep: 3,
+}
 
 /** The setup token of the demo; a real server prints its own in the log at first start. */
 export const DEMO_SETUP_TOKEN = 'cc-setup-demo-4f7a9c'

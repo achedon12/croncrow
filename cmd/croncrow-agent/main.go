@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -31,6 +32,8 @@ const usage = `Usage:
                        (token from CRONCROW_TOKEN, --token-file, or --token TOKEN, which
                        other local users can see in the process list)
   croncrow-agent run --job KEY [--config PATH] -- COMMAND [ARGS...]
+  croncrow-agent run-now --spec PATH [--config PATH]
+                       runs a job started from Croncrow (used by the agent itself, as root)
   croncrow-agent kubernetes [--config PATH] [--server URL] [--cluster-name NAME] [--namespaces A,B] [--insecure]
                        cluster mode, in a pod: report the cluster's CronJobs; registers at
                        first start with CRONCROW_TOKEN (or --token-file) and writes the config
@@ -52,6 +55,8 @@ func main() {
 		code = register(args)
 	case "run":
 		code = run(args)
+	case "run-now":
+		code = runNow(args)
 	case "kubernetes":
 		code = kubernetes(args)
 	case "discover":
@@ -96,6 +101,41 @@ func newLogger(debug bool) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
+// runNow runs a job the server asked to start, from a spec the agent
+// wrote: as the job's user, its output captured and reported, marked as
+// started by hand.
+func runNow(args []string) int {
+	fs := flag.NewFlagSet("run-now", flag.ExitOnError)
+	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file")
+	specPath := fs.String("spec", "", "run spec written by the agent")
+	_ = fs.Parse(args)
+	log := newLogger(false)
+	if os.Geteuid() != 0 {
+		log.Error("run-now must run as root")
+		return 2
+	}
+	spec, err := agent.ReadRunSpec(*specPath)
+	if err != nil {
+		log.Error("run-now", "err", err)
+		return 2
+	}
+	cfg, err := agent.LoadConfig(*cfgPath)
+	if err != nil {
+		log.Error("cannot load config", "err", err)
+		return 1
+	}
+	if !cfg.AllowRunNow {
+		log.Error("run now is disabled in the agent configuration")
+		return 2
+	}
+	outbox, _ := agent.NewSpools(cfg.StateDir)
+	w := &agent.Wrapper{JobKey: spec.JobKey, Manual: true, Client: agent.NewClient(cfg.ServerURL, cfg.APIKey), Fallback: outbox,
+		Stdout: io.Discard, Stderr: io.Discard,
+		Prepare: func(c *exec.Cmd) error { return agent.PrepareAs(c, spec.User, spec.Env) }}
+	log.Info("running a job started from Croncrow", "job", spec.JobKey, "user", spec.User)
+	return w.Run(spec.Args)
+}
+
 func daemon(args []string) int {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file")
@@ -108,10 +148,13 @@ func daemon(args []string) int {
 		log.Error("cannot load config", "err", err)
 		return 1
 	}
-	return runDaemon(cfg, log)
+	return runDaemon(cfg, *cfgPath, log)
 }
 
-func runDaemon(cfg *agent.Config, log *slog.Logger) int {
+func runDaemon(cfg *agent.Config, cfgPath string, log *slog.Logger) int {
+	if abs, err := filepath.Abs(cfgPath); err == nil {
+		cfgPath = abs
+	}
 	if err := agent.PrepareStateDir(cfg.StateDir); err != nil {
 		log.Error("cannot prepare state directory", "err", err)
 		return 1
@@ -135,7 +178,7 @@ func runDaemon(cfg *agent.Config, log *slog.Logger) int {
 			log.Error("cluster mode", "err", err)
 			return 1
 		}
-		cfg.AllowCrontabEdits = false
+		cfg.AllowCrontabEdits, cfg.AllowRunNow = false, false
 		a.Host = agent.ClusterHostInfo(cfg, kc.Version)
 		a.Sources = append(a.Sources, &kube.Source{Client: kc, Namespaces: cfg.Kubernetes.Namespaces, StateDir: cfg.StateDir})
 	} else {
@@ -145,6 +188,13 @@ func runDaemon(cfg *agent.Config, log *slog.Logger) int {
 		}
 		a.Discoverer = newDiscoverer()
 		a.Editor = &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}}
+		if cfg.AllowRunNow && os.Geteuid() == 0 {
+			start := agent.DetachedStart
+			if agent.HasSystemd() {
+				start = agent.SystemdRun
+			}
+			a.RunNow = &agent.RunNow{StateDir: cfg.StateDir, Binary: bin, ConfigPath: cfgPath, Editor: a.Editor, Start: start}
+		}
 		a.Logs = agent.DetectLogSource(cfg.StateDir, a.Units)
 	}
 	if cfg.Docker.Enabled {
@@ -155,7 +205,7 @@ func runDaemon(cfg *agent.Config, log *slog.Logger) int {
 		logs = a.Logs.Name()
 	}
 	log.Info("croncrow-agent started", "version", version.Version, "server", cfg.ServerURL, "logs", logs,
-		"crontab_edits", cfg.AllowCrontabEdits, "kubernetes", cfg.Kubernetes.Enabled, "docker", cfg.Docker.Enabled)
+		"crontab_edits", cfg.AllowCrontabEdits, "run_now", a.RunNow != nil, "kubernetes", cfg.Kubernetes.Enabled, "docker", cfg.Docker.Enabled)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -202,7 +252,7 @@ func kubernetes(args []string) int {
 		return 1
 	}
 	cfg.Kubernetes.Enabled = true
-	return runDaemon(cfg, log)
+	return runDaemon(cfg, *cfgPath, log)
 }
 
 func registerCluster(path, server, tokenFile, name, namespaces, timezone string, insecure bool) (*agent.Config, error) {

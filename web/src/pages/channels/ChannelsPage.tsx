@@ -20,6 +20,7 @@ import { ChannelFormDialog } from './ChannelForm'
 import { CHANNEL_ICON, channelTarget, parseUserIds } from '../../lib/channels'
 import { useIsAdmin } from '../../lib/session'
 import { TagChips } from '../../components/tags/TagChips'
+import { EscalationSection } from './EscalationSection'
 
 function ChannelCard({
   channel,
@@ -199,6 +200,8 @@ export function ChannelsPage() {
           ))}
         </ul>
       )}
+
+      {channels.data ? <EscalationSection channels={channels.data} isAdmin={isAdmin} /> : null}
 
       {editing ? <ChannelFormDialog key={editing.key} open channel={editing.channel} onClose={() => setEditing(null)} /> : null}
 

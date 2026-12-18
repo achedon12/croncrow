@@ -1,4 +1,21 @@
-import { Bell, BellOff, CalendarRange, KeyRound, LayoutDashboard, ListChecks, RadioTower, Send, Server, Settings, type LucideIcon } from 'lucide-react'
+import {
+  Bell,
+  BellOff,
+  CalendarRange,
+  ChartNoAxesColumn,
+  Globe,
+  HardDrive,
+  KeyRound,
+  LayoutDashboard,
+  ListChecks,
+  RadioTower,
+  ScrollText,
+  Send,
+  Server,
+  Settings,
+  Siren,
+  type LucideIcon,
+} from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
 
 export interface NavItem {
@@ -20,8 +37,10 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/jobs', label: 'nav.jobs', icon: ListChecks, badge: 'jobs' },
       { to: '/hosts', label: 'nav.hosts', icon: Server, badge: 'hosts' },
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
+      { to: '/incidents', label: 'nav.incidents', icon: Siren },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/calendar', label: 'nav.calendar', icon: CalendarRange },
+      { to: '/reports', label: 'nav.reports', icon: ChartNoAxesColumn },
     ],
   },
   {
@@ -29,7 +48,10 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
     items: [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
+      { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
       { to: '/agents', label: 'nav.agents', icon: KeyRound, adminOnly: true },
+      { to: '/storage', label: 'nav.storage', icon: HardDrive },
+      { to: '/audit', label: 'nav.audit', icon: ScrollText, adminOnly: true },
       { to: '/settings', label: 'nav.settings', icon: Settings },
     ],
   },

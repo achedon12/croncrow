@@ -13,7 +13,7 @@ describe('command palette', () => {
     const input = within(dialog).getByRole('combobox', { name: 'Search' })
     expect(input).toHaveFocus()
     await user.type(input, 'vacuumdb')
-    const option = await within(dialog).findByRole('option', { name: /vacuumdb/ }, { timeout: 3000 })
+    const option = await within(dialog).findByRole('option', { name: /^vacuumdb/ }, { timeout: 3000 })
     await waitFor(() => expect(option).toHaveAttribute('aria-selected', 'true'))
     await user.keyboard('{Enter}')
     await waitFor(() => expect(router.state.location.pathname).toBe('/jobs/11'))

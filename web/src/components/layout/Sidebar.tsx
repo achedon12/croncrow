@@ -65,6 +65,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose
   return (
     <aside
+      data-chrome=""
       aria-label={t('nav.sidebar')}
       className={cn(
         'fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-border bg-nav transition-[width] duration-200 ease-out lg:flex',

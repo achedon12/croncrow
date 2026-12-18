@@ -7,6 +7,7 @@ import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUui
 import { HOSTS, JOBS, nextRuns } from './fixtures'
 import { lintSchedule } from './lint'
 import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
+import { backupView, patternError, settingsError, v04Handlers } from './v04Handlers'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -382,7 +383,13 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
+        const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
+        if (invalid) return error(400, invalid)
         db.patchJob(jobId, body)
+        if (body.output_success_pattern !== undefined || body.output_failure_pattern !== undefined) {
+          const job = db.job(jobId)!
+          db.record('job.assertions', 'job', jobId, `${job.label} on ${job.hostname}`)
+        }
         return HttpResponse.json(db.job(jobId))
       }),
     ),
@@ -821,15 +828,26 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/settings', authed(() => HttpResponse.json(settingsView(db.state.settings, db.now())))),
+    ...v04Handlers(db, authed, adminOnly),
+    http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',
       authed(async ({ request }) => {
         const body = (await request.json()) as Partial<typeof db.state.settings>
-        const { smtp_configured: _readOnly, digest_next_at: _next, digest_last_sent_at: _last, ...changes } = body
+        const {
+          smtp_configured: _readOnly,
+          digest_next_at: _next,
+          digest_last_sent_at: _last,
+          backup_last_at: _backupLast,
+          backup_next_at: _backupNext,
+          backup_error: _backupError,
+          ...changes
+        } = body
+        const invalid = settingsError(changes)
+        if (invalid) return error(400, invalid)
         db.state.settings = { ...db.state.settings, ...changes }
-        db.save()
-        return HttpResponse.json(settingsView(db.state.settings, db.now()))
+        db.record('settings.update', 'settings', null, '', Object.keys(changes).join(', '))
+        return HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now())))
       }),
     ),
   ]

@@ -144,7 +144,7 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 	data := TemplateData(m)
 	want := []string{"event", "title", "message", "host", "url", "server_url", "time", "job_id", "job_label", "job_type", "schedule",
-		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest"}
+		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated"}
 	if len(data) != len(want) {
 		t.Fatalf("fields = %v", data)
 	}

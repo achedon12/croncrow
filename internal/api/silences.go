@@ -248,6 +248,11 @@ func (s *Server) createSilence(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range list {
 		if list[i].ID == si.ID {
+			d := toSilence(&list[i], now)
+			auditTarget(r, "silence", si.ID, strings.TrimSpace(d.Scope+" "+silenceName(d)))
+			if si.Reason != "" {
+				auditDetail(r, "reason: %s", si.Reason)
+			}
 			writeJSON(w, http.StatusCreated, toSilence(&list[i], now))
 			return
 		}
@@ -269,4 +274,15 @@ func (s *Server) deleteSilence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// silenceName says what a silence covers, for the audit log.
+func silenceName(d silenceDTO) string {
+	switch {
+	case d.JobLabel != "":
+		return d.JobLabel
+	case d.Hostname != "":
+		return d.Hostname
+	}
+	return d.Tag
 }

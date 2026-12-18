@@ -35,7 +35,7 @@ export function TopBar({ email, onLogout, onSearch }: { email?: string; onLogout
   const { t } = useI18n()
   const apple = isApple()
   return (
-    <header className="sticky top-0 z-20 border-b border-border bg-canvas/85 pt-[env(safe-area-inset-top)] backdrop-blur-md supports-[backdrop-filter]:bg-canvas/75">
+    <header data-chrome="" className="sticky top-0 z-20 border-b border-border bg-canvas/85 pt-[env(safe-area-inset-top)] backdrop-blur-md supports-[backdrop-filter]:bg-canvas/75">
       <div className="mx-auto flex h-14 max-w-[90rem] items-center gap-3 px-4 sm:px-6 lg:px-8">
         <Link to="/" className="rounded-md lg:hidden" aria-label={t('nav.home')}>
           <Wordmark />

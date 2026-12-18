@@ -18,13 +18,14 @@ import { ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
 import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout/Appearance'
-import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
+import { AUDIT_RETENTION, GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
 import { SsoPanel } from './SsoPanel'
 import { NotificationsPanel } from './NotificationsPanel'
 import { DigestPanel } from './DigestPanel'
 import { StatsPanel } from './StatsPanel'
+import { BackupsPanel } from './BackupsPanel'
 import { UsersPanel } from './UsersPanel'
 
 /** Factors offered for unusually slow runs; 0 is off. */
@@ -133,7 +134,10 @@ function ServerForm({ settings }: { settings: Settings }) {
     const grace = Number(form.get('default_grace_minutes'))
     const publicUrl = String(form.get('public_url')).trim().replace(/\/+$/, '')
     const slowFactor = Number(form.get('slow_factor'))
+    const auditDays = Number(form.get('audit_retention_days'))
     const found: Record<string, string> = {}
+    if (!Number.isInteger(auditDays) || auditDays < AUDIT_RETENTION.min || auditDays > AUDIT_RETENTION.max)
+      found.audit_retention_days = t('settings.range', AUDIT_RETENTION)
     if (!Number.isInteger(retention) || retention < RETENTION.min || retention > RETENTION.max)
       found.retention_days = t('settings.range', RETENTION)
     if (!Number.isInteger(grace) || grace < GRACE.min || grace > GRACE.max)
@@ -145,7 +149,7 @@ function ServerForm({ settings }: { settings: Settings }) {
       event.currentTarget.querySelector<HTMLInputElement>(`[name=${first}]`)?.focus()
       return
     }
-    save.mutate({ retention_days: retention, default_grace_minutes: grace, public_url: publicUrl, slow_factor: slowFactor })
+    save.mutate({ retention_days: retention, default_grace_minutes: grace, public_url: publicUrl, slow_factor: slowFactor, audit_retention_days: auditDays })
   }
 
   return (
@@ -204,6 +208,26 @@ function ServerForm({ settings }: { settings: Settings }) {
             />
           </Field>
         </div>
+        <Field
+          label={
+            <>
+              {t('settings.auditRetention')} <span className="font-normal text-fg-3">({t('settings.days')})</span>
+            </>
+          }
+          help={t('settings.auditRetentionHelp')}
+          error={errors.audit_retention_days}
+        >
+          <Input
+            name="audit_retention_days"
+            type="number"
+            inputMode="numeric"
+            min={AUDIT_RETENTION.min}
+            max={AUDIT_RETENTION.max}
+            defaultValue={settings.audit_retention_days ?? 365}
+            className="tabular sm:w-40"
+            autoComplete="off"
+          />
+        </Field>
         <Field label={t('settings.slowFactor')} help={t('settings.slowFactorHelp')}>
           <Select name="slow_factor" defaultValue={String(settings.slow_factor ?? 0)} wrapperClassName="sm:w-72">
             {SLOW_FACTORS.map((factor) => (
@@ -337,6 +361,7 @@ export function SettingsPage() {
               <div className="space-y-5">
                 <ServerForm settings={settings.data} />
                 <DigestPanel settings={settings.data} />
+                <BackupsPanel settings={settings.data} />
                 <StatsPanel />
               </div>
             )

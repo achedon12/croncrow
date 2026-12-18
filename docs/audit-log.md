@@ -1,0 +1,37 @@
+---
+description: The Croncrow audit log, a record of every change made through the interface or the API, who made it and when, without any secret.
+---
+
+# Audit log
+
+Every change made in Croncrow is recorded in the **audit log**: who did it,
+when, from which address, what it was about and what changed. Admins read it
+in **Audit log**, with a search, a filter on the kind of action and a date
+range.
+
+What is recorded, when it succeeds:
+
+- accounts: created, changed (role, password reset), deleted, single sign-on
+  linked or unlinked, your own account changes;
+- hosts and jobs: settings, tags, mute, full tracking, [run now](./agent.md#run-now),
+  [output assertions](./alerts.md#output-assertions), badges, deletions;
+- notification channels (created, changed, deleted, tested), the weekly digest
+  sent by hand, push devices removed by an admin;
+- enrollment tokens and API tokens, push checks (and their new URLs),
+  silences;
+- server settings, anonymous statistics;
+- incidents acknowledged (in the interface or with a notification's link),
+  resolved or annotated, escalation rules;
+- retention rules and manual cleanups, backups made, downloaded or deleted,
+  status pages.
+
+**No secret is ever written**: channel settings (webhook URLs, tokens,
+passwords), API and enrollment tokens and passwords never appear, only names
+and the settings that are not secret (a channel's events and tags, a job's
+grace period…).
+
+Entries are kept for **365 days** by default; change it in **Settings →
+Server** or with `CRONCROW_AUDIT_RETENTION_DAYS`. The log is part of the
+database, so it is in [backups](./backups.md) too.
+
+The API is `GET /api/audit` (admins only, see the [reference](./api.md#audit-log)).

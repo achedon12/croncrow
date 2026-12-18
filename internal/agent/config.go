@@ -28,11 +28,14 @@ type Config struct {
 	APIKey            string
 	Interval          time.Duration
 	AllowCrontabEdits bool
-	Insecure          bool
-	StateDir          string
-	Hostname          string
-	Kubernetes        KubernetesConfig
-	Docker            DockerConfig
+	// AllowRunNow lets admins start a job from the interface (off unless
+	// set in the file).
+	AllowRunNow bool
+	Insecure    bool
+	StateDir    string
+	Hostname    string
+	Kubernetes  KubernetesConfig
+	Docker      DockerConfig
 }
 
 // KubernetesConfig is the kubernetes: section: cluster mode, where the
@@ -123,6 +126,8 @@ func ParseConfig(content string) (*Config, error) {
 			cfg.Interval, err = parseInterval(v)
 		case "allow_crontab_edits":
 			cfg.AllowCrontabEdits, err = strconv.ParseBool(v)
+		case "allow_run_now":
+			cfg.AllowRunNow, err = strconv.ParseBool(v)
 		case "insecure":
 			cfg.Insecure, err = strconv.ParseBool(v)
 		case "state_dir":
@@ -233,6 +238,8 @@ func (c *Config) Marshal() string {
 	b.WriteString("# Lets the server switch full tracking on and off for a cron job.\n")
 	b.WriteString("# Only the targeted line is changed and a backup is kept.\n")
 	fmt.Fprintf(&b, "allow_crontab_edits: %t\n", c.AllowCrontabEdits)
+	b.WriteString("# Lets admins start a job now from Croncrow; it runs as the job's user.\n")
+	fmt.Fprintf(&b, "allow_run_now: %t\n", c.AllowRunNow)
 	b.WriteString("# Allow a plain http:// server_url (not recommended).\n")
 	fmt.Fprintf(&b, "insecure: %t\n", c.Insecure)
 	fmt.Fprintf(&b, "state_dir: %q\n", c.StateDir)

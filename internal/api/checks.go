@@ -176,6 +176,7 @@ func (s *Server) createCheck(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "check", j.ID, j.Label())
 	writeJSON(w, http.StatusCreated, s.toJob(r, j, true))
 }
 
@@ -209,6 +210,7 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "check", j.ID, c.Name)
 	s.writeJob(w, r, j.ID, http.StatusOK)
 }
 
@@ -230,6 +232,7 @@ func (s *Server) rotateCheck(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "check", j.ID, j.Label())
 	s.writeJob(w, r, j.ID, http.StatusOK)
 }
 
@@ -242,6 +245,7 @@ func (s *Server) deleteCheck(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "check", j.ID, j.Label())
 	w.WriteHeader(http.StatusNoContent)
 }
 

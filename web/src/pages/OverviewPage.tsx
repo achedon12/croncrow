@@ -15,6 +15,7 @@ import { RelativeTime } from '../components/ui/RelativeTime'
 import { ButtonLink } from '../components/ui/Button'
 import { RunStrip } from '../components/runs/RunStrip'
 import { HealthSummary } from '../components/overview/HealthSummary'
+import { IncidentsSummary } from '../components/overview/IncidentsSummary'
 import { FleetActivity } from '../components/overview/FleetActivity'
 import { StatsNotice } from '../components/overview/StatsNotice'
 import { TagFilter } from '../components/tags/TagFilter'
@@ -261,6 +262,7 @@ export function OverviewPage() {
         <div className="mb-5 space-y-5">
           <TagFilter value={tag} onChange={setTag} />
           <HealthSummary data={overview.data} hosts={hosts} />
+          <IncidentsSummary data={overview.data} />
           <FleetActivity
             hosts={hosts ?? []}
             jobs={jobs ?? []}

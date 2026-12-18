@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
-import { BellOff, CircleCheck, ListChecks, RadioTower, Send, Server } from 'lucide-react'
+import { BellOff, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -73,6 +73,12 @@ function AlertRow({ alert }: { alert: Alert }) {
             >
               <ListChecks className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{alert.job_label ?? `#${alert.job_id}`}</span>
+            </Link>
+          ) : null}
+          {alert.incident_id ? (
+            <Link to={`/incidents/${alert.incident_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <Siren className="size-3.5 shrink-0" aria-hidden="true" />
+              {t('alerts.incident', { id: alert.incident_id })}
             </Link>
           ) : null}
         </div>

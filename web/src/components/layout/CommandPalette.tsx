@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { CornerDownLeft, Palette, Search, Server } from 'lucide-react'
+import { CornerDownLeft, FileSearch, Palette, Search, Server, Tag } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { useHosts } from '../../lib/queries'
@@ -13,6 +13,7 @@ import { Kbd } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
 import { ALL_NAV_ITEMS, visibleItems } from './nav'
 import { useIsAdmin } from '../../lib/session'
+import type { Job } from '../../lib/types'
 import { MODE_ICONS } from './modeIcons'
 
 interface Command {
@@ -40,7 +41,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const ref = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const listId = useId()
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const navigate = useNavigate()
   const isAdmin = useIsAdmin()
   const { setTheme, setMode } = useTheme()
@@ -64,13 +65,26 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return () => window.clearTimeout(timer)
   }, [query])
 
-  const jobs = useQuery({
-    queryKey: ['jobs', 'palette', debounced],
-    queryFn: () => api.jobs({ page: 1, ...(debounced ? { q: debounced } : {}) }, 8),
-    enabled: open,
-    placeholderData: keepPreviousData,
+  const searching = debounced !== ''
+  // Without a query, the first jobs; with one, the jobs, hosts and tags the server finds.
+  const recent = useQuery({
+    queryKey: ['jobs', 'palette'],
+    queryFn: () => api.jobs({ page: 1 }, 8),
+    enabled: open && !searching,
     staleTime: 15_000,
   })
+  const found = useQuery({
+    queryKey: ['search', 'palette', debounced],
+    queryFn: async () => {
+      const [jobs, hosts, tags] = await Promise.all([api.search(debounced, 'jobs'), api.search(debounced, 'hosts'), api.search(debounced, 'tags')])
+      return { jobs: jobs.jobs, hosts: hosts.hosts, tags: tags.tags }
+    },
+    enabled: open && searching,
+    placeholderData: keepPreviousData,
+    staleTime: 15_000,
+    retry: false,
+  })
+  const fetching = searching ? found.isFetching : recent.isFetching
 
   const go = (to: string) => () => {
     onClose()
@@ -80,25 +94,28 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const commands = useMemo<Command[]>(() => {
     const q = query.trim()
     const list: Command[] = []
-    for (const job of jobs.data?.items ?? []) {
+    const jobList = searching ? (found.data?.jobs ?? []) : (recent.data?.items ?? [])
+    for (const job of jobList) {
       const TypeIcon = TYPE_ICON[job.type]
-      const { tone } = JOB_STATUS[job.status]
+      const status = 'status' in job ? (job as Job).status : null
       list.push({
         id: `job-${job.id}`,
         group: t('palette.jobs'),
         label: job.label,
-        hint: job.hostname,
+        hint: job.type === 'push' ? t('checks.hostName') : job.hostname,
         icon: (
           <span className="relative">
             <TypeIcon className="size-4 text-fg-3" aria-hidden="true" />
-            <span aria-hidden="true" className={cn('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-surface', toneFill[tone])} />
+            {status ? (
+              <span aria-hidden="true" className={cn('absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-surface', toneFill[JOB_STATUS[status].tone])} />
+            ) : null}
           </span>
         ),
         run: go(`/jobs/${job.id}`),
       })
     }
-    for (const host of hosts.data ?? []) {
-      if (q && !matches(`${host.hostname} ${host.os}`, q)) continue
+    const hostList = searching ? (found.data?.hosts ?? []) : (hosts.data ?? []).filter((host) => !q || matches(`${host.hostname} ${host.os}`, q))
+    for (const host of hostList) {
       list.push({
         id: `host-${host.id}`,
         group: t('palette.hosts'),
@@ -106,6 +123,32 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         hint: host.status === 'online' ? t('host.online') : t('host.offline'),
         icon: <Server className={cn('size-4', host.status === 'online' ? 'text-fg-3' : 'text-danger')} aria-hidden="true" />,
         run: go(`/hosts/${host.id}`),
+      })
+    }
+    for (const tag of searching ? (found.data?.tags ?? []) : []) {
+      list.push({
+        id: `tag-${tag.tag}`,
+        group: t('palette.tags'),
+        label: tag.tag,
+        hint: tn('jobs.count', tag.jobs),
+        icon: <Tag className="size-4 text-fg-3" aria-hidden="true" />,
+        run: go(`/jobs?tag=${encodeURIComponent(tag.tag)}`),
+      })
+    }
+    if (q) {
+      list.push({
+        id: 'search-output',
+        group: t('palette.search'),
+        label: t('palette.searchOutput', { query: q }),
+        icon: <FileSearch className="size-4 text-fg-3" aria-hidden="true" />,
+        run: go(`/search?${new URLSearchParams({ q, scope: 'output' }).toString()}`),
+      })
+      list.push({
+        id: 'search-all',
+        group: t('palette.search'),
+        label: t('palette.searchAll', { query: q }),
+        icon: <Search className="size-4 text-fg-3" aria-hidden="true" />,
+        run: go(`/search?${new URLSearchParams({ q }).toString()}`),
       })
     }
     const pages: Command[] = visibleItems(ALL_NAV_ITEMS, isAdmin).map((item) => {
@@ -148,7 +191,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return list
     // `go` only depends on navigate and onClose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobs.data, hosts.data, query, t, setMode, setTheme, onClose, navigate, isAdmin])
+  }, [recent.data, found.data, searching, hosts.data, query, t, tn, setMode, setTheme, onClose, navigate, isAdmin])
 
   const current = Math.min(active, Math.max(0, commands.length - 1))
 
@@ -218,7 +261,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               spellCheck={false}
               className="h-13 min-w-0 flex-1 bg-transparent text-base text-fg placeholder:text-fg-3 focus:outline-none sm:text-sm"
             />
-            {jobs.isFetching ? <Spinner className="size-4 text-fg-3" /> : null}
+            {fetching ? <Spinner className="size-4 text-fg-3" /> : null}
             <span className="hidden sm:contents">
               <Kbd>Esc</Kbd>
             </span>
@@ -226,7 +269,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           <ul id={listId} role="listbox" aria-label={t('palette.results')} className="scroll-thin max-h-[min(26rem,60dvh)] overflow-y-auto p-1.5">
             {commands.length === 0 ? (
               <li role="presentation" className="px-3 py-10 text-center text-sm text-fg-3">
-                {jobs.isFetching ? t('common.loading') : t('palette.empty')}
+                {fetching ? t('common.loading') : t('palette.empty')}
               </li>
             ) : (
               commands.map((command, index) => {
@@ -254,7 +297,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                       )}
                     >
                       <span className="grid size-5 shrink-0 place-items-center">{command.icon}</span>
-                      <span className="min-w-0 flex-1 truncate" translate={command.id.startsWith('job') || command.id.startsWith('host') ? 'no' : undefined}>
+                      <span
+                        className="min-w-0 flex-1 truncate"
+                        translate={command.id.startsWith('job') || command.id.startsWith('host') || command.id.startsWith('tag') ? 'no' : undefined}
+                      >
                         {command.label}
                       </span>
                       {command.hint ? <span className="max-w-[40%] shrink-0 truncate text-xs text-fg-3">{command.hint}</span> : null}

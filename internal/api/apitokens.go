@@ -113,6 +113,7 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
 	}
 	d := toAPIToken(t)
 	d.Token = token
+	auditTarget(r, "api_token", t.ID, name)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusCreated, d)
 }

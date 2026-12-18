@@ -16,8 +16,10 @@ server can change on a host.
   crontab line for [full tracking](./agent.md#full-tracking), when the admin
   asks for it on that job, and only if `allow_crontab_edits` is true in the
   agent's configuration.
-- The server **does not send commands**. It can ask an agent for one thing:
-  turn full tracking on or off for a job.
+- The server **does not send commands**. It can ask an agent for two things:
+  turn full tracking on or off for a job, and, on hosts that opted in with
+  `allow_run_now: true`, start one of the jobs the agent found there
+  ([run now](#run-now)). Both name the job by its key only.
 - Every host has **its own API key**, stored hashed on the server. A key only
   gives access to that host's own data.
 
@@ -218,9 +220,32 @@ user with a read-only root filesystem and a ServiceAccount that can only
 each request. Pod logs can hold secrets: they reach Croncrow like any job
 output, capped and kept for the retention period.
 
+## Run now
+
+[Run now](./agent.md#run-now) is the one way Croncrow starts something on a
+host, and it is off unless `allow_run_now: true` is in that host's
+`agent.yml`; agents older than 0.4 never do it. When it is on:
+
+- only admins can ask, in a signed-in session with its CSRF token; viewers
+  and API tokens get `403`. Requests are rate-limited per admin, one at a
+  time per job, expire after 10 minutes, are never sent twice, and are
+  recorded in the audit log;
+- the server sends a job **key** and nothing else. The agent only runs a job
+  it found itself on the host, from what it reads there again (the crontab
+  line, its user, `SHELL=` and variables); there is no command, user or path
+  from the server to run, so a compromised server can only start jobs that
+  already run on their schedule;
+- no shell string is ever built: the agent writes the job's own argument
+  list to a file only root can read in its state directory and starts
+  `croncrow-agent run-now --spec <file>` (through `systemd-run` on systemd
+  hosts, with arguments made of the agent's own paths); that process drops
+  to the job's user and groups before running it, like cron;
+- the job runs outside the agent's sandbox, as cron would run it: this is
+  what an admin asks for, and why it is opt-in per host.
+
 ## What full tracking changes
 
-Full tracking is the only change Croncrow makes on a host. For one job, after
+Full tracking is the only change Croncrow makes to a host's files. For one job, after
 the admin turns it on in the interface, the agent:
 
 1. checks that `allow_crontab_edits` is true in its configuration, and refuses
@@ -306,6 +331,32 @@ folder accordingly: a command line can contain a secret, if a crontab has one.
 With web push, it also holds the VAPID private key (in the settings table) and
 each subscribed browser's endpoint and encryption keys: together, they let
 whoever has them send notifications to those browsers.
+
+Backups in `<data folder>/backups` hold all of it: they are written with
+mode `0600`, only admins can list or download them, and each download is in
+the audit log.
+
+## Links and pages without an account
+
+Three things are reachable without signing in, all off until an admin creates
+them, and each limited to what it is for:
+
+- **Acknowledgement links** in notifications: random, single-use, valid 12
+  hours, stored as a hash. Opening one shows a page; only its button (a
+  same-origin `POST`) acknowledges that one incident. It gives no session and
+  no access to anything else.
+- **Status pages** at `/status/<32 random characters>`: labels chosen by the
+  admin, states and daily bars, nothing about hosts, commands or output.
+  Server-rendered without script, with a policy of their own
+  (`default-src 'none'`, a per-response style nonce, no frames, no referrer),
+  rate-limited per address, revocable by changing the address.
+- **Badges** and **push check URLs**, as before.
+
+## Audit log
+
+Every change made through the API is recorded with the account, the time and
+the address it came from, and what changed, without secrets (see
+[Audit log](./audit-log.md)). Only admins can read it.
 
 ## Anonymous statistics
 
