@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,8 +76,73 @@ func TestConfigSaveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *got != *cfg {
+	if !reflect.DeepEqual(got, cfg) {
 		t.Fatalf("got %+v want %+v", got, cfg)
+	}
+	// The optional sections are only written when on: a config without
+	// them reads and writes as before.
+	if b := cfg.Marshal(); strings.Contains(b, "kubernetes") || strings.Contains(b, "docker") {
+		t.Fatalf("sections written while off:\n%s", b)
+	}
+	cfg.Kubernetes = KubernetesConfig{Enabled: true, Namespaces: []string{"batch", "default"}, Timezone: "Europe/Paris"}
+	cfg.Docker = DockerConfig{Enabled: true, Socket: "/run/docker.sock"}
+	if err := cfg.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = LoadConfig(path); err != nil || !reflect.DeepEqual(got, cfg) {
+		t.Fatalf("with sections: got %+v want %+v (%v)", got, cfg, err)
+	}
+}
+
+func TestConfigSections(t *testing.T) {
+	cfg, err := ParseConfig(`server_url: "https://cron.example.com"
+docker:   # Ofelia
+  enabled: true
+kubernetes:
+	enabled: true
+	namespaces: [batch, "jobs-prod"]
+hostname: after-sections
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Docker.Enabled || cfg.Docker.Socket != DefaultDockerSocket || !cfg.Kubernetes.Enabled ||
+		!reflect.DeepEqual(cfg.Kubernetes.Namespaces, []string{"batch", "jobs-prod"}) || cfg.Kubernetes.Timezone != "UTC" ||
+		cfg.Hostname != "after-sections" {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+	// Flat dotted keys work too; both sources are off by default.
+	cfg, err = ParseConfig("server_url: https://x\ndocker.enabled: true\ndocker.socket: /var/run/docker.sock\nkubernetes.namespaces: a, b\n")
+	if err != nil || !cfg.Docker.Enabled || cfg.Kubernetes.Enabled || len(cfg.Kubernetes.Namespaces) != 2 {
+		t.Fatalf("flat: %+v %v", cfg, err)
+	}
+	if cfg, _ := ParseConfig("server_url: https://x\n"); cfg.Docker.Enabled || cfg.Kubernetes.Enabled {
+		t.Fatal("a source is on by default")
+	}
+	for _, bad := range []string{
+		"server_url: https://x\n  enabled: true\n",
+		"server_url: https://x\nkubernetes:\n  namespaces: Bad_Name\n",
+		"server_url: https://x\nkubernetes:\n  timezone: Mars/Olympus\n",
+		"server_url: https://x\ndocker:\n  enabled: true\n  socket: docker.sock\n",
+		"server_url: https://x\ndocker:\n  enabled: perhaps\n",
+	} {
+		if _, err := ParseConfig(bad); err == nil {
+			t.Errorf("config %q accepted", bad)
+		}
+	}
+}
+
+func TestClusterHostInfo(t *testing.T) {
+	cfg := DefaultConfig()
+	calls := 0
+	info := ClusterHostInfo(cfg, func(context.Context) (string, error) { calls++; return "v1.31.2", nil })
+	h := info()
+	if h.Hostname != DefaultClusterName || h.OS != "Kubernetes v1.31.2" || h.Timezone != "UTC" || h.LogSource != "kubernetes" || h.AllowCrontabEdits {
+		t.Fatalf("host = %+v", h)
+	}
+	cfg.Hostname = "k8s-prod"
+	if h = info(); h.Hostname != "k8s-prod" || calls != 1 {
+		t.Fatalf("host = %+v, version asked %d times", h, calls)
 	}
 }
 
@@ -1367,5 +1433,75 @@ func TestClientNeverFollowsRedirects(t *testing.T) {
 	}
 	if permanent(err) {
 		t.Fatal("a redirect must not make the agent drop its data")
+	}
+}
+
+// fakeSource is a JobSource with fixed answers.
+type fakeSource struct {
+	jobs      []protocol.Job
+	runs      []protocol.RunEvent
+	jobsErr   error
+	committed int
+}
+
+func (s *fakeSource) Name() string { return "fake" }
+func (s *fakeSource) Jobs(context.Context) ([]protocol.Job, error) {
+	if s.jobsErr != nil {
+		return nil, s.jobsErr
+	}
+	return s.jobs, nil
+}
+func (s *fakeSource) Runs(context.Context) ([]protocol.RunEvent, func() error, error) {
+	runs := s.runs
+	return runs, func() error { s.committed++; s.runs = nil; return nil }, nil
+}
+
+func TestCycleWithJobSourcesOnly(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL)
+	// Cluster mode: no host discovery, no logs, the cluster as the host.
+	a.Discoverer, a.Editor = nil, nil
+	a.Host = func() protocol.HostInfo { return protocol.HostInfo{Hostname: "k8s-prod", LogSource: ClusterLogSource} }
+	src := &fakeSource{
+		jobs: []protocol.Job{{Key: "k1", Type: protocol.JobK8sCronJob, Source: "batch/report", Schedule: "0 3 * * *", Suspended: true}},
+		runs: []protocol.RunEvent{{RunID: "k8s-1", JobKey: "k1", Source: protocol.SourceKubernetes, StartedAt: time.Now().Add(-time.Minute)}},
+	}
+	a.Sources = []JobSource{src}
+	a.Cycle(context.Background())
+	fs.mu.Lock()
+	if fs.inventory == nil || fs.inventory.Host.Hostname != "k8s-prod" || len(fs.inventory.Jobs) != 1 || !fs.inventory.Jobs[0].Suspended {
+		t.Fatalf("inventory = %+v", fs.inventory)
+	}
+	if len(fs.runs) != 1 || fs.runs[0].RunID != "k8s-1" || src.committed != 1 {
+		t.Fatalf("runs = %+v, committed %d", fs.runs, src.committed)
+	}
+	fs.inventory = nil
+	fs.mu.Unlock()
+
+	// A source that cannot be read keeps its jobs: they must not look
+	// removed because the API was down for a minute.
+	src.jobsErr = errors.New("connection refused")
+	a.lastInvSent = time.Time{}
+	a.Cycle(context.Background())
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.inventory == nil || len(fs.inventory.Jobs) != 1 || fs.inventory.Jobs[0].Key != "k1" {
+		t.Fatalf("inventory after an error = %+v", fs.inventory)
+	}
+}
+
+func TestInventoryUnchangedWithoutSources(t *testing.T) {
+	// The new optional fields are left out of the JSON when unused: an
+	// agent without the new sources sends what 0.2 agents sent.
+	b, err := json.Marshal(protocol.Job{Key: "k", Type: protocol.JobCron, Schedule: "* * * * *", Command: "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"suspended", "container", "image"} {
+		if strings.Contains(string(b), field) {
+			t.Errorf("%s sent: %s", field, b)
+		}
 	}
 }

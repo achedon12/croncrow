@@ -21,18 +21,40 @@ import (
 	"github.com/achedon12/croncrow/internal/protocol"
 )
 
+// JobSource is a source of jobs and runs beside the host's crontabs and
+// timers: the Kubernetes API in cluster mode, Ofelia's labels and logs
+// through the Docker API.
+type JobSource interface {
+	Name() string
+	// Jobs lists the source's jobs.
+	Jobs(ctx context.Context) ([]protocol.Job, error)
+	// Runs returns the run events found since the last commit; commit
+	// is called once they are sent or spooled.
+	Runs(ctx context.Context) (runs []protocol.RunEvent, commit func() error, err error)
+}
+
 // Agent is the long-running daemon.
 type Agent struct {
-	Config     *Config
-	Client     *Client
+	Config *Config
+	Client *Client
+	// Discoverer finds the host's crontabs and timers; nil in cluster
+	// mode, where the host is the cluster.
 	Discoverer *discovery.Discoverer
 	Editor     *Editor
 	Logs       LogSource
-	Outbox     *Spool
-	Inbox      *Spool
-	Log        *slog.Logger
+	Sources    []JobSource
+	// Host describes what the agent reports on; HostInfo of the machine
+	// when nil.
+	Host   func() protocol.HostInfo
+	Outbox *Spool
+	Inbox  *Spool
+	Log    *slog.Logger
 	// LookupUser maps a uid to a user name (inbox ownership checks).
 	LookupUser func(uid uint32) string
+
+	// sourceJobs keeps each source's last good list: a source that
+	// cannot be read for a while does not make its jobs look removed.
+	sourceJobs map[string][]protocol.Job
 
 	inboxSince time.Time // first inbox scan: older flat files are drained
 
@@ -126,10 +148,15 @@ func (a *Agent) Cycle(ctx context.Context) {
 	if log == nil {
 		log = slog.Default()
 	}
-	host := HostInfo("/", a.Config.Hostname)
-	host.AllowCrontabEdits = a.Config.AllowCrontabEdits
-	if a.Logs != nil {
-		host.LogSource = a.Logs.Name()
+	var host protocol.HostInfo
+	if a.Host != nil {
+		host = a.Host()
+	} else {
+		host = HostInfo("/", a.Config.Hostname)
+		host.AllowCrontabEdits = a.Config.AllowCrontabEdits
+		if a.Logs != nil {
+			host.LogSource = a.Logs.Name()
+		}
 	}
 
 	changed := false
@@ -155,10 +182,15 @@ func (a *Agent) Cycle(ctx context.Context) {
 		}
 	}
 
-	jobs, errs := a.Discoverer.Discover()
-	for _, e := range errs {
-		log.Debug("discovery", "err", e)
+	var jobs []protocol.Job
+	if a.Discoverer != nil {
+		var errs []error
+		jobs, errs = a.Discoverer.Discover()
+		for _, e := range errs {
+			log.Debug("discovery", "err", e)
+		}
 	}
+	jobs = append(jobs, a.discoverSources(ctx, log)...)
 	a.mu.Lock()
 	a.jobs = jobs
 	ix := journal.NewIndex(jobs)
@@ -204,9 +236,49 @@ func (a *Agent) Cycle(ctx context.Context) {
 			}
 		}
 	}
+	a.sourceRuns(ctx, log)
 	if a.inventoryOK {
 		a.flushOutbox(ctx, log)
 		a.processInbox(ctx, log)
+	}
+}
+
+// discoverSources lists the jobs of the extra sources. A source that
+// fails keeps the jobs of its last good list.
+func (a *Agent) discoverSources(ctx context.Context, log *slog.Logger) []protocol.Job {
+	if a.sourceJobs == nil {
+		a.sourceJobs = map[string][]protocol.Job{}
+	}
+	var out []protocol.Job
+	for _, src := range a.Sources {
+		jobs, err := src.Jobs(ctx)
+		if err != nil {
+			log.Warn("job source not read", "source", src.Name(), "err", err)
+			jobs = a.sourceJobs[src.Name()]
+		} else {
+			a.sourceJobs[src.Name()] = jobs
+		}
+		out = append(out, jobs...)
+	}
+	return out
+}
+
+// sourceRuns sends (or spools) the runs of the extra sources.
+func (a *Agent) sourceRuns(ctx context.Context, log *slog.Logger) {
+	for _, src := range a.Sources {
+		runs, commit, err := src.Runs(ctx)
+		if err != nil {
+			log.Warn("runs not read", "source", src.Name(), "err", err)
+			continue
+		}
+		if len(runs) > 0 {
+			a.send(ctx, runs, log)
+		}
+		if commit != nil {
+			if err := commit(); err != nil {
+				log.Warn("run position not saved", "source", src.Name(), "err", err)
+			}
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,11 +31,40 @@ type Config struct {
 	Insecure          bool
 	StateDir          string
 	Hostname          string
+	Kubernetes        KubernetesConfig
+	Docker            DockerConfig
 }
+
+// KubernetesConfig is the kubernetes: section: cluster mode, where the
+// agent reports the CronJobs of the cluster it runs in instead of the
+// jobs of a host.
+type KubernetesConfig struct {
+	Enabled bool
+	// Namespaces to read; empty: all of them.
+	Namespaces []string
+	// Timezone of the schedules of CronJobs without spec.timeZone: the
+	// zone of the cluster's kube-controller-manager.
+	Timezone string
+}
+
+// DockerConfig is the docker: section: jobs defined by Ofelia labels on
+// containers, read through the Docker Engine API.
+type DockerConfig struct {
+	Enabled bool
+	Socket  string
+}
+
+// Defaults of the optional sections.
+const (
+	DefaultDockerSocket   = "/var/run/docker.sock"
+	DefaultKubernetesZone = "UTC"
+)
 
 // DefaultConfig returns the defaults applied before reading a file.
 func DefaultConfig() *Config {
-	return &Config{Interval: DefaultInterval, AllowCrontabEdits: true, StateDir: DefaultStateDir}
+	return &Config{Interval: DefaultInterval, AllowCrontabEdits: true, StateDir: DefaultStateDir,
+		Kubernetes: KubernetesConfig{Timezone: DefaultKubernetesZone},
+		Docker:     DockerConfig{Socket: DefaultDockerSocket}}
 }
 
 // LoadConfig reads and validates a config file.
@@ -51,14 +81,17 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // ParseConfig parses the YAML subset used by agent.yml: one "key: value"
-// per line, comments, optional quotes.
+// per line, comments, optional quotes, and one level of sections (a
+// "section:" line followed by indented keys, read as "section.key").
 func ParseConfig(content string) (*Config, error) {
 	cfg := DefaultConfig()
 	sc := bufio.NewScanner(strings.NewReader(content))
 	n := 0
+	section := ""
 	for sc.Scan() {
 		n++
-		line := strings.TrimSpace(sc.Text())
+		raw := sc.Text()
+		line := strings.TrimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") || line == "---" {
 			continue
 		}
@@ -67,6 +100,18 @@ func ParseConfig(content string) (*Config, error) {
 			return nil, fmt.Errorf("line %d: expected \"key: value\"", n)
 		}
 		k = strings.TrimSpace(k)
+		indented := raw[0] == ' ' || raw[0] == '\t'
+		switch {
+		case indented && section != "":
+			k = section + "." + k
+		case indented:
+			return nil, fmt.Errorf("line %d: indented key outside a section", n)
+		case strings.TrimSpace(v) == "" || strings.HasPrefix(strings.TrimSpace(v), "#"):
+			section = k
+			continue
+		default:
+			section = ""
+		}
 		v = yamlScalar(v)
 		var err error
 		switch k {
@@ -84,6 +129,16 @@ func ParseConfig(content string) (*Config, error) {
 			cfg.StateDir = v
 		case "hostname":
 			cfg.Hostname = v
+		case "kubernetes.enabled":
+			cfg.Kubernetes.Enabled, err = strconv.ParseBool(v)
+		case "kubernetes.namespaces":
+			cfg.Kubernetes.Namespaces = parseList(v)
+		case "kubernetes.timezone":
+			cfg.Kubernetes.Timezone = v
+		case "docker.enabled":
+			cfg.Docker.Enabled, err = strconv.ParseBool(v)
+		case "docker.socket":
+			cfg.Docker.Socket = v
 		default:
 			// Unknown keys are ignored so newer configs keep working.
 		}
@@ -106,6 +161,21 @@ func yamlScalar(v string) string {
 	}
 	return v
 }
+
+// parseList reads "a, b" or a flow sequence "[a, b]".
+func parseList(v string) []string {
+	v = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(v), "["), "]")
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = yamlScalar(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// validNamespace matches a Kubernetes namespace name (an RFC 1123 label).
+var validNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 func parseInterval(v string) (time.Duration, error) {
 	if n, err := strconv.Atoi(v); err == nil {
@@ -139,6 +209,17 @@ func (c *Config) Validate() error {
 	if c.StateDir == "" || !filepath.IsAbs(c.StateDir) {
 		return errors.New("state_dir must be an absolute path")
 	}
+	for _, ns := range c.Kubernetes.Namespaces {
+		if !validNamespace.MatchString(ns) {
+			return fmt.Errorf("kubernetes.namespaces: %q is not a namespace name", ns)
+		}
+	}
+	if _, err := time.LoadLocation(c.Kubernetes.Timezone); err != nil || c.Kubernetes.Timezone == "" || c.Kubernetes.Timezone == "Local" {
+		return fmt.Errorf("kubernetes.timezone: %q is not a time zone", c.Kubernetes.Timezone)
+	}
+	if c.Docker.Enabled && !filepath.IsAbs(c.Docker.Socket) {
+		return errors.New("docker.socket must be an absolute path")
+	}
 	return nil
 }
 
@@ -157,6 +238,18 @@ func (c *Config) Marshal() string {
 	fmt.Fprintf(&b, "state_dir: %q\n", c.StateDir)
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "hostname: %q\n", c.Hostname)
+	}
+	if k := c.Kubernetes; k.Enabled {
+		b.WriteString("# Cluster mode: the CronJobs of the cluster, not the jobs of a host.\n")
+		b.WriteString("kubernetes:\n  enabled: true\n")
+		if len(k.Namespaces) > 0 {
+			fmt.Fprintf(&b, "  namespaces: %q\n", strings.Join(k.Namespaces, ", "))
+		}
+		fmt.Fprintf(&b, "  timezone: %q\n", k.Timezone)
+	}
+	if d := c.Docker; d.Enabled {
+		b.WriteString("# Jobs of Ofelia labels, read through the Docker socket.\n")
+		fmt.Fprintf(&b, "docker:\n  enabled: true\n  socket: %q\n", d.Socket)
 	}
 	return b.String()
 }

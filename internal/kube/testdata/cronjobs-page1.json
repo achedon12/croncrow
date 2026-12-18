@@ -1,0 +1,31 @@
+{
+  "kind": "CronJobList",
+  "apiVersion": "batch/v1",
+  "metadata": {"resourceVersion": "81234", "continue": "page2"},
+  "items": [
+    {
+      "metadata": {"name": "nightly-report", "namespace": "batch", "uid": "cj-1", "creationTimestamp": "2026-11-02T10:00:00Z"},
+      "spec": {
+        "schedule": "30 2 * * *",
+        "timeZone": "Europe/Paris",
+        "concurrencyPolicy": "Forbid",
+        "suspend": false,
+        "jobTemplate": {"spec": {"template": {"spec": {
+          "restartPolicy": "Never",
+          "containers": [{"name": "report", "image": "registry.example.com/report:1.4", "command": ["/app/report"], "args": ["--all", "--format=pdf"]}]
+        }}}}
+      },
+      "status": {"lastScheduleTime": "2026-12-18T01:30:00Z"}
+    },
+    {
+      "metadata": {"name": "cleanup", "namespace": "batch", "uid": "cj-2", "creationTimestamp": "2026-11-02T10:00:00Z"},
+      "spec": {
+        "schedule": "*/15 * * * *",
+        "suspend": true,
+        "jobTemplate": {"spec": {"template": {"spec": {
+          "containers": [{"name": "cleanup", "image": "alpine:3.20"}]
+        }}}}
+      }
+    }
+  ]
+}

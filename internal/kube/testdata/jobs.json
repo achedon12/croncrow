@@ -1,0 +1,47 @@
+{
+  "kind": "JobList",
+  "apiVersion": "batch/v1",
+  "metadata": {"resourceVersion": "81240"},
+  "items": [
+    {
+      "metadata": {"name": "nightly-report-29420002", "namespace": "batch", "uid": "job-2", "creationTimestamp": "2026-12-18T01:30:00Z",
+        "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "nightly-report", "uid": "cj-1", "controller": true}]},
+      "status": {
+        "startTime": "2026-12-18T01:30:01Z",
+        "failed": 2,
+        "conditions": [
+          {"type": "FailureTarget", "status": "True", "reason": "BackoffLimitExceeded", "message": "Job has reached the specified backoff limit", "lastTransitionTime": "2026-12-18T01:31:10Z"},
+          {"type": "Failed", "status": "True", "reason": "BackoffLimitExceeded", "message": "Job has reached the specified backoff limit", "lastTransitionTime": "2026-12-18T01:31:12Z"}
+        ]
+      }
+    },
+    {
+      "metadata": {"name": "nightly-report-29418562", "namespace": "batch", "uid": "job-1", "creationTimestamp": "2026-12-17T01:30:00Z",
+        "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "nightly-report", "uid": "cj-1", "controller": true}]},
+      "status": {
+        "startTime": "2026-12-17T01:30:01Z",
+        "completionTime": "2026-12-17T01:32:41Z",
+        "succeeded": 1,
+        "conditions": [{"type": "Complete", "status": "True", "lastTransitionTime": "2026-12-17T01:32:41Z"}]
+      }
+    },
+    {
+      "metadata": {"name": "cleanup-29420100", "namespace": "batch", "uid": "job-3", "creationTimestamp": "2026-12-18T09:00:00Z",
+        "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "cleanup", "uid": "cj-2", "controller": true}]},
+      "status": {"startTime": "2026-12-18T09:00:02Z", "active": 1}
+    },
+    {
+      "metadata": {"name": "one-off-migration", "namespace": "batch", "uid": "job-4", "creationTimestamp": "2026-12-18T08:00:00Z"},
+      "status": {"startTime": "2026-12-18T08:00:00Z", "completionTime": "2026-12-18T08:01:00Z", "succeeded": 1,
+        "conditions": [{"type": "Complete", "status": "True"}]}
+    },
+    {
+      "metadata": {"name": "legacy-29420040", "namespace": "default", "uid": "job-5", "creationTimestamp": "2026-12-18T11:00:00Z",
+        "ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "legacy", "uid": "cj-3", "controller": true}]},
+      "status": {
+        "startTime": "2026-12-18T11:00:01Z",
+        "conditions": [{"type": "Failed", "status": "True", "reason": "DeadlineExceeded", "message": "Job was active longer than specified deadline", "lastTransitionTime": "2026-12-18T11:05:01Z"}]
+      }
+    }
+  ]
+}
