@@ -17,6 +17,8 @@ export const keys = {
   setup: ['setup'] as const,
   authMethods: ['auth-methods'] as const,
   session: ['session'] as const,
+  twoFactor: ['two-factor'] as const,
+  notifyPrefs: ['account', 'notifications'] as const,
   health: ['health'] as const,
   overview: ['overview'] as const,
   hosts: ['hosts'] as const,
@@ -226,3 +228,5 @@ export function useFleetRuns(jobs: Job[] | undefined) {
     },
   })
 }
+
+export const useNotifyPrefs = () => useQuery({ queryKey: keys.notifyPrefs, queryFn: api.notifyPrefs })

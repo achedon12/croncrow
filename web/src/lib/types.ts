@@ -1,12 +1,24 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'push'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
-export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover' | 'webpush'
+export type ChannelType =
+  | 'email'
+  | 'webhook'
+  | 'discord'
+  | 'slack'
+  | 'teams'
+  | 'mattermost'
+  | 'ntfy'
+  | 'telegram'
+  | 'gotify'
+  | 'matrix'
+  | 'pushover'
+  | 'webpush'
 
 export interface Paginated<T> {
   items: T[]
@@ -40,6 +52,66 @@ export interface Session {
   has_password?: boolean
   /** An identity at the single sign-on provider is linked to the account. */
   sso_linked?: boolean
+  /** The server requires two-factor authentication and this account must set it up first. */
+  two_factor_setup_required?: boolean
+}
+
+/** The second factors a pending sign-in can finish with. */
+export interface TwoFactorMethods {
+  totp: boolean
+  passkey: boolean
+  recovery: boolean
+}
+
+/** A passkey of the signed-in account. */
+export interface Passkey {
+  id: number
+  name: string
+  created_at: string
+  last_used_at: string | null
+}
+
+/** The two-factor authentication of the signed-in account. */
+export interface TwoFactorState {
+  totp: boolean
+  passkeys: Passkey[]
+  recovery_codes_left: number
+  /** The server requires two-factor authentication. */
+  required: boolean
+  /** False for an account that signs in through single sign-on only. */
+  available: boolean
+}
+
+/** A new authenticator app secret, until a first code confirms it. */
+export interface TotpSetup {
+  secret: string
+  url: string
+  /** The QR code of `url`: one string of 0 and 1 per row. */
+  qr: string[]
+}
+
+/** Recovery codes, shown once. */
+export interface RecoveryCodes {
+  recovery_codes?: string[]
+}
+
+/** What navigator.credentials.create() needs to register a passkey. */
+export interface PasskeyCreationOptions {
+  challenge: string
+  rp_id: string
+  user_id: string
+  user_name: string
+  algorithms: number[]
+  exclude_credentials: string[]
+  timeout_ms: number
+}
+
+/** What navigator.credentials.get() needs to sign in with a passkey. */
+export interface PasskeyRequestOptions {
+  challenge: string
+  rp_id: string
+  allow_credentials: string[]
+  timeout_ms: number
 }
 
 /** An account of the interface (admins only list them). */
@@ -59,6 +131,8 @@ export interface User {
   sso_link_allowed?: boolean
   /** The caller's own account. */
   self: boolean
+  /** The account has a second factor (an authenticator app or a passkey). */
+  two_factor?: boolean
 }
 
 export interface UserInput {
@@ -252,6 +326,8 @@ export interface Host {
   tags?: string[]
   /** The agent accepts run-now requests (allow_run_now in agent.yml). */
   allow_run_now?: boolean
+  /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
+  ssh?: boolean
 }
 
 export interface HostDetail extends Host {
@@ -328,6 +404,33 @@ export interface CreatedEnrollmentToken {
   id: number
   token: string
   install_command: string
+  /** The same in PowerShell, for a Windows server (0.5.0). */
+  install_command_windows?: string
+}
+
+export type AgentUpdateState = 'pending' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'done' | 'failed'
+
+/** Why an agent update cannot be requested now. */
+export type AgentUpdateReason = 'unreleased' | 'cluster' | 'disabled' | 'current' | 'in_progress' | 'offline'
+
+/** A host's agent self-update (GET /api/hosts/{id}/agent-update). */
+export interface AgentUpdateInfo {
+  /** The agent allows it (self_update: true in agent.yml). */
+  self_update: boolean
+  agent_version: string
+  /** The server's version, which an update installs; empty on a development build. */
+  target_version: string
+  can_update: boolean
+  reason?: AgentUpdateReason
+  /** The latest update requested, with the agent's progress. */
+  update: {
+    version: string
+    state: AgentUpdateState
+    message: string
+    requested_at: string | null
+    requested_by: string
+    changed_at: string | null
+  } | null
 }
 
 export interface Settings {
@@ -354,6 +457,8 @@ export interface Settings {
   backup_last_at?: string | null
   backup_next_at?: string | null
   backup_error?: string
+  /** Accounts that sign in with a password must set up two-factor authentication. */
+  require_2fa?: boolean
 }
 
 export type SettingsInput = Partial<
@@ -369,6 +474,7 @@ export type SettingsInput = Partial<
     | 'audit_retention_days'
     | 'backup_interval_hours'
     | 'backup_keep'
+    | 'require_2fa'
   >
 >
 
@@ -490,8 +596,44 @@ export interface ApiToken {
   prefix: string
   created_at: string
   last_used_at: string | null
+  /** read always; the others are opt-in (docs/security.md). */
+  scopes: ApiTokenScope[]
+  /** Email of the admin who created it ("" for older tokens). */
+  owner: string
   /** Only in the answer to its creation. */
   token?: string
+}
+
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write'
+
+// Configuration as code (docs/config-as-code.md)
+
+export type ConfigAction = 'create' | 'update' | 'delete'
+
+export interface ConfigFieldChange {
+  field: string
+  old: unknown
+  new: unknown
+  /** A secret: neither value is shown. */
+  secret?: boolean
+}
+
+export interface ConfigChange {
+  kind: string
+  key: string
+  action: ConfigAction
+  fields?: ConfigFieldChange[]
+}
+
+export interface ConfigResult {
+  dry_run: boolean
+  prune: boolean
+  applied: boolean
+  changes: ConfigChange[]
+  created: number
+  updated: number
+  deleted: number
+  unchanged: number
 }
 
 export interface StatsBody {
@@ -663,6 +805,8 @@ export interface AuditEntry {
   target: string
   details: string
   ip: string
+  /** Name of the API token the change was made with ("" for a session). */
+  api_token?: string
 }
 
 export interface AuditFilters {
@@ -787,3 +931,54 @@ export interface StatusPageInput {
   title: string
   items: StatusItem[]
 }
+
+/** A run on a job's trend charts. */
+export interface TrendPoint {
+  run_id: number
+  started_at: string
+  status: RunStatus
+  duration_ms: number | null
+  output_bytes: number
+  /** How the value compares with the job's previous runs. */
+  duration_anomaly: '' | 'high' | 'low'
+  output_anomaly: '' | 'high' | 'low'
+}
+
+/** A job's durations and output sizes over 7, 30 or 90 days. */
+export interface Trend {
+  days: number
+  points: TrendPoint[]
+  duration_median_ms: number | null
+  output_median_bytes: number | null
+  anomalies: number
+}
+
+/** A host's runs and failures by weekday (0: Monday) and hour. */
+export interface Heatmap {
+  days: number
+  timezone: string
+  runs: number[][]
+  failed: number[][]
+}
+
+export type Severity = 'critical' | 'warning' | 'info'
+
+/** The signed-in account's own notification preferences. */
+export interface NotifyPrefs {
+  email: boolean
+  tags: string[]
+  severities: Severity[]
+  quiet_start: string
+  quiet_end: string
+  quiet_timezone: string
+  quiet_critical: boolean
+  /** Saved at least once (otherwise these are the defaults). */
+  set: boolean
+  /** Where personal emails go: the account's own email. */
+  address: string
+  /** That address was confirmed with the link sent to it: personal email goes nowhere else. */
+  email_verified: boolean
+  smtp_configured: boolean
+}
+
+export type NotifyPrefsInput = Omit<NotifyPrefs, 'set' | 'address' | 'email_verified' | 'smtp_configured'>

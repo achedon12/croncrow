@@ -49,7 +49,7 @@ on. Two steps:
 1. An admin adds a **Web push** channel under **Notifications**, with the
    events it sends, and its recipients: **everyone who turned notifications
    on**, or **chosen people only** (their accounts, viewers included).
-2. Each person, on each device, opens **Settings → Push notifications** and
+2. Each person, on each device, opens **Settings → My notifications** and
    clicks **Turn on notifications**, then allows them when the browser asks.
    The device appears in their list, marked **This device**.
 
@@ -127,6 +127,6 @@ one.
 | *Notifications are blocked for this site* | You (or a policy) refused them once: allow notifications for the site in the browser's site settings (Android: long-press the app icon, **App info → Notifications**), then reload. |
 | The test fails with *no device has turned notifications on* | Nobody covered by the channel has turned them on yet, or the chosen people have no device. |
 | The test fails on Safari devices only | Set `CRONCROW_WEBPUSH_SUBJECT` or an `https://` public URL ([above](#the-contact-sent-to-push-services)). |
-| A device stopped receiving | Its line under **Settings → Push notifications** shows the last notification and failures. Turn notifications off and on again on that device. A browser that drops its subscription (uninstalled app, cleared site data) is removed on the next message. |
+| A device stopped receiving | Its line under **Settings → My notifications** shows the last notification and failures. Turn notifications off and on again on that device. A browser that drops its subscription (uninstalled app, cleared site data) is removed on the next message. |
 | Nothing arrives, the test says it was sent | The phone's own settings: notifications for the browser or the app, focus or do-not-disturb modes, battery saving. |
 | Outbound traffic is filtered | The server must reach the push services over HTTPS: `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`. Push endpoints on private, loopback or link-local addresses are always refused. |

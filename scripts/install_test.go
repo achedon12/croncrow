@@ -180,3 +180,24 @@ func TestPackageUnitMatchesTheInstaller(t *testing.T) {
 		t.Fatalf("packaging/croncrow-agent.service differs from the unit in install.sh:\n%s", pkg)
 	}
 }
+
+// Self-update opens the binary's folder to the service only through a
+// drop-in written when agent.yml asks for it: the unit itself is the same.
+func TestSelfUpdateDropIn(t *testing.T) {
+	for _, want := range []string{
+		"--self-update) SELF_UPDATE=1",
+		`[ -n "$SELF_UPDATE" ] && set -- "$@" --self-update`,
+		`if grep -Eq '^self_update:[[:space:]]*true[[:space:]]*$' "$CONFIG_PATH"`,
+		"'ReadWritePaths=/usr/local/bin' > \"$DROPIN_DIR/self-update.conf\"",
+		`rm -f "$DROPIN_DIR/self-update.conf"`,
+	} {
+		if !bytes.Contains(InstallSh, []byte(want)) {
+			t.Errorf("install.sh lacks %s", want)
+		}
+	}
+	_, unit, _ := bytes.Cut(InstallSh, []byte("<<'UNIT'\n"))
+	unit, _, _ = bytes.Cut(unit, []byte("\nUNIT\n"))
+	if bytes.Contains(unit, []byte("/usr/local/bin\n")) || bytes.Contains(unit, []byte("ReadWritePaths=/usr/local/bin")) {
+		t.Error("the unit itself opens /usr/local/bin")
+	}
+}

@@ -86,6 +86,17 @@ them:
 Allowed emails, domains and groups, roles from groups, account creation and
 copy-paste examples are in [Single sign-on](./sso.md).
 
+## SSH hosts
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md). SSH hosts are off without it. |
+
+Generate it with `openssl rand -base64 32`, and keep a copy with your other
+secrets, outside the data folder. Changing it makes the private keys already
+stored unreadable: each SSH host then stops with an error until its key is
+entered again (pasted, or generated anew and added to `authorized_keys`).
+
 ## Limits
 
 Agents cannot store unbounded data: by default a job may start 240 runs per
@@ -130,6 +141,19 @@ To send nothing at all, not even a first ping, set
 
 Set `CRONCROW_METRICS_TOKEN` to serve Prometheus metrics at `/metrics` to
 requests that bear it: see [Prometheus metrics](./metrics.md).
+
+## OpenTelemetry
+
+Off unless an endpoint is set: the server then sends a span for every
+finished or missed run, and run counters and durations, to an OpenTelemetry
+collector over OTLP/HTTP. See [OpenTelemetry](./opentelemetry.md).
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_OTEL_ENDPOINT` | | The collector's base URL, like `https://otel-collector:4318`: `/v1/traces` and `/v1/metrics` are added to it. No user name, password, query or fragment. |
+| `CRONCROW_OTEL_HEADERS` | | Headers sent with every export, `name=value` pairs separated by commas, values URL-encoded (`x-api-key=abc,x-team=ops`). Never logged. |
+| `CRONCROW_OTEL_SERVICE_NAME` | `croncrow` | The `service.name` of the spans and metrics. |
+| `CRONCROW_OTEL_INTERVAL` | `30` | Seconds between two exports, 5 to 3600. |
 
 ## Web push
 

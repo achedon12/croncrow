@@ -403,6 +403,19 @@ func TestSendWebPush(t *testing.T) {
 		t.Fatalf("an endpoint path was logged: %s", logs.String())
 	}
 
+	// Accounts whose preferences turn the message down are left out; when
+	// that is everyone, nothing failed.
+	ps.requests = nil
+	skip := Message{Type: store.AlertRecovered, Title: "back", SkipUsers: map[int64]bool{u2.ID: true}}
+	if err := s.Send(ctx, c, skip); err != nil || len(ps.requests) != 1 || ps.requests[0].path != "/send/phone-secret-token" {
+		t.Fatalf("skip: %v %+v", err, ps.requests)
+	}
+	ps.requests = nil
+	skip.SkipUsers[u1.ID] = true
+	if err := s.Send(ctx, c, skip); err != nil || len(ps.requests) != 0 {
+		t.Fatalf("everyone skipped: %v %+v", err, ps.requests)
+	}
+
 	// Chosen accounts only.
 	ps.requests = nil
 	c.Config["users"] = strconv.FormatInt(u2.ID, 10)

@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/achedon12/croncrow/internal/discovery"
 	"github.com/achedon12/croncrow/internal/protocol"
@@ -232,7 +231,7 @@ func DetachedStart(args []string) error {
 		return errors.New("systemd is not running on this host")
 	}
 	cmd := exec.Command(args[0], args[1:]...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -256,7 +255,7 @@ func ReadRunSpec(path string) (*RunSpec, error) {
 		return nil, errors.New("not a run spec")
 	}
 	defer os.Remove(path)
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := openNoFollow(path, os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
@@ -265,8 +264,8 @@ func ReadRunSpec(path string) (*RunSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || !ok || st.Uid != 0 || info.Mode().Perm()&0o077 != 0 {
+	st, ok := fileStatOf(f, info)
+	if !info.Mode().IsRegular() || !ok || st.UID != 0 || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("the run spec must be a private file of root")
 	}
 	var spec RunSpec
@@ -303,8 +302,9 @@ func PrepareAs(cmd *exec.Cmd, name string, env []string) error {
 			}
 		}
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}}
+	if err := runAs(cmd, uint32(uid), uint32(gid), groups); err != nil {
+		return err
+	}
 	shell := discovery.DefaultShell
 	if len(cmd.Args) == 3 && cmd.Args[1] == "-c" {
 		shell = cmd.Args[0]

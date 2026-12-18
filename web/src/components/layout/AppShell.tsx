@@ -4,10 +4,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, onUnauthorized, setCsrfToken } from '../../lib/api'
 import { keys } from '../../lib/queries'
 import { useSession, useSetupStatus } from '../../lib/session'
+import { TwoFactorPanel } from '../../pages/settings/TwoFactorPanel'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import { ErrorState } from '../ui/States'
-import { CrowMark } from '../Logo'
+import { CrowMark, Wordmark } from '../Logo'
+import { Button } from '../ui/Button'
+import { LogOut } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { BottomNav, MoreSheet } from './MobileNav'
@@ -123,6 +126,27 @@ export function AppShell() {
   }
 
   const email = session.data?.email
+
+  if (session.data?.two_factor_setup_required) {
+    // Nothing else answers until a second factor is set up.
+    return (
+      <div className="min-h-dvh px-4 py-8 sm:py-14">
+        <div className="mx-auto max-w-2xl space-y-6">
+          <div className="flex items-center justify-between gap-3">
+            <Wordmark />
+            <Button variant="ghost" size="sm" onClick={logout} icon={<LogOut className="size-4" aria-hidden="true" />}>
+              {t('twoFactor.signOut')}
+            </Button>
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-fg">{t('twoFactor.requiredTitle')}</h1>
+            <p className="mt-1 text-sm text-fg-2">{t('twoFactor.requiredLead')}</p>
+          </div>
+          <TwoFactorPanel />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div data-shell="" className={cn('min-h-dvh transition-[padding] duration-200 ease-out', collapsed ? 'lg:pl-16' : 'lg:pl-60')}>

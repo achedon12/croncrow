@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -122,8 +123,9 @@ func parseHHMM(v string) (int, bool) {
 	return hh*60 + mm, true
 }
 
-// silence validates the body into a silence.
-func (s *Server) silenceFrom(r *http.Request, b *silenceBody, now time.Time) (*store.Silence, error) {
+// silenceFrom validates the body into a silence. The API and
+// configuration imports share it.
+func (s *Server) silenceFrom(ctx context.Context, b *silenceBody, now time.Time) (*store.Silence, error) {
 	si := &store.Silence{Reason: cleanText(b.Reason, 1024), StartsAt: now}
 	if len(si.Reason) > maxSilenceReasonLen {
 		return nil, errors.New("reason is too long (at most 200 characters)")
@@ -134,7 +136,7 @@ func (s *Server) silenceFrom(r *http.Request, b *silenceBody, now time.Time) (*s
 		if b.HostID == nil {
 			return nil, errors.New("host_id is required")
 		}
-		if _, err := s.Store.HostByID(r.Context(), *b.HostID); err != nil {
+		if _, err := s.Store.HostByID(ctx, *b.HostID); err != nil {
 			return nil, errors.New("unknown host")
 		}
 		si.HostID = b.HostID
@@ -142,7 +144,7 @@ func (s *Server) silenceFrom(r *http.Request, b *silenceBody, now time.Time) (*s
 		if b.JobID == nil {
 			return nil, errors.New("job_id is required")
 		}
-		j, err := s.Store.JobByID(r.Context(), *b.JobID)
+		j, err := s.Store.JobByID(ctx, *b.JobID)
 		if err != nil {
 			return nil, errors.New("unknown job")
 		}
@@ -225,7 +227,7 @@ func (s *Server) createSilence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UTC()
-	si, err := s.silenceFrom(r, &b, now)
+	si, err := s.silenceFrom(r.Context(), &b, now)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

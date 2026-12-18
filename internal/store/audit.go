@@ -24,6 +24,9 @@ type AuditEntry struct {
 	// Details says what changed, never with a secret value.
 	Details string `json:"details"`
 	IP      string `json:"ip"`
+	// APIToken is the name of the API token the change was made with
+	// (empty: in the interface); UserID and Actor are then its owner.
+	APIToken string `json:"api_token"`
 }
 
 // AddAudit records an entry. Fields are cut to sane lengths.
@@ -39,9 +42,10 @@ func (s *Store) AddAudit(ctx context.Context, e *AuditEntry) error {
 	if e.UserID != nil {
 		user = *e.UserID
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO audit_log (at, user_id, actor, action, target_type, target_id, target, details, ip)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.At.Unix(), user, cut(e.Actor, 320), cut(e.Action, 64), cut(e.TargetType, 32), target, cut(e.Target, 300), cut(e.Details, 2000), cut(e.IP, 64))
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO audit_log (at, user_id, actor, action, target_type, target_id, target, details, ip, api_token)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.At.Unix(), user, cut(e.Actor, 320), cut(e.Action, 64), cut(e.TargetType, 32), target, cut(e.Target, 300), cut(e.Details, 2000), cut(e.IP, 64),
+		cut(e.APIToken, 100))
 	if err != nil {
 		return err
 	}
@@ -79,8 +83,8 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 	var args []any
 	if q := strings.TrimSpace(f.Q); q != "" {
 		like := "%" + escapeLike(q) + "%"
-		where = append(where, `(actor LIKE ? ESCAPE '\' OR action LIKE ? ESCAPE '\' OR target LIKE ? ESCAPE '\' OR details LIKE ? ESCAPE '\' OR ip LIKE ? ESCAPE '\')`)
-		args = append(args, like, like, like, like, like)
+		where = append(where, `(actor LIKE ? ESCAPE '\' OR action LIKE ? ESCAPE '\' OR target LIKE ? ESCAPE '\' OR details LIKE ? ESCAPE '\' OR ip LIKE ? ESCAPE '\' OR api_token LIKE ? ESCAPE '\')`)
+		args = append(args, like, like, like, like, like, like)
 	}
 	if f.Action != "" {
 		if strings.HasSuffix(f.Action, ".") {
@@ -114,7 +118,7 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, at, user_id, actor, action, target_type, target_id, target, details, ip FROM audit_log`+cond+
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, at, user_id, actor, action, target_type, target_id, target, details, ip, api_token FROM audit_log`+cond+
 		` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -125,7 +129,7 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 		var e AuditEntry
 		var at int64
 		var user, target sql.NullInt64
-		if err := rows.Scan(&e.ID, &at, &user, &e.Actor, &e.Action, &e.TargetType, &target, &e.Target, &e.Details, &e.IP); err != nil {
+		if err := rows.Scan(&e.ID, &at, &user, &e.Actor, &e.Action, &e.TargetType, &target, &e.Target, &e.Details, &e.IP, &e.APIToken); err != nil {
 			return nil, 0, err
 		}
 		e.At = time.Unix(at, 0).UTC()

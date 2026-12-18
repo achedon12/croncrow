@@ -19,6 +19,7 @@ import (
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -35,6 +36,9 @@ type Server struct {
 	UI fs.FS
 	// InstallScript is the agent installer served at /install.sh.
 	InstallScript []byte
+	// InstallScriptWindows is the Windows installer served at
+	// /install-windows.ps1.
+	InstallScriptWindows []byte
 	// Backups makes the database backups; nil turns them off.
 	Backups *backup.Manager
 
@@ -60,8 +64,17 @@ type Server struct {
 	deviceKeyCache []byte
 	budgets        budgets
 
+	// loginFlows: pending two-factor sign-ins; passkeySetups: passkey
+	// registrations in progress, in a store of their own.
+	loginFlows    *twoFactorFlows
+	passkeySetups *twoFactorFlows
+
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
+
+	// ssh polls the SSH hosts; nil without CRONCROW_SECRET_KEY.
+	sshOnce sync.Once
+	ssh     *sshpoll.Poller
 }
 
 // New returns a server.
@@ -90,6 +103,8 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		loginFlows:    newTwoFactorFlows(),
+		passkeySetups: newTwoFactorFlows(),
 	}
 }
 
@@ -128,6 +143,9 @@ func (s *Server) routes() []route {
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
+		{"POST /api/login/2fa", accessPublic, s.loginTwoFactor},
+		{"POST /api/login/2fa/passkey/options", accessPublic, s.loginPasskeyOptions},
+		{"POST /api/login/2fa/passkey", accessPublic, s.loginPasskey},
 		{"GET /api/auth/methods", accessPublic, s.authMethods},
 		{"GET /api/oidc/login", accessPublic, s.oidcLogin},
 		{"GET /api/oidc/callback", accessPublic, s.oidcCallback},
@@ -136,20 +154,36 @@ func (s *Server) routes() []route {
 		{"PUT /api/account", accessUser, s.putAccount},
 		{"POST /api/account/sso", accessUser, s.linkOIDC},
 		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+		{"GET /api/account/notifications", accessUser, s.getNotifyPrefs},
+		{"PUT /api/account/notifications", accessUser, s.putNotifyPrefs},
+		{"POST /api/account/notifications/verify", accessUser, s.sendEmailVerification},
+		{"GET /api/account/2fa", accessUser, s.getTwoFactor},
+		{"POST /api/account/2fa/totp", accessUser, s.setupTOTP},
+		{"POST /api/account/2fa/totp/confirm", accessUser, s.confirmTOTP},
+		{"DELETE /api/account/2fa/totp", accessUser, s.disableTOTP},
+		{"POST /api/account/2fa/recovery-codes", accessUser, s.regenerateRecoveryCodes},
+		{"POST /api/account/2fa/passkeys/options", accessUser, s.passkeyOptions},
+		{"POST /api/account/2fa/passkeys", accessUser, s.addPasskey},
+		{"DELETE /api/account/2fa/passkeys/{id}", accessUser, s.deletePasskey},
 
 		{"GET /api/users", accessAdmin, s.listUsers},
 		{"POST /api/users", accessAdmin, s.createUser},
 		{"PATCH /api/users/{id}", accessAdmin, s.updateUser},
 		{"DELETE /api/users/{id}", accessAdmin, s.deleteUser},
+		{"POST /api/users/{id}/2fa/reset", accessAdmin, s.resetUserTwoFactor},
 
 		{"GET /api/overview", accessRead, s.overview},
 		{"GET /api/hosts", accessRead, s.listHosts},
 		{"GET /api/hosts/{id}", accessRead, s.getHost},
+		{"GET /api/hosts/{id}/heatmap", accessRead, s.hostHeatmap},
 		{"PATCH /api/hosts/{id}", accessAdmin, s.patchHost},
 		{"DELETE /api/hosts/{id}", accessAdmin, s.deleteHost},
+		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
+		{"POST /api/hosts/{id}/agent-update", accessAdmin, s.requestAgentUpdate},
 		{"GET /api/tags", accessRead, s.listTags},
 		{"GET /api/jobs", accessRead, s.listJobs},
 		{"GET /api/jobs/{id}", accessRead, s.getJob},
+		{"GET /api/jobs/{id}/trends", accessRead, s.jobTrends},
 		{"PATCH /api/jobs/{id}", accessAdmin, s.patchJob},
 		{"POST /api/jobs/{id}/full-tracking", accessAdmin, s.fullTracking},
 		{"GET /api/jobs/{id}/runs", accessRead, s.listRuns},
@@ -220,6 +254,15 @@ func (s *Server) routes() []route {
 		{"PUT /api/status-pages/{id}", accessAdmin, s.updateStatusPage},
 		{"DELETE /api/status-pages/{id}", accessAdmin, s.deleteStatusPage},
 		{"POST /api/status-pages/{id}/rotate", accessAdmin, s.rotateStatusPage},
+		{"GET /api/config/export", accessAdmin, s.exportConfig},
+		{"POST /api/config/import", accessAdmin, s.importConfig},
+		{"GET /api/ssh-hosts", accessRead, s.listSSHHosts},
+		{"POST /api/ssh-hosts", accessAdmin, s.createSSHHost},
+		{"GET /api/ssh-hosts/{id}", accessRead, s.getSSHHost},
+		{"PATCH /api/ssh-hosts/{id}", accessAdmin, s.patchSSHHost},
+		{"DELETE /api/ssh-hosts/{id}", accessAdmin, s.deleteSSHHost},
+		{"POST /api/ssh-hosts/{id}/confirm-host-key", accessAdmin, s.confirmSSHHostKey},
+		{"POST /api/ssh-hosts/{id}/test", accessAdmin, s.testSSHHost},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
@@ -234,15 +277,26 @@ func (s *Server) routes() []route {
 		{"GET /badge/{file}", accessPublic, s.badge},
 		{"GET /ack/{token}", accessPublic, s.ackPage},
 		{"POST /ack/{token}", accessPublic, s.ackSubmit},
+		{"GET /verify-email/{token}", accessPublic, s.verifyEmailPage},
+		{"POST /verify-email/{token}", accessPublic, s.verifyEmailSubmit},
 		{"GET /status/{id}", accessPublic, s.publicStatus},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
+		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},
 		{"GET /", accessPublic, s.static},
 	}
 }
 
-// guard wraps a handler with the checks its access level needs.
+// guard wraps a handler with the checks its access level needs, and lets
+// API tokens with the right scope call the routes of tokenScopes.
 func (s *Server) guard(rt route) http.Handler {
+	if scope, ok := tokenScopes[rt.pattern]; ok {
+		return s.scoped(scope, s.sessionGuard(rt), rt.handler)
+	}
+	return s.sessionGuard(rt)
+}
+
+func (s *Server) sessionGuard(rt route) http.Handler {
 	switch rt.access {
 	case accessAgent:
 		return s.agentAuthed(rt.handler)

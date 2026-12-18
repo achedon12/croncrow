@@ -18,11 +18,22 @@ var auditActions = map[string]string{
 	"PUT /api/account":                        "account.update",
 	"POST /api/account/sso":                   "account.sso_link",
 	"DELETE /api/account/sso":                 "account.sso_unlink",
+	"PUT /api/account/notifications":          "account.notifications",
+	"POST /api/account/notifications/verify":  "account.email_verify",
+	"POST /api/account/2fa/totp":              "",
+	"POST /api/account/2fa/totp/confirm":      "account.totp_on",
+	"DELETE /api/account/2fa/totp":            "account.totp_off",
+	"POST /api/account/2fa/recovery-codes":    "account.recovery_codes",
+	"POST /api/account/2fa/passkeys/options":  "",
+	"POST /api/account/2fa/passkeys":          "account.passkey_add",
+	"DELETE /api/account/2fa/passkeys/{id}":   "account.passkey_remove",
+	"POST /api/users/{id}/2fa/reset":          "user.2fa_reset",
 	"POST /api/users":                         "user.create",
 	"PATCH /api/users/{id}":                   "user.update",
 	"DELETE /api/users/{id}":                  "user.delete",
 	"PATCH /api/hosts/{id}":                   "host.update",
 	"DELETE /api/hosts/{id}":                  "host.delete",
+	"POST /api/hosts/{id}/agent-update":       "host.agent_update",
 	"PATCH /api/jobs/{id}":                    "job.update",
 	"POST /api/jobs/{id}/full-tracking":       "job.full_tracking",
 	"POST /api/jobs/{id}/run":                 "job.run_now",
@@ -65,6 +76,14 @@ var auditActions = map[string]string{
 	"PUT /api/status-pages/{id}":              "status_page.update",
 	"DELETE /api/status-pages/{id}":           "status_page.delete",
 	"POST /api/status-pages/{id}/rotate":      "status_page.rotate",
+	"POST /api/config/import":                 "config.import",
+
+	// SSH hosts.
+	"POST /api/ssh-hosts":                       "ssh_host.create",
+	"PATCH /api/ssh-hosts/{id}":                 "ssh_host.update",
+	"DELETE /api/ssh-hosts/{id}":                "ssh_host.delete",
+	"POST /api/ssh-hosts/{id}/confirm-host-key": "ssh_host.confirm_host_key",
+	"POST /api/ssh-hosts/{id}/test":             "ssh_host.test",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit
@@ -74,6 +93,8 @@ type auditNote struct {
 	targetID   int64
 	target     string
 	details    []string
+	// skip: the request changed nothing after all (a dry run).
+	skip bool
 }
 
 type auditKey struct{}
@@ -87,6 +108,13 @@ func noteFrom(r *http.Request) *auditNote {
 func auditTarget(r *http.Request, typ string, id int64, name string) {
 	if n := noteFrom(r); n != nil {
 		n.targetType, n.targetID, n.target = typ, id, name
+	}
+}
+
+// auditSkip says the request changed nothing: no entry is recorded.
+func auditSkip(r *http.Request) {
+	if n := noteFrom(r); n != nil {
+		n.skip = true
 	}
 }
 
@@ -135,7 +163,7 @@ func (s *Server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 		note := &auditNote{}
 		rec := &statusRecorder{ResponseWriter: w}
 		h(rec, r.WithContext(context.WithValue(r.Context(), auditKey{}, note)))
-		if rec.status >= 400 {
+		if rec.status >= 400 || note.skip {
 			return
 		}
 		if note.targetID == 0 && note.targetType == "" {
@@ -159,6 +187,9 @@ func (s *Server) recordAudit(r *http.Request, action string, note *auditNote) {
 	if sess := sessionFrom(r.Context()); sess != nil {
 		uid := sess.user.ID
 		e.UserID, e.Actor = &uid, sess.user.Email
+	} else if t := apiTokenFrom(r.Context()); t != nil {
+		// Done with an API token: on behalf of its owner, named.
+		e.UserID, e.Actor, e.APIToken = t.UserID, t.Owner, t.Name
 	}
 	// The request is over: record with a context of our own.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)

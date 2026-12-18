@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,6 +27,47 @@ type Discoverer struct {
 	Exec Runner
 	// Location is the host time zone, used to parse systemctl timestamps.
 	Location *time.Location
+	// Files, when set, is read instead of the local filesystem under Root
+	// (the files an SSH poll copied from a remote host).
+	Files Files
+	// Crontabs are user crontabs read by other means than their spool
+	// file (crontab -l over SSH), parsed like spool files.
+	Crontabs []Crontab
+}
+
+// Files is a read-only view of a filesystem, with absolute paths.
+type Files interface {
+	ReadFile(name string) ([]byte, error)
+	ReadDir(name string) ([]fs.DirEntry, error)
+	Stat(name string) (fs.FileInfo, error)
+}
+
+// Crontab is the content of one user's crontab.
+type Crontab struct {
+	Source  string
+	Owner   string
+	Content string
+}
+
+func (d *Discoverer) readFile(p string) ([]byte, error) {
+	if d.Files != nil {
+		return d.Files.ReadFile(p)
+	}
+	return os.ReadFile(d.path(p))
+}
+
+func (d *Discoverer) readDir(p string) ([]fs.DirEntry, error) {
+	if d.Files != nil {
+		return d.Files.ReadDir(p)
+	}
+	return os.ReadDir(d.path(p))
+}
+
+func (d *Discoverer) stat(p string) (fs.FileInfo, error) {
+	if d.Files != nil {
+		return d.Files.Stat(p)
+	}
+	return os.Stat(d.path(p))
 }
 
 // Crontab locations.
@@ -65,7 +107,7 @@ func (d *Discoverer) Discover() ([]protocol.Job, []error) {
 	var allEntries []sourced
 
 	add := func(source string, system bool, owner string) {
-		data, err := os.ReadFile(d.path(source))
+		data, err := d.readFile(source)
 		if err != nil {
 			if !os.IsNotExist(err) {
 				errs = append(errs, err)
@@ -93,6 +135,11 @@ func (d *Discoverer) Discover() ([]protocol.Job, []error) {
 			}
 			seenSpool[src] = true
 			add(src, false, name)
+		}
+	}
+	for _, c := range d.Crontabs {
+		for _, e := range ParseCrontab(c.Content, false, c.Owner) {
+			allEntries = append(allEntries, sourced{c.Source, e})
 		}
 	}
 	jobs = append(jobs, cronJobs(allEntries)...)
@@ -176,7 +223,7 @@ func TrackedWithKey(e Entry, key string) bool {
 }
 
 func (d *Discoverer) listFiles(dir string, valid func(string) bool) []string {
-	ents, err := os.ReadDir(d.path(dir))
+	ents, err := d.readDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -279,7 +326,7 @@ func AnacronSchedule(period string) string {
 }
 
 func (d *Discoverer) anacronJobs() ([]protocol.Job, error) {
-	data, err := os.ReadFile(d.path(Anacrontab))
+	data, err := d.readFile(Anacrontab)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -325,11 +372,11 @@ func (d *Discoverer) runPartsJobs(entries []sourced) []protocol.Job {
 	schedules := map[string]string{}
 	via := map[string]string{}
 	anacronInstalled := false
-	if _, err := os.Stat(d.path(AnacronBinary)); err == nil {
+	if _, err := d.stat(AnacronBinary); err == nil {
 		anacronInstalled = true
 	}
 	if anacronInstalled {
-		if data, err := os.ReadFile(d.path(Anacrontab)); err == nil {
+		if data, err := d.readFile(Anacrontab); err == nil {
 			for _, e := range ParseAnacrontab(string(data)) {
 				if dir := runPartsDir(e.Command); dir != "" {
 					schedules[dir] = AnacronSchedule(e.Period)
@@ -353,7 +400,7 @@ func (d *Discoverer) runPartsJobs(entries []sourced) []protocol.Job {
 
 	var jobs []protocol.Job
 	for _, rp := range RunPartsDirs {
-		ents, err := os.ReadDir(d.path(rp.Dir))
+		ents, err := d.readDir(rp.Dir)
 		if err != nil {
 			continue
 		}

@@ -34,7 +34,22 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 | **Generic JSON** | Your own scripts, an automation tool, anything that accepts JSON. |
 | **Discord** | A Discord channel's webhook URL (*Channel settings → Integrations → Webhooks*). |
 | **Slack** | A Slack incoming webhook URL. |
+| **Microsoft Teams** | A Teams **Workflows** webhook: in the channel, *Workflows → Post to a channel when a webhook request is received*, then copy the URL. Croncrow posts an Adaptive Card. |
+| **Mattermost** | A Mattermost incoming webhook URL (*Integrations → Incoming Webhooks*). Optionally a channel to post to instead of the webhook's own, and the name the posts show. |
 | **ntfy** | A topic on [ntfy.sh](https://ntfy.sh) or on your own ntfy server, for push notifications on a phone. |
+
+Microsoft has retired the old **Office 365 connectors** of Teams (incoming
+webhook URLs on `webhook.office.com`): Croncrow refuses them. Create a
+Workflows webhook instead, as above; its URL is on `logic.azure.com` or
+`environment.api.powerplatform.com`.
+
+Teams and Mattermost messages carry the title, the details, and buttons or
+links to the job, the incident and its acknowledgement link, like the other
+chat channels. Their text can be your own: a **message template** written with
+the same fields and functions as [custom webhook bodies](#custom-webhook-bodies),
+rendered as plain text, with a preview. Their webhook URL is the credential:
+it is never shown again once saved (only its host), never logged, and is kept
+when you edit the channel without retyping it.
 
 The generic JSON payload is described in the [API reference](./api.md). A
 generic webhook can send a body of your own instead: see
@@ -54,8 +69,27 @@ generic webhook can send a body of your own instead: see
 Native notifications on phones and computers, straight from Croncrow: no
 account with a third-party service. Add a **Web push** channel for everyone
 who turned notifications on, or for chosen people; each person turns them on,
-per device, in **Settings → Push notifications**. Tapping a notification opens
+per device, in **Settings → My notifications**. Tapping a notification opens
 the job's page. See [App and push notifications](./pwa.md).
+
+### Personal preferences
+
+In **Settings → My notifications → What reaches me**, each person (viewers
+too) chooses for themselves:
+
+- the **severities** wanted: critical (failures, missed runs, hosts offline),
+  warnings (durations) and recoveries;
+- **only some tags** (the jobs or hosts carrying them);
+- **quiet hours**, in their time zone, with critical alerts let through or
+  not;
+- **email to their own address**, with the same choices. The address must
+  first be confirmed with a link mailed to it; changing the account's email
+  turns it off until the new one is confirmed. These emails say what happened
+  (job, host, status) and link to Croncrow, without the run's output.
+
+These choices filter the web push the channels send to that person's
+browsers and their personal email; the channels themselves (a team's Slack,
+an on-call email list) are not affected.
 
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.

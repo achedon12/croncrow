@@ -10,8 +10,9 @@ import (
 // maskURL hides the secrets a channel URL may carry, for display: the
 // userinfo, every query value and the fragment, the last path segment of
 // Discord and Slack webhooks (their token), and any long path segment of
-// other URLs (tokens are often put there). Scheme, host and the rest of
-// the path stay readable. A URL that does not parse is masked whole.
+// other URLs (tokens are often put there), and the whole path of Teams
+// and Mattermost webhooks. Scheme, host and the rest of the path stay
+// readable. A URL that does not parse is masked whole.
 func maskURL(raw, typ string) string {
 	if raw == "" {
 		return ""
@@ -26,6 +27,10 @@ func maskURL(raw, typ string) string {
 		b.WriteString(secretMask + "@")
 	}
 	b.WriteString(u.Host)
+	if notify.SecretURL(typ) {
+		// The whole webhook URL is the secret: only its host shows.
+		return b.String() + "/" + secretMask
+	}
 	segs := strings.Split(u.EscapedPath(), "/")
 	for i, seg := range segs {
 		last := i == len(segs)-1

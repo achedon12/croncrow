@@ -16,6 +16,7 @@ import { Callout, EmptyState, ErrorState, InlineError } from '../../components/u
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { useToast } from '../../components/ui/toast-context'
+import { NotifyPrefsPanel } from './NotifyPrefsPanel'
 
 function DeviceRow({ device, current, onRemove, pending }: { device: PushDevice; current: boolean; onRemove: () => void; pending: boolean }) {
   const { t, tn } = useI18n()
@@ -177,6 +178,7 @@ export function NotificationsPanel() {
 
   return (
     <div className="space-y-5">
+      <NotifyPrefsPanel />
       <Panel id="push-device" title={t('push.title')} description={t('push.lead')} icon={<BellRing className="size-4" aria-hidden="true" />}>
         <div className="space-y-4">
           {body}

@@ -43,12 +43,16 @@ type hostDTO struct {
 	SpoolSize         int        `json:"spool_size"`
 	HeartbeatInterval int        `json:"heartbeat_interval"`
 	// AgentOutdated: the agent is older than the server; UpgradeCommand
-	// (set then) reruns the installer, which upgrades it in place.
+	// (set then) reruns the installer, which upgrades it in place: the
+	// PowerShell one on a Windows host.
 	AgentOutdated  bool   `json:"agent_outdated"`
 	UpgradeCommand string `json:"upgrade_command,omitempty"`
 	// Tags apply to the host's own alerts and to all its jobs.
 	Tags []string `json:"tags"`
 	Jobs []jobDTO `json:"jobs,omitempty"`
+	// SSH: polled over SSH by the server, without an agent (see
+	// /api/ssh-hosts/{id}).
+	SSH bool `json:"ssh"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -95,12 +99,25 @@ func UpgradeCommand(base string) string {
 	return fmt.Sprintf("curl -fsSL %s | sudo sh", shellQuote(base+"/install.sh"))
 }
 
+// WindowsUpgradeCommand reruns the Windows installer, in PowerShell as an
+// administrator: with a configuration in place, it only replaces the
+// binary and restarts the service.
+func WindowsUpgradeCommand(base string) string {
+	return fmt.Sprintf("& ([scriptblock]::Create((irm %s)))", psQuote(base+"/install-windows.ps1"))
+}
+
+// isWindows reports whether a host's agent runs on Windows.
+func isWindows(h *store.Host) bool { return strings.HasPrefix(h.OS, "Windows") }
+
 // toHost converts a host, with the upgrade command when its agent is older
 // than the server.
 func (s *Server) toHost(r *http.Request, h *store.Host) hostDTO {
 	d := toHost(h)
 	if d.AgentOutdated = agentOutdated(h.AgentVersion, version.Version); d.AgentOutdated {
 		d.UpgradeCommand = UpgradeCommand(s.baseURL(r))
+		if isWindows(h) {
+			d.UpgradeCommand = WindowsUpgradeCommand(s.baseURL(r))
+		}
 	}
 	return d
 }
@@ -114,7 +131,7 @@ func toHost(h *store.Host) hostDTO {
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
-		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH,
 	}
 }
 
@@ -614,7 +631,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, store.JobPush: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -947,7 +964,7 @@ type channelBody struct {
 // apply copies the body into c. Values sent back masked, as the API
 // returned them, keep the stored ones: a secret field sent as the mask, a
 // webhook header whose value is the mask, or the URL sent exactly as
-// masked. A kept ntfy token is dropped when the URL now points to another
+// masked (or left out, for the types whose URL is a secret). A kept ntfy token is dropped when the URL now points to another
 // host, so it is never sent where it was not meant to go, kept header
 // values are refused then, and nothing kept is carried over when the type
 // changes.
@@ -990,6 +1007,11 @@ func (b *channelBody) apply(c *store.Channel) error {
 			return errors.New("the URL contains a masked part: enter the full URL")
 		}
 		c.Config[k] = v
+	}
+	// A webhook URL that is a secret whole (Teams, Mattermost) is kept
+	// when an update leaves it out.
+	if old != nil && notify.SecretURL(c.Type) && c.Config["url"] == "" && old["url"] != "" {
+		c.Config["url"] = old["url"]
 	}
 	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
 		delete(c.Config, "token")
@@ -1172,6 +1194,23 @@ func InstallCommand(base, token string) string {
 	return cmd
 }
 
+// WindowsInstallCommand is the PowerShell version of InstallCommand, run
+// as an administrator. The token goes through the session's environment,
+// never on the installer's command line; every value is quoted.
+func WindowsInstallCommand(base, token string) string {
+	cmd := fmt.Sprintf("$env:CRONCROW_TOKEN=%s; & ([scriptblock]::Create((irm %s))) -Server %s",
+		psQuote(token), psQuote(base+"/install-windows.ps1"), psQuote(base))
+	if strings.HasPrefix(base, "http://") {
+		cmd += " -Insecure"
+	}
+	return cmd + "; Remove-Item Env:CRONCROW_TOKEN"
+}
+
+// psQuote quotes s as one PowerShell single-quoted string.
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 // shellQuote quotes s as one POSIX shell word.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -1222,7 +1261,8 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	auditDetail(r, "expires in %d hours, uses: %d", hours, uses)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
-		"expires_at": t.ExpiresAt, "uses": t.MaxUses,
+		"install_command_windows": WindowsInstallCommand(s.baseURL(r), token),
+		"expires_at":              t.ExpiresAt, "uses": t.MaxUses,
 	})
 }
 
@@ -1265,6 +1305,8 @@ type settingsDTO struct {
 	BackupLastAt        *time.Time `json:"backup_last_at"`
 	BackupNextAt        *time.Time `json:"backup_next_at"`
 	BackupError         string     `json:"backup_error"`
+	// Require2FA: password accounts must set up two-factor authentication.
+	Require2FA bool `json:"require_2fa"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
@@ -1273,7 +1315,8 @@ func (s *Server) settings(ctx context.Context) settingsDTO {
 		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled(),
 		DigestWeekday: st.DigestWeekday, DigestHour: st.DigestHour, DigestTimezone: st.DigestZone().String(),
 		DigestNextAt:       st.NextDigest(time.Now()).UTC(),
-		AuditRetentionDays: st.AuditRetentionDays, BackupIntervalHours: st.BackupIntervalHours, BackupKeep: st.BackupKeep}
+		AuditRetentionDays: st.AuditRetentionDays, BackupIntervalHours: st.BackupIntervalHours, BackupKeep: st.BackupKeep,
+		Require2FA: st.Require2FA}
 	if s.Backups != nil {
 		b := s.Backups.State(time.Duration(st.BackupIntervalHours) * time.Hour)
 		d.BackupLastAt, d.BackupNextAt, d.BackupError = b.LastAt, b.NextAt, b.LastError
@@ -1288,69 +1331,58 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.settings(r.Context()))
 }
 
-func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		RetentionDays       *int     `json:"retention_days"`
-		DefaultGraceMinutes *int     `json:"default_grace_minutes"`
-		PublicURL           *string  `json:"public_url"`
-		SlowFactor          *float64 `json:"slow_factor"`
-		DigestWeekday       *int     `json:"digest_weekday"`
-		DigestHour          *int     `json:"digest_hour"`
-		DigestTimezone      *string  `json:"digest_timezone"`
-		AuditRetentionDays  *int     `json:"audit_retention_days"`
-		BackupIntervalHours *int     `json:"backup_interval_hours"`
-		BackupKeep          *int     `json:"backup_keep"`
+// settingsBody holds the settings PUT /api/settings and configuration
+// imports change; a field left nil is kept.
+type settingsBody struct {
+	RetentionDays       *int     `json:"retention_days" yaml:"retention_days,omitempty"`
+	DefaultGraceMinutes *int     `json:"default_grace_minutes" yaml:"default_grace_minutes,omitempty"`
+	PublicURL           *string  `json:"public_url" yaml:"public_url,omitempty"`
+	SlowFactor          *float64 `json:"slow_factor" yaml:"slow_factor,omitempty"`
+	DigestWeekday       *int     `json:"digest_weekday" yaml:"digest_weekday,omitempty"`
+	DigestHour          *int     `json:"digest_hour" yaml:"digest_hour,omitempty"`
+	DigestTimezone      *string  `json:"digest_timezone" yaml:"digest_timezone,omitempty"`
+	AuditRetentionDays  *int     `json:"audit_retention_days" yaml:"audit_retention_days,omitempty"`
+	BackupIntervalHours *int     `json:"backup_interval_hours" yaml:"backup_interval_hours,omitempty"`
+	BackupKeep          *int     `json:"backup_keep" yaml:"backup_keep,omitempty"`
+	Require2FA          *bool    `json:"require_2fa" yaml:"require_2fa,omitempty"`
+}
+
+// validate checks the fields that are set, and normalizes the public URL
+// and the time zone.
+func (b *settingsBody) validate() error {
+	if b.RetentionDays != nil && (*b.RetentionDays < 1 || *b.RetentionDays > 3650) {
+		return errors.New("retention_days must be between 1 and 3650")
 	}
-	if !readJSON(w, r, 4096, &b) {
-		return
-	}
-	ctx := r.Context()
-	if b.RetentionDays != nil {
-		if *b.RetentionDays < 1 || *b.RetentionDays > 3650 {
-			writeError(w, http.StatusBadRequest, "retention_days must be between 1 and 3650")
-			return
-		}
-	}
-	if b.DefaultGraceMinutes != nil {
-		if *b.DefaultGraceMinutes < 0 || *b.DefaultGraceMinutes > 1440 {
-			writeError(w, http.StatusBadRequest, "default_grace_minutes must be between 0 and 1440")
-			return
-		}
+	if b.DefaultGraceMinutes != nil && (*b.DefaultGraceMinutes < 0 || *b.DefaultGraceMinutes > 1440) {
+		return errors.New("default_grace_minutes must be between 0 and 1440")
 	}
 	if b.PublicURL != nil {
 		v := strings.TrimRight(strings.TrimSpace(*b.PublicURL), "/")
 		if v != "" {
 			u, err := url.Parse(v)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || !SafeURL(v) {
-				writeError(w, http.StatusBadRequest, "public_url must be an http(s) URL made of letters, digits and . - _ ~ : / % only")
-				return
+				return errors.New("public_url must be an http(s) URL made of letters, digits and . - _ ~ : / % only")
 			}
 		}
 		*b.PublicURL = v
 	}
 	if b.SlowFactor != nil && !validSlowFactor(*b.SlowFactor) {
-		writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100")
-		return
+		return errors.New("slow_factor must be 0 (off) or between 1.5 and 100")
 	}
 	if b.DigestWeekday != nil && (*b.DigestWeekday < 0 || *b.DigestWeekday > 6) {
-		writeError(w, http.StatusBadRequest, "digest_weekday must be between 0 (Sunday) and 6 (Saturday)")
-		return
+		return errors.New("digest_weekday must be between 0 (Sunday) and 6 (Saturday)")
 	}
 	if b.DigestHour != nil && (*b.DigestHour < 0 || *b.DigestHour > 23) {
-		writeError(w, http.StatusBadRequest, "digest_hour must be between 0 and 23")
-		return
+		return errors.New("digest_hour must be between 0 and 23")
 	}
 	if b.AuditRetentionDays != nil && (*b.AuditRetentionDays < 1 || *b.AuditRetentionDays > 3650) {
-		writeError(w, http.StatusBadRequest, "audit_retention_days must be between 1 and 3650")
-		return
+		return errors.New("audit_retention_days must be between 1 and 3650")
 	}
 	if b.BackupIntervalHours != nil && (*b.BackupIntervalHours < 0 || *b.BackupIntervalHours > backup.MaxIntervalHours) {
-		writeError(w, http.StatusBadRequest, "backup_interval_hours must be between 0 (off) and 168")
-		return
+		return errors.New("backup_interval_hours must be between 0 (off) and 168")
 	}
 	if b.BackupKeep != nil && (*b.BackupKeep < 1 || *b.BackupKeep > backup.MaxKeep) {
-		writeError(w, http.StatusBadRequest, "backup_keep must be between 1 and 100")
-		return
+		return errors.New("backup_keep must be between 1 and 100")
 	}
 	if b.DigestTimezone != nil {
 		v := strings.TrimSpace(*b.DigestTimezone)
@@ -1358,47 +1390,67 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			v = "UTC"
 		}
 		if _, err := time.LoadLocation(v); err != nil || len(v) > 64 {
-			writeError(w, http.StatusBadRequest, "digest_timezone must be an IANA time zone, like Europe/Paris")
-			return
+			return errors.New("digest_timezone must be an IANA time zone, like Europe/Paris")
 		}
 		*b.DigestTimezone = v
 	}
-	set := func(k, v string) bool {
-		if err := s.Store.SetSetting(ctx, k, v); err != nil {
-			s.internalError(w, r, err)
-			return false
+	return nil
+}
+
+// setting is a stored setting: its key and its value.
+type setting struct{ key, value string }
+
+// values returns the settings to store, in a fixed order.
+func (b *settingsBody) values() []setting {
+	var out []setting
+	add := func(key string, set bool, value func() string) {
+		if set {
+			out = append(out, setting{key, value()})
 		}
-		auditDetail(r, "%s: %s", k, orNone(v))
-		return true
 	}
-	if b.RetentionDays != nil && !set(monitor.KeyRetentionDays, strconv.Itoa(*b.RetentionDays)) {
+	itoa := func(v *int) func() string { return func() string { return strconv.Itoa(*v) } }
+	add(monitor.KeyRetentionDays, b.RetentionDays != nil, itoa(b.RetentionDays))
+	add(monitor.KeyDefaultGrace, b.DefaultGraceMinutes != nil, itoa(b.DefaultGraceMinutes))
+	add(monitor.KeyPublicURL, b.PublicURL != nil, func() string { return *b.PublicURL })
+	add(monitor.KeySlowFactor, b.SlowFactor != nil, func() string { return strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64) })
+	add(monitor.KeyDigestWeekday, b.DigestWeekday != nil, itoa(b.DigestWeekday))
+	add(monitor.KeyDigestHour, b.DigestHour != nil, itoa(b.DigestHour))
+	add(monitor.KeyDigestZone, b.DigestTimezone != nil, func() string { return *b.DigestTimezone })
+	add(monitor.KeyAuditRetention, b.AuditRetentionDays != nil, itoa(b.AuditRetentionDays))
+	add(monitor.KeyBackupInterval, b.BackupIntervalHours != nil, itoa(b.BackupIntervalHours))
+	add(monitor.KeyBackupKeep, b.BackupKeep != nil, itoa(b.BackupKeep))
+	add(monitor.KeyRequire2FA, b.Require2FA != nil, func() string { return strconv.FormatBool(*b.Require2FA) })
+	return out
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var b settingsBody
+	if !readJSON(w, r, 4096, &b) {
 		return
 	}
-	if b.DefaultGraceMinutes != nil && !set(monitor.KeyDefaultGrace, strconv.Itoa(*b.DefaultGraceMinutes)) {
+	if err := b.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if b.PublicURL != nil && !set(monitor.KeyPublicURL, *b.PublicURL) {
-		return
-	}
-	if b.SlowFactor != nil && !set(monitor.KeySlowFactor, strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64)) {
-		return
-	}
-	if b.DigestWeekday != nil && !set(monitor.KeyDigestWeekday, strconv.Itoa(*b.DigestWeekday)) {
-		return
-	}
-	if b.DigestHour != nil && !set(monitor.KeyDigestHour, strconv.Itoa(*b.DigestHour)) {
-		return
-	}
-	if b.DigestTimezone != nil && !set(monitor.KeyDigestZone, *b.DigestTimezone) {
-		return
-	}
-	for _, v := range []struct {
-		key string
-		val *int
-	}{{monitor.KeyAuditRetention, b.AuditRetentionDays}, {monitor.KeyBackupInterval, b.BackupIntervalHours}, {monitor.KeyBackupKeep, b.BackupKeep}} {
-		if v.val != nil && !set(v.key, strconv.Itoa(*v.val)) {
+	ctx := r.Context()
+	if b.Require2FA != nil && *b.Require2FA && !s.Monitor.Settings(ctx).Require2FA {
+		// The admin turning it on would be locked out of everything but
+		// the setup on their next request: they set up theirs first.
+		me := sessionFrom(ctx).user
+		if tf, err := s.Store.TwoFactorOf(ctx, me.ID); err != nil {
+			s.internalError(w, r, err)
+			return
+		} else if me.PasswordHash != "" && !tf.Enabled() {
+			writeError(w, http.StatusConflict, "set up two-factor authentication on your own account first")
 			return
 		}
+	}
+	for _, v := range b.values() {
+		if err := s.Store.SetSetting(ctx, v.key, v.value); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "%s: %s", v.key, orNone(v.value))
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))
 }

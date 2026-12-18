@@ -139,8 +139,36 @@ func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
 }
 
 // UpdateUser changes email and password hash.
+//
+// A new email turns personal email off and forgets the confirmed address
+// until the new one is confirmed; the links already sent stop working.
+// ErrTooMany past MaxEmailChangesPerDay changes of email.
 func (s *Store) UpdateUser(ctx context.Context, id int64, email, hash string) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE users SET email = ?, password_hash = ? WHERE id = ?
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var old string
+	if err := tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id = ?`, id).Scan(&old); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	changed := !strings.EqualFold(old, email)
+	now := time.Now()
+	if changed {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM email_changes WHERE user_id = ? AND changed_at > ?`,
+			id, now.Add(-24*time.Hour).Unix()).Scan(&n); err != nil {
+			return err
+		}
+		if n >= MaxEmailChangesPerDay {
+			return ErrTooMany
+		}
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE users SET email = ?, password_hash = ? WHERE id = ?
 		AND NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?) AND id != ?)`, email, hash, id, email, id)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -149,12 +177,25 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, email, hash string) er
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.UserByID(ctx, id); err != nil {
-			return err
-		}
 		return ErrEmailTaken
 	}
-	return nil
+	if changed {
+		if _, err := tx.ExecContext(ctx, `UPDATE notification_prefs SET email = 0, email_verified = '' WHERE user_id = ?`, id); err != nil {
+			return err
+		}
+		// The links sent stop working but still count against the limits.
+		if _, err := tx.ExecContext(ctx, `UPDATE email_verifications SET used_at = ?, expires_at = ? WHERE user_id = ? AND used_at IS NULL`,
+			now.Unix(), now.Unix(), id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM email_changes WHERE changed_at < ?`, now.Add(-48*time.Hour).Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO email_changes (user_id, changed_at) VALUES (?, ?)`, id, now.Unix()); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // SetUserRole changes a user's role.

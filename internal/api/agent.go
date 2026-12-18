@@ -123,7 +123,7 @@ func cleanJob(j *protocol.Job) {
 	j.Description = cleanText(j.Description, 512)
 	j.Container = cleanText(j.Container, 256)
 	j.Image = cleanText(j.Image, 512)
-	if j.Type != protocol.JobK8sCronJob {
+	if j.Type != protocol.JobK8sCronJob && j.Type != protocol.JobSchTask {
 		j.Suspended = false
 	}
 }
@@ -171,6 +171,10 @@ func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if err := s.Store.RecordAgentUpdate(r.Context(), id, req.Host, req.Update, time.Now()); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	if wasOffline {
 		if h, err := s.Store.HostByID(r.Context(), id); err == nil {
 			s.Monitor.OnHostBack(r.Context(), h)
@@ -194,11 +198,21 @@ func (s *Server) agentInventory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too many jobs")
 		return
 	}
-	jobs := inv.Jobs[:0]
-	for _, j := range inv.Jobs {
+	if err := s.syncJobs(r.Context(), id, inv.Jobs); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// syncJobs stores a host's inventory (from its agent or an SSH poll),
+// keeping the jobs of known types with a valid key.
+func (s *Server) syncJobs(ctx context.Context, hostID int64, all []protocol.Job) error {
+	jobs := make([]protocol.Job, 0, len(all))
+	for _, j := range all {
 		switch j.Type {
 		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer,
-			protocol.JobK8sCronJob, protocol.JobOfelia:
+			protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask:
 		default:
 			continue
 		}
@@ -208,11 +222,7 @@ func (s *Server) agentInventory(w http.ResponseWriter, r *http.Request) {
 		cleanJob(&j)
 		jobs = append(jobs, j)
 	}
-	if err := s.Store.SyncInventory(r.Context(), id, jobs); err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	return s.Store.SyncInventory(ctx, hostID, jobs)
 }
 
 func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
@@ -225,17 +235,28 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too many runs in one batch")
 		return
 	}
-	ctx := r.Context()
+	resp, err := s.storeRuns(r.Context(), id, cleanText(req.InboxUser, 64), req.Runs, false)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// storeRuns stores run events of a host (from its agent or an SSH poll).
+// Runs a non-root local user forwarded through the inbox (inboxUser) may
+// only be for that user's own jobs, and are charged to the inbox's share
+// of the host's budget, never to the part kept for its system jobs.
+// changesOnly: the events may repeat runs already stored (an SSH poll
+// reads its journal window again), so only runs that are new or just
+// finished reach the monitor.
+func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs []protocol.RunEvent, changesOnly bool) (protocol.EventsResponse, error) {
 	jobs := map[string]*store.Job{}
 	resp := protocol.EventsResponse{}
 	limit := s.Config.OutputLimitKB * 1024
 	now := time.Now()
 	retention := s.Monitor.Settings(ctx).RetentionDays
-	// Runs a non-root local user forwarded through the inbox may only be
-	// for that user's own jobs, and are charged to the inbox's share of
-	// the host's budget, never to the part kept for its system jobs.
-	inboxUser := cleanText(req.InboxUser, 64)
-	for _, ev := range req.Runs {
+	for _, ev := range runs {
 		ev.Output = cleanOutput(ev.Output)
 		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" || !runTimesOK(ev, now, retention) {
 			resp.Ignored++
@@ -243,7 +264,7 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		switch ev.Source {
 		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog,
-			protocol.SourceKubernetes, protocol.SourceOfelia:
+			protocol.SourceKubernetes, protocol.SourceOfelia, protocol.SourceTaskScheduler:
 		default:
 			resp.Ignored++
 			continue
@@ -252,8 +273,7 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			j, err := s.Store.JobByKey(ctx, id, ev.JobKey)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				s.internalError(w, r, err)
-				return
+				return resp, err
 			}
 			jobs[ev.JobKey] = j
 			job = j
@@ -274,20 +294,22 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 				s.warnLimit(id, inboxUser, "run limit reached: runs ignored (see CRONCROW_MAX_RUNS_PER_JOB_HOUR and CRONCROW_MAX_RUNS_PER_HOST_DAY)", "job", job.ID)
 				continue
 			}
-			s.internalError(w, r, err)
-			return
+			return resp, err
 		}
 		s.budgets.settle(res, up.Created, up.OutputAdded)
 		if res.limit && res.bytes < len(ev.Output) && up.OutputAdded < len(ev.Output) {
 			s.warnLimit(id, inboxUser, "daily output budget used up: output dropped (see CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY)")
 		}
 		resp.Accepted++
+		if changesOnly && !up.Created && !up.Finished {
+			continue
+		}
 		// Reload the job: its alert state may have changed with this run.
 		if fresh, err := s.Store.JobByID(ctx, job.ID); err == nil {
 			s.Monitor.OnRun(ctx, fresh, up)
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp, nil
 }
 
 // warnLimit logs a limit reached by a host (or one of its inbox users),

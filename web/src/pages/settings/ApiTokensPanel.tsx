@@ -5,12 +5,13 @@ import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useApiTokens } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
-import type { ApiToken } from '../../lib/types'
+import type { ApiToken, ApiTokenScope } from '../../lib/types'
 import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { Field, Input } from '../../components/ui/Form'
+import { Checkbox, Field, Input } from '../../components/ui/Form'
+import { Badge } from '../../components/ui/Badge'
 import { CodeBox } from '../../components/ui/CodeBox'
 import { Callout, EmptyState, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
@@ -18,14 +19,28 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { useToast } from '../../components/ui/toast-context'
 
 const NAME_MAX = 100
+/** The opt-in scopes, on top of read (docs/security.md). */
+const EXTRA_SCOPES = ['runs:output', 'incidents:ack', 'config:write'] as const satisfies readonly ApiTokenScope[]
+const SCOPE_LABEL = {
+  read: 'apiTokens.scopeRead',
+  'runs:output': 'apiTokens.scopeRunOutput',
+  'incidents:ack': 'apiTokens.scopeAck',
+  'config:write': 'apiTokens.scopeConfig',
+} as const
+const SCOPE_HELP = {
+  'runs:output': 'apiTokens.scopeRunOutputHelp',
+  'incidents:ack': 'apiTokens.scopeAckHelp',
+  'config:write': 'apiTokens.scopeConfigHelp',
+} as const
 
 function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (token: ApiToken) => void }) {
   const { t } = useI18n()
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
+  const [scopes, setScopes] = useState<ApiTokenScope[]>([])
   const [error, setError] = useState<string | null>(null)
   const create = useMutation({
-    mutationFn: () => api.createApiToken(name.trim()),
+    mutationFn: () => api.createApiToken(name.trim(), scopes),
     onSuccess: (token) => {
       void queryClient.invalidateQueries({ queryKey: keys.apiTokens })
       onCreated(token)
@@ -59,6 +74,23 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
         <Field label={t('agents.name')} error={error}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('apiTokens.namePlaceholder')} autoComplete="off" required />
         </Field>
+        <fieldset>
+          <legend className="text-13 font-medium text-fg">{t('apiTokens.scopes')}</legend>
+          <p className="mt-0.5 text-xs text-fg-3">{t('apiTokens.scopesLead')}</p>
+          <div className="mt-2 space-y-2">
+            {EXTRA_SCOPES.map((scope) => (
+              <div key={scope}>
+                <Checkbox
+                  name={`scope-${scope}`}
+                  label={t(SCOPE_LABEL[scope])}
+                  checked={scopes.includes(scope)}
+                  onChange={(event) => setScopes((list) => (event.target.checked ? [...list, scope] : list.filter((s) => s !== scope)))}
+                />
+                <p className="mt-1 px-1 text-xs text-fg-3">{t(SCOPE_HELP[scope])}</p>
+              </div>
+            ))}
+          </div>
+        </fieldset>
         {create.isError ? <InlineError>{errorMessage(create.error, t)}</InlineError> : null}
       </form>
     </Dialog>
@@ -114,6 +146,14 @@ export function ApiTokensPanel() {
                   <p className="mt-0.5 font-mono text-xs text-fg-3" translate="no">
                     {token.prefix}…
                   </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1" aria-label={t('apiTokens.scopes')}>
+                    {(token.scopes?.length ? token.scopes : (['read'] as ApiTokenScope[])).map((scope) => (
+                      <Badge key={scope} tone={scope === 'read' ? 'neutral' : 'warning'}>
+                        {t(SCOPE_LABEL[scope] ?? 'apiTokens.scopeRead')}
+                      </Badge>
+                    ))}
+                  </div>
+                  {token.owner ? <p className="mt-1 text-xs text-fg-3">{t('apiTokens.owner', { email: token.owner })}</p> : null}
                 </div>
                 <dl className="grid grid-cols-2 gap-x-6 text-13">
                   <div>

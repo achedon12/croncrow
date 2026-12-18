@@ -89,12 +89,15 @@ export function TypeTag({ type, className, iconOnly }: { type: JobType; classNam
   )
 }
 
-/** A suspended Kubernetes CronJob: Kubernetes starts nothing until it is resumed. */
-export function SuspendedTag() {
+/**
+ * A suspended Kubernetes CronJob or a disabled Windows task: nothing starts
+ * until it is resumed.
+ */
+export function SuspendedTag({ type }: { type: JobType }) {
   const { t } = useI18n()
   return (
     <Badge tone="neutral" icon={CirclePause}>
-      {t('job.suspended')}
+      {t(type === 'schtask' ? 'job.disabled' : 'job.suspended')}
     </Badge>
   )
 }

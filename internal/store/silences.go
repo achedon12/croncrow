@@ -96,6 +96,10 @@ func (s *Silence) Covers(hostID, jobID *int64, tags []string) bool {
 
 // CreateSilence stores a silence.
 func (s *Store) CreateSilence(ctx context.Context, si *Silence) error {
+	return createSilence(ctx, s.DB, si)
+}
+
+func createSilence(ctx context.Context, db querier, si *Silence) error {
 	si.CreatedAt = time.Now().UTC()
 	var host, job, tag any
 	if si.HostID != nil {
@@ -107,7 +111,7 @@ func (s *Store) CreateSilence(ctx context.Context, si *Silence) error {
 	if si.Tag != "" {
 		tag = si.Tag
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO silences (host_id, job_id, tag, reason, starts_at, ends_at, weekdays, start_minute,
+	res, err := db.ExecContext(ctx, `INSERT INTO silences (host_id, job_id, tag, reason, starts_at, ends_at, weekdays, start_minute,
 		duration_minutes, timezone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		host, job, tag, si.Reason, si.StartsAt.Unix(), nullTime(si.EndsAt), si.Weekdays, si.StartMinute, si.DurationMinutes, si.Timezone, si.CreatedAt.Unix())
 	if err != nil {

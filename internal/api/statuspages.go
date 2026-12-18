@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html/template"
@@ -56,60 +57,67 @@ func (s *Server) statusPageOut(r *http.Request, p *store.StatusPage) statusPageD
 	return d
 }
 
-// readStatusPage validates a page's body into p.
+// readStatusPage reads and validates a page's body into p.
 func (s *Server) readStatusPage(w http.ResponseWriter, r *http.Request, p *store.StatusPage) bool {
 	var b statusPageBody
 	if !readJSON(w, r, 32<<10, &b) {
 		return false
 	}
-	title := strings.TrimSpace(b.Title)
-	if title == "" || len([]rune(title)) > 100 {
-		writeError(w, http.StatusBadRequest, "title must be 1 to 100 characters")
+	if err := s.statusPageFrom(r.Context(), &b, p); err != nil {
+		var se storeError
+		if errors.As(err, &se) {
+			s.internalError(w, r, se.err)
+			return false
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
 		return false
 	}
+	return true
+}
+
+// statusPageFrom validates a page's body into p. The API and
+// configuration imports share it; a storeError is not the client's fault.
+func (s *Server) statusPageFrom(ctx context.Context, b *statusPageBody, p *store.StatusPage) error {
+	title := strings.TrimSpace(b.Title)
+	if title == "" || len([]rune(title)) > 100 {
+		return errors.New("title must be 1 to 100 characters")
+	}
 	if len(b.Items) == 0 || len(b.Items) > store.MaxStatusPageItems {
-		writeError(w, http.StatusBadRequest, "a status page shows 1 to 50 items")
-		return false
+		return errors.New("a status page shows 1 to 50 items")
 	}
 	items := make([]store.StatusItem, 0, len(b.Items))
 	for i, it := range b.Items {
 		label := strings.TrimSpace(it.Label)
 		if label == "" || len([]rune(label)) > 100 {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("item %d: label must be 1 to 100 characters (it is what the public sees, never the command)", i+1))
-			return false
+			return fmt.Errorf("item %d: label must be 1 to 100 characters (it is what the public sees, never the command)", i+1)
 		}
 		item := store.StatusItem{Kind: it.Kind, Label: label}
 		switch it.Kind {
 		case "job":
 			if it.JobID == nil {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("item %d: job_id is required", i+1))
-				return false
+				return fmt.Errorf("item %d: job_id is required", i+1)
 			}
-			j, err := s.Store.JobByID(r.Context(), *it.JobID)
+			j, err := s.Store.JobByID(ctx, *it.JobID)
 			if errors.Is(err, store.ErrNotFound) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("item %d: job_id must name a job", i+1))
-				return false
+				return fmt.Errorf("item %d: job_id must name a job", i+1)
 			}
 			if err != nil {
-				s.internalError(w, r, err)
-				return false
+				return storeError{err}
 			}
 			item.JobID = &j.ID
 		case "tag":
 			tag := strings.ToLower(strings.TrimSpace(it.Tag))
 			if !store.ValidTag(tag) {
-				writeError(w, http.StatusBadRequest, fmt.Sprintf("item %d: tag must be 1 to 32 lowercase letters, digits, - or _", i+1))
-				return false
+				return fmt.Errorf("item %d: tag must be 1 to 32 lowercase letters, digits, - or _", i+1)
 			}
 			item.Tag = tag
 		default:
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("item %d: kind must be job or tag", i+1))
-			return false
+			return fmt.Errorf("item %d: kind must be job or tag", i+1)
 		}
 		items = append(items, item)
 	}
 	p.Title, p.Items = title, items
-	return true
+	return nil
 }
 
 func (s *Server) listStatusPages(w http.ResponseWriter, r *http.Request) {

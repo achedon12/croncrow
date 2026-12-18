@@ -24,60 +24,62 @@ type escalationBody struct {
 	Enabled         *bool  `json:"enabled"`
 }
 
-// apply validates the body into r.
-func (s *Server) applyEscalation(w http.ResponseWriter, r *http.Request, b *escalationBody, rule *store.EscalationRule) bool {
+// escalationFrom validates the body into rule; known says whether a
+// channel id exists. The API and configuration imports share it.
+func escalationFrom(b *escalationBody, rule *store.EscalationRule, known func(int64) bool) error {
 	name := strings.TrimSpace(b.Name)
 	if name == "" || len([]rune(name)) > 100 {
-		writeError(w, http.StatusBadRequest, "name must be 1 to 100 characters")
-		return false
+		return errors.New("name must be 1 to 100 characters")
 	}
 	if b.AfterMinutes < 1 || b.AfterMinutes > maxEscalationMinute {
-		writeError(w, http.StatusBadRequest, "after_minutes must be between 1 and 1440")
-		return false
-	}
-	channel := func(id int64) bool {
-		_, err := s.Store.ChannelByID(r.Context(), id)
-		if errors.Is(err, store.ErrNotFound) {
-			return false
-		}
-		if err != nil {
-			s.internalError(w, r, err)
-			return false
-		}
-		return true
+		return errors.New("after_minutes must be between 1 and 1440")
 	}
 	rule.Name, rule.AfterMinutes, rule.Match = name, b.AfterMinutes, b.Match
 	rule.ChannelID, rule.Tag = nil, ""
 	switch b.Match {
 	case store.MatchAll:
 	case store.MatchChannel:
-		if b.ChannelID == nil || !channel(*b.ChannelID) {
-			writeError(w, http.StatusBadRequest, "channel_id must name a channel")
-			return false
+		if b.ChannelID == nil || !known(*b.ChannelID) {
+			return errors.New("channel_id must name a channel")
 		}
 		rule.ChannelID = b.ChannelID
 	case store.MatchTag:
 		tag := strings.ToLower(strings.TrimSpace(b.Tag))
 		if !store.ValidTag(tag) {
-			writeError(w, http.StatusBadRequest, "tag must be a tag (lowercase letters, digits, - and _)")
-			return false
+			return errors.New("tag must be a tag (lowercase letters, digits, - and _)")
 		}
 		rule.Tag = tag
 	default:
-		writeError(w, http.StatusBadRequest, "match must be all, channel or tag")
-		return false
+		return errors.New("match must be all, channel or tag")
 	}
-	if !channel(b.TargetChannelID) {
-		writeError(w, http.StatusBadRequest, "target_channel_id must name a channel")
-		return false
+	if !known(b.TargetChannelID) {
+		return errors.New("target_channel_id must name a channel")
 	}
 	if rule.ChannelID != nil && *rule.ChannelID == b.TargetChannelID {
-		writeError(w, http.StatusBadRequest, "the target channel must differ from the matched one")
-		return false
+		return errors.New("the target channel must differ from the matched one")
 	}
 	rule.TargetChannelID = b.TargetChannelID
 	if b.Enabled != nil {
 		rule.Enabled = *b.Enabled
+	}
+	return nil
+}
+
+// applyEscalation validates the body into rule, against the channels
+// that exist, and answers 400 when it is wrong.
+func (s *Server) applyEscalation(w http.ResponseWriter, r *http.Request, b *escalationBody, rule *store.EscalationRule) bool {
+	channels, err := s.Store.Channels(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return false
+	}
+	ids := map[int64]bool{}
+	for _, c := range channels {
+		ids[c.ID] = true
+	}
+	if err := escalationFrom(b, rule, func(id int64) bool { return ids[id] }); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
 	}
 	return true
 }

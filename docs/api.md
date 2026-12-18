@@ -29,13 +29,30 @@ settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
 A server holds at most 50 tokens; revoking one takes effect at once.
 
+An admin can give a token **scopes** beyond reading when creating it, for the
+[command-line client](./cli.md) and automation. Each opens an exact list of
+routes, and only while the account that created the token is an admin
+(otherwise, and without the scope, these routes answer `403`):
+
+| Scope | Opens |
+|---|---|
+| `runs:output` | `GET /api/runs/{id}` (a run with its output) |
+| `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
+| `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
+
+Requests with a token carry no cookie and need no CSRF token. Changes made
+with a token are recorded in the audit log as made by the token's creator,
+with `api_token` naming the token. See [API token scopes](./security.md#api-token-scopes).
+
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at"}]` |
-| POST | `/api/api-tokens` | `{"name"}` (1 to 100 characters) | `201`, the same plus `token`, returned only this once |
+| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
-These three routes need a session. `last_used_at` is updated at most once a
+These three routes need an admin's session. `scopes` always holds `read`;
+`owner` is the email of the admin who created the token (`""` for tokens from
+before 0.5.0, which stay read-only). `last_used_at` is updated at most once a
 minute.
 
 ### Setup and session
@@ -46,14 +63,25 @@ minute.
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
-| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `200` `{"two_factor":{"totp","passkey","recovery"}}` when the account has a second factor (see below); `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login/2fa` | `{"code"}` or `{"recovery_code"}` | `204`, opens the session of the pending sign-in; `401` on a wrong code; `410` when the pending sign-in expired or used up its attempts |
+| POST | `/api/login/2fa/passkey/options` | | `{"challenge","rp_id","allow_credentials","timeout_ms"}` for `navigator.credentials.get()`; `410` as above |
+| POST | `/api/login/2fa/passkey` | `{"id","client_data_json","authenticator_data","signature"}` (base64url) | `204`, opens the session; `401` when the passkey does not verify; `410` as above |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked"}` or `401` |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","two_factor_setup_required"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
 | GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
 | GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
 | POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
 | DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
+| GET | `/api/account/2fa` | | `{"totp","passkeys":[{"id","name","created_at","last_used_at"}],"recovery_codes_left","required","available"}` |
+| POST | `/api/account/2fa/totp` | `{"current_password"}` | `{"secret","url","qr"}`: a new authenticator secret, its `otpauth://` address and its QR code (rows of `0`/`1`); not used until confirmed |
+| POST | `/api/account/2fa/totp/confirm` | `{"code"}` | `{"recovery_codes"?}`: the app is on; ten recovery codes when the account had none; `400` on a wrong code; `409` without a setup in progress |
+| DELETE | `/api/account/2fa/totp` | `{"current_password"}` | `204`; `409` when it is the last second factor and the server requires one |
+| POST | `/api/account/2fa/recovery-codes` | `{"current_password"}` | `{"recovery_codes"}`: ten new codes, the old ones stop working; `409` without a second factor |
+| POST | `/api/account/2fa/passkeys/options` | `{"current_password"}` | `{"challenge","rp_id","user_id","user_name","algorithms","exclude_credentials","timeout_ms"}` for `navigator.credentials.create()` |
+| POST | `/api/account/2fa/passkeys` | `{"name","client_data_json","attestation_object"}` (base64url) | `201` `{"recovery_codes"?}`; `400` when the response does not verify; `409` without options first, or for a passkey already registered |
+| DELETE | `/api/account/2fa/passkeys/{id}` | `{"current_password"}` | `204`; `409` as for the app |
 
 First-run setup needs the setup token. While no admin account exists, the
 server generates one at every start, prints it on one plain line of its output
@@ -80,6 +108,27 @@ request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `cro
 (HttpOnly, SameSite=Lax, Secure behind HTTPS). Besides the CSRF header, state
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
+
+**Two-factor authentication** (see [Two-factor authentication](./two-factor.md)):
+an account that signs in with a password can add an authenticator app (TOTP,
+RFC 6238: SHA-1, 6 digits, 30 seconds, one step of clock drift either way,
+each code accepted once) and passkeys (WebAuthn: ES256, EdDSA or RS256 keys,
+`none` attestation, the relying party id is the host name the browser shows),
+plus ten one-time recovery codes (only their hashes are kept). With either
+set up, the right password answers `200` with the methods instead of a
+session, and sets the `croncrow_2fa` cookie (HttpOnly, SameSite=Strict, path
+`/api/login/2fa`, 5 minutes). One of the `/api/login/2fa` routes then opens
+the session. A pending sign-in allows 5 attempts; one account has at most one
+(a new password sign-in replaces it) and one client address at most 5. Second
+steps share the login limit of the client address, which is only reset once
+the second factor is right, plus 10 per 15 minutes per account. Every change
+to the second factors needs the current password, a passkey challenge is used
+once, and passkey routes need the browser's `Origin` header. When the
+`require_2fa` setting is on, a session opened with a password by an account
+without a second factor answers `403` on every route but
+`/api/account/2fa…`, `/api/session` and `/api/logout`, and
+`two_factor_setup_required` is true. Accounts that signed in through single
+sign-on are left to their identity provider.
 
 **Single sign-on** (OpenID Connect, see [Single sign-on](./sso.md)): the
 browser opens `/api/oidc/login`, which sends it to the provider with PKCE
@@ -124,9 +173,10 @@ in which each route declares who may call it.
 | POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
 | PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
+| POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
 Admins only. `User` is `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed"}` (`has_password`
+"has_password","owner","self","sso_linked","sso_link_allowed","two_factor"}` (`has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
 sign-on with its email links it). An admin changes their own account in
@@ -163,6 +213,8 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
 | PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
+| GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
+| POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
 
 `Host`:
 `{"id","hostname","os","kernel","arch","timezone","agent_version","log_source",
@@ -170,8 +222,46 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
 `agent_outdated` (the agent's version is older than the server's; never for a
 development build) with, then, `upgrade_command`: the one-line command that
-reruns the installer on the host to upgrade it. `tags` lists the host's
-[tags](#tags), which all its jobs carry too.
+reruns the installer on the host to upgrade it (the PowerShell one for a
+Windows host, whose `os` starts with `Windows`). `tags` lists the host's
+[tags](#tags), which all its jobs carry too. `ssh` is `true` for a host the
+server polls over SSH (see [SSH hosts](#ssh-hosts)).
+
+#### Agent updates
+
+Since 0.5.0, an admin can ask an agent with `self_update: true` to update
+itself to the server's version ([updating agents](./agent.md#updating-agents)).
+`AgentUpdate`:
+
+```json
+{
+  "self_update": true,
+  "agent_version": "0.5.0",
+  "target_version": "0.5.1",
+  "can_update": false,
+  "reason": "in_progress",
+  "update": {
+    "version": "0.5.1",
+    "state": "verifying",
+    "message": "",
+    "requested_at": "2026-12-18T10:00:00Z",
+    "requested_by": "admin@example.com",
+    "changed_at": "2026-12-18T10:00:42Z"
+  }
+}
+```
+
+`reason` (left out when `can_update` is true) is the first that applies:
+`unreleased` (the server is a development build: `target_version` is empty),
+`cluster` (an agent in cluster mode), `disabled` (`self_update` is off, or the
+agent predates 0.5.0), `current` (the agent is not older than the server),
+`in_progress`, `offline`. `update` is the latest request, `null` when there is
+none: `state` is `pending` (waiting for the agent), `downloading`, `verifying`,
+`installing`, `restarting`, `done` or `failed`, and `message` is the agent's
+short reason (300 bytes at most). An update without progress for 30 minutes is
+`failed`. The POST answers `409` with the reason's message when `can_update` is
+false; it is for admins only (never an API token) and is audited as
+`host.agent_update`.
 
 ### Jobs
 
@@ -189,6 +279,7 @@ reruns the installer on the host to upgrade it. `tags` lists the host's
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
+`schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
 `push`. `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
@@ -454,7 +545,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -463,7 +554,10 @@ cannot be in both lists, and left out they are empty.
 `digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
 opt in to (it ignores `tags` and `exclude_tags`). `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
-(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; ntfy
+(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
+`{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
+URLs on `webhook.office.com` are refused); mattermost
+`{"url","channel"?,"username"?,"template"?}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
 pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
@@ -472,7 +566,9 @@ every subscribed device). Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
-last path segment of Discord and Slack webhooks (their token), and any path
+last path segment of Discord and Slack webhooks (their token), everything but
+the scheme and host of Teams and Mattermost webhooks
+(`https://host/••••`: the whole URL is the credential), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
@@ -508,6 +604,30 @@ Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 `m.room.message`, `/1/messages.json`); those requests go through the same
 address checks. Web push channels send to the [subscribed browsers](#web-push)
 (see below).
+
+### Personal notification preferences
+
+| Method | Path | Access | Body | Response |
+|---|---|---|---|---|
+| GET | `/api/account/notifications` | any user | | `NotifyPrefs`, the caller's |
+| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical"}` | `NotifyPrefs` |
+| POST | `/api/account/notifications/verify` | any user | | `202`; `409` already confirmed, no SMTP or no public URL; `429` |
+| GET, POST | `/verify-email/{token}` | the link | | a server-rendered page; the POST (same origin) confirms |
+
+`NotifyPrefs` adds `set` (saved at least once), `address` (the account's
+email), `email_verified` and `smtp_configured`. `severities` are among
+`critical` (failures, missed runs, hosts offline), `warning` (durations) and
+`info` (recoveries); `tags` are the tags of the jobs or hosts wanted (empty:
+all); quiet hours are `HH:MM` in an IANA zone (UTC when empty), both empty
+for none, and `quiet_critical` lets critical alerts through them. An account
+that turns an alert down gets no web push for it; with `email` on, alerts go
+to the account's own email too, only once that address is confirmed with the
+link `verify` mails to it (single use, 24 hours, at most 3 an hour and 10 a
+day per account, 3 a day per address). Changing the account's email turns
+personal email off until the new address is confirmed, and is limited to 5
+changes a day. A personal email carries the title, job, host, status and a
+link, never the run's output. `email` true is refused (`409`) when the
+server has no SMTP.
 
 ### Web push
 
@@ -644,7 +764,7 @@ next one (`null` once `ended`).
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","uses","revoked","expired","used_up"}]` (plus `last_used_at`) |
-| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?,"uses"?}` | `201` `{"id","token","install_command","expires_at","uses"}` (token shown once) |
+| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?,"uses"?}` | `201` `{"id","token","install_command","install_command_windows","expires_at","uses"}` (token shown once) |
 | DELETE | `/api/enrollment-tokens/{id}` | | `204` |
 
 Enrollment tokens: `expires_in_hours` is 1 to 8760, default **1**; a token
@@ -658,7 +778,16 @@ curl -fsSL '<base>/install.sh' | CRONCROW_TOKEN='<token>' sudo --preserve-env=CR
 ```
 
 (with ` --insecure` appended when the base URL is `http://`). `<base>` is the
-public URL setting, or the request's origin.
+public URL setting, or the request's origin. `install_command_windows` (0.5.0)
+is the same for PowerShell, run as an administrator, every value quoted:
+
+```powershell
+$env:CRONCROW_TOKEN='<token>'; & ([scriptblock]::Create((irm '<base>/install-windows.ps1'))) -Server '<base>'; Remove-Item Env:CRONCROW_TOKEN
+```
+
+(with ` -Insecure` before the last command for an `http://` base URL).
+`GET /install.sh` and `GET /install-windows.ps1` serve the installers, public,
+with the server's version filled in.
 
 ### Incidents
 
@@ -725,6 +854,25 @@ A rule covers every incident (`all`), those a channel is notified of
 `target_channel_id` too, once per rule and incident, and the timeline says
 so. Muted and silenced jobs are not escalated.
 
+### Trends
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/jobs/{id}/trends?days=` | `{"days","points":[Point],"duration_median_ms","output_median_bytes","anomalies"}` |
+| GET | `/api/hosts/{id}/heatmap?days=&tz=` | `{"days","timezone","runs":[[n]],"failed":[[n]]}` |
+
+`days` is 7, 30 (the default) or 90. A `Point` is a finished run, oldest
+first, at most 2,000 (the latest): `{"run_id","started_at","status",
+"duration_ms","output_bytes","duration_anomaly","output_anomaly"}`. An anomaly
+is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
+before it (at least 8), by their median and median absolute deviation; it is
+marked when it is more than four deviations away, more than 1.5 times (or
+less than half) the median, and at least 1 second or 512 bytes off. Missed
+runs have no output value. The heatmap counts the host's runs and the failed
+or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
+digest's time zone by default). Both are reads, open to viewers and API
+tokens.
+
 ### Reliability reports
 
 | Method | Path | Response |
@@ -760,14 +908,17 @@ paginated, newest first:
 
 ```json
 {"id": 1, "at": "…", "user_id": 1, "actor": "ana@example.com", "action": "channel.update",
- "target_type": "channel", "target_id": 2, "target": "Ops Slack", "details": "events: failure, missed", "ip": "203.0.113.7"}
+ "target_type": "channel", "target_id": 2, "target": "Ops Slack", "details": "events: failure, missed", "ip": "203.0.113.7",
+ "api_token": ""}
 ```
 
 Every change made through the API is recorded when it succeeds: accounts,
 roles, hosts, jobs (settings, full tracking, run now, badges, assertions),
 channels and their tests, enrollment and API tokens, push checks, silences,
 settings, incidents, escalation and retention rules, status pages, backups
-(made, downloaded, deleted), the manual cleanup. `action` filters by prefix
+(made, downloaded, deleted), the manual cleanup, configuration exports and
+imports. `api_token` names the API token a change was made with (`""` for a
+session). `action` filters by prefix
 when it ends with `.` (`channel.`), exactly otherwise; `from` and `to` are
 RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
@@ -851,12 +1002,83 @@ else (no host, command, output nor schedule). It has its own
 sheet), sends no referrer, is not cached (`no-store`), and is limited to 60
 requests then 1 per second per address. Unknown addresses get `404`.
 
+### Configuration as code
+
+Admins only, or an API token with the `config:write` scope. The file format,
+the matching of objects and the handling of secrets are described in
+[Configuration as code](./config-as-code.md).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/config/export` | | the YAML file (`application/yaml`, as an attachment) |
+| POST | `/api/config/import?dry_run=&prune=` | the YAML file (`application/yaml`, `text/yaml` or none; 1 MB at most) | `ConfigResult` |
+
+`dry_run=true` only computes the changes; `false` (the default) applies them
+in one transaction, all or nothing. `prune=true` also deletes, in each section
+of the file, what it does not list. `ConfigResult`:
+`{"dry_run","prune","applied","changes":[{"kind","key","action","fields"?}],"created","updated","deleted","unchanged"}`.
+`kind` is `settings`, `channel`, `escalation`, `silence`, `host_tags`,
+`job_tags`, `retention` or `status_page`; `key` the object's natural key;
+`action` `create`, `update` or `delete`; an update lists its
+`fields: [{"field","old","new","secret"?}]`, where a secret has `secret: true`
+and neither value. A file with problems answers `400`
+`{"error","problems":[…]}` (up to 50, each saying where), a larger one `413`,
+another content type `415`; nothing is applied. An applied import that changes
+something is one `config.import` entry of the audit log.
+
+### SSH hosts
+
+Hosts the server polls over SSH, without an agent (see
+[Agentless SSH hosts](./ssh.md)). They need `CRONCROW_SECRET_KEY`: without it,
+every route answers `409` with `{"error"}` saying so. Reads are open to every
+account and to API tokens; changes are for admins, each one recorded in the
+audit log (`ssh_host.create`, `ssh_host.update`, `ssh_host.delete`,
+`ssh_host.confirm_host_key`, `ssh_host.test`). An SSH host is also a
+[host](#hosts), with the same id: `PATCH` and `DELETE /api/hosts/{id}` work on
+it too.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/ssh-hosts` | | `{"items":[SSHHost],"total"}` |
+| POST | `/api/ssh-hosts` | `{"address","port"?,"username","private_key"?,"generate_key"?,"interval_seconds"?}` | admin: `201` `SSHHost`; `409` past 200 SSH hosts |
+| GET | `/api/ssh-hosts/{id}` | | `SSHHost` |
+| PATCH | `/api/ssh-hosts/{id}` | any of the fields of `POST` | admin: `SSHHost` |
+| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs |
+| POST | `/api/ssh-hosts/{id}/confirm-host-key` | `{"fingerprint":"SHA256:…"}` | admin: `SSHHost`; `409` unless it is the pending host key |
+| POST | `/api/ssh-hosts/{id}/test` | | admin: `{"ok","error"?,"host":SSHHost}`; `409` while the host is being polled |
+
+The body: `address` is a host name or an IP address (not link-local nor a
+cloud metadata address; loopback and private ranges as
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK` and `CRONCROW_NOTIFY_BLOCK_PRIVATE` say, also
+for the addresses a name resolves to), `port` 1 to 65535 (22 by default),
+`username` 1 to 64 letters, digits, `.`, `_` or `-` (not first),
+`interval_seconds` 60 to 3600 (300 by default). The key is either
+`private_key`, an Ed25519, ECDSA or RSA (2048 bits or more) private key in
+OpenSSH or PEM format without a passphrase (16 KiB at most), or
+`"generate_key": true`, for a new Ed25519 key made by the server; creating a
+host needs one of them, a `PATCH` with one replaces the key. Changing
+`address` or `port` forgets the confirmed host key.
+
+`SSHHost`: `{"id","hostname","address","port","username","public_key","key_fingerprint","key_type","interval_seconds",
+"host_key","pending_host_key","status","last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","created_at"}`.
+The private key is never returned: `public_key` is the line to add to
+`authorized_keys`, `key_fingerprint` its `SHA256:` fingerprint. `host_key` is
+the confirmed host key fingerprint (empty before), `pending_host_key` the one
+the host presented that waits for a confirmation. `status` is `new` (never
+reached), `host_key_pending`, `host_key_changed` (polling stopped),
+`waiting` (confirmed, not polled yet), `error` (`last_error` says why) or
+`ok`; `last_warning` lists what the last successful poll could not read (the
+journal without the right group...).
+
+`test` connects, checks the host key and signs in, then runs `true`, within
+40 seconds; it records a host key it has not seen like a poll does.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
 `{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0,
 "digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC","audit_retention_days":365,
-"backup_interval_hours":24,"backup_keep":3}`.
+"backup_interval_hours":24,"backup_keep":3,"require_2fa":false}`.
 `slow_factor` is the default factor of unusually slow runs (`0`: off, the
 default; or 1.5 to 100). The weekly digest is sent on `digest_weekday` (`0`
 Sunday to `6` Saturday; Monday by default) at `digest_hour` (0 to 23; 8 by
@@ -865,7 +1087,9 @@ Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`,
 `digest_next_at` and `digest_last_sent_at` (`null` before the first one),
 `backup_last_at`, `backup_next_at` (`null` when off) and `backup_error`, read
 only. `audit_retention_days`: 1 to 3650. `backup_interval_hours`: 0 (off) to
-168. `backup_keep`: 1 to 100. Defaults come from the environment (see Configuration);
+168. `backup_keep`: 1 to 100. `require_2fa`: accounts that sign in with a
+password must set up a second factor (turning it on answers `409` until the
+admin's own account has one). Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
 request's own address is used.
 
@@ -878,23 +1102,34 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
-| POST | `/heartbeat` | `{"host":HostInfo,"spool_size"}` | `{"heartbeat_interval","instructions":[Instruction]}` |
+| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
 "log_source","allow_crontab_edits"}`, and since 0.4.0 `allow_run_now` (left
-out when false).
+out when false), since 0.5.0 `self_update` (left out when false). A Windows
+agent reports `log_source: "task-scheduler"`, and `allow_crontab_edits` and
+`allow_run_now` false.
+
+`update` (0.5.0, left out when there is nothing to report):
+`{"version","state","message"?}`, the progress of a self-update. `state` is
+one of `pending`, `downloading`, `verifying`, `installing`, `restarting`,
+`done`, `failed`. The server keeps it only for the version it asked for, and
+marks the update done once `agent_version` is that version.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
 "full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
 three (0.3.0) are left out when empty: an agent without the Kubernetes or
 Docker sources sends exactly what earlier agents sent. `container` is cut to
-256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`.
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob` and `schtask` (a disabled task).
 `type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
-`ofelia`; jobs of another type are left out of the inventory. A 0.2 server
+`ofelia`, `schtask` (0.5.0); jobs of another type are left out of the
+inventory. A `schtask`'s `schedule` is a go-cron expression (as for
+`k8s-cronjob`, `@every` included) when its triggers follow one exactly, and
+otherwise a description in words, from which no run is expected. A 0.2 server
 leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
 (unknown job keys), so a 0.3 agent with these sources on still reports its
 host's crontabs and timers to it. The inventory is the full list: jobs missing
@@ -902,7 +1137,7 @@ from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -949,6 +1184,14 @@ never sent again, and expires after 10 minutes. Its result says whether the
 job started; the run itself comes as a `RunEvent` with `"manual": true` (left
 out otherwise). Older agents never report `allow_run_now`, so never get one.
 
+Since 0.5.0, `{"id","type":"self_update","version"}` asks the agent to update
+itself to that version ([updating agents](./agent.md#updating-agents)). It is
+only sent after an admin's request to a host reporting `self_update`, never
+sent again, and fails if not fetched within 30 minutes. The result says
+whether the agent started the update; its progress comes in the `update` of
+the following heartbeats. An agent that refuses answers with `ok: false` and
+its reason, and the update is marked failed.
+
 A host is offline after three heartbeat intervals without a heartbeat.
 
 ### Where runs come from
@@ -962,6 +1205,14 @@ A host is offline after three heartbeat intervals without a heartbeat.
 - **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
   log, read through the Docker API; the output is what Ofelia logs of the run
   (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
+- **Windows tasks** (`task-scheduler`): the history of the Task Scheduler,
+  read with `wevtutil` from the `Microsoft-Windows-TaskScheduler/Operational`
+  event log. Events 100 (started), 201 (action completed, with its result
+  code), 102 (finished), 103 (failed to start) and 101 (could not start) are
+  correlated by task instance. The exit code is the task's result code, and
+  there is no output. Run ids are `schtask-<instance GUID>`. The position in
+  the log is kept in the state directory. Each cycle reads at most 500
+  events, and the first one goes back 24 hours.
 - **cron**: start lines of the cron daemon (`CRON[pid]: (user) CMD (...)`,
   cronie `CROND`, `CMDEND`, run-parts and anacron lines, busybox `crond`) from
   the journal. Only entries whose journald-set fields prove their origin are
@@ -1041,6 +1292,7 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration
@@ -1055,11 +1307,13 @@ The server is configured with environment variables.
 | `allow_crontab_edits` | `true` | Lets the server switch full tracking on and off for a cron line. `false` keeps every crontab untouched. |
 | `allow_run_now` | `false` | Lets admins start a job now from Croncrow ([run now](./agent.md#run-now)). The agent must run as root. |
 | `insecure` | `false` | Allow a plain `http://` server URL. |
+| `self_update` | `false` | Lets admins update the agent from Croncrow ([updating agents](./agent.md#updating-agents)). |
 | `state_dir` | `/var/lib/croncrow` | Journal cursor, spools and crontab backups. |
+| `task_scheduler.include`, `.exclude` | all, except `\Microsoft\` | Windows: the task paths to report ([Windows servers](./windows.md#configuration)). |
 | `hostname` | system hostname | Name reported to the server. |
 
 Agent commands: `croncrow-agent daemon`, `register --server URL
-[--token-file PATH|-] [--insecure] [--no-crontab-edits] [--hostname NAME]` (the
+[--token-file PATH|-] [--insecure] [--no-crontab-edits] [--self-update] [--hostname NAME]` (the
 token comes from `CRONCROW_TOKEN`, `--token-file`, `-` for standard input, or
 `--token TOKEN`, which other local users can read in the process list), `run --job KEY -- CMD...`,
 `discover` (prints the jobs found, as JSON) and `version`. `run-now --spec PATH`

@@ -212,10 +212,7 @@ func (d *Discoverer) TimerJobs() ([]protocol.Job, error) {
 	if err != nil {
 		return nil, fmt.Errorf("systemctl show timers: %w", err)
 	}
-	timerProps := map[string]map[string]string{}
-	for _, p := range ParseShow(out) {
-		timerProps[p["Id"]] = p
-	}
+	timerProps := ShowByID(out)
 
 	var services []string
 	for _, l := range listed {
@@ -231,12 +228,26 @@ func (d *Discoverer) TimerJobs() ([]protocol.Job, error) {
 	if len(services) > 0 {
 		args := append([]string{"show", "--no-pager", "-p", "Id,Description,ExecStart,User"}, services...)
 		if out, err := d.Exec.Output("systemctl", args...); err == nil {
-			for _, p := range ParseShow(out) {
-				serviceProps[p["Id"]] = p
-			}
+			serviceProps = ShowByID(out)
 		}
 	}
 
+	return BuildTimerJobs(listed, timerProps, serviceProps, d.Location), nil
+}
+
+// ShowByID indexes `systemctl show` blocks by unit name.
+func ShowByID(data []byte) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for _, p := range ParseShow(data) {
+		out[p["Id"]] = p
+	}
+	return out
+}
+
+// BuildTimerJobs makes the jobs of listed timers from the properties of
+// the timers and of the services they activate (systemctl show, by unit
+// name), timestamps read in loc.
+func BuildTimerJobs(listed []ListedTimer, timerProps, serviceProps map[string]map[string]string, loc *time.Location) []protocol.Job {
 	jobs := make([]protocol.Job, 0, len(listed))
 	for _, l := range listed {
 		tp := timerProps[l.Unit]
@@ -256,8 +267,8 @@ func (d *Discoverer) TimerJobs() ([]protocol.Job, error) {
 		if tp != nil {
 			job.Schedule = TimerSchedule(tp["TimersCalendar"], tp["TimersMonotonic"])
 			job.Description = tp["Description"]
-			job.NextRunAt = ParseSystemdTime(tp["NextElapseUSecRealtime"], d.Location)
-			job.LastRunAt = ParseSystemdTime(tp["LastTriggerUSec"], d.Location)
+			job.NextRunAt = ParseSystemdTime(tp["NextElapseUSecRealtime"], loc)
+			job.LastRunAt = ParseSystemdTime(tp["LastTriggerUSec"], loc)
 		}
 		if l.Next != nil {
 			job.NextRunAt = l.Next
@@ -277,5 +288,5 @@ func (d *Discoverer) TimerJobs() ([]protocol.Job, error) {
 		jobs = append(jobs, job)
 	}
 	sort.Slice(jobs, func(i, j int) bool { return jobs[i].Unit < jobs[j].Unit })
-	return jobs, nil
+	return jobs
 }

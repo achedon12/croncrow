@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
@@ -33,6 +32,7 @@ type sessionInfo struct {
 	idHash string
 	user   *store.User
 	csrf   string
+	method string
 }
 
 func sessionFrom(ctx context.Context) *sessionInfo {
@@ -58,7 +58,7 @@ func (s *Server) loadSession(r *http.Request) *sessionInfo {
 	if err != nil {
 		return nil
 	}
-	return &sessionInfo{idHash: h, user: u, csrf: sess.CSRFToken}
+	return &sessionInfo{idHash: h, user: u, csrf: sess.CSRFToken, method: sess.Method}
 }
 
 func isStateChanging(method string) bool {
@@ -117,6 +117,10 @@ func (s *Server) session(admin bool, h http.HandlerFunc) http.Handler {
 			writeError(w, http.StatusUnauthorized, "not logged in")
 			return
 		}
+		if !twoFactorSetupRoute(r.Pattern) && s.twoFactorSetupNeeded(r.Context(), sess) {
+			writeError(w, http.StatusForbidden, errTwoFactorSetup)
+			return
+		}
 		if admin && !sess.user.IsAdmin() {
 			writeError(w, http.StatusForbidden, "this account can only read")
 			return
@@ -136,12 +140,13 @@ func (s *Server) session(admin bool, h http.HandlerFunc) http.Handler {
 	})
 }
 
-func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User) (string, error) {
+// startSession opens a session for u, opened by method (store.Session*).
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User, method string) (string, error) {
 	id := auth.Token("")
 	csrf := auth.Token("")
 	days := s.Config.SessionDays
 	expires := time.Now().Add(time.Duration(days) * 24 * time.Hour)
-	if err := s.Store.CreateSession(r.Context(), auth.HashToken(id), u.ID, csrf, expires); err != nil {
+	if err := s.Store.CreateSessionVia(r.Context(), auth.HashToken(id), u.ID, csrf, method, expires); err != nil {
 		return "", err
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -218,7 +223,7 @@ func (s *Server) writeSetupTokenFile(token string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o600)
 	if err != nil {
 		return err
 	}
@@ -360,7 +365,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	s.setupToken = "" // used: it opens nothing anymore
 	s.setupMu.Unlock()
 	s.removeSetupTokenFile()
-	csrf, err := s.startSession(w, r, u)
+	csrf, err := s.startSession(w, r, u, store.SessionSetup)
 	if err == nil {
 		s.setDeviceCookie(w, r, u) // the browser that created the account is known
 	}
@@ -420,12 +425,29 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
+	s.loginGuard.reset(email)
+	tf, err := s.Store.TwoFactorOf(r.Context(), u.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if tf.Enabled() {
+		// The password is right: the second factor finishes the sign-in,
+		// and only then are the address's attempts forgiven.
+		s.startTwoFactorLogin(w, r, u, tf, ipKey, ipEmailKey)
+		return
+	}
 	s.loginLimiter.Reset(ipKey)
 	s.loginLimiter.Reset(ipEmailKey)
-	s.loginGuard.reset(email)
-	_ = s.Store.TouchUserLogin(r.Context(), u.ID, now)
+	s.finishLogin(w, r, u)
+}
+
+// finishLogin opens the session of a password sign-in once every factor
+// has been checked.
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.User) {
+	_ = s.Store.TouchUserLogin(r.Context(), u.ID, time.Now())
 	s.setDeviceCookie(w, r, u)
-	if _, err := s.startSession(w, r, u); err != nil {
+	if _, err := s.startSession(w, r, u, store.SessionPassword); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -459,7 +481,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf,
-		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked()})
+		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked(),
+		TwoFactorSetupRequired: s.twoFactorSetupNeeded(r.Context(), sess)})
 }
 
 func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
@@ -502,6 +525,10 @@ func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.UpdateUser(r.Context(), sess.user.ID, email, hash); err != nil {
 		if errors.Is(err, store.ErrEmailTaken) {
 			writeError(w, http.StatusConflict, "an account with this email already exists")
+			return
+		}
+		if errors.Is(err, store.ErrTooMany) {
+			writeError(w, http.StatusTooManyRequests, "this account's email changed too many times today: try again tomorrow")
 			return
 		}
 		s.internalError(w, r, err)

@@ -94,8 +94,8 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|kubernetes|push-checks|alerts|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|sso|metrics|security|upgrading)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -117,6 +117,8 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
+          { text: 'Windows servers', link: '/windows' },
+          { text: 'Agentless SSH hosts', link: '/ssh' },
           { text: 'Kubernetes CronJobs', link: '/kubernetes' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
@@ -124,6 +126,7 @@ export default defineConfig({
           { text: 'Reliability reports', link: '/reports' },
           { text: 'Search', link: '/search' },
           { text: 'Status pages', link: '/status-pages' },
+          { text: 'Command-line client', link: '/cli' },
           { text: 'App and push notifications', link: '/pwa' },
           { text: 'Home Assistant', link: '/home-assistant' },
           { text: 'FAQ', link: '/faq' },
@@ -136,10 +139,13 @@ export default defineConfig({
           { text: 'Server configuration', link: '/configuration' },
           { text: 'Reverse proxy', link: '/reverse-proxy' },
           { text: 'Single sign-on', link: '/sso' },
+          { text: 'Two-factor authentication', link: '/two-factor' },
           { text: 'Backups and restore', link: '/backups' },
           { text: 'Storage and retention', link: '/storage' },
           { text: 'Audit log', link: '/audit-log' },
+          { text: 'Configuration as code', link: '/config-as-code' },
           { text: 'Prometheus metrics', link: '/metrics' },
+          { text: 'OpenTelemetry', link: '/opentelemetry' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },
         ],

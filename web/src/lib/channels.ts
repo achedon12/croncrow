@@ -1,8 +1,37 @@
-import { BellRing, Hash, Mail, Megaphone, MessageSquare, MessagesSquare, MonitorSmartphone, Send, Smartphone, Webhook, type LucideIcon } from 'lucide-react'
+import {
+  BellRing,
+  Hash,
+  Mail,
+  Megaphone,
+  MessageCircle,
+  MessageSquare,
+  MessagesSquare,
+  MonitorSmartphone,
+  Send,
+  Smartphone,
+  UsersRound,
+  Webhook,
+  type LucideIcon,
+} from 'lucide-react'
 import type { MessageKey } from '../i18n/en'
 import type { AlertEvent, Channel, ChannelEvent, ChannelType } from './types'
 
-export const CHANNEL_TYPES: ChannelType[] = ['email', 'webhook', 'discord', 'slack', 'ntfy', 'telegram', 'gotify', 'matrix', 'pushover', 'webpush']
+export const CHANNEL_TYPES: ChannelType[] = [
+  'email',
+  'webhook',
+  'discord',
+  'slack',
+  'teams',
+  'mattermost',
+  'ntfy',
+  'telegram',
+  'gotify',
+  'matrix',
+  'pushover',
+  'webpush',
+]
+/** Chat channels whose message text can be a template (config key "template"). */
+export const CHAT_TEMPLATE_TYPES: ChannelType[] = ['teams', 'mattermost']
 export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'duration', 'host_offline', 'recovered']
 /** Every event a channel can receive; the weekly digest is opt-in. */
 export const CHANNEL_EVENTS: ChannelEvent[] = [...ALERT_EVENTS, 'digest']
@@ -58,6 +87,28 @@ export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
       placeholder: 'https://hooks.slack.com/services/…',
     },
   ],
+  teams: [
+    {
+      key: 'url',
+      label: 'channels.url',
+      help: 'channels.teamsHelp',
+      type: 'url',
+      required: true,
+      placeholder: 'https://….logic.azure.com/workflows/…',
+    },
+  ],
+  mattermost: [
+    {
+      key: 'url',
+      label: 'channels.url',
+      help: 'channels.mattermostHelp',
+      type: 'url',
+      required: true,
+      placeholder: 'https://mattermost.example.com/hooks/…',
+    },
+    { key: 'channel', label: 'channels.mattermostChannel', help: 'channels.mattermostChannelHelp', type: 'text', required: false, placeholder: 'ops-alerts' },
+    { key: 'username', label: 'channels.mattermostUsername', type: 'text', required: false, placeholder: 'Croncrow' },
+  ],
   ntfy: [
     { key: 'url', label: 'channels.ntfyServer', type: 'url', required: true, placeholder: 'https://ntfy.sh' },
     { key: 'topic', label: 'channels.topic', type: 'text', required: true, placeholder: 'croncrow-alerts' },
@@ -106,6 +157,8 @@ export const CHANNEL_ICON: Record<ChannelType, LucideIcon> = {
   webhook: Webhook,
   discord: MessageSquare,
   slack: Hash,
+  teams: UsersRound,
+  mattermost: MessageCircle,
   ntfy: BellRing,
   telegram: Send,
   gotify: Megaphone,

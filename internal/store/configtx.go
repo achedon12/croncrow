@@ -1,0 +1,94 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+// querier is what *sql.DB and *sql.Tx have in common: the writes that a
+// configuration import makes go through it, inside one transaction.
+type querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ConfigTx makes the changes of a configuration import, all in one
+// transaction: they are all saved, or none is.
+type ConfigTx struct {
+	tx *sql.Tx
+}
+
+// ApplyConfig runs fn in a transaction, committed when fn returns nil.
+func (s *Store) ApplyConfig(ctx context.Context, fn func(*ConfigTx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(&ConfigTx{tx: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SaveChannel creates (ID 0) or updates a channel.
+func (t *ConfigTx) SaveChannel(ctx context.Context, c *Channel) error {
+	return saveChannel(ctx, t.tx, c)
+}
+
+// SaveEscalationRule creates (ID 0) or updates an escalation rule.
+func (t *ConfigTx) SaveEscalationRule(ctx context.Context, r *EscalationRule) error {
+	return saveEscalationRule(ctx, t.tx, r)
+}
+
+// CreateSilence stores a silence.
+func (t *ConfigTx) CreateSilence(ctx context.Context, si *Silence) error {
+	return createSilence(ctx, t.tx, si)
+}
+
+// SaveRetentionRule creates a retention rule or changes its days.
+func (t *ConfigTx) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
+	return saveRetentionRule(ctx, t.tx, r)
+}
+
+// SaveStatusPage creates (ID 0, with PublicID set) or updates a status
+// page.
+func (t *ConfigTx) SaveStatusPage(ctx context.Context, p *StatusPage) error {
+	return saveStatusPage(ctx, t.tx, p)
+}
+
+// SetHostTags replaces a host's tags (already normalized).
+func (t *ConfigTx) SetHostTags(ctx context.Context, hostID int64, tags []string) error {
+	return replaceTags(ctx, t.tx, "host_tags", "host_id", hostID, tags)
+}
+
+// SetJobTags replaces a job's own tags (already normalized).
+func (t *ConfigTx) SetJobTags(ctx context.Context, jobID int64, tags []string) error {
+	return replaceTags(ctx, t.tx, "job_tags", "job_id", jobID, tags)
+}
+
+// SetSetting stores a setting.
+func (t *ConfigTx) SetSetting(ctx context.Context, key, value string) error {
+	_, err := t.tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+// configTables are the tables whose rows an import may delete.
+var configTables = map[string]bool{"channels": true, "escalation_rules": true, "silences": true, "retention_rules": true, "status_pages": true}
+
+// Delete deletes a row of one of the configuration tables.
+func (t *ConfigTx) Delete(ctx context.Context, table string, id int64) error {
+	if !configTables[table] {
+		return fmt.Errorf("not a configuration table: %s", table)
+	}
+	res, err := t.tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

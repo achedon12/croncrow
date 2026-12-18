@@ -23,6 +23,10 @@ type sessionDTO struct {
 	HasPassword bool `json:"has_password"`
 	// SSOLinked: an identity at the provider is linked to the account.
 	SSOLinked bool `json:"sso_linked"`
+	// TwoFactorSetupRequired: the server requires two-factor
+	// authentication and this session must set it up before anything
+	// else.
+	TwoFactorSetupRequired bool `json:"two_factor_setup_required"`
 }
 
 type userDTO struct {
@@ -43,6 +47,9 @@ type userDTO struct {
 	// SSOLinkAllowed: the next single sign-on with the account's
 	// verified email links it.
 	SSOLinkAllowed bool `json:"sso_link_allowed"`
+	// TwoFactor: the account has a second factor (an authenticator app
+	// or a passkey).
+	TwoFactor bool `json:"two_factor"`
 }
 
 // withOIDC adds the single sign-on state to an account.
@@ -72,10 +79,17 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	tfa, err := s.Store.TwoFactorUsers(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	self := sessionFrom(r.Context()).user.ID
 	out := make([]userDTO, 0, len(list))
 	for i := range list {
-		out = append(out, toUser(&list[i], owner, self).withOIDC(links[list[i].ID]))
+		d := toUser(&list[i], owner, self).withOIDC(links[list[i].ID])
+		d.TwoFactor = tfa[list[i].ID]
+		out = append(out, d)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -57,7 +57,15 @@ Times are Unix times in seconds.
 
 ## Grafana
 
-A **Stat** panel with the number of jobs that need a look:
+A ready-made dashboard,
+[croncrow-dashboard.json](/grafana/croncrow-dashboard.json), shows the jobs
+failing or missing runs, the hosts offline, the time since each job's last
+success, the hosts over time, the duration of the latest runs and the jobs
+missing the most runs, with a host filter. In Grafana, **Dashboards → New →
+Import**, upload the file and pick the Prometheus that scrapes Croncrow
+(Grafana 10 or later).
+
+Or build your own panels. A **Stat** panel with the number of jobs that need a look:
 
 ```txt
 count(croncrow_job_status{status=~"failing|missed"}) or vector(0)

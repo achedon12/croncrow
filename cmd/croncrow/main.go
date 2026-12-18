@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/achedon12/croncrow/internal/api"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/cli"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/otel"
 	"github.com/achedon12/croncrow/internal/store"
 	"github.com/achedon12/croncrow/internal/version"
 	"github.com/achedon12/croncrow/scripts"
@@ -28,10 +31,31 @@ func main() {
 		os.Stdout.WriteString(version.Version + "\n")
 		return
 	}
+	// The command-line client: "croncrow jobs", "croncrow config apply"...
+	// talk to this server (or the one CRONCROW_URL names).
+	if len(os.Args) > 1 && cli.IsCommand(os.Args[1]) {
+		os.Exit(cli.Main(os.Args[1:], localURL(os.Getenv("CRONCROW_ADDR"))))
+	}
 	if err := run(); err != nil {
 		slog.Error("croncrow stopped", "err", err)
 		os.Exit(1)
 	}
+}
+
+// localURL is the address of a server listening on addr, from this
+// machine (or container).
+func localURL(addr string) string {
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func run() error {
@@ -60,6 +84,11 @@ func run() error {
 	}
 	defer st.Close()
 
+	otelCfg, err := otel.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+
 	sender := notify.NewSender(cfg.Notify)
 	sender.SMTP = cfg.SMTP
 	sender.Log = log
@@ -75,6 +104,7 @@ func run() error {
 	})
 	srv := api.New(cfg, st, mon, log)
 	srv.InstallScript = scripts.InstallSh
+	srv.InstallScriptWindows = scripts.InstallWindowsPs1
 	srv.Backups = mon.Backups
 	if ui, ok := web.Dist(); ok {
 		srv.UI = ui
@@ -91,7 +121,23 @@ func run() error {
 	if needed {
 		srv.AnnounceSetup(ctx, os.Stderr, token)
 	}
+	var exporterDone chan struct{}
+	if otelCfg != nil {
+		exp := otel.New(*otelCfg, nil, log)
+		mon.Telemetry = exp
+		exporterDone = make(chan struct{})
+		go func() {
+			defer close(exporterDone)
+			exp.Run(ctx)
+		}()
+		log.Info("OpenTelemetry export on", "endpoint", otelCfg.Endpoint, "interval", otelCfg.Interval)
+	}
 	go mon.Run(ctx)
+	sshDone := make(chan struct{})
+	go func() {
+		srv.RunSSH(ctx)
+		close(sshDone)
+	}()
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
 
@@ -118,6 +164,12 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
+	stop() // ends the SSH polls
+	<-sshDone
 	mon.Wait()
+	if exporterDone != nil {
+		stop()
+		<-exporterDone
+	}
 	return nil
 }

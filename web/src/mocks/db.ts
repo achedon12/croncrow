@@ -1,6 +1,7 @@
 // In-memory state of the mock API. Mutable parts (account, channels, tokens,
 // settings, job changes) are kept in localStorage in the browser so the demo
 // survives a reload; fixtures are rebuilt from the current time on each load.
+import type { MockSshHost } from './sshHosts'
 import type {
   Alert,
   AuditEntry,
@@ -23,6 +24,7 @@ import type {
   Settings,
   TagCount,
   User,
+  NotifyPrefsInput,
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
@@ -54,6 +56,7 @@ import {
   type MockSilence,
 } from './extras'
 import { lintSchedule } from './lint'
+import { initialTwoFactor, type MockTwoFactor } from './v05'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -123,6 +126,10 @@ export interface MockState {
   role: Role
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { password: string })[]
+  /** The signed-in account's second factors. */
+  twoFactor: MockTwoFactor
+  /** The signed-in account's notification preferences (undefined: never saved). */
+  notifyPrefs?: NotifyPrefsInput & { email_verified: boolean }
   /** How one may sign in: the server's configuration. */
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */
@@ -137,6 +144,8 @@ export interface MockState {
   retentionRules: Omit<RetentionRule, 'job'>[]
   backups: Backup[]
   audit: AuditEntry[]
+  /** Agentless SSH hosts (mocks/sshHosts.ts); seeded on first use. */
+  sshHosts?: MockSshHost[]
 }
 
 function randomToken(length: number) {
@@ -177,6 +186,7 @@ export function freshState(now: Date, ready = false): MockState {
     retentionRules: initialRetentionRules(now),
     backups: initialBackups(now),
     audit: initialAudit(now),
+    twoFactor: initialTwoFactor(),
   }
 }
 
@@ -204,7 +214,7 @@ function initialUsers(now: Date): MockState['users'] {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
   return [
     { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, password: DEMO_ACCOUNT.password },
-    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password' },
+    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password', two_factor: true },
     { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, password: 'viewer-password' },
     { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, password: '' },
   ]

@@ -72,8 +72,12 @@ func (s *Store) RetentionRules(ctx context.Context) ([]RetentionRule, error) {
 // SaveRetentionRule creates a rule, or changes the days of the rule that
 // exists for the same job or tag.
 func (s *Store) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
+	return saveRetentionRule(ctx, s.DB, r)
+}
+
+func saveRetentionRule(ctx context.Context, db querier, r *RetentionRule) error {
 	var n int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM retention_rules`).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM retention_rules`).Scan(&n); err != nil {
 		return err
 	}
 	var job any
@@ -83,14 +87,14 @@ func (s *Store) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
 	var id int64
 	var err error
 	if r.Scope == RetentionJob {
-		err = s.DB.QueryRowContext(ctx, `SELECT id FROM retention_rules WHERE scope = 'job' AND job_id = ?`, job).Scan(&id)
+		err = db.QueryRowContext(ctx, `SELECT id FROM retention_rules WHERE scope = 'job' AND job_id = ?`, job).Scan(&id)
 	} else {
-		err = s.DB.QueryRowContext(ctx, `SELECT id FROM retention_rules WHERE scope = 'tag' AND tag = ?`, r.Tag).Scan(&id)
+		err = db.QueryRowContext(ctx, `SELECT id FROM retention_rules WHERE scope = 'tag' AND tag = ?`, r.Tag).Scan(&id)
 	}
 	switch {
 	case err == nil:
 		r.ID = id
-		_, err = s.DB.ExecContext(ctx, `UPDATE retention_rules SET days = ? WHERE id = ?`, r.Days, id)
+		_, err = db.ExecContext(ctx, `UPDATE retention_rules SET days = ? WHERE id = ?`, r.Days, id)
 		return err
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
@@ -99,7 +103,7 @@ func (s *Store) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
 		return ErrConflict
 	}
 	r.CreatedAt = time.Now().UTC()
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO retention_rules (scope, job_id, tag, days, created_at) VALUES (?, ?, ?, ?, ?)`,
+	res, err := db.ExecContext(ctx, `INSERT INTO retention_rules (scope, job_id, tag, days, created_at) VALUES (?, ?, ?, ?, ?)`,
 		r.Scope, job, r.Tag, r.Days, r.CreatedAt.Unix())
 	if err != nil {
 		return err

@@ -42,10 +42,13 @@ What Croncrow defends against, and how:
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
 | A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
 | An admin writing a webhook body template, or whoever takes over that account | read server data or the jobs' commands through the template, or make it loop or grow without end | templates only see a flat set of documented fields and use a short list of functions (no `print`, `printf`, `call`, `with`, variables, `define` or `template`); one `range` level, only over the digest's lists (10 items); 200 actions and 4 levels of parentheses at most; what functions build and the output capped at 64 KB each; rendering given up after 1 second, the functions failing at once after that; header values masked like the other secrets |
-| A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
+| A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only by default, limited to listing routes (no run output, settings, channels or tokens); the few [opt-in scopes](#api-token-scopes) open an exact list of routes and only while the token's creator is an admin; tokens are stored hashed, shown once, and revoked in one click |
+| A configuration file applied by an admin or a CI job | pull the server's secrets into a URL it controls | secrets are exported as references, which only resolve whole, on secret fields, from `CRONCROW_CFG_…` variables named after their channel ([configuration as code](./config-as-code.md#secrets)) |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
 | A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
 | A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
+| A monitored host polled over SSH, or someone in the middle | run commands of its choice through the server, impersonate the host, or reach internal addresses | only fixed, read-only commands, never built from data; host keys pinned and confirmed by an admin before anything runs, a changed key stops polling and raises an alert; time and output limits; the outbound address policy of notification channels, metadata addresses always refused ([agentless SSH hosts](./ssh.md)) |
+| Someone who gets a copy of the database or a backup | use the SSH keys it holds | private keys are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -136,10 +139,66 @@ statistics settings. Every route of the server declares who may call it, and a
 test walks the whole route table as an anonymous client, a viewer and an
 admin.
 
+### API token scopes
+
+An [API token](./api.md#api-tokens) reads, and nothing else, unless an admin
+gives it a scope when creating it. Each scope opens an exact list of routes,
+and the server's tests walk the whole route table to prove a token can call
+nothing beyond them:
+
+| Scope | Routes |
+|---|---|
+| `read` (every token) | the listing routes of [API tokens](./api.md#api-tokens) |
+| `runs:output` | `GET /api/runs/{id}` (a run with its output, which can hold secrets a job prints) |
+| `incidents:ack` | `POST /api/incidents/{id}/ack`, `POST /api/incidents/{id}/notes` |
+| `config:write` | `GET /api/config/export`, `POST /api/config/import` |
+
+- Only an admin creates tokens, and a token records who created it. A scope
+  works only while that account is an admin: demoting or removing it turns the
+  token back into a read-only one (`403` on the scoped routes). Tokens created
+  before scopes existed have no creator and stay read-only.
+- A token never reaches any other route that changes something (`401` or
+  `405`), however it is scoped.
+- Tokens are sent in the `Authorization` header, never in a cookie, so they
+  need no CSRF token; they are looked up by their SHA-256 hash.
+- The audit log names the token each change was made with, next to its
+  creator.
+
 Passwords are hashed with argon2id, and the session is an HttpOnly cookie.
 Use long, unique passwords: whoever signs in can see every job's command and
 output on every host, and an admin can turn full tracking on. A password
 reset by an admin, and removing an account, sign that account out everywhere.
+
+### Two-factor authentication
+
+Accounts that sign in with a password can add a second factor in
+**Settings → Account**: an authenticator app, passkeys, or both, with ten
+one-time recovery codes ([details](./two-factor.md)). Admins can require it
+for every password account in **Settings → Server**; such an account then
+reaches nothing but the setup until it has one.
+
+- A right password alone opens no session: it gives a pending sign-in, a
+  random cookie scoped to `/api/login/2fa` that lives 5 minutes and allows 5
+  codes. An account has one pending sign-in at a time and a client address
+  at most 5, so nobody fills the server's memory or crowds out other
+  people's sign-ins. Abandoned or failed second steps count against the
+  address's login limit.
+- Authenticator codes are checked in constant time, one step of clock drift
+  either way, and a code (time step) is accepted once. The TOTP secret is
+  stored in the database, like the channels' credentials: protect the data
+  folder and the backups.
+- Recovery codes have about 49 bits each, and only their SHA-256 is stored;
+  each works once.
+- Passkeys are checked by the server itself (no third-party library): the
+  challenge (single use, 5 minutes), the page origin, the relying party id
+  hash, user presence, the signature, and a signature counter that must go
+  up when the authenticator keeps one. They are bound to the host name the
+  browser shows: a passkey added through another address does not work.
+- Adding or removing a factor and drawing new recovery codes need the
+  current password, and are in the audit log. An admin can reset another
+  account's factors (lost phone and codes), which signs it out everywhere.
+- Accounts that sign in through single sign-on rely on their identity
+  provider's own second factor.
 
 ### Single sign-on
 
@@ -219,6 +278,57 @@ user with a read-only root filesystem and a ServiceAccount that can only
 `GET` requests, never follows redirects, and reads the token again before
 each request. Pod logs can hold secrets: they reach Croncrow like any job
 output, capped and kept for the retention period.
+
+### Windows
+
+On Windows the agent runs as the `croncrow-agent` service, as LocalSystem,
+and only reads:
+
+- the Task Scheduler's tasks, with `schtasks /query /xml ONE`;
+- their history, with `wevtutil`, from the system folder.
+
+Both run with fixed arguments, without a shell and without anything from the
+server. It never creates, changes or starts a task: run now, full tracking and
+crontab edits do not exist there.
+
+Every user can write to `C:\ProgramData`, so the agent's folder there is
+the security boundary:
+
+- The installer locks `C:\ProgramData\Croncrow` to SYSTEM and
+  Administrators before reading or writing anything in it.
+- It refuses a folder holding anything a non-admin owns or could change, and
+  never re-owns such files.
+- At every start the agent refuses a configuration file, configuration
+  folder or state folder that a non-admin owns, that grants access to
+  anyone else, or that is a link.
+- It opens its files without following reparse points.
+
+The details are in [Windows servers](./windows.md#security-of-the-configuration-folder).
+
+## Agent self-update
+
+[Self-update](./agent.md#updating-agents) is off unless `self_update: true` is
+in the host's `agent.yml`. When it is on:
+
+- Only admins can ask, in a signed-in session with its CSRF token. Viewers
+  and API tokens get `403`, and every request is in the audit log.
+- The server sends a version number and nothing else. The agent accepts only
+  a strict semantic version newer than its own, and builds the download
+  addresses itself, from the official GitHub repository. A compromised server
+  can at most make agents install a newer official release.
+- The agent installs nothing that fails one of these checks:
+  - the SHA-256 listed in the release's `checksums.txt`;
+  - the release's build provenance attestation, verified with sigstore-go
+    against the Sigstore public-good root. The certificate must come from
+    GitHub Actions' OIDC issuer for `release.yml` at that version's tag, the
+    attestation must be in the transparency log, and its subject must be the
+    binary's digest.
+- The new binary runs once with `version` before it replaces the old one,
+  atomically.
+- The agent refuses to update a binary that a package owns, a binary in a
+  folder it cannot write to, or a binary in cluster mode.
+- On Linux, the service can write to `/usr/local/bin` only when self-update
+  is on, through a drop-in that the install script adds.
 
 ## Run now
 
@@ -413,6 +523,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Accepted run start times | from the retention period ago to 1 day ahead; an end never before its start, never in the future | fixed |
 | Problem notifications per job | one per 15 minutes, then a "flapping" summary | `CRONCROW_ALERT_THROTTLE_MINUTES` (`0`: every change) |
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
+| Configuration import | 1 MB file, 500 objects per section, 50 problems listed | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
@@ -429,6 +540,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Agent requests | 200 runs and 2 MB (encoded) each | fixed |
 | Agent offline spool | 10000 batches, 256 MB, 8 MB per file | fixed |
 | Crontab backups | the 10 newest per crontab | fixed |
+| SSH hosts | 200 per server, polled 4 at a time and never one twice at once, every 60 to 3600 seconds; 10 s to connect and sign in, 30 s and 4 MiB of output per command, 2 minutes per poll; a pasted key 16 KiB | per host: `interval_seconds` |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -436,7 +548,10 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
 `CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
-`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), the single sign-on
+`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
+(which encrypts the private keys of [SSH hosts](./ssh.md)), the `CRONCROW_CFG_…`
+variables that [configuration files](./config-as-code.md#secrets) refer to
+(the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
 agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
 is in the [reference](./api.md#configuration).
@@ -451,9 +566,11 @@ as described in the [security policy](../SECURITY.md).
 Every agent binary, every agent package (`.deb`, `.rpm`) and the
 `checksums.txt` of a release carry a build provenance attestation, signed without a long-lived key through GitHub's OIDC
 token and Sigstore: it proves the file was built by this repository's release
-workflow for that tag. The install script checks the binary against
-`checksums.txt` (and stops if it cannot), but does not check the attestation,
-so that it only needs a shell, `curl` or `wget` and `sha256sum`. To check it
+workflow for that tag (the Windows binary, `croncrow-agent-windows-amd64.exe`,
+included). The install scripts check the binary against
+`checksums.txt` (and stop if they cannot), but do not check the attestation,
+so that they only need a shell, `curl` or `wget` and `sha256sum` (PowerShell on
+Windows); the agent's [self-update](#agent-self-update) checks both. To check it
 yourself, with the [GitHub CLI](https://cli.github.com/):
 
 ```bash

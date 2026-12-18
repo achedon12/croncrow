@@ -188,6 +188,13 @@ function CreatedDialog({ token, onClose }: { token: CreatedEnrollmentToken | nul
             <CodeBox text={token.install_command} testId="install-command" />
             <p className="mt-2 text-13 text-fg-3">{t('agents.installHelp')}</p>
           </div>
+          {token.install_command_windows ? (
+            <div>
+              <h3 className="mb-1.5 text-13 font-medium text-fg">{t('agents.installCommandWindows')}</h3>
+              <CodeBox text={token.install_command_windows} testId="install-command-windows" prompt={false} />
+              <p className="mt-2 text-13 text-fg-3">{t('agents.installHelpWindows')}</p>
+            </div>
+          ) : null}
           <div>
             <h3 className="mb-1.5 text-13 font-medium text-fg">{t('agents.token')}</h3>
             <CodeBox text={token.token} testId="enrollment-token" prompt={false} />

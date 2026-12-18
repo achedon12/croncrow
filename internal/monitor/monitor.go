@@ -36,6 +36,9 @@ type Settings struct {
 	// Backups: one every BackupIntervalHours (0: off), BackupKeep kept.
 	BackupIntervalHours int
 	BackupKeep          int
+	// Require2FA: accounts that sign in with a password must set up a
+	// second factor.
+	Require2FA bool
 }
 
 // Setting keys in the store.
@@ -52,6 +55,7 @@ const (
 	KeyAuditRetention = "audit_retention_days"
 	KeyBackupInterval = "backup_interval_hours"
 	KeyBackupKeep     = "backup_keep"
+	KeyRequire2FA     = "require_2fa"
 )
 
 // Default digest slot: Monday at 08:00.
@@ -92,6 +96,7 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		AuditRetentionDays:  atoi(KeyAuditRetention, orDefault(d.AuditRetentionDays, 365)),
 		BackupIntervalHours: atoi(KeyBackupInterval, d.BackupIntervalHours),
 		BackupKeep:          atoi(KeyBackupKeep, orDefault(d.BackupKeep, 3)),
+		Require2FA:          s.Setting(ctx, KeyRequire2FA, "false") == "true",
 	}
 }
 
@@ -135,6 +140,9 @@ type Monitor struct {
 	HostQueueSize int
 	// Backups makes the scheduled database backups; nil: none.
 	Backups *backup.Manager
+	// Telemetry gets every finished or missed run (the OpenTelemetry
+	// export); nil: none.
+	Telemetry RunObserver
 
 	wg        sync.WaitGroup
 	startOnce sync.Once
@@ -321,6 +329,8 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		m.log().Error("channels", "err", err)
 		return
 	}
+	deliveries := make([]delivery, 0, len(channels))
+	personal := m.personal(ctx, &msg, tags)
 	for i := range channels {
 		c := channels[i]
 		// The weekly digest is about the whole fleet: a channel that asked
@@ -328,7 +338,13 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
 			continue
 		}
-		d := delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID}
+		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
+	}
+	for _, p := range personal {
+		deliveries = append(deliveries, delivery{channel: p, msg: personalMessage(msg), hostID: hostID})
+	}
+	for _, d := range deliveries {
+		c := d.channel
 		if m.Sync {
 			m.deliver(d)
 			continue
@@ -375,7 +391,10 @@ func (m *Monitor) deliver(d delivery) {
 	if err != nil {
 		m.log().Warn("notification failed", "channel", d.channel.Name, "err", err)
 	}
-	_ = m.Store.ChannelDelivered(sctx, d.channel.ID, err)
+	// Personal email routes are not channels.
+	if d.channel.ID != 0 {
+		_ = m.Store.ChannelDelivered(sctx, d.channel.ID, err)
+	}
 }
 
 // raiseJob raises a job alert, within the throttle: see Monitor.Throttle.
@@ -492,11 +511,19 @@ func jobContext(j *store.Job) string {
 	return strings.Join(parts, "\n")
 }
 
+// RunObserver is told about every finished or missed run.
+type RunObserver interface {
+	ObserveRun(j *store.Job, r *store.Run)
+}
+
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
 	if up.Finished {
 		m.checkFinishedDuration(ctx, job, run)
+		if m.Telemetry != nil {
+			m.Telemetry.ObserveRun(job, run)
+		}
 	}
 	switch run.Status {
 	case store.StatusFailed:
@@ -586,7 +613,9 @@ const maxMissedPerSweep = 3
 //
 // Cron schedules are evaluated in the job's time zone (CRON_TZ or the
 // CronJob's spec.timeZone, else the host's). Systemd timers use the next
-// elapse time reported by the agent. Suspended CronJobs are skipped.
+// elapse time reported by the agent. Suspended CronJobs and disabled
+// Windows tasks are skipped, and so are Windows tasks whose triggers have
+// no calendar (their schedule is a description, which does not parse).
 // Detection only starts once a job has been seen running at least once
 // (or is fully tracked): if the cron daemon does not log its starts, a
 // job would otherwise look missed forever. The window never goes past the
@@ -628,11 +657,12 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
-		case protocol.JobK8sCronJob, protocol.JobOfelia:
+		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask:
 			switch {
 			case j.Suspended:
-				// Nothing is expected while a CronJob is suspended, nor
-				// for the time it was: the check resumes from now.
+				// Nothing is expected while a CronJob is suspended (or a
+				// Windows task disabled), nor for the time it was: the
+				// check resumes from now.
 				until := minTime(now, seen).Add(-grace)
 				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
 			case j.Period() > 0:
@@ -772,6 +802,9 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	if err != nil {
 		m.log().Error("missed run not recorded", "job", j.ID, "err", err)
 		return
+	}
+	if m.Telemetry != nil {
+		m.Telemetry.ObserveRun(j, run)
 	}
 	inc := m.recordIncident(ctx, j, store.EventMissed, run.ID)
 	if j.AlertState == "missed" {

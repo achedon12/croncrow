@@ -1,4 +1,7 @@
 import type {
+  NotifyPrefs,
+  NotifyPrefsInput,
+  AgentUpdateInfo,
   AuditEntry,
   AuditFilters,
   Backup,
@@ -20,6 +23,8 @@ import type {
   Storage,
   Alert,
   ApiToken,
+  ApiTokenScope,
+  ConfigResult,
   AuthMethods,
   Calendar,
   JobSettingsInput,
@@ -53,7 +58,16 @@ import type {
   User,
   UserInput,
   SettingsInput,
+  PasskeyCreationOptions,
+  PasskeyRequestOptions,
+  RecoveryCodes,
+  TotpSetup,
+  TwoFactorMethods,
+  TwoFactorState,
+  Trend,
+  Heatmap,
 } from './types'
+import type { PasskeyAssertion } from './passkeys'
 
 /** An error answered by the server (`{"error": "message"}` with a 4xx/5xx status). */
 export class ApiError extends Error {
@@ -69,6 +83,17 @@ export class ApiError extends Error {
   }
 }
 
+/** An import refused by the server, with every problem found in the file. */
+export class ConfigProblems extends ApiError {
+  readonly problems: string[]
+
+  constructor(status: number, message: string, problems: string[]) {
+    super(status, message)
+    this.name = 'ConfigProblems'
+    this.problems = problems
+  }
+}
+
 /** The request never got an answer (server down, offline, CORS…). */
 export class NetworkError extends Error {
   constructor(cause: unknown) {
@@ -79,9 +104,17 @@ export class NetworkError extends Error {
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 // A 401 on these is an answer ("not signed in", "wrong password"), not an expired session.
-const AUTH_PATHS = new Set(['/api/session', '/api/login', '/api/setup', '/api/account'])
+const AUTH_PATHS = new Set([
+  '/api/session',
+  '/api/login',
+  '/api/login/2fa',
+  '/api/login/2fa/passkey',
+  '/api/login/2fa/passkey/options',
+  '/api/setup',
+  '/api/account',
+])
 // No session exists yet when these are called, so there is no CSRF token to send.
-const CSRF_EXEMPT = new Set(['/api/login', '/api/setup'])
+const CSRF_EXEMPT = new Set(['/api/login', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
 
 let csrfToken: string | null = null
 let unauthorizedHandler: (() => void) | null = null
@@ -169,7 +202,30 @@ export const api = {
   authMethods: () => request<AuthMethods>('GET', '/api/auth/methods'),
   setup: (setupToken: string, email: string, password: string) =>
     request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
-  login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
+  /** Signs in; a second factor set up on the account answers with the methods that finish it. */
+  login: (email: string, password: string) =>
+    request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login', { email, password }),
+  loginTwoFactor: (body: { code?: string; recovery_code?: string }) => request<undefined>('POST', '/api/login/2fa', body),
+  loginPasskeyOptions: () => request<PasskeyRequestOptions>('POST', '/api/login/2fa/passkey/options'),
+  loginPasskey: (assertion: PasskeyAssertion) => request<undefined>('POST', '/api/login/2fa/passkey', assertion),
+  notifyPrefs: () => request<NotifyPrefs>('GET', '/api/account/notifications'),
+  saveNotifyPrefs: (input: NotifyPrefsInput) => request<NotifyPrefs>('PUT', '/api/account/notifications', input),
+  sendEmailConfirmation: () => request<undefined>('POST', '/api/account/notifications/verify'),
+  twoFactor: () => request<TwoFactorState>('GET', '/api/account/2fa'),
+  setupTotp: (currentPassword: string) => request<TotpSetup>('POST', '/api/account/2fa/totp', { current_password: currentPassword }),
+  confirmTotp: (code: string) => request<RecoveryCodes>('POST', '/api/account/2fa/totp/confirm', { code }),
+  disableTotp: (currentPassword: string) => request<undefined>('DELETE', '/api/account/2fa/totp', { current_password: currentPassword }),
+  regenerateRecoveryCodes: (currentPassword: string) =>
+    request<RecoveryCodes>('POST', '/api/account/2fa/recovery-codes', { current_password: currentPassword }),
+  passkeyOptions: (currentPassword: string) =>
+    request<PasskeyCreationOptions>('POST', '/api/account/2fa/passkeys/options', { current_password: currentPassword }),
+  addPasskey: (body: { name: string; client_data_json: string; attestation_object: string }) =>
+    request<RecoveryCodes>('POST', '/api/account/2fa/passkeys', body),
+  deletePasskey: (id: number, currentPassword: string) =>
+    request<undefined>('DELETE', `/api/account/2fa/passkeys/${id}`, { current_password: currentPassword }),
+  jobTrends: (id: number, days: number) => request<Trend>('GET', `/api/jobs/${id}/trends`, undefined, { days }),
+  hostHeatmap: (id: number, days: number, tz?: string) => request<Heatmap>('GET', `/api/hosts/${id}/heatmap`, undefined, { days, tz }),
+  resetUserTwoFactor: (id: number) => request<undefined>('POST', `/api/users/${id}/2fa/reset`),
   logout: () => request<undefined>('POST', '/api/logout'),
   session: () => request<Session>('GET', '/api/session'),
   updateAccount: (body: { current_password: string; email?: string; new_password?: string }) =>
@@ -188,6 +244,8 @@ export const api = {
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
   updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
+  requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
   tags: () => request<TagCount[]>('GET', '/api/tags'),
 
   jobs: (filters: JobFilters, perPage: number) =>
@@ -249,7 +307,7 @@ export const api = {
   allPushDevices: () => request<PushDevice[]>('GET', '/api/push/all-subscriptions'),
   removeAnyPushDevice: (id: number) => request<undefined>('DELETE', `/api/push/all-subscriptions/${id}`),
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
-  createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),
+  createApiToken: (name: string, scopes: ApiTokenScope[] = []) => request<ApiToken>('POST', '/api/api-tokens', { name, scopes }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),
 
   stats: () => request<StatsState>('GET', '/api/stats'),
@@ -313,6 +371,44 @@ export const api = {
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
 
+  configExportUrl: '/api/config/export',
+  importConfig: (yaml: string, dryRun: boolean, prune: boolean) => importConfig(yaml, dryRun, prune),
+
   settings: () => request<Settings>('GET', '/api/settings'),
   updateSettings: (body: SettingsInput) => request<Settings>('PUT', '/api/settings', body),
+}
+
+/** Sends a configuration file (YAML) to the server: a dry run answers the changes, otherwise they are applied. */
+async function importConfig(yaml: string, dryRun: boolean, prune: boolean): Promise<ConfigResult> {
+  await ensureCsrf()
+  const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/yaml' }
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  let response: Response
+  try {
+    response = await fetch(withQuery('/api/config/import', { dry_run: dryRun, prune }), {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: yaml,
+    })
+  } catch (error) {
+    throw new NetworkError(error)
+  }
+  let data: { error?: unknown; problems?: unknown } | ConfigResult | undefined
+  try {
+    data = (await response.json()) as typeof data
+  } catch {
+    data = undefined
+  }
+  if (!response.ok) {
+    const answer = (data ?? {}) as { error?: unknown; problems?: unknown }
+    const message = typeof answer.error === 'string' && answer.error ? answer.error : response.statusText || `HTTP ${response.status}`
+    if (response.status === 401) {
+      csrfToken = null
+      unauthorizedHandler?.()
+    }
+    const problems = Array.isArray(answer.problems) ? answer.problems.filter((p): p is string => typeof p === 'string') : []
+    throw new ConfigProblems(response.status, message, problems.length ? problems : [message])
+  }
+  return data as ConfigResult
 }

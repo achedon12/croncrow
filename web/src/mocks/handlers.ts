@@ -8,6 +8,11 @@ import { HOSTS, JOBS, nextRuns } from './fixtures'
 import { lintSchedule } from './lint'
 import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
 import { backupView, patternError, settingsError, v04Handlers } from './v04Handlers'
+import { passwordAccepted, twoFactorSetupRequired, v05Handlers } from './v05Handlers'
+import { twoFactorEnabled } from './v05'
+import { v05CliHandlers } from './v05cli'
+import { agentUpdateHandlers } from './agentUpdate'
+import { sshHostHandlers } from './sshHosts'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -38,10 +43,19 @@ export function maskUrl(value: string): string {
   }
 }
 
+/** Teams and Mattermost URLs are the credential: only the host is shown. */
+function maskWholeUrl(value: string): string {
+  try {
+    return `${new URL(value).origin}/${MASK}`
+  } catch {
+    return MASK
+  }
+}
+
 function maskChannel(channel: Channel): Channel {
   const config = { ...channel.config }
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
-  if (config.url) config.url = maskUrl(config.url)
+  if (config.url) config.url = channel.type === 'teams' || channel.type === 'mattermost' ? maskWholeUrl(config.url) : maskUrl(config.url)
   return maskChannelHeaders({ ...channel, config })
 }
 
@@ -91,7 +105,8 @@ export function createHandlers(db: MockDb) {
 
   const userView = (u: MockState['users'][number]): User => {
     const { password, ...rest } = u
-    return { ...rest, has_password: password !== '', self: u.id === db.state.users[0]?.id }
+    const self = u.id === db.state.users[0]?.id
+    return { ...rest, has_password: password !== '', self, two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor) }
   }
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
@@ -149,6 +164,8 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
+    // Before the hosts' own routes: SSH hosts join the host list and pages.
+    ...sshHostHandlers(db, authed, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -172,6 +189,8 @@ export function createHandlers(db: MockDb) {
       if (body.email?.toLowerCase() !== db.state.email.toLowerCase() || body.password !== db.state.password) {
         return error(401, 'invalid email or password')
       }
+      const second = passwordAccepted(db)
+      if (second) return second
       db.state.signedIn = true
       db.newCsrf()
       db.save()
@@ -194,6 +213,7 @@ export function createHandlers(db: MockDb) {
             csrf_token: db.state.csrf,
             has_password: true,
             sso_linked: db.state.ssoLinked,
+            two_factor_setup_required: twoFactorSetupRequired(db),
           })
         : error(401, 'not signed in'),
     ),
@@ -645,6 +665,7 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
+    ...v05CliHandlers(db, adminOnly),
     http.get('/api/api-tokens', adminOnly(() => HttpResponse.json(db.state.apiTokens))),
     http.post(
       '/api/api-tokens',
@@ -829,6 +850,8 @@ export function createHandlers(db: MockDb) {
     ),
 
     ...v04Handlers(db, authed, adminOnly),
+    ...v05Handlers(db, authed, adminOnly),
+    ...agentUpdateHandlers(db, authed, adminOnly),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',
@@ -843,6 +866,9 @@ export function createHandlers(db: MockDb) {
           backup_error: _backupError,
           ...changes
         } = body
+        if (changes.require_2fa && !db.state.settings.require_2fa && !twoFactorEnabled(db.state.twoFactor)) {
+          return error(409, 'set up two-factor authentication on your own account first')
+        }
         const invalid = settingsError(changes)
         if (invalid) return error(400, invalid)
         db.state.settings = { ...db.state.settings, ...changes }

@@ -44,6 +44,8 @@ export interface MockApiToken {
   prefix: string
   created_at: string
   last_used_at: string | null
+  scopes?: string[]
+  owner?: string
 }
 
 export function initialChecks(now: Date): MockCheck[] {

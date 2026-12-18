@@ -444,7 +444,7 @@ func (s *Server) oidcSignIn(w http.ResponseWriter, r *http.Request, code string,
 	}
 	_ = s.Store.TouchUserLogin(r.Context(), u.ID, time.Now())
 	s.setDeviceCookie(w, r, u)
-	if _, err := s.startSession(w, r, u); err != nil {
+	if _, err := s.startSession(w, r, u, store.SessionSSO); err != nil {
 		s.Log.Error("single sign-on: session not started", "err", err)
 		return ssoFailed
 	}

@@ -53,6 +53,18 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # The agent also runs on Windows: everything must build and vet there,
+      # tests included (they only run on Linux).
+      - name: Windows (cross-compile, go vet)
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go build -o /dev/null ./cmd/croncrow-agent
+          go test -c -o /dev/null ./internal/agent ./internal/schtasks ./internal/selfupdate
+
       - name: go test (race detector, coverage)
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
