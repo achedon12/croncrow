@@ -71,6 +71,12 @@ Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 |---|---|---|
 | <img src="docs/public/screenshots/jobs.png" alt="Jobs list with filters"> | <img src="docs/public/screenshots/job-dark.png" alt="Job detail in dark mode with run history and log viewer"> | <img src="docs/public/screenshots/mobile-overview.png" alt="Overview on a phone" width="220"> |
 
+<p align="center">
+  <img src="docs/public/screenshots/themes.png" alt="The overview in the five themes: Crow, Fjord, Forest, Dusk and Mono, in light and dark" width="100%">
+</p>
+
+Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and seven languages.
+
 ## Quick start
 
 ### 1. The server
