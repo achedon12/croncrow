@@ -199,7 +199,7 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
 | POST | `/heartbeat` | `{"host":HostInfo,"spool_size"}` | `{"heartbeat_interval","instructions":[Instruction]}` |
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
-| POST | `/events` | `{"runs":[RunEvent]}` | `{"accepted","ignored"}` |
+| POST | `/events` | `{"runs":[RunEvent],"inbox_uid"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
@@ -227,7 +227,12 @@ Volume limits keep one host from filling the server's disk: a job keeps at most
 creates at most `CRONCROW_MAX_RUNS_PER_HOST_DAY` runs per 24 hours, and stores
 at most `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` of output per 24 hours (output
 beyond it is dropped and the run marked `output_truncated`). Runs over a limit
-are counted in `ignored`; updates of runs that already exist still apply.
+are counted in `ignored`; updates of runs that already exist still apply. The
+daily budgets are reserved atomically per event. `inbox_uid` is set by the agent
+on runs it forwards from the inbox of a non-root local user (the uid it checked
+with `fstat`): those runs are charged to that user's own daily budget (same
+limits), never to the host's, so one local user cannot use up the budget that
+root's jobs and the journal runs rely on.
 
 `Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
 applies it only when `allow_crontab_edits` is true, edits only the matching

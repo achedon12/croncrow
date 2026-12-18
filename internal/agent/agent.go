@@ -391,7 +391,11 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			log.Warn("dropping inbox runs out of the accepted time range or beyond the per-user limit", "uid", uid, "dropped", dropped)
 		}
 		if len(ok) > 0 {
-			if _, err := a.Client.Events(ctx, protocol.EventsRequest{Runs: ok}); err != nil {
+			batch := protocol.EventsRequest{Runs: ok}
+			if uid != 0 {
+				batch.InboxUID = &uid
+			}
+			if _, err := a.Client.Events(ctx, batch); err != nil {
 				if permanent(err) {
 					log.Warn("server rejected inbox file", "file", f.Path, "err", err)
 					a.Inbox.Remove(f)

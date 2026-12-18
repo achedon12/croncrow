@@ -186,6 +186,12 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 	limit := s.Config.OutputLimitKB * 1024
 	now := time.Now()
 	retention := s.Monitor.Settings(ctx).RetentionDays
+	// Runs a non-root local user forwarded through the inbox are charged
+	// to that user's own budget, never to the host's system jobs.
+	pool := systemBudget(id)
+	if req.InboxUID != nil && *req.InboxUID != 0 {
+		pool.uid = int64(*req.InboxUID)
+	}
 	for _, ev := range req.Runs {
 		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" || !runTimesOK(ev, now, retention) {
 			resp.Ignored++
@@ -212,34 +218,23 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour}
-		s.budgets.mu.Lock()
-		hb := s.budgets.current(id, now)
-		if n := s.Config.MaxRunsPerHostDay; n > 0 && hb.runs >= n {
-			opts.NoNewRuns = true
-		}
-		if mb := s.Config.MaxOutputMBPerHostDay; mb > 0 {
-			opts.LimitOutput = true
-			opts.OutputBudget = int(max(int64(mb)<<20-hb.bytes, 0))
-		}
-		s.budgets.mu.Unlock()
+		res := s.budgets.reserve(pool, now, s.Config.MaxRunsPerHostDay, int64(s.Config.MaxOutputMBPerHostDay)<<20, len(ev.Output))
+		opts.NoNewRuns = !res.run
+		opts.LimitOutput, opts.OutputBudget = res.limit, res.bytes
 		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, opts)
-		if errors.Is(err, store.ErrRunLimit) {
-			resp.Ignored++
-			s.warnLimit(id, "run limit reached: runs ignored (see CRONCROW_MAX_RUNS_PER_JOB_HOUR and CRONCROW_MAX_RUNS_PER_HOST_DAY)", "job", job.ID)
-			continue
-		}
 		if err != nil {
+			s.budgets.settle(res, false, 0)
+			if errors.Is(err, store.ErrRunLimit) {
+				resp.Ignored++
+				s.warnLimit(pool, "run limit reached: runs ignored (see CRONCROW_MAX_RUNS_PER_JOB_HOUR and CRONCROW_MAX_RUNS_PER_HOST_DAY)", "job", job.ID)
+				continue
+			}
 			s.internalError(w, r, err)
 			return
 		}
-		s.budgets.mu.Lock()
-		if up.Created {
-			hb.runs++
-		}
-		hb.bytes += int64(up.OutputAdded)
-		s.budgets.mu.Unlock()
-		if opts.LimitOutput && up.OutputAdded < len(ev.Output) && opts.OutputBudget < len(ev.Output) {
-			s.warnLimit(id, "daily output budget used up: output dropped (see CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY)")
+		s.budgets.settle(res, up.Created, up.OutputAdded)
+		if res.limit && res.bytes < len(ev.Output) && up.OutputAdded < len(ev.Output) {
+			s.warnLimit(pool, "daily output budget used up: output dropped (see CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY)")
 		}
 		resp.Accepted++
 		// Reload the job: its alert state may have changed with this run.
@@ -250,16 +245,14 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// warnLimit logs a limit reached by a host, once per host and budget
-// window.
-func (s *Server) warnLimit(hostID int64, msg string, args ...any) {
-	s.budgets.mu.Lock()
-	hb := s.budgets.current(hostID, time.Now())
-	warned := hb.warned
-	hb.warned = true
-	s.budgets.mu.Unlock()
-	if !warned {
-		s.Log.Warn(msg, append([]any{"host_id", hostID}, args...)...)
+// warnLimit logs a limit reached by a budget, once per budget window.
+func (s *Server) warnLimit(k budgetKey, msg string, args ...any) {
+	if s.budgets.warnOnce(k, time.Now()) {
+		attrs := []any{"host_id", k.host}
+		if k.uid >= 0 {
+			attrs = append(attrs, "inbox_uid", k.uid)
+		}
+		s.Log.Warn(msg, append(attrs, args...)...)
 	}
 }
 

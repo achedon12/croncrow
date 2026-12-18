@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -552,6 +553,77 @@ func TestRunVolumeLimits(t *testing.T) {
 	_ = e.server.Store.DB.QueryRow(`SELECT output_truncated FROM runs WHERE agent_run_id = ?`, last.RunID).Scan(&trunc)
 	if trunc != 1 {
 		t.Error("run over the budget not marked truncated")
+	}
+}
+
+func TestInboxRunsHaveTheirOwnBudget(t *testing.T) {
+	e := newEnv(t)
+	e.server.Config.MaxRunsPerHostDay = 3
+	e.setup()
+	_, key := e.enroll()
+	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "root-backup", Type: protocol.JobCron, Schedule: "* * * * *", Command: "backup", User: "root"},
+		{Key: "user-job", Type: protocol.JobCron, Schedule: "* * * * *", Command: "mine", User: "mallory"},
+	}}), 204)
+	now := time.Now().UTC()
+	send := func(uid *uint32, job string, ids ...string) protocol.EventsResponse {
+		t.Helper()
+		req := protocol.EventsRequest{InboxUID: uid}
+		for i, id := range ids {
+			req.Runs = append(req.Runs, protocol.RunEvent{RunID: id, JobKey: job, Source: protocol.SourceWrapper, StartedAt: now.Add(-time.Duration(i) * time.Minute)})
+		}
+		r := e.agent(key, "/events", req)
+		expect(t, r, 200)
+		var er protocol.EventsResponse
+		r.json(t, &er)
+		return er
+	}
+	mallory := uint32(1001)
+	// A local user uses up their own budget...
+	if er := send(&mallory, "user-job", "1", "2", "3", "4", "5"); er.Accepted != 3 || er.Ignored != 2 {
+		t.Fatalf("inbox: %+v", er)
+	}
+	// ...and root's jobs are still monitored.
+	if er := send(nil, "root-backup", "a", "b", "c"); er.Accepted != 3 {
+		t.Fatalf("system runs starved: %+v", er)
+	}
+	if er := send(nil, "root-backup", "d"); er.Ignored != 1 {
+		t.Fatalf("system budget not enforced: %+v", er)
+	}
+}
+
+func TestBudgetReservationIsAtomic(t *testing.T) {
+	var b budgets
+	k := systemBudget(1)
+	now := time.Now()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	runs, bytes := 0, 0
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := b.reserve(k, now, 10, 1000, 300)
+			created := r.run
+			b.settle(r, created, r.bytes)
+			mu.Lock()
+			if created {
+				runs++
+			}
+			bytes += r.bytes
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if runs != 10 || bytes != 1000 {
+		t.Fatalf("runs = %d, bytes = %d", runs, bytes)
+	}
+	// What an event does not use is given back.
+	var b2 budgets
+	r := b2.reserve(k, now, 1, 1000, 500)
+	b2.settle(r, false, 100)
+	if r2 := b2.reserve(k, now, 1, 1000, 1000); !r2.run || r2.bytes != 900 {
+		t.Fatalf("after refund: %+v", r2)
 	}
 }
 
