@@ -35,6 +35,10 @@ always run on their own at startup; back up the data folder first all the same.
   `CRONCROW_METRICS_TOKEN` (requests must bear it): each job's status, last
   run, last success, duration and missed runs, and whether each host is
   online. The docs give a scrape configuration and Grafana panel queries.
+- **Anonymous statistics**, on by default with an off switch: once a day, a
+  random id, the version, the system and coarse usage ranges (no host name,
+  command or address). `CRONCROW_ANONYMOUS_STATS=false` or Settings turns them
+  off; the interface says so once, and Settings shows the exact body sent.
 - **Telegram, Gotify, Matrix and Pushover** notification channels, with the
   same address checks as webhooks, their tokens masked once saved, and a test
   button.

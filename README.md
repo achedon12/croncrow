@@ -65,6 +65,12 @@ to touch a single job:
 
 Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 
+📊 **Privacy note:** the server sends anonymous statistics to the project, on by
+default: once a day a random id, the version, the system and a few coarse usage
+ranges (how many hosts and jobs, which kinds of channels). Never a host name,
+command or address. `CRONCROW_ANONYMOUS_STATS=false` or one switch in Settings
+turns them off. See [Security](docs/security.md#anonymous-statistics).
+
 ## Screenshots
 
 <p align="center">

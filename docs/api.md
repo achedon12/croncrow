@@ -253,6 +253,18 @@ their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
 Redirects are not followed. Alert texts never contain the job's command (it may
 hold secrets): they carry the label, host, schedule and a link to the job.
 
+### Anonymous statistics
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/stats` | | `Stats` |
+| PUT | `/api/stats` | `{"enabled":bool}` | `Stats`; `409` when `CRONCROW_ANONYMOUS_STATS` is set |
+| POST | `/api/stats/dismiss` | | `204`, answers the one-time notice |
+
+`Stats`: `{"source":"env"|"owner"|"default","enabled","notice","url","user_agent",
+"body"|null,"last":{"at","ok","body"}|null}`: `body` is what the next ping
+sends, `last` the one last sent. Session only.
+
 ### Silences
 
 | Method | Path | Body | Response |
@@ -417,6 +429,8 @@ The server is configured with environment variables.
 |---|---|---|
 | `CRONCROW_ADDR` | `:8080` | Listen address. |
 | `CRONCROW_DATA_DIR` | `/data` | Directory of the SQLite database (`croncrow.db`). |
+| `CRONCROW_ANONYMOUS_STATS` | on | `false` turns the [anonymous statistics](./configuration.md#anonymous-statistics) off and deletes their identifier, `true` keeps them on; when set, the switch in Settings is read-only. |
+| `CRONCROW_STATS_URL` | `https://stats.leoderoin.fr` | Where the anonymous statistics go (`https://` only, no user name, query or fragment). |
 | `CRONCROW_SETUP_TOKEN` | random | Token required by the first-run setup (16 characters or more). Without it, a random token is drawn at every start while no admin exists, printed with the setup address and written to `<data dir>/setup-token`. |
 | `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). Letters, digits and `. - _ ~ : / %` only (also for the setting). |
 | `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
