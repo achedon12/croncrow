@@ -31,6 +31,11 @@ is reached through the reverse proxy of step 2, never around it. To try
 Croncrow on a machine with no proxy, browse to `http://localhost:8080` from that
 machine, or through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`).
 
+The image is on Docker Hub (`achedon12/croncrow`) and, for releases after 0.1.0,
+on the GitHub Container Registry too (`ghcr.io/achedon12/croncrow`), with the
+same tags: replace one name with the other anywhere on this page if you prefer
+GitHub's registry.
+
 Or with Docker Compose, in a `compose.yaml`:
 
 ```yaml

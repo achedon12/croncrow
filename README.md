@@ -9,11 +9,15 @@ Self-hosted monitoring for cron jobs and systemd timers: last and next run,
 failures, missed runs and logs, for a whole fleet of Linux servers.
 Free and open source.
 
-[![Tests](https://github.com/achedon12/croncrow/actions/workflows/tests.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/tests.yml)
-[![Quality](https://github.com/achedon12/croncrow/actions/workflows/quality.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/quality.yml)
-[![Security](https://github.com/achedon12/croncrow/actions/workflows/security.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/security.yml)
+[![Tests](https://github.com/achedon12/croncrow/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/achedon12/croncrow/actions/workflows/tests.yml)
+[![Quality](https://github.com/achedon12/croncrow/actions/workflows/quality.yml/badge.svg?branch=main)](https://github.com/achedon12/croncrow/actions/workflows/quality.yml)
+[![Security](https://github.com/achedon12/croncrow/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/achedon12/croncrow/actions/workflows/security.yml)
 [![Release](https://img.shields.io/github/v/release/achedon12/croncrow)](https://github.com/achedon12/croncrow/releases)
-[![Docker pulls](https://img.shields.io/docker/pulls/achedon12/croncrow)](https://hub.docker.com/r/achedon12/croncrow)
+[![GHCR pulls](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fachedon12%2Fcroncrow%2Fbadges%2Fghcr-pulls.json&cacheSeconds=3600)](https://github.com/achedon12/croncrow/pkgs/container/croncrow)
+[![Docker Hub pulls](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fhub.docker.com%2Fv2%2Frepositories%2Fachedon12%2Fcroncrow%2F&query=%24.pull_count&label=Docker%20Hub%20pulls&color=blue&cacheSeconds=300)](https://hub.docker.com/r/achedon12/croncrow)
+[![Image size](https://img.shields.io/docker/image-size/achedon12/croncrow/latest?label=image)](https://hub.docker.com/r/achedon12/croncrow)
+[![Stars](https://img.shields.io/github/stars/achedon12/croncrow?style=flat)](https://github.com/achedon12/croncrow/stargazers)
+[![Watch releases](https://img.shields.io/github/watchers/achedon12/croncrow?label=watch%20releases&style=flat)](#stay-up-to-date)
 [![License: MIT](https://img.shields.io/badge/license-MIT-f5a524.svg)](LICENSE)
 
 [Website](https://achedon12.github.io/croncrow/) | [Quick start](#quick-start) | [Features](#features) | [Documentation](https://achedon12.github.io/croncrow/getting-started) | [How it compares](#how-it-compares)
@@ -92,6 +96,9 @@ docker run -d --name croncrow \
 The port is published on the loopback interface only: the server is reached
 through your reverse proxy, never around it.
 
+Releases after 0.1.0 are also published on the GitHub Container Registry, as
+`ghcr.io/achedon12/croncrow`, with the same tags: use either registry.
+
 Or with Docker Compose:
 
 ```yaml
@@ -164,11 +171,16 @@ the [FAQ](docs/faq.md). The design is in [docs/architecture.md](docs/architectur
 
 ## Stay up to date
 
-Click **Watch → Custom → Releases** at the top of
-[the repository](https://github.com/achedon12/croncrow), or follow the
-[releases feed](https://github.com/achedon12/croncrow/releases.atom). Each
-release lists what changed and what to do before upgrading: see
-[the changelog](CHANGELOG.md).
+Get notified when a new version is out, and only then:
+
+1. Click **Watch** at the top of [the repository](https://github.com/achedon12/croncrow).
+2. Choose **Custom**, tick **Releases**, then **Apply**.
+
+Or follow the [releases feed](https://github.com/achedon12/croncrow/releases.atom)
+in any RSS reader. Each release lists what changed and what to do before
+upgrading, see [the changelog](CHANGELOG.md) and [upgrading](docs/upgrading.md).
+Security fixes are announced in the
+[security advisories](https://github.com/achedon12/croncrow/security/advisories).
 
 ## Contributing
 

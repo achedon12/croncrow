@@ -296,5 +296,5 @@ sha256sum -c --ignore-missing checksums.txt
 ```
 
 then install that binary with `sudo sh install.sh --binary ./croncrow-agent-linux-amd64 …`.
-The server image on Docker Hub carries its own provenance and SBOM
+The server image, on Docker Hub and on GHCR, carries its own provenance and SBOM
 attestations (`docker buildx imagetools inspect achedon12/croncrow:0.1.0`).

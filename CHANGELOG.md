@@ -10,6 +10,11 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- The server image is also published on the GitHub Container Registry, as
+  `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
+
 ## [0.1.0] - 2026-12-18
 
 The first release.

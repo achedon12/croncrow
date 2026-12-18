@@ -112,8 +112,9 @@ runs were missed, and their logs. It does not schedule anything itself.
 - Branches: `develop` (default) and `main`; PRs squash-merged; releases from `main`.
 - SemVer starting at `0.1.0`, `CHANGELOG.md` (Keep a Changelog), tags `vX.Y.Z`,
   GitHub Release with the changelog section and agent binaries.
-- Docker Hub `achedon12/croncrow` (multi-arch amd64/arm64, `latest`, `X`, `X.Y`,
-  `X.Y.Z`), description synced from `docs/docker-hub.md`.
+- Docker Hub `achedon12/croncrow` and GHCR `ghcr.io/achedon12/croncrow`
+  (multi-arch amd64/arm64, `latest`, `X`, `X.Y`, `X.Y.Z`), Docker Hub
+  description synced from `docs/docker-hub.md`.
 - Docs: VitePress site on GitHub Pages.
 - CI: Go tests and `go vet`, golangci-lint, `govulncheck`; UI lint, typecheck,
   Vitest; Playwright end-to-end against a real server with a fake agent;
