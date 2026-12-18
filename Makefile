@@ -1,6 +1,7 @@
 # Croncrow build. Needs Go (see go.mod) and Node.js + npm for the UI.
 #   make build        UI + server + agent into bin/
 #   make agents       release agent binaries for every architecture
+#   make clis         the command-line client for every platform
 #   make packages     .deb and .rpm of the agent (nfpm, through Docker)
 #   make test lint e2e
 
@@ -10,7 +11,7 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v
 LDFLAGS  := -s -w -X github.com/achedon12/croncrow/internal/version.Version=$(VERSION)
 GOBUILD  := CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: all ui build server agent agents packages test-packages test test-go test-ui lint lint-go lint-ui e2e clean
+.PHONY: all ui build server agent cli clis agents packages test-packages test test-go test-ui lint lint-go lint-ui e2e clean
 
 all: build
 
@@ -25,6 +26,17 @@ server:
 
 agent:
 	$(GOBUILD) -o bin/croncrow-agent ./cmd/croncrow-agent
+
+cli:
+	$(GOBUILD) -o bin/croncrow-cli ./cmd/croncrow-cli
+
+# The command-line client for every platform of the release.
+clis:
+	GOOS=linux GOARCH=amd64 $(GOBUILD) -o bin/croncrow-cli-linux-amd64 ./cmd/croncrow-cli
+	GOOS=linux GOARCH=arm64 $(GOBUILD) -o bin/croncrow-cli-linux-arm64 ./cmd/croncrow-cli
+	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/croncrow-cli-darwin-arm64 ./cmd/croncrow-cli
+	GOOS=darwin GOARCH=amd64 $(GOBUILD) -o bin/croncrow-cli-darwin-amd64 ./cmd/croncrow-cli
+	GOOS=windows GOARCH=amd64 $(GOBUILD) -o bin/croncrow-cli-windows-amd64.exe ./cmd/croncrow-cli
 
 # Release assets downloaded by scripts/install.sh.
 agents:
