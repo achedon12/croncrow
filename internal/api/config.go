@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"github.com/achedon12/croncrow/internal/stats"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -43,6 +44,8 @@ type Config struct {
 	// MetricsToken turns /metrics on, for requests bearing it
 	// (CRONCROW_METRICS_TOKEN); empty: off.
 	MetricsToken string
+	// Stats: CRONCROW_ANONYMOUS_STATS and CRONCROW_STATS_URL.
+	Stats stats.Env
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -122,6 +125,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}
 	if c.SetupToken != "" && len(c.SetupToken) < minSetupTokenLength {
 		return nil, fmt.Errorf("CRONCROW_SETUP_TOKEN must be at least %d characters long", minSetupTokenLength)
+	}
+	if c.Stats, err = stats.FromEnv(getenv); err != nil {
+		return nil, err
 	}
 	if c.MetricsToken != "" && len(c.MetricsToken) < minSetupTokenLength {
 		return nil, fmt.Errorf("CRONCROW_METRICS_TOKEN must be at least %d characters long", minSetupTokenLength)

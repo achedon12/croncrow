@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"github.com/achedon12/croncrow/internal/stats"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -25,7 +26,9 @@ type Server struct {
 	Config  *Config
 	Store   *store.Store
 	Monitor *monitor.Monitor
-	Log     *slog.Logger
+	// Stats sends the anonymous statistics; nil in tests that don't need it.
+	Stats *stats.Reporter
+	Log   *slog.Logger
 	// UI is the built web UI (index.html at its root); nil serves a
 	// placeholder page.
 	UI fs.FS
@@ -53,7 +56,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		log = slog.Default()
 	}
 	return &Server{
-		Config: cfg, Store: st, Monitor: mon, Log: log,
+		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
 		// 60 requests at once then 1 per second per address (IPv6: /64),
@@ -102,6 +105,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/silences", s.authed(s.listSilences))
 	mux.Handle("POST /api/silences", s.authed(s.createSilence))
 	mux.Handle("DELETE /api/silences/{id}", s.authed(s.deleteSilence))
+	mux.Handle("GET /api/stats", s.authed(s.getStats))
+	mux.Handle("PUT /api/stats", s.authed(s.putStats))
+	mux.Handle("POST /api/stats/dismiss", s.authed(s.dismissStats))
 	mux.Handle("GET /api/settings", s.authed(s.getSettings))
 	mux.Handle("PUT /api/settings", s.authed(s.putSettings))
 
