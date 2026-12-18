@@ -1,0 +1,302 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/discovery"
+	"github.com/achedon12/croncrow/internal/journal"
+	"github.com/achedon12/croncrow/internal/protocol"
+)
+
+// Agent is the long-running daemon.
+type Agent struct {
+	Config     *Config
+	Client     *Client
+	Discoverer *discovery.Discoverer
+	Editor     *Editor
+	Logs       LogSource
+	Outbox     *Spool
+	Inbox      *Spool
+	Log        *slog.Logger
+	// LookupUser maps a uid to a user name (inbox ownership checks).
+	LookupUser func(uid uint32) string
+
+	mu          sync.Mutex
+	jobs        []protocol.Job
+	tracker     *journal.Tracker
+	lastInvHash [32]byte
+	lastInvSent time.Time
+	inventoryOK bool
+	interval    time.Duration
+}
+
+// Inbox and outbox locations under the state directory.
+const (
+	OutboxDir = "outbox"
+	InboxDir  = "inbox"
+)
+
+// PrepareStateDir creates the state directory layout.
+func PrepareStateDir(dir string) error {
+	if err := os.MkdirAll(filepath.Join(dir, OutboxDir), 0o700); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "backups"), 0o700); err != nil {
+		return err
+	}
+	inbox := filepath.Join(dir, InboxDir)
+	if err := os.MkdirAll(inbox, 0o755); err != nil {
+		return err
+	}
+	// Anyone may drop a file, nobody but root may list or remove others'.
+	if err := os.Chmod(inbox, os.ModeSticky|0o733); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o755)
+}
+
+// NewSpools returns the outbox and inbox spools for a state directory.
+func NewSpools(dir string) (outbox, inbox *Spool) {
+	return &Spool{Dir: filepath.Join(dir, OutboxDir), MaxFiles: 10000},
+		&Spool{Dir: filepath.Join(dir, InboxDir), MaxFiles: 10000, MaxBytes: 2 << 20}
+}
+
+func defaultLookupUser(uid uint32) string {
+	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
+	if err != nil {
+		return ""
+	}
+	return u.Username
+}
+
+// Units returns the services followed in the journal.
+func (a *Agent) Units() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tracker == nil {
+		return nil
+	}
+	return a.tracker.Index.Units()
+}
+
+// Run loops until ctx is cancelled.
+func (a *Agent) Run(ctx context.Context) error {
+	a.interval = a.Config.Interval
+	for {
+		a.Cycle(ctx)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(a.interval):
+		}
+	}
+}
+
+// Cycle performs one heartbeat / discovery / log read round.
+func (a *Agent) Cycle(ctx context.Context) {
+	log := a.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	host := HostInfo("/", a.Config.Hostname)
+	host.AllowCrontabEdits = a.Config.AllowCrontabEdits
+	if a.Logs != nil {
+		host.LogSource = a.Logs.Name()
+	}
+
+	changed := false
+	hb, err := a.Client.Heartbeat(ctx, protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()})
+	if err != nil {
+		log.Warn("heartbeat failed", "err", err)
+	} else {
+		if hb.HeartbeatInterval >= 10 {
+			a.interval = time.Duration(hb.HeartbeatInterval) * time.Second
+		}
+		for _, in := range hb.Instructions {
+			res := a.Apply(in)
+			if res.OK {
+				changed = true
+			}
+			if err := a.Client.InstructionResult(ctx, in.ID, res); err != nil {
+				log.Warn("instruction result not sent", "id", in.ID, "err", err)
+			}
+		}
+	}
+
+	jobs, errs := a.Discoverer.Discover()
+	for _, e := range errs {
+		log.Debug("discovery", "err", e)
+	}
+	a.mu.Lock()
+	a.jobs = jobs
+	ix := journal.NewIndex(jobs)
+	if a.tracker == nil {
+		a.tracker = journal.NewTracker(ix)
+	} else {
+		a.tracker.Index = ix
+	}
+	a.mu.Unlock()
+
+	inv := protocol.Inventory{Host: host, Jobs: jobs}
+	sum := inventoryHash(inv)
+	if changed || sum != a.lastInvHash || time.Since(a.lastInvSent) > 10*time.Minute {
+		if err := a.Client.Inventory(ctx, inv); err != nil {
+			log.Warn("inventory not sent", "err", err)
+			a.inventoryOK = false
+		} else {
+			a.lastInvHash, a.lastInvSent, a.inventoryOK = sum, time.Now(), true
+		}
+	}
+
+	if a.Logs != nil {
+		commit, err := a.Logs.Read(a.tracker.Feed)
+		if err != nil {
+			log.Debug("log read", "source", a.Logs.Name(), "err", err)
+		}
+		a.tracker.Forget(time.Now(), 24*time.Hour)
+		runs := a.tracker.Drain()
+		if len(runs) > 0 {
+			a.send(ctx, runs, log)
+		}
+		if commit != nil {
+			if err := commit(); err != nil {
+				log.Warn("log position not saved", "err", err)
+			}
+		}
+	}
+	if a.inventoryOK {
+		a.flushOutbox(ctx, log)
+		a.processInbox(ctx, log)
+	}
+}
+
+func inventoryHash(inv protocol.Inventory) [32]byte {
+	// Times move every minute for timers; hash them too so the server
+	// gets fresh next-run times.
+	b, _ := json.Marshal(inv)
+	return sha256.Sum256(b)
+}
+
+func (a *Agent) send(ctx context.Context, runs []protocol.RunEvent, log *slog.Logger) {
+	const batch = 200
+	for len(runs) > 0 {
+		n := min(batch, len(runs))
+		req := protocol.EventsRequest{Runs: runs[:n]}
+		runs = runs[n:]
+		if !a.inventoryOK || a.Outbox.Len() > 0 {
+			// Keep the order: queue behind what is already waiting.
+			if err := a.Outbox.Put(req); err != nil {
+				log.Error("spool write failed", "err", err)
+			}
+			continue
+		}
+		if _, err := a.Client.Events(ctx, req); err != nil {
+			log.Warn("events not sent, spooling", "err", err)
+			if err := a.Outbox.Put(req); err != nil {
+				log.Error("spool write failed", "err", err)
+			}
+		}
+	}
+}
+
+func (a *Agent) flushOutbox(ctx context.Context, log *slog.Logger) {
+	files, err := a.Outbox.Files()
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		req, err := a.Outbox.Read(f)
+		if err != nil {
+			a.Outbox.Remove(f)
+			continue
+		}
+		if _, err := a.Client.Events(ctx, req); err != nil {
+			var he *HTTPError
+			if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != 429 && he.Status != 401 {
+				a.Outbox.Remove(f) // rejected for good
+				continue
+			}
+			log.Debug("outbox flush stopped", "err", err)
+			return
+		}
+		a.Outbox.Remove(f)
+	}
+}
+
+// processInbox forwards results written by `croncrow-agent run`. Each run
+// must be for a known cron job whose user owns the file (or root).
+func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
+	files, err := a.Inbox.Files()
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	users := map[string]string{}
+	for _, j := range a.jobs {
+		if j.Type == protocol.JobCron {
+			users[j.Key] = j.User
+		}
+	}
+	a.mu.Unlock()
+	lookup := a.LookupUser
+	if lookup == nil {
+		lookup = defaultLookupUser
+	}
+	for _, f := range files {
+		req, err := a.Inbox.Read(f)
+		if err != nil {
+			a.Inbox.Remove(f)
+			continue
+		}
+		owner := ""
+		if f.UID != 0 {
+			owner = lookup(f.UID)
+		}
+		var ok []protocol.RunEvent
+		for _, r := range req.Runs {
+			u, known := users[r.JobKey]
+			if !known || r.Source != protocol.SourceWrapper {
+				continue
+			}
+			if f.UID != 0 && (owner == "" || owner != u) {
+				log.Warn("dropping run from a file not owned by the job's user", "job", r.JobKey, "uid", f.UID)
+				continue
+			}
+			ok = append(ok, r)
+		}
+		if len(ok) > 0 {
+			if _, err := a.Client.Events(ctx, protocol.EventsRequest{Runs: ok}); err != nil {
+				return // try again next cycle
+			}
+		}
+		a.Inbox.Remove(f)
+	}
+}
+
+// Apply runs one instruction.
+func (a *Agent) Apply(in protocol.Instruction) protocol.InstructionResult {
+	switch in.Type {
+	case protocol.InstructionFullTracking:
+		if !a.Config.AllowCrontabEdits {
+			return protocol.InstructionResult{Error: "crontab edits are disabled in the agent configuration (allow_crontab_edits: false)"}
+		}
+		if a.Editor == nil {
+			return protocol.InstructionResult{Error: "crontab editor unavailable"}
+		}
+		if err := a.Editor.SetTracking(in.JobKey, in.Enabled); err != nil {
+			return protocol.InstructionResult{Error: err.Error()}
+		}
+		return protocol.InstructionResult{OK: true}
+	}
+	return protocol.InstructionResult{Error: "unknown instruction " + in.Type}
+}

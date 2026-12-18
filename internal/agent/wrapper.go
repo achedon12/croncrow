@@ -1,0 +1,175 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
+)
+
+// capture keeps the first max bytes written to it.
+type capture struct {
+	mu        sync.Mutex
+	buf       []byte
+	max       int
+	truncated bool
+}
+
+func (c *capture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	room := c.max - len(c.buf)
+	if room <= 0 {
+		if len(p) > 0 {
+			c.truncated = true
+		}
+		return len(p), nil
+	}
+	if len(p) > room {
+		c.buf = append(c.buf, p[:room]...)
+		c.truncated = true
+	} else {
+		c.buf = append(c.buf, p...)
+	}
+	return len(p), nil
+}
+
+// teeWriter writes to the real stream first; capture never fails, and an
+// error on the real stream is reported as for an unwrapped command.
+type teeWriter struct {
+	dst io.Writer
+	cap *capture
+}
+
+func (t teeWriter) Write(p []byte) (int, error) {
+	_, _ = t.cap.Write(p)
+	return t.dst.Write(p)
+}
+
+// Wrapper runs a command for full tracking.
+type Wrapper struct {
+	JobKey string
+	// Client is nil when the API key is not readable (job running as a
+	// regular user): results then go to the inbox spool only.
+	Client    *Client
+	Inbox     *Spool
+	MaxOutput int
+	Stdin     io.Reader
+	Stdout    io.Writer
+	Stderr    io.Writer
+}
+
+func newRunID() string {
+	var b [12]byte
+	_, _ = rand.Read(b[:])
+	return "w-" + hex.EncodeToString(b[:])
+}
+
+// Run executes args, re-emitting its output unchanged, and returns the exit
+// code to pass on (128+signal when the command was killed).
+func (w *Wrapper) Run(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(w.Stderr, "croncrow-agent run: missing command")
+		return 2
+	}
+	max := w.MaxOutput
+	if max <= 0 {
+		max = protocol.MaxOutputBytes
+	}
+	out := &capture{max: max}
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stdin = w.Stdin
+	cmd.Stdout = teeWriter{w.Stdout, out}
+	cmd.Stderr = teeWriter{w.Stderr, out}
+
+	start := time.Now().UTC()
+	ev := protocol.RunEvent{RunID: newRunID(), JobKey: w.JobKey, Source: protocol.SourceWrapper, StartedAt: start}
+
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintf(w.Stderr, "%s: %v\n", args[0], err)
+		code := 127
+		end := time.Now().UTC()
+		ev.EndedAt, ev.ExitCode = &end, &code
+		ev.Output = fmt.Sprintf("%s: %v\n", args[0], err)
+		w.report(ev, 10*time.Second)
+		return code
+	}
+
+	// Tell the server the job is running, without delaying it.
+	startSent := make(chan struct{})
+	go func() {
+		defer close(startSent)
+		if w.Client != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = w.Client.Events(ctx, protocol.EventsRequest{Runs: []protocol.RunEvent{ev}})
+		}
+	}()
+
+	// Forward termination signals to the command.
+	sigs := make(chan os.Signal, 4)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-sigs:
+				_ = cmd.Process.Signal(s)
+			case <-done:
+				return
+			}
+		}
+	}()
+	err := cmd.Wait()
+	close(done)
+	signal.Stop(sigs)
+
+	code := exitCode(err)
+	end := time.Now().UTC()
+	ev.EndedAt, ev.ExitCode = &end, &code
+	out.mu.Lock()
+	ev.Output, ev.OutputTruncated = string(out.buf), out.truncated
+	out.mu.Unlock()
+	<-startSent
+	w.report(ev, 10*time.Second)
+	return code
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if st, ok := ee.Sys().(syscall.WaitStatus); ok && st.Signaled() {
+			return 128 + int(st.Signal())
+		}
+		return ee.ExitCode()
+	}
+	return 1
+}
+
+func (w *Wrapper) report(ev protocol.RunEvent, timeout time.Duration) {
+	batch := protocol.EventsRequest{Runs: []protocol.RunEvent{ev}}
+	if w.Client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		_, err := w.Client.Events(ctx, batch)
+		cancel()
+		if err == nil {
+			return
+		}
+	}
+	if w.Inbox != nil {
+		_ = w.Inbox.Put(batch)
+	}
+}
