@@ -37,7 +37,11 @@ type Server struct {
 
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
-	loginGuard      loginGuard
+	// ssoLimiter counts single sign-on starts and returns per address.
+	ssoLimiter *auth.Limiter
+	// oidc is the single sign-on client; nil when it is off.
+	oidc       *oidcClient
+	loginGuard loginGuard
 	// Public endpoints: per client address, and per push check.
 	pingIPLimiter    *bucketLimiter
 	pingCheckLimiter *bucketLimiter
@@ -60,6 +64,9 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
+		// A sign-in is two requests: 15 sign-ins per window.
+		ssoLimiter: auth.NewLimiter(30, loginWindow),
+		oidc:       newOIDCClient(cfg.OIDC),
 		// 60 requests at once then 1 per second per address (IPv6: /64),
 		// 20 at once then 1 every 2 seconds per check.
 		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
@@ -104,6 +111,9 @@ func (s *Server) routes() []route {
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
+		{"GET /api/auth/methods", accessPublic, s.authMethods},
+		{"GET /api/oidc/login", accessPublic, s.oidcLogin},
+		{"GET /api/oidc/callback", accessPublic, s.oidcCallback},
 		{"POST /api/logout", accessPublic, s.logout},
 		{"GET /api/session", accessPublic, s.getSession},
 		{"PUT /api/account", accessUser, s.putAccount},

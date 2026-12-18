@@ -33,9 +33,18 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a configuration changed by edit first.
+func newEnvWith(t *testing.T, edit func(*Config)) *testEnv {
+	t.Helper()
 	cfg, err := ConfigFromEnv(func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(cfg)
 	}
 	cfg.DataDir = t.TempDir()
 	st, err := store.Open(cfg.DataDir)

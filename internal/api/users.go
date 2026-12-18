@@ -218,4 +218,4 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 // oidcEnabled reports whether single sign-on is configured.
-func (s *Server) oidcEnabled() bool { return false }
+func (s *Server) oidcEnabled() bool { return s.oidc != nil }

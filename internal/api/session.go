@@ -377,6 +377,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "cross-site request refused")
 		return
 	}
+	if !s.Config.PasswordLogin {
+		writeError(w, http.StatusForbidden, "password sign-in is turned off: use single sign-on")
+		return
+	}
 	var c credentials
 	if !readJSON(w, r, 4096, &c) {
 		return
@@ -401,7 +405,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		reserved = true
 	}
-	if u == nil {
+	// An account without a password signs in through single sign-on
+	// only: it fails like a wrong password, in the same time.
+	if u == nil || u.PasswordHash == "" {
 		auth.SpendHashTime(c.Password)
 		s.loginGuard.fail(email, now, reserved)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")

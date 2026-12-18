@@ -117,7 +117,9 @@ func TestRouteTableAuthorization(t *testing.T) {
 		switch rt.access {
 		case accessPublic, accessAgent:
 			if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/agent/") &&
-				!map[string]bool{"/api/health": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true}[path] {
+				!map[string]bool{"/api/health": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true,
+					// Signing in through single sign-on, before any session.
+					"/api/auth/methods": true, "/api/oidc/login": true, "/api/oidc/callback": true}[path] {
 				t.Errorf("%s: a UI API route must need a session", rt.pattern)
 			}
 			continue

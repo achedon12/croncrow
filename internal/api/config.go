@@ -46,6 +46,12 @@ type Config struct {
 	MetricsToken string
 	// Stats: CRONCROW_ANONYMOUS_STATS and CRONCROW_STATS_URL.
 	Stats stats.Env
+	// OIDC is the single sign-on configuration (CRONCROW_OIDC_*); off
+	// without an issuer.
+	OIDC OIDCConfig
+	// PasswordLogin: whether accounts may sign in with a password
+	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on.
+	PasswordLogin bool
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -136,6 +142,18 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.PublicURL) {
 			return nil, fmt.Errorf("CRONCROW_PUBLIC_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
 		}
+	}
+	if c.OIDC, err = oidcConfigFromEnv(getenv); err != nil {
+		return nil, err
+	}
+	c.PasswordLogin = true
+	if v := getenv("CRONCROW_PASSWORD_LOGIN"); v != "" {
+		if c.PasswordLogin, err = strconv.ParseBool(v); err != nil {
+			return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN: %q is not a boolean", v)
+		}
+	}
+	if !c.PasswordLogin && !c.OIDC.Enabled() {
+		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER): nobody could sign in")
 	}
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {
