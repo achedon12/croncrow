@@ -10,6 +10,127 @@ sends what it finds to the server. **By default it changes nothing on the
 host.** The only change it can make is [full tracking](#full-tracking), one
 crontab line at a time, when you ask for it.
 
+The [install script](./getting-started.md#_4-install-the-agent-on-a-server)
+sets it up in one command. If you would rather manage it with apt or dnf, or
+your configuration management, install the package instead.
+
+## Install from a package
+
+Every [release](https://github.com/achedon12/croncrow/releases) has a `.deb`
+(Debian, Ubuntu and derivatives) and an `.rpm` (RHEL and its rebuilds, Fedora,
+openSUSE) of the agent, for amd64, arm64 and armv7, listed in the release's
+`checksums.txt` and signed like the binaries (see
+[Verifying a release](./security.md#verifying-a-release)). They need systemd.
+
+| | `.deb` | `.rpm` |
+|---|---|---|
+| amd64 | `croncrow-agent_0.3.0-1_amd64.deb` | `croncrow-agent-0.3.0-1.x86_64.rpm` |
+| arm64 | `croncrow-agent_0.3.0-1_arm64.deb` | `croncrow-agent-0.3.0-1.aarch64.rpm` |
+| armv7 | `croncrow-agent_0.3.0-1_armhf.deb` | `croncrow-agent-0.3.0-1.armv7hl.rpm` |
+
+On Debian or Ubuntu:
+
+```bash
+VERSION=0.3.0
+PKG="croncrow-agent_${VERSION}-1_$(dpkg --print-architecture).deb"
+curl -fsSLO "https://github.com/achedon12/croncrow/releases/download/v$VERSION/$PKG"
+curl -fsSLO "https://github.com/achedon12/croncrow/releases/download/v$VERSION/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt
+sudo apt install "./$PKG"
+```
+
+On RHEL, Rocky, AlmaLinux or Fedora:
+
+```bash
+VERSION=0.3.0
+PKG="croncrow-agent-${VERSION}-1.$(rpm --eval '%{_arch}').rpm"
+curl -fsSLO "https://github.com/achedon12/croncrow/releases/download/v$VERSION/$PKG"
+curl -fsSLO "https://github.com/achedon12/croncrow/releases/download/v$VERSION/checksums.txt"
+sha256sum -c --ignore-missing checksums.txt
+sudo dnf install "./$PKG"
+```
+
+The package installs:
+
+| Path | What |
+|---|---|
+| `/usr/bin/croncrow-agent` | the agent |
+| `/usr/local/bin/croncrow-agent` | a link to it, for full tracking (see below) |
+| `/usr/lib/systemd/system/croncrow-agent.service` | the same hardened unit as the install script's (see [The agent's service](./security.md#the-agent-s-service)) |
+| `/etc/croncrow/` | the configuration, readable by root only (mode `0700`) |
+| `/var/lib/croncrow/` | the state directory, with the `inbox` of wrapped jobs (mode `1733`) |
+
+It enables the `croncrow-agent` service but **does not start it**: the agent
+has no server to talk to yet. Register it with an enrollment token from
+**Settings → Agents**, then start it:
+
+```bash
+# The token from a file (mode 0600)...
+sudo croncrow-agent register --server https://croncrow.example.com --token-file token.txt
+# ...or from the environment, never on the command line:
+CRONCROW_TOKEN='the-enrollment-token' sudo --preserve-env=CRONCROW_TOKEN \
+  croncrow-agent register --server https://croncrow.example.com
+sudo systemctl start croncrow-agent
+```
+
+`register` takes the same options as with the install script (`--insecure`,
+`--no-crontab-edits`, `--hostname`) and writes `/etc/croncrow/agent.yml`. It
+does not start the service itself: that stays your decision (and that of your
+configuration management). Once the configuration holds a key, installing the
+package again starts the service on its own.
+
+### Upgrade
+
+Install the newer package the same way (`sudo apt install ./croncrow-agent_…deb`,
+`sudo dnf install ./croncrow-agent-….rpm`). The configuration and the state are
+kept; the service is restarted if it was running, and left alone if you stopped
+or disabled it. The install command shown in the interface refuses to run on a
+host where the agent comes from a package.
+
+### Remove
+
+Turn off [full tracking](#full-tracking) on the host's jobs **first**: a wrapped
+crontab line runs the agent, and fails with "command not found" once it is
+gone. The package lists the crontabs that still have wrapped lines when it is
+removed, but removes itself all the same.
+
+```bash
+sudo apt remove croncrow-agent   # keeps /etc/croncrow and /var/lib/croncrow
+sudo apt purge croncrow-agent    # deletes them too
+sudo dnf remove croncrow-agent   # keeps them, as rpm does: delete them by hand
+```
+
+Removing stops and disables the service. Then remove the host in **Hosts**.
+
+### Where the binary lives
+
+Packages install programs in `/usr/bin`, but full tracking writes the agent's
+path into each crontab line it wraps, and the install script puts the agent in
+`/usr/local/bin`. So the package also manages a link,
+`/usr/local/bin/croncrow-agent → /usr/bin/croncrow-agent`:
+
+- lines wrapped before, by an agent from the install script, keep working
+  through the link, on the new version;
+- lines wrapped by the packaged agent use `/usr/bin/croncrow-agent`;
+- removing the package removes the link with the binary, which is why full
+  tracking has to be turned off first.
+
+### Moving from the install script to the package
+
+Install the package over it: the configuration and the host's key are kept, no
+new enrollment is needed, and the binary in `/usr/local/bin` is replaced by the
+link. The install script's unit, `/etc/systemd/system/croncrow-agent.service`,
+takes precedence over the package's: remove it and restart (the package reminds
+you):
+
+```bash
+sudo rm /etc/systemd/system/croncrow-agent.service
+sudo systemctl daemon-reload
+sudo systemctl restart croncrow-agent
+```
+
+To go back to the install script, remove the package (not purge) first.
+
 ## What the agent reads
 
 Every 60 seconds the agent checks the sources below. It is cheap: crontab files

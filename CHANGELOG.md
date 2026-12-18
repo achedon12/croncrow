@@ -61,6 +61,16 @@ always run on their own at startup; back up the data folder first all the same.
 - **Telegram, Gotify, Matrix and Pushover** notification channels, with the
   same address checks as webhooks, their tokens masked once saved, and a test
   button.
+- **`.deb` and `.rpm` packages of the agent** for amd64, arm64 and armv7,
+  attached to every release, listed in `checksums.txt` and attested like the
+  binaries, for hosts managed with apt, dnf or configuration management. They
+  install the agent in `/usr/bin` (with a link in `/usr/local/bin`, so lines
+  already wrapped for full tracking keep working) and the same hardened
+  systemd unit as the install script, and start the service only once the
+  agent is registered. An upgrade restarts it if it was running; removing the
+  package stops it and lists the crontabs that still have wrapped lines.
+  Tested in Debian 12, Ubuntu 24.04 and Rocky Linux 9. The install script
+  stops on a host where the agent comes from a package.
 
 ### Upgrading
 

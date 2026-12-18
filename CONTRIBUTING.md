@@ -38,6 +38,12 @@ make test      # Go tests
 make lint      # go vet, gofmt, golangci-lint and the interface's lint
 ```
 
+The agent's `.deb` and `.rpm` (in `packaging/`) are built with nfpm through
+Docker: `make packages` builds them for every architecture into `bin/packages/`,
+and `make test-packages` installs, upgrades and removes them in Debian, Ubuntu
+and Rocky Linux containers (`SYSTEMD=1 sh scripts/test-packages.sh …` does the
+same with systemd running).
+
 Run the server against a throwaway data folder:
 
 ```bash

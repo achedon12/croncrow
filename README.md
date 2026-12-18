@@ -150,7 +150,8 @@ server and expires after an hour (both can be changed when you create it).
 It downloads the agent for the machine (linux amd64, arm64 or armv7) from the
 [releases](https://github.com/achedon12/croncrow/releases), checks it, enrolls
 it and starts its systemd service. A minute later, the server lists every job
-of that host.
+of that host. Rather use apt or dnf? The releases also have `.deb` and `.rpm`
+packages of the agent: [install from a package](docs/agent.md#install-from-a-package).
 
 Full walkthrough: [Getting started](docs/getting-started.md). Every setting:
 [configuration reference](docs/api.md).
