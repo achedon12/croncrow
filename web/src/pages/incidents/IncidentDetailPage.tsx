@@ -1,0 +1,335 @@
+import { useState, type FormEvent } from 'react'
+import { Link, useParams } from 'react-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  BellRing,
+  CircleAlert,
+  CircleCheck,
+  Eye,
+  FileSearch,
+  Hourglass,
+  ListChecks,
+  MessageSquare,
+  RadioTower,
+  Server,
+  Siren,
+  type LucideIcon,
+} from 'lucide-react'
+import { api } from '../../lib/api'
+import { errorMessage, isNotFound } from '../../lib/errors'
+import { keys, useIncident } from '../../lib/queries'
+import { useDocumentTitle } from '../../lib/useDocumentTitle'
+import { useFormat } from '../../lib/useFormat'
+import { useIncidentText } from '../../lib/incidents'
+import { useIsAdmin } from '../../lib/session'
+import { cn } from '../../lib/cn'
+import { useI18n } from '../../i18n/useI18n'
+import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
+import { PageHeader } from '../../components/ui/PageHeader'
+import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
+import { Button, ButtonLink } from '../../components/ui/Button'
+import { Dialog } from '../../components/ui/Dialog'
+import { Field, control } from '../../components/ui/Form'
+import { EmptyState, ErrorState, InlineError } from '../../components/ui/States'
+import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
+import { RelativeTime } from '../../components/ui/RelativeTime'
+import { TagChips } from '../../components/tags/TagChips'
+import { useToast } from '../../components/ui/toast-context'
+import { IncidentStatusBadge } from '../../components/incidents/IncidentBadge'
+import { type Tone, toneSoft } from '../../components/ui/status'
+
+/** The longest note the server takes. */
+const NOTE_MAX = 2000
+
+const EVENT_STYLE: Record<IncidentEventKind, { icon: LucideIcon; tone: Tone }> = {
+  opened: { icon: Siren, tone: 'danger' },
+  failure: { icon: CircleAlert, tone: 'danger' },
+  missed: { icon: Hourglass, tone: 'warning' },
+  acknowledged: { icon: Eye, tone: 'warning' },
+  note: { icon: MessageSquare, tone: 'neutral' },
+  escalated: { icon: BellRing, tone: 'accent' },
+  resolved: { icon: CircleCheck, tone: 'success' },
+  recovered: { icon: CircleCheck, tone: 'success' },
+}
+
+function NoteText({ value, className }: { value: string; className?: string }) {
+  return <p className={cn('whitespace-pre-wrap wrap-break-word text-sm text-fg-2', className)}>{value}</p>
+}
+
+function EventRow({ event, incident }: { event: IncidentEvent; incident: Incident }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const text = useIncidentText()
+  const { icon: Icon, tone } = EVENT_STYLE[event.kind]
+  return (
+    <li className="relative flex gap-3 py-3">
+      <span className={cn('relative z-10 grid size-8 shrink-0 place-items-center rounded-full ring-4 ring-surface', toneSoft[tone])}>
+        <Icon className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1 pt-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <p className="text-sm font-medium text-fg">
+            {t(`incident.event.${event.kind}`)}
+            {event.actor ? <span className="font-normal text-fg-3"> · {text.actor(event.actor)}</span> : null}
+          </p>
+          <time dateTime={event.at} title={f.dateTime(event.at)} className="tabular shrink-0 text-xs text-fg-3">
+            {f.shortDateTime(event.at)}
+          </time>
+        </div>
+        {event.text ? <NoteText value={event.text} className={cn('mt-1', event.kind === 'note' && 'rounded-lg bg-surface-2 px-3 py-2 text-fg')} /> : null}
+        {event.run_id ? (
+          <Link to={`/jobs/${incident.job_id}?run=${event.run_id}`} className="mt-1 inline-block text-13 font-medium text-accent-text hover:underline">
+            {t('incident.viewRun')}
+          </Link>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+function NoteForm({ incident }: { incident: Incident }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [text, setText] = useState('')
+  const [invalid, setInvalid] = useState(false)
+  const add = useMutation({
+    mutationFn: () => api.addIncidentNote(incident.id, text.trim()),
+    onSuccess: () => {
+      setText('')
+      void queryClient.invalidateQueries({ queryKey: keys.incident(incident.id) })
+      toast.show(t('incident.noteAdded'), 'success')
+    },
+  })
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (!text.trim()) {
+      setInvalid(true)
+      return
+    }
+    setInvalid(false)
+    add.mutate()
+  }
+  return (
+    <form onSubmit={submit} className="mt-4 space-y-2 border-t border-border pt-4" noValidate>
+      <Field label={t('incident.addNote')} error={invalid ? t('channels.required') : null} help={t('incident.noteHelp', { max: NOTE_MAX })}>
+        <textarea
+          name="note"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          maxLength={NOTE_MAX}
+          rows={3}
+          className={cn(control, 'min-h-20 py-2')}
+        />
+      </Field>
+      {add.isError ? <InlineError>{errorMessage(add.error, t)}</InlineError> : null}
+      <div className="flex justify-end">
+        <Button type="submit" size="sm" loading={add.isPending} icon={<MessageSquare className="size-4" aria-hidden="true" />}>
+          {t('incident.addNoteAction')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function ResolveDialog({ incident, open, onClose }: { incident: Incident; open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [note, setNote] = useState('')
+  const resolve = useMutation({
+    mutationFn: () => api.resolveIncident(incident.id, note.trim() || undefined),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.incidents })
+      void queryClient.invalidateQueries({ queryKey: keys.overview })
+      void queryClient.invalidateQueries({ queryKey: keys.job(incident.job_id) })
+      onClose()
+      toast.show(t('incident.resolvedToast'), 'success')
+    },
+  })
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t('incident.resolveTitle')}
+      description={t('incident.resolveBody')}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" loading={resolve.isPending} onClick={() => resolve.mutate()}>
+            {t('incident.resolve')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <Field label={t('incident.note')} optional={t('common.optional')} help={t('incident.resolveNoteHelp')}>
+          <textarea
+            name="resolve-note"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            maxLength={NOTE_MAX}
+            rows={3}
+            className={cn(control, 'min-h-20 py-2')}
+          />
+        </Field>
+        {resolve.isError ? <InlineError>{errorMessage(resolve.error, t)}</InlineError> : null}
+      </div>
+    </Dialog>
+  )
+}
+
+function Summary({ incident }: { incident: Incident }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const text = useIncidentText()
+  const time = (value: string) => (
+    <time dateTime={value} title={f.dateTime(value)}>
+      {f.shortDateTime(value)}
+    </time>
+  )
+  return (
+    <Panel id="incident-summary" title={t('incident.summary')} icon={<Siren className="size-4" aria-hidden="true" />}>
+      <DetailList>
+        <Detail label={t('incident.job')}>
+          <Link to={`/jobs/${incident.job_id}`} className="inline-flex items-center gap-1 font-medium text-accent-text hover:underline" translate="no">
+            <ListChecks className="size-3.5 shrink-0" aria-hidden="true" />
+            {incident.job_label}
+          </Link>
+        </Detail>
+        <Detail label={t('job.host')}>
+          {incident.push ? (
+            <Link to="/checks" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
+              <RadioTower className="size-3.5 shrink-0" aria-hidden="true" />
+              {t('checks.hostName')}
+            </Link>
+          ) : (
+            <Link to={`/hosts/${incident.host_id}`} className="inline-flex items-center gap-1 font-medium text-fg hover:underline" translate="no">
+              <Server className="size-3.5 shrink-0" aria-hidden="true" />
+              {incident.hostname}
+            </Link>
+          )}
+        </Detail>
+        <Detail label={t('incident.problems')}>{text.counts(incident) || '—'}</Detail>
+        <Detail label={t('incident.openedAt')}>{time(incident.opened_at)}</Detail>
+        <Detail label={t('incident.lastEvent')}>
+          <RelativeTime value={incident.last_event_at} />
+        </Detail>
+        {incident.acknowledged_at ? (
+          <Detail label={t('incident.acknowledgedAt')}>
+            {time(incident.acknowledged_at)}
+            <span className="block truncate text-13 text-fg-3">{text.actor(incident.acknowledged_by)}</span>
+          </Detail>
+        ) : null}
+        {incident.resolved_at ? (
+          <Detail label={t('incident.resolvedOn')}>
+            {time(incident.resolved_at)}
+            <span className="block truncate text-13 text-fg-3">{incident.resolved_by ? text.actor(incident.resolved_by) : t('incident.recoveredBy')}</span>
+          </Detail>
+        ) : null}
+      </DetailList>
+      {incident.tags.length ? (
+        <div className="mt-4 border-t border-border pt-3">
+          <TagChips tags={incident.tags} />
+        </div>
+      ) : null}
+    </Panel>
+  )
+}
+
+export function IncidentDetailPage() {
+  const { t } = useI18n()
+  const isAdmin = useIsAdmin()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const id = Number(useParams().id)
+  const incident = useIncident(id)
+  const [resolving, setResolving] = useState(0)
+  useDocumentTitle(incident.data?.title ?? t('incidents.title'))
+  const back = { to: '/incidents', label: t('incidents.title') }
+
+  const ack = useMutation({
+    mutationFn: () => api.ackIncident(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.incidents })
+      void queryClient.invalidateQueries({ queryKey: keys.overview })
+      if (incident.data) void queryClient.invalidateQueries({ queryKey: keys.job(incident.data.job_id) })
+      toast.show(t('incident.acknowledgedToast'), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
+
+  if (incident.isPending)
+    return (
+      <LoadingRegion label={t('common.loading')}>
+        <Skeleton className="mb-3 h-4 w-20" />
+        <Skeleton className="h-8 w-72" />
+        <div className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <Skeleton className="h-80 rounded-xl" />
+          <Skeleton className="h-56 rounded-xl" />
+        </div>
+      </LoadingRegion>
+    )
+  if (incident.isError)
+    return (
+      <>
+        <PageHeader title={t('incidents.title')} back={back} />
+        <Card>
+          {isNotFound(incident.error) ? (
+            <EmptyState icon={FileSearch} title={t('incident.notFound')} action={<ButtonLink to="/incidents">{t('incidents.title')}</ButtonLink>} />
+          ) : (
+            <ErrorState error={incident.error} onRetry={() => incident.refetch()} />
+          )}
+        </Card>
+      </>
+    )
+
+  const data = incident.data
+  const events = [...(data.events ?? [])].reverse()
+
+  return (
+    <>
+      <PageHeader
+        title={<span translate="no">{data.title}</span>}
+        back={back}
+        meta={
+          <>
+            <IncidentStatusBadge status={data.status} />
+            <span className="text-13 text-fg-3">
+              {t(`incident.kind.${data.kind}`)} · {t('incident.opened')} <RelativeTime value={data.opened_at} />
+            </span>
+          </>
+        }
+        actions={
+          isAdmin && data.status !== 'resolved' ? (
+            <>
+              {data.status === 'open' ? (
+                <Button variant="primary" loading={ack.isPending} onClick={() => ack.mutate()} icon={<Eye className="size-4" aria-hidden="true" />}>
+                  {t('incident.acknowledge')}
+                </Button>
+              ) : null}
+              <Button onClick={() => setResolving(Date.now())} icon={<CircleCheck className="size-4" aria-hidden="true" />}>
+                {t('incident.resolve')}
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Panel id="timeline" title={t('incident.timeline')} description={t('incident.timelineLead')} icon={<MessageSquare className="size-4" aria-hidden="true" />}>
+          <div className="relative">
+            <span aria-hidden="true" className="absolute top-6 bottom-6 left-4 w-px bg-border" />
+            <ol className="relative">
+              {events.map((event) => (
+                <EventRow key={event.id} event={event} incident={data} />
+              ))}
+            </ol>
+          </div>
+          {isAdmin ? <NoteForm incident={data} /> : null}
+        </Panel>
+        <Summary incident={data} />
+      </div>
+      {resolving ? <ResolveDialog key={resolving} incident={data} open onClose={() => setResolving(0)} /> : null}
+    </>
+  )
+}

@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleDashed,
   CircleHelp,
+  Eye,
   Clock3,
   Container,
   FolderCog,
@@ -16,7 +17,7 @@ import {
   Timer,
   type LucideIcon,
 } from 'lucide-react'
-import type { AlertKind, JobStatus, JobType, RunStatus } from '../../lib/types'
+import type { AlertKind, IncidentStatus, JobStatus, JobType, RunStatus } from '../../lib/types'
 
 export type Tone = 'success' | 'danger' | 'warning' | 'info' | 'neutral' | 'accent'
 
@@ -81,4 +82,10 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   host_offline: { tone: 'danger', icon: ServerOff },
   recovered: { tone: 'success', icon: CircleCheck },
   duration: { tone: 'warning', icon: Gauge },
+}
+
+export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {
+  open: { tone: 'danger', icon: CircleAlert },
+  acknowledged: { tone: 'warning', icon: Eye },
+  resolved: { tone: 'success', icon: CircleCheck },
 }
