@@ -349,3 +349,31 @@ func TestChannelsAndSettings(t *testing.T) {
 		t.Fatalf("setting = %s", v)
 	}
 }
+
+func TestLabels(t *testing.T) {
+	cases := map[string]string{
+		"/usr/local/bin/vacuum.sh":                                                                                "vacuum",
+		"/usr/local/bin/vacuum.sh --all":                                                                          "vacuum",
+		"cd / && run-parts --report /etc/cron.hourly":                                                             "run-parts cron.hourly",
+		"test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }":                            "run-parts cron.daily",
+		"pg_dumpall | gzip > /var/backups/pg.sql.gz":                                                              "pg_dumpall",
+		"php /var/www/artisan schedule:run >> /dev/null 2>&1":                                                     "php artisan",
+		"[ -x /usr/lib/php/sessionclean ] && if [ ! -d /run/systemd/system ]; then /usr/lib/php/sessionclean; fi": "sessionclean",
+		"MAILTO=x HOME=/root /opt/report/generate --weekly":                                                       "generate",
+		"flock -n /tmp/lock /usr/bin/sync-files":                                                                  "sync-files",
+	}
+	for cmd, want := range cases {
+		if got := CommandLabel(cmd); got != want {
+			t.Errorf("CommandLabel(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+	if l := (&Job{Type: "timer", Unit: "certbot.timer"}).Label(); l != "certbot" {
+		t.Error(l)
+	}
+	if l := (&Job{Type: "run-parts", Command: "/etc/cron.daily/logrotate"}).Label(); l != "logrotate" {
+		t.Error(l)
+	}
+	if l := (&Job{Type: "anacron", Description: "backup.check"}).Label(); l != "backup.check" {
+		t.Error(l)
+	}
+}
