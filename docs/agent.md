@@ -10,6 +10,9 @@ sends what it finds to the server. **By default it changes nothing on the
 host.** The only change it can make is [full tracking](#full-tracking), one
 crontab line at a time, when you ask for it.
 
+On Windows it runs as a service and reports the Task Scheduler: see
+[Windows servers](./windows.md).
+
 The [install script](./getting-started.md#_4-install-the-agent-on-a-server)
 sets it up in one command. If you would rather manage it with apt or dnf, or
 your configuration management, install the package instead.
@@ -393,6 +396,8 @@ allow_crontab_edits: true
 allow_run_now: false
 # Allow a plain http:// server_url (not recommended).
 insecure: false
+# Lets admins update the agent from Croncrow (see "Updating agents").
+self_update: false
 state_dir: "/var/lib/croncrow"
 ```
 
@@ -407,6 +412,7 @@ and two optional sections (below). Unknown keys are ignored.
 | `allow_crontab_edits` | `true` | `false` forbids every crontab edit, including turning full tracking on or off. |
 | `allow_run_now` | `false` | `true` lets admins start this host's jobs from Croncrow ([run now](#run-now)). Always off in cluster mode. |
 | `insecure` | `false` | `true` allows an `http://` server URL. The key and the logs then travel unencrypted. |
+| `self_update` | `false` | `true` lets admins update this agent from Croncrow ([updating agents](#updating-agents)). |
 | `state_dir` | `/var/lib/croncrow` | Absolute path where the agent keeps its state: journal cursor, offline spool, and crontab backups (in `backups/`). |
 | `hostname` | the machine's hostname | The name the host is shown under in the interface. |
 | `docker.enabled` | `false` | `true` reads the jobs of [Ofelia labels](#docker-containers-ofelia) through the Docker socket. |
@@ -414,12 +420,14 @@ and two optional sections (below). Unknown keys are ignored.
 | `kubernetes.enabled` | `false` | [Cluster mode](./kubernetes.md): report the cluster's CronJobs instead of this host's jobs. Set by `croncrow-agent kubernetes`. |
 | `kubernetes.namespaces` | all | Namespaces to read, comma-separated (`batch, reports`) or as a list (`[batch, reports]`). |
 | `kubernetes.timezone` | `UTC` | Zone of the CronJobs without `spec.timeZone`: the zone of the cluster's `kube-controller-manager`. |
+| `task_scheduler.include`, `task_scheduler.exclude` | all, except `\Microsoft\` | Windows only: the task paths to report ([Windows servers](./windows.md#configuration)). |
 
 `docker` and `kubernetes` are sections: write `docker:` on its own line and its
 keys indented below it (as above), or flat with a dot (`docker.enabled: true`).
 
-The `register` command, which the install script runs, takes `--insecure` and
-`--no-crontab-edits` to write those two settings at enrollment.
+The `register` command, which the install script runs, takes `--insecure`,
+`--no-crontab-edits` and `--self-update` to write those settings at enrollment.
+The install script passes on its own options of the same names.
 
 The install script downloads the agent over https only (redirects included)
 and checks it against the release's `checksums.txt`: it stops when the
@@ -429,6 +437,89 @@ installed, or when they do not match. `--insecure-http` allows a plain
 you have verified yourself (see
 [Verifying a release](./security.md#verifying-a-release)), pass it with
 `--binary PATH`.
+
+## Updating agents
+
+When an agent is older than the server, the host page shows the command that
+upgrades it: running the install script again. With **self-update** on, an
+admin can do it from the host page instead: **Update agent to X.Y.Z** asks the
+agent to install the server's own version.
+
+Self-update is **off by default**. To turn it on, set `self_update: true` in
+`agent.yml` and restart the agent. The install scripts do this with
+`--self-update` (Linux) or `-SelfUpdate` (Windows). On Linux, run the install
+script again after editing the file by hand: it adds a systemd drop-in
+(`croncrow-agent.service.d/self-update.conf`) that lets the sandboxed service
+write to `/usr/local/bin`. This is the only change to the sandbox.
+
+The agent sends the setting in its heartbeats. Agents older than 0.5.0 never
+send it, so they cannot be updated this way, and they keep working as before.
+
+### How an update runs
+
+At its next heartbeat the agent receives the version to install (nothing
+else), and reports its progress with the heartbeats that follow. The host page
+shows the steps:
+
+1. **Downloading**: the agent downloads its own binary for its platform
+   (`croncrow-agent-linux-amd64`, `-arm64`, `-armv7`,
+   `croncrow-agent-windows-amd64.exe`) and `checksums.txt` from
+   `https://github.com/achedon12/croncrow/releases/download/vX.Y.Z/`. It
+   enforces timeouts and a size limit, follows https redirects only, and
+   gives up after 15 minutes in all.
+2. **Verifying**: the agent checks two things. The binary's SHA-256 must
+   match `checksums.txt`. The release's signed build provenance attestation
+   must also check out (see below).
+3. **Installing**: the agent runs the new binary once with `version`, in an
+   empty environment, and checks that it reports the expected version. It
+   then renames it over its own binary, after syncing it to disk. On Windows
+   the running binary is moved to `croncrow-agent.exe.old` first, and removed
+   at the next start.
+4. **Restarting**: on Linux the agent restarts in place (exec). On Windows
+   it stops with an error code, and the service's recovery actions, which the
+   install script sets, start the new binary.
+5. **Updated**: the agent reports the new version. If anything fails, the
+   update is marked **Failed** with a short reason, and the agent keeps
+   running the old binary. An update with no progress for 30 minutes is
+   marked failed too.
+
+The agent refuses, and reports why, when:
+
+- its binary belongs to the `.deb` or `.rpm` package (upgrade with apt or dnf
+  instead);
+- it cannot write in its binary's folder;
+- it runs in cluster mode (update the image instead);
+- the version is not newer than its own.
+
+### Security model
+
+- **Off by default, admins only.** Only an admin can request an update, from
+  the interface. Viewers and API tokens cannot, and the request is CSRF
+  protected and written to the [audit log](./audit-log.md)
+  (`host.agent_update`).
+- **The server only names a version.** The agent accepts a strict semantic
+  version (`1.2.3` or `1.2.3-rc.1`), newer than its own. It builds every
+  address itself, always from the official GitHub repository. A compromised
+  server can at most make agents install an official release that is newer
+  than theirs.
+- **Two checks before anything runs.**
+  - The SHA-256 must match `checksums.txt`.
+  - The binary must carry the release's build provenance attestation. The
+    agent fetches it from
+    `https://api.github.com/repos/achedon12/croncrow/attestations/sha256:<digest>`
+    and verifies it with [sigstore-go](https://github.com/sigstore/sigstore-go)
+    against the Sigstore public-good trusted root. It fetches that root
+    through TUF and caches it in the state directory.
+  - The certificate must have been issued by
+    `https://token.actions.githubusercontent.com` to
+    `https://github.com/achedon12/croncrow/.github/workflows/release.yml@refs/tags/vX.Y.Z`,
+    the release workflow of that very tag.
+  - The attestation must be logged in Sigstore's transparency log, and its
+    subject must be the binary's digest.
+  - A binary that fails either check is deleted, never run.
+- **Atomic swap.** The new binary is written next to the current one, synced,
+  tested with `version` and renamed into place. A failure at any point leaves
+  the old binary as it was.
 
 ## Resources
 

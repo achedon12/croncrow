@@ -35,6 +35,9 @@ type Server struct {
 	UI fs.FS
 	// InstallScript is the agent installer served at /install.sh.
 	InstallScript []byte
+	// InstallScriptWindows is the Windows installer served at
+	// /install-windows.ps1.
+	InstallScriptWindows []byte
 	// Backups makes the database backups; nil turns them off.
 	Backups *backup.Manager
 
@@ -170,6 +173,8 @@ func (s *Server) routes() []route {
 		{"GET /api/hosts/{id}/heatmap", accessRead, s.hostHeatmap},
 		{"PATCH /api/hosts/{id}", accessAdmin, s.patchHost},
 		{"DELETE /api/hosts/{id}", accessAdmin, s.deleteHost},
+		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
+		{"POST /api/hosts/{id}/agent-update", accessAdmin, s.requestAgentUpdate},
 		{"GET /api/tags", accessRead, s.listTags},
 		{"GET /api/jobs", accessRead, s.listJobs},
 		{"GET /api/jobs/{id}", accessRead, s.getJob},
@@ -265,6 +270,7 @@ func (s *Server) routes() []route {
 		{"GET /status/{id}", accessPublic, s.publicStatus},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
+		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},
 		{"GET /", accessPublic, s.static},
 	}
 }

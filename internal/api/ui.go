@@ -43,7 +43,8 @@ type hostDTO struct {
 	SpoolSize         int        `json:"spool_size"`
 	HeartbeatInterval int        `json:"heartbeat_interval"`
 	// AgentOutdated: the agent is older than the server; UpgradeCommand
-	// (set then) reruns the installer, which upgrades it in place.
+	// (set then) reruns the installer, which upgrades it in place: the
+	// PowerShell one on a Windows host.
 	AgentOutdated  bool   `json:"agent_outdated"`
 	UpgradeCommand string `json:"upgrade_command,omitempty"`
 	// Tags apply to the host's own alerts and to all its jobs.
@@ -95,12 +96,25 @@ func UpgradeCommand(base string) string {
 	return fmt.Sprintf("curl -fsSL %s | sudo sh", shellQuote(base+"/install.sh"))
 }
 
+// WindowsUpgradeCommand reruns the Windows installer, in PowerShell as an
+// administrator: with a configuration in place, it only replaces the
+// binary and restarts the service.
+func WindowsUpgradeCommand(base string) string {
+	return fmt.Sprintf("& ([scriptblock]::Create((irm %s)))", psQuote(base+"/install-windows.ps1"))
+}
+
+// isWindows reports whether a host's agent runs on Windows.
+func isWindows(h *store.Host) bool { return strings.HasPrefix(h.OS, "Windows") }
+
 // toHost converts a host, with the upgrade command when its agent is older
 // than the server.
 func (s *Server) toHost(r *http.Request, h *store.Host) hostDTO {
 	d := toHost(h)
 	if d.AgentOutdated = agentOutdated(h.AgentVersion, version.Version); d.AgentOutdated {
 		d.UpgradeCommand = UpgradeCommand(s.baseURL(r))
+		if isWindows(h) {
+			d.UpgradeCommand = WindowsUpgradeCommand(s.baseURL(r))
+		}
 	}
 	return d
 }
@@ -614,7 +628,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, store.JobPush: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -1177,6 +1191,23 @@ func InstallCommand(base, token string) string {
 	return cmd
 }
 
+// WindowsInstallCommand is the PowerShell version of InstallCommand, run
+// as an administrator. The token goes through the session's environment,
+// never on the installer's command line; every value is quoted.
+func WindowsInstallCommand(base, token string) string {
+	cmd := fmt.Sprintf("$env:CRONCROW_TOKEN=%s; & ([scriptblock]::Create((irm %s))) -Server %s",
+		psQuote(token), psQuote(base+"/install-windows.ps1"), psQuote(base))
+	if strings.HasPrefix(base, "http://") {
+		cmd += " -Insecure"
+	}
+	return cmd + "; Remove-Item Env:CRONCROW_TOKEN"
+}
+
+// psQuote quotes s as one PowerShell single-quoted string.
+func psQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
 // shellQuote quotes s as one POSIX shell word.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -1227,7 +1258,8 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	auditDetail(r, "expires in %d hours, uses: %d", hours, uses)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
-		"expires_at": t.ExpiresAt, "uses": t.MaxUses,
+		"install_command_windows": WindowsInstallCommand(s.baseURL(r), token),
+		"expires_at":              t.ExpiresAt, "uses": t.MaxUses,
 	})
 }
 

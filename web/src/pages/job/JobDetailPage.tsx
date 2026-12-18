@@ -145,7 +145,13 @@ function CommandPanel({ job }: { job: JobDetail }) {
             {job.user || '—'}
           </Detail>
         )}
-        <Detail label={job.type === 'k8s-cronjob' ? t('job.cronJob') : job.type === 'ofelia' ? t('job.labels') : t('job.source')} mono wrap className="col-span-2">
+        <Detail label={job.type === 'k8s-cronjob'
+              ? t('job.cronJob')
+              : job.type === 'ofelia'
+                ? t('job.labels')
+                : job.type === 'schtask'
+                  ? t('job.task')
+                  : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
         {job.container ? (
@@ -196,7 +202,7 @@ function SchedulePanel({ job }: { job: JobDetail }) {
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.suspended ? (
-        <p className="mt-2 text-sm text-fg-3">{t('job.suspendedNextRuns')}</p>
+        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : 'job.suspendedNextRuns')}</p>
       ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
@@ -305,7 +311,7 @@ export function JobDetailPage() {
           <>
             <JobStatusBadge status={data.status} />
             <TypeTag type={data.type} />
-            {data.suspended ? <SuspendedTag /> : null}
+            {data.suspended ? <SuspendedTag type={data.type} /> : null}
             {data.muted ? <MutedTag /> : null}
             {data.host_status === 'offline' ? (
               <Badge tone="danger" icon={ServerOff}>
@@ -338,7 +344,9 @@ export function JobDetailPage() {
         {data.removed ? (
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
-        {data.suspended ? <Callout icon={CirclePause}>{t('job.suspendedNote')}</Callout> : null}
+        {data.suspended ? (
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : 'job.suspendedNote')}</Callout>
+        ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
             {t('job.overrunning', { duration: f.duration(data.max_runtime_minutes * 60_000) })}

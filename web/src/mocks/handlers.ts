@@ -11,6 +11,7 @@ import { backupView, patternError, settingsError, v04Handlers } from './v04Handl
 import { passwordAccepted, twoFactorSetupRequired, v05Handlers } from './v05Handlers'
 import { twoFactorEnabled } from './v05'
 import { v05CliHandlers } from './v05cli'
+import { agentUpdateHandlers } from './agentUpdate'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -847,6 +848,7 @@ export function createHandlers(db: MockDb) {
 
     ...v04Handlers(db, authed, adminOnly),
     ...v05Handlers(db, authed, adminOnly),
+    ...agentUpdateHandlers(db, authed, adminOnly),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',

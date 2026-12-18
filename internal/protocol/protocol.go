@@ -17,6 +17,8 @@ const (
 	// inventory and ignores their runs.
 	JobK8sCronJob = "k8s-cronjob" // a Kubernetes CronJob (agent in cluster mode)
 	JobOfelia     = "ofelia"      // a job defined by Ofelia labels on a Docker container
+	// Since 0.5.0. An older server leaves these jobs out of the inventory.
+	JobSchTask = "schtask" // a task of the Windows Task Scheduler
 )
 
 // Run sources.
@@ -27,6 +29,8 @@ const (
 	// Since 0.3.0.
 	SourceKubernetes = "kubernetes" // Jobs of a CronJob, from the Kubernetes API
 	SourceOfelia     = "ofelia"     // Ofelia's log lines, from the Docker API
+	// Since 0.5.0.
+	SourceTaskScheduler = "task-scheduler" // the Task Scheduler's history (Windows event log)
 )
 
 // Instruction types.
@@ -36,6 +40,21 @@ const (
 	// to agents that report allow_run_now; older agents answer that the
 	// instruction is unknown.
 	InstructionRunNow = "run_now"
+	// Since 0.5.0: update the agent to Instruction.Version. Only sent to
+	// agents that report self_update.
+	InstructionSelfUpdate = "self_update"
+)
+
+// Self-update states, as the agent reports them in its heartbeats.
+// "pending" is the server's own: requested, not taken by the agent yet.
+const (
+	UpdatePending     = "pending"
+	UpdateDownloading = "downloading"
+	UpdateVerifying   = "verifying"
+	UpdateInstalling  = "installing"
+	UpdateRestarting  = "restarting"
+	UpdateDone        = "done"
+	UpdateFailed      = "failed"
 )
 
 // MaxOutputBytes is the default cap for captured output per run.
@@ -69,6 +88,10 @@ type HostInfo struct {
 	// server start jobs at once (allow_run_now). Left out when false, so
 	// an older server sees what earlier agents sent.
 	AllowRunNow bool `json:"allow_run_now,omitempty"`
+	// SelfUpdate (0.5.0) is true when the agent's configuration lets
+	// admins update it from the interface (self_update). Left out when
+	// false.
+	SelfUpdate bool `json:"self_update,omitempty"`
 }
 
 // HeartbeatRequest is sent every interval.
@@ -76,6 +99,19 @@ type HeartbeatRequest struct {
 	Host HostInfo `json:"host"`
 	// SpoolSize is the number of events waiting on disk.
 	SpoolSize int `json:"spool_size"`
+	// Update (0.5.0) is the progress of the latest self-update, until the
+	// server has been told how it ended.
+	Update *UpdateStatus `json:"update,omitempty"`
+}
+
+// UpdateStatus is where a self-update stands.
+type UpdateStatus struct {
+	// Version is the version the agent is updating to.
+	Version string `json:"version"`
+	// State is one of the Update* states.
+	State string `json:"state"`
+	// Message says what failed, or what was done; never a secret.
+	Message string `json:"message,omitempty"`
 }
 
 // HeartbeatResponse returns pending instructions.
@@ -94,6 +130,8 @@ type Instruction struct {
 	Type    string `json:"type"`
 	JobKey  string `json:"job_key"`
 	Enabled bool   `json:"enabled"`
+	// Version (0.5.0): the version a self_update instruction asks for.
+	Version string `json:"version,omitempty"`
 }
 
 // InstructionResult reports the outcome of an instruction.
@@ -120,7 +158,9 @@ type Job struct {
 	Line   int    `json:"line,omitempty"`
 	User   string `json:"user,omitempty"`
 	// Schedule: cron expression or @macro for cron jobs; anacron period;
-	// OnCalendar / monotonic specs joined by "; " for timers.
+	// OnCalendar / monotonic specs joined by "; " for timers; for a
+	// Windows task, a cron expression (or "@every <interval>") when its
+	// triggers follow a calendar exactly, else a description in words.
 	Schedule string `json:"schedule"`
 	// Timezone set by CRON_TZ / TZ in the crontab, empty for the host zone.
 	Timezone    string     `json:"timezone,omitempty"`
@@ -136,8 +176,8 @@ type Job struct {
 	Trackable bool `json:"trackable"`
 	// Since 0.3.0, all optional (left out when empty, so an agent that
 	// finds no such job sends what older agents sent).
-	// Suspended: a Kubernetes CronJob with spec.suspend; no run is
-	// expected while it is set.
+	// Suspended: a Kubernetes CronJob with spec.suspend, or (0.5.0) a
+	// disabled Windows task; no run is expected while it is set.
 	Suspended bool `json:"suspended,omitempty"`
 	// Container: for an Ofelia job, the container it runs in (job-exec),
 	// or that it starts (job-run with a container).

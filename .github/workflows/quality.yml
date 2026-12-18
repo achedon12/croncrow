@@ -42,6 +42,13 @@ jobs:
         with:
           version: v2.16.0
 
+      # Again for the Windows build of the agent, with the binary the step
+      # above installed.
+      - name: golangci-lint (Windows)
+        env:
+          GOOS: windows
+        run: golangci-lint run ./...
+
   eslint:
     name: ESLint
     runs-on: ubuntu-latest

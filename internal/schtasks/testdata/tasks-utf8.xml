@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<Tasks>
+  <!-- \Backups\Nightly database -->
+  <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <RegistrationInfo>
+      <Date>2026-03-02T10:12:44.8172539</Date>
+      <Author>CONTOSO\ops</Author>
+      <Description>Dumps the shop database to D:\backups.</Description>
+      <URI>\Backups\Nightly database</URI>
+    </RegistrationInfo>
+    <Triggers>
+      <CalendarTrigger>
+        <StartBoundary>2026-03-02T02:30:00</StartBoundary>
+        <Enabled>true</Enabled>
+        <ScheduleByDay>
+          <DaysInterval>1</DaysInterval>
+        </ScheduleByDay>
+      </CalendarTrigger>
+    </Triggers>
+    <Principals>
+      <Principal id="Author">
+        <UserId>S-1-5-18</UserId>
+        <RunLevel>HighestAvailable</RunLevel>
+      </Principal>
+    </Principals>
+    <Settings>
+      <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+      <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+      <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+      <AllowHardTerminate>true</AllowHardTerminate>
+      <StartWhenAvailable>true</StartWhenAvailable>
+      <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+      <IdleSettings>
+        <StopOnIdleEnd>true</StopOnIdleEnd>
+        <RestartOnIdle>false</RestartOnIdle>
+      </IdleSettings>
+      <AllowStartOnDemand>true</AllowStartOnDemand>
+      <Enabled>true</Enabled>
+      <Hidden>false</Hidden>
+      <RunOnlyIfIdle>false</RunOnlyIfIdle>
+      <WakeToRun>false</WakeToRun>
+      <ExecutionTimeLimit>PT72H</ExecutionTimeLimit>
+      <Priority>7</Priority>
+    </Settings>
+    <Actions Context="Author">
+      <Exec>
+        <Command>C:\Program Files\PostgreSQL\17\bin\pg_dump.exe</Command>
+        <Arguments>--format=custom --file=D:\backups\shop.dump shop</Arguments>
+        <WorkingDirectory>D:\backups</WorkingDirectory>
+      </Exec>
+    </Actions>
+  </Task>
+  <!-- \Reports\Weekly sales -->
+  <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <RegistrationInfo>
+      <URI>\Reports\Weekly sales</URI>
+    </RegistrationInfo>
+    <Triggers>
+      <CalendarTrigger>
+        <StartBoundary>2026-01-05T08:00:00</StartBoundary>
+        <ScheduleByWeek>
+          <DaysOfWeek>
+            <Monday />
+            <Friday />
+          </DaysOfWeek>
+          <WeeksInterval>1</WeeksInterval>
+        </ScheduleByWeek>
+      </CalendarTrigger>
+      <CalendarTrigger>
+        <StartBoundary>2026-01-05T18:00:00</StartBoundary>
+        <ScheduleByWeek>
+          <DaysOfWeek>
+            <Monday />
+            <Friday />
+          </DaysOfWeek>
+          <WeeksInterval>1</WeeksInterval>
+        </ScheduleByWeek>
+      </CalendarTrigger>
+    </Triggers>
+    <Principals>
+      <Principal id="Author">
+        <UserId>CONTOSO\reports</UserId>
+        <LogonType>Password</LogonType>
+      </Principal>
+    </Principals>
+    <Settings>
+      <Enabled>false</Enabled>
+    </Settings>
+    <Actions Context="Author">
+      <Exec>
+        <Command>powershell.exe</Command>
+        <Arguments>-NoProfile -File C:\scripts\sales.ps1</Arguments>
+      </Exec>
+    </Actions>
+  </Task>
+  <!-- \Sync every 5 minutes -->
+  <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <RegistrationInfo>
+      <URI>\Sync every 5 minutes</URI>
+    </RegistrationInfo>
+    <Triggers>
+      <TimeTrigger>
+        <Repetition>
+          <Interval>PT5M</Interval>
+          <StopAtDurationEnd>false</StopAtDurationEnd>
+        </Repetition>
+        <StartBoundary>2026-02-01T09:02:00Z</StartBoundary>
+        <Enabled>true</Enabled>
+      </TimeTrigger>
+    </Triggers>
+    <Principals>
+      <Principal id="Author">
+        <GroupId>S-1-5-32-545</GroupId>
+      </Principal>
+    </Principals>
+    <Actions Context="Author">
+      <Exec>
+        <Command>C:\tools\sync.cmd</Command>
+      </Exec>
+      <Exec>
+        <Command>C:\tools\notify.exe</Command>
+        <Arguments>done</Arguments>
+      </Exec>
+    </Actions>
+  </Task>
+  <!-- \Agent at boot -->
+  <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <Triggers>
+      <BootTrigger>
+        <Delay>PT1M</Delay>
+      </BootTrigger>
+      <LogonTrigger>
+        <UserId>CONTOSO\alice</UserId>
+      </LogonTrigger>
+    </Triggers>
+    <Principals>
+      <Principal id="System">
+        <UserId>S-1-5-20</UserId>
+      </Principal>
+    </Principals>
+    <Actions Context="System">
+      <ComHandler>
+        <ClassId>{A6BA00FE-40E8-477C-B713-C64A14F18ADB}</ClassId>
+      </ComHandler>
+    </Actions>
+  </Task>
+  <!-- \Microsoft\Windows\Defrag\ScheduledDefrag -->
+  <Task version="1.6" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+    <RegistrationInfo>
+      <Source>$(@%systemRoot%\system32\dfrgui.exe,-108)</Source>
+      <URI>\Microsoft\Windows\Defrag\ScheduledDefrag</URI>
+    </RegistrationInfo>
+    <Triggers />
+    <Principals>
+      <Principal id="LocalSystem">
+        <UserId>S-1-5-18</UserId>
+      </Principal>
+    </Principals>
+    <Actions Context="LocalSystem">
+      <Exec>
+        <Command>%windir%\system32\defrag.exe</Command>
+        <Arguments>-c -h -o -$</Arguments>
+      </Exec>
+    </Actions>
+  </Task>
+</Tasks>

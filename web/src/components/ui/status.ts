@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -73,6 +74,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   timer: Timer,
   'k8s-cronjob': ShipWheel,
   ofelia: Container,
+  schtask: CalendarClock,
   push: RadioTower,
 }
 

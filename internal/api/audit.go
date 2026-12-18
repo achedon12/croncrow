@@ -33,6 +33,7 @@ var auditActions = map[string]string{
 	"DELETE /api/users/{id}":                  "user.delete",
 	"PATCH /api/hosts/{id}":                   "host.update",
 	"DELETE /api/hosts/{id}":                  "host.delete",
+	"POST /api/hosts/{id}/agent-update":       "host.agent_update",
 	"PATCH /api/jobs/{id}":                    "job.update",
 	"POST /api/jobs/{id}/full-tracking":       "job.full_tracking",
 	"POST /api/jobs/{id}/run":                 "job.run_now",

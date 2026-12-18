@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/journal"
@@ -218,8 +217,8 @@ func (s *SyslogSource) Read(max int, fn func(journal.Entry)) (func() error, bool
 			continue
 		}
 		var inode uint64
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			inode = uint64(st.Ino)
+		if st, ok := statOf(info); ok {
+			inode = st.Ino
 		}
 		prev, known := state[name]
 		offset := int64(0)

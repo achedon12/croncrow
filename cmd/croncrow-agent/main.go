@@ -1,34 +1,33 @@
-// Command croncrow-agent discovers the scheduled jobs of a Linux host and
-// reports them, with their runs, to a Croncrow server.
+// Command croncrow-agent discovers the scheduled jobs of a Linux host (or
+// the tasks of a Windows host's Task Scheduler) and reports them, with
+// their runs, to a Croncrow server.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/agent"
-	"github.com/achedon12/croncrow/internal/discovery"
 	"github.com/achedon12/croncrow/internal/kube"
 	"github.com/achedon12/croncrow/internal/ofelia"
 	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/selfupdate"
 	"github.com/achedon12/croncrow/internal/version"
 )
 
 const usage = `Usage:
   croncrow-agent [daemon] [--config PATH]      run the agent (default)
-  croncrow-agent register --server URL [--token-file PATH|-] [--config PATH] [--insecure] [--no-crontab-edits]
+  croncrow-agent register --server URL [--token-file PATH|-] [--config PATH] [--insecure] [--no-crontab-edits] [--self-update]
                        (token from CRONCROW_TOKEN, --token-file, or --token TOKEN, which
                        other local users can see in the process list)
   croncrow-agent run --job KEY [--config PATH] -- COMMAND [ARGS...]
@@ -42,6 +41,9 @@ const usage = `Usage:
 `
 
 func main() {
+	if code, ok := runService(); ok {
+		os.Exit(code)
+	}
 	args := os.Args[1:]
 	cmd := "daemon"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -72,27 +74,6 @@ func main() {
 	os.Exit(code)
 }
 
-type execRunner struct{}
-
-func (execRunner) Output(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).Output()
-}
-
-func localZone() *time.Location {
-	if loc, err := time.LoadLocation(agent.Timezone("/")); err == nil {
-		return loc
-	}
-	return time.Local
-}
-
-func newDiscoverer() *discovery.Discoverer {
-	d := &discovery.Discoverer{Root: "/", Location: localZone()}
-	if _, err := exec.LookPath("systemctl"); err == nil {
-		d.Exec = execRunner{}
-	}
-	return d
-}
-
 func newLogger(debug bool) *slog.Logger {
 	level := slog.LevelInfo
 	if debug {
@@ -101,59 +82,38 @@ func newLogger(debug bool) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
-// runNow runs a job the server asked to start, from a spec the agent
-// wrote: as the job's user, its output captured and reported, marked as
-// started by hand.
-func runNow(args []string) int {
-	fs := flag.NewFlagSet("run-now", flag.ExitOnError)
-	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file")
-	specPath := fs.String("spec", "", "run spec written by the agent")
+// daemonFlags reads the daemon's options.
+func daemonFlags(args []string) (cfgPath string, debug bool) {
+	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	path := fs.String("config", agent.DefaultConfigPath, "config file")
+	dbg := fs.Bool("debug", false, "verbose logging")
 	_ = fs.Parse(args)
-	log := newLogger(false)
-	if os.Geteuid() != 0 {
-		log.Error("run-now must run as root")
-		return 2
-	}
-	spec, err := agent.ReadRunSpec(*specPath)
-	if err != nil {
-		log.Error("run-now", "err", err)
-		return 2
-	}
-	cfg, err := agent.LoadConfig(*cfgPath)
-	if err != nil {
-		log.Error("cannot load config", "err", err)
-		return 1
-	}
-	if !cfg.AllowRunNow {
-		log.Error("run now is disabled in the agent configuration")
-		return 2
-	}
-	outbox, _ := agent.NewSpools(cfg.StateDir)
-	w := &agent.Wrapper{JobKey: spec.JobKey, Manual: true, Client: agent.NewClient(cfg.ServerURL, cfg.APIKey), Fallback: outbox,
-		Stdout: io.Discard, Stderr: io.Discard,
-		Prepare: func(c *exec.Cmd) error { return agent.PrepareAs(c, spec.User, spec.Env) }}
-	log.Info("running a job started from Croncrow", "job", spec.JobKey, "user", spec.User)
-	return w.Run(spec.Args)
+	return *path, *dbg
 }
 
 func daemon(args []string) int {
-	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
-	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file")
-	debug := fs.Bool("debug", false, "verbose logging")
-	_ = fs.Parse(args)
-
-	log := newLogger(*debug)
-	cfg, err := agent.LoadConfig(*cfgPath)
+	cfgPath, debug := daemonFlags(args)
+	log := newLogger(debug)
+	cfg, err := agent.LoadConfig(cfgPath)
 	if err != nil {
 		log.Error("cannot load config", "err", err)
 		return 1
 	}
-	return runDaemon(cfg, *cfgPath, log)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runDaemon(ctx, cfg, cfgPath, log)
 }
 
-func runDaemon(cfg *agent.Config, cfgPath string, log *slog.Logger) int {
+func runDaemon(ctx context.Context, cfg *agent.Config, cfgPath string, log *slog.Logger) int {
 	if abs, err := filepath.Abs(cfgPath); err == nil {
 		cfgPath = abs
+	}
+	bin, err := os.Executable()
+	if err == nil {
+		bin, err = filepath.EvalSymlinks(bin)
+	}
+	if err != nil {
+		bin = ""
 	}
 	if err := agent.PrepareStateDir(cfg.StateDir); err != nil {
 		log.Error("cannot prepare state directory", "err", err)
@@ -182,38 +142,53 @@ func runDaemon(cfg *agent.Config, cfgPath string, log *slog.Logger) int {
 		a.Host = agent.ClusterHostInfo(cfg, kc.Version)
 		a.Sources = append(a.Sources, &kube.Source{Client: kc, Namespaces: cfg.Kubernetes.Namespaces, StateDir: cfg.StateDir})
 	} else {
-		bin, err := os.Executable()
-		if err == nil {
-			bin, _ = filepath.EvalSymlinks(bin)
-		}
-		a.Discoverer = newDiscoverer()
-		a.Editor = &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}}
-		if cfg.AllowRunNow && os.Geteuid() == 0 {
-			start := agent.DetachedStart
-			if agent.HasSystemd() {
-				start = agent.SystemdRun
-			}
-			a.RunNow = &agent.RunNow{StateDir: cfg.StateDir, Binary: bin, ConfigPath: cfgPath, Editor: a.Editor, Start: start}
-		}
-		a.Logs = agent.DetectLogSource(cfg.StateDir, a.Units)
+		setupLocal(a, cfg, cfgPath, bin, log)
 	}
 	if cfg.Docker.Enabled {
 		a.Sources = append(a.Sources, &ofelia.Source{Docker: ofelia.NewDocker(cfg.Docker.Socket), StateDir: cfg.StateDir})
 	}
+	if cfg.SelfUpdate {
+		a.Updater = newUpdater(a, cfg, bin, log)
+	}
 	logs := agent.ClusterLogSource
-	if a.Logs != nil {
+	switch {
+	case a.Logs != nil:
 		logs = a.Logs.Name()
+	case a.Host != nil && !cfg.Kubernetes.Enabled:
+		logs = a.Host().LogSource
 	}
 	log.Info("croncrow-agent started", "version", version.Version, "server", cfg.ServerURL, "logs", logs,
-		"crontab_edits", cfg.AllowCrontabEdits, "run_now", a.RunNow != nil, "kubernetes", cfg.Kubernetes.Enabled, "docker", cfg.Docker.Enabled)
+		"crontab_edits", cfg.AllowCrontabEdits, "run_now", a.RunNow != nil, "kubernetes", cfg.Kubernetes.Enabled,
+		"docker", cfg.Docker.Enabled, "self_update", cfg.SelfUpdate)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	if err := a.Run(ctx); err != nil {
+	err = a.Run(ctx)
+	switch {
+	case errors.Is(err, agent.ErrRestart):
+		log.Info("restarting with the updated binary", "binary", bin)
+		return restart(bin, log)
+	case err != nil:
 		log.Error("agent stopped", "err", err)
 		return 1
 	}
 	return 0
+}
+
+// newUpdater sets up self-updates. They are refused, with the reason
+// reported to the server, in cluster mode (the image is updated instead)
+// and for a binary a package manager owns.
+func newUpdater(a *agent.Agent, cfg *agent.Config, bin string, log *slog.Logger) *selfupdate.Updater {
+	u := &selfupdate.Updater{Exe: bin, StateDir: cfg.StateDir, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Current: version.Version,
+		Verifier: &selfupdate.Sigstore{CacheDir: cfg.StateDir}, Restart: a.RequestRestart, Log: log}
+	switch {
+	case cfg.Kubernetes.Enabled:
+		u.Refuse = "the agent does not update itself in cluster mode: change the image of its deployment"
+	case bin == "":
+		u.Refuse = "the agent cannot find its own binary"
+	default:
+		u.Refuse = selfupdate.ManagedBy(bin)
+	}
+	u.Load()
+	return u
 }
 
 // Cluster mode defaults: everything on one writable volume.
@@ -252,7 +227,9 @@ func kubernetes(args []string) int {
 		return 1
 	}
 	cfg.Kubernetes.Enabled = true
-	return runDaemon(cfg, *cfgPath, log)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return runDaemon(ctx, cfg, *cfgPath, log)
 }
 
 func registerCluster(path, server, tokenFile, name, namespaces, timezone string, insecure bool) (*agent.Config, error) {
@@ -313,6 +290,7 @@ func register(args []string) int {
 	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file to write")
 	insecure := fs.Bool("insecure", false, "allow a plain http:// server URL")
 	noEdits := fs.Bool("no-crontab-edits", false, "never let the server change crontabs (full tracking off)")
+	selfUpdate := fs.Bool("self-update", false, "let admins update the agent from Croncrow (self_update: true)")
 	hostname := fs.String("hostname", "", "name to report instead of the system hostname")
 	_ = fs.Parse(args)
 	if *server == "" {
@@ -328,7 +306,8 @@ func register(args []string) int {
 	cfg := agent.DefaultConfig()
 	cfg.ServerURL = strings.TrimRight(*server, "/")
 	cfg.Insecure = *insecure
-	cfg.AllowCrontabEdits = !*noEdits
+	cfg.AllowCrontabEdits = !*noEdits && runtime.GOOS != "windows"
+	cfg.SelfUpdate = *selfUpdate
 	cfg.Hostname = *hostname
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -336,6 +315,7 @@ func register(args []string) int {
 	}
 	host := agent.HostInfo("/", cfg.Hostname)
 	host.AllowCrontabEdits = cfg.AllowCrontabEdits
+	host.SelfUpdate = cfg.SelfUpdate
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	resp, err := agent.NewClient(cfg.ServerURL, "").Register(ctx, protocol.RegisterRequest{Token: tok, Hostname: host.Hostname, Host: host})
@@ -352,64 +332,5 @@ func register(args []string) int {
 		return 1
 	}
 	fmt.Printf("Registered %s as agent #%d. Configuration written to %s\n", host.Hostname, resp.AgentID, *cfgPath)
-	return 0
-}
-
-// run is the full-tracking wrapper. It must never get in the way of the
-// job: whatever happens with the server, the command runs and its exit
-// code and output are passed through unchanged.
-func run(args []string) int {
-	job, cfgPath := "", agent.DefaultConfigPath
-	i := 0
-	for ; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--":
-			i++
-			goto done
-		case a == "--job" && i+1 < len(args):
-			job = args[i+1]
-			i++
-		case strings.HasPrefix(a, "--job="):
-			job = strings.TrimPrefix(a, "--job=")
-		case a == "--config" && i+1 < len(args):
-			cfgPath = args[i+1]
-			i++
-		default:
-			goto done
-		}
-	}
-done:
-	cmdArgs := args[i:]
-	if len(cmdArgs) == 0 {
-		fmt.Fprint(os.Stderr, "run needs a command after --\n\n"+usage)
-		return 2
-	}
-	w := &agent.Wrapper{JobKey: job, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	stateDir := agent.DefaultStateDir
-	if cfg, err := agent.LoadConfig(cfgPath); err == nil {
-		w.Client = agent.NewClient(cfg.ServerURL, cfg.APIKey)
-		stateDir = cfg.StateDir
-	}
-	w.Inbox = &agent.Spool{Dir: filepath.Join(stateDir, agent.InboxDir)}
-	if job == "" || !discovery.ValidKey(job) {
-		w.Client, w.Inbox = nil, nil // nothing to report against
-	}
-	return w.Run(cmdArgs)
-}
-
-func discover() int {
-	jobs, errs := newDiscoverer().Discover()
-	for _, err := range errs {
-		if !errors.Is(err, os.ErrPermission) {
-			fmt.Fprintln(os.Stderr, "warning:", err)
-		} else {
-			fmt.Fprintln(os.Stderr, "warning: permission denied (run as root to see every crontab):", err)
-		}
-	}
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(jobs); err != nil {
-		return 1
-	}
 	return 0
 }

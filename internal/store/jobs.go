@@ -109,8 +109,9 @@ func (j *Job) Runnable() bool {
 func (j *Job) IsPush() bool { return j.Type == JobPush }
 
 // ParseSchedule parses the job's schedule: the go-cron syntax (seconds,
-// "@every") for Kubernetes CronJobs and Ofelia jobs, classic cron for the
-// others.
+// "@every") for Kubernetes CronJobs, Ofelia jobs and Windows tasks, classic
+// cron for the others. A Windows task whose triggers have no calendar has
+// a description instead, which does not parse: no run is expected.
 func (j *Job) ParseSchedule() (*cronexpr.Schedule, error) {
 	if j.HasGoCronSchedule() {
 		return cronexpr.ParseExtended(j.Schedule)
@@ -119,9 +120,9 @@ func (j *Job) ParseSchedule() (*cronexpr.Schedule, error) {
 }
 
 // HasGoCronSchedule reports whether the job's schedule uses the go-cron
-// syntax (Kubernetes CronJobs and Ofelia jobs).
+// syntax (Kubernetes CronJobs, Ofelia jobs and Windows tasks).
 func (j *Job) HasGoCronSchedule() bool {
-	return j.Type == protocol.JobK8sCronJob || j.Type == protocol.JobOfelia
+	return j.Type == protocol.JobK8sCronJob || j.Type == protocol.JobOfelia || j.Type == protocol.JobSchTask
 }
 
 // Period returns the fixed interval between two runs: a push check's

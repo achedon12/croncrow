@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/user"
@@ -13,12 +12,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/discovery"
 	"github.com/achedon12/croncrow/internal/journal"
 	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/selfupdate"
 )
 
 // JobSource is a source of jobs and runs beside the host's crontabs and
@@ -53,6 +52,10 @@ type Agent struct {
 	Log    *slog.Logger
 	// LookupUser maps a uid to a user name (inbox ownership checks).
 	LookupUser func(uid uint32) string
+	// Updater carries out self-updates; nil unless self_update is set.
+	Updater *selfupdate.Updater
+
+	restart restartSignal
 
 	// sourceJobs keeps each source's last good list: a source that
 	// cannot be read for a while does not make its jobs look removed.
@@ -75,8 +78,22 @@ const (
 	InboxDir  = "inbox"
 )
 
-// PrepareStateDir creates the state directory layout.
+// PrepareStateDir creates the state directory layout and checks who can
+// write in it (see secureStateDir): it refuses a directory others could
+// change.
 func PrepareStateDir(dir string) error {
+	_, err := os.Lstat(dir)
+	created := errors.Is(err, os.ErrNotExist)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if created {
+		// Locked down before anything goes in, so that what is created
+		// inside inherits it.
+		if err := lockStateDir(dir); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(dir, OutboxDir), 0o700); err != nil {
 		return err
 	}
@@ -87,24 +104,7 @@ func PrepareStateDir(dir string) error {
 	if err := os.MkdirAll(inbox, 0o755); err != nil {
 		return err
 	}
-	for _, p := range []string{dir, inbox} {
-		info, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s must be a directory, not a link", p)
-		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-			return fmt.Errorf("%s must be owned by the agent's user", p)
-		}
-	}
-	// Sticky and write-only for others: anyone may drop a file, nobody may
-	// list, rename or remove the files of another user.
-	if err := os.Chmod(inbox, os.ModeSticky|0o733); err != nil {
-		return err
-	}
-	return os.Chmod(dir, 0o755)
+	return secureStateDir(dir, inbox)
 }
 
 // NewSpools returns the outbox and inbox spools for a state directory.
@@ -139,6 +139,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-a.restart.channel():
+			return ErrRestart
 		case <-time.After(a.interval):
 		}
 	}
@@ -161,12 +163,20 @@ func (a *Agent) Cycle(ctx context.Context) {
 			host.LogSource = a.Logs.Name()
 		}
 	}
+	host.SelfUpdate = a.Config.SelfUpdate
 
 	changed := false
-	hb, err := a.Client.Heartbeat(ctx, protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()})
+	req := protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()}
+	if a.Updater != nil {
+		req.Update = a.Updater.Status()
+	}
+	hb, err := a.Client.Heartbeat(ctx, req)
 	if err != nil {
 		log.Warn("heartbeat failed", "err", err)
 	} else {
+		if a.Updater != nil {
+			a.Updater.Reported(req.Update)
+		}
 		if hb.HeartbeatInterval >= 10 {
 			a.interval = time.Duration(hb.HeartbeatInterval) * time.Second
 		}
@@ -412,7 +422,10 @@ type inboxItem struct {
 // are removed, and a transient server error keeps the remaining files for
 // the next cycle.
 func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
-	sources := a.inboxSources(log)
+	if a.inboxSince.IsZero() {
+		a.inboxSince = time.Now()
+	}
+	sources := a.inboxSources(log, a.inboxSince)
 	if len(sources) == 0 {
 		return
 	}
@@ -569,6 +582,8 @@ func (a *Agent) Apply(in protocol.Instruction) protocol.InstructionResult {
 			return protocol.InstructionResult{Error: err.Error()}
 		}
 		return protocol.InstructionResult{OK: true}
+	case protocol.InstructionSelfUpdate:
+		return a.selfUpdate(in)
 	}
 	return protocol.InstructionResult{Error: "unknown instruction " + in.Type}
 }

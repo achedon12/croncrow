@@ -457,8 +457,11 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'run-parts':
     case 'push':
       return cron(schedule.trim(), locale)
+    // A Windows task has go-cron when its triggers follow one, else the
+    // agent's description of them, which is shown as it is.
     case 'k8s-cronjob':
     case 'ofelia':
+    case 'schtask':
       return goCron(schedule, locale)
     case 'anacron':
       return anacron(schedule, locale)
