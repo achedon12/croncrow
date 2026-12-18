@@ -1,0 +1,68 @@
+/* Croncrow identity (assets/brand/README.md): ink, paper and a single amber accent.
+   System fonts only: the site loads nothing from third parties. */
+
+:root {
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f6f4ef;
+  --vp-c-bg-soft: #f6f4ef;
+  --vp-c-divider: #e2dfd7;
+  --vp-c-text-1: #16171b;
+  --vp-c-text-2: #44464c;
+  --vp-c-text-3: #66686e;
+
+  /* Amber can't carry text on white: links use the deep amber, buttons the real one. */
+  --vp-c-brand-1: #9a5b00;
+  --vp-c-brand-2: #b06a00;
+  --vp-c-brand-3: #f5a524;
+  --vp-c-brand-soft: rgba(245, 165, 36, 0.16);
+
+  --vp-button-brand-bg: #f5a524;
+  --vp-button-brand-border: #f5a524;
+  --vp-button-brand-text: #16171b;
+  --vp-button-brand-hover-bg: #f7b54a;
+  --vp-button-brand-hover-border: #f7b54a;
+  --vp-button-brand-hover-text: #16171b;
+  --vp-button-brand-active-bg: #e09316;
+  --vp-button-brand-active-border: #e09316;
+  --vp-button-brand-active-text: #16171b;
+
+  --vp-home-hero-name-color: #16171b;
+  --vp-home-hero-image-background-image: none;
+}
+
+.dark {
+  --vp-c-bg: #16171b;
+  --vp-c-bg-alt: #111215;
+  --vp-c-bg-soft: #1f2025;
+  --vp-c-bg-elv: #1f2025;
+  --vp-c-divider: #2c2e34;
+  --vp-c-text-1: #f6f4ef;
+  --vp-c-text-2: #c9c9cc;
+  --vp-c-text-3: #a9abb0;
+
+  --vp-c-brand-1: #f5a524;
+  --vp-c-brand-2: #f7b54a;
+  --vp-c-brand-3: #f5a524;
+  --vp-c-brand-soft: rgba(245, 165, 36, 0.16);
+
+  --vp-home-hero-name-color: #f6f4ef;
+}
+
+/* The home page's hero: the mark, large, without the default blurred halo. */
+.VPHero .image-src {
+  width: 180px;
+  height: 180px;
+}
+
+@media (min-width: 960px) {
+  .VPHero .image-src {
+    width: 260px;
+    height: 260px;
+  }
+}
+
+/* Features: the amber accent on the icons only. */
+.VPFeature .icon {
+  color: var(--vp-c-brand-1);
+  background-color: var(--vp-c-brand-soft);
+}

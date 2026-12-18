@@ -1,0 +1,138 @@
+---
+description: Install the Croncrow server with Docker, put it behind HTTPS, install the agent on a Linux server with one command and see its cron jobs and systemd timers.
+---
+
+# Getting started
+
+Croncrow has two parts:
+
+- **the server** (`croncrow`), one container with the web interface, the API and
+  a SQLite database;
+- **the agent** (`croncrow-agent`), one small binary on each Linux server you
+  want to watch. It reads the scheduled jobs that are already there and sends
+  them to the server, over HTTPS, outbound only.
+
+Count ten minutes for the server and one command per monitored host.
+
+## 1. Start the server
+
+With Docker:
+
+```bash
+docker run -d --name croncrow \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v croncrow-data:/data \
+  achedon12/croncrow:latest
+```
+
+Or with Docker Compose, in a `compose.yaml`:
+
+```yaml
+services:
+  croncrow:
+    image: achedon12/croncrow:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # reachable through your reverse proxy only
+    volumes:
+      - croncrow-data:/data
+
+volumes:
+  croncrow-data:
+```
+
+```bash
+docker compose up -d
+```
+
+The image runs as an unprivileged user (uid and gid `10001`). A named volume, as
+above, just works. To keep the data in a folder of the host instead, give the
+folder to that user first:
+
+```bash
+mkdir -p ./data && sudo chown 10001:10001 ./data
+```
+
+then mount it with `-v ./data:/data`. Everything Croncrow keeps (the database,
+settings, run history and logs) is in `/data`: back up that folder.
+
+Images are published for `linux/amd64` and `linux/arm64`. The tags are
+described in [Upgrading](./upgrading.md#image-tags); every setting is in the
+[configuration reference](./api.md).
+
+## 2. Put it behind HTTPS
+
+The agents refuse to talk to a server over plain HTTP (unless you set
+`insecure: true` in their configuration, for a test on a private network). The
+server does not handle TLS itself: put it behind the reverse proxy you already
+use. [Reverse proxy](./reverse-proxy.md) has ready-made Caddy, nginx and
+Traefik setups.
+
+## 3. Create the admin account
+
+Open the server's address in a browser. The first visit shows the setup page:
+choose the email address and password of the admin account. There is one
+account in this version.
+
+## 4. Install the agent on a server
+
+In the interface, open **Settings → Agents** and create an enrollment token. The
+page then shows the install command for your server. It looks like this:
+
+```bash
+curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- --token 'the-enrollment-token'
+```
+
+Run it as root on the server to watch. It:
+
+1. downloads the agent binary for the machine's architecture (`amd64`, `arm64`
+   or `armv7`) from the project's GitHub releases and checks it against the
+   release's `checksums.txt`;
+2. registers the agent with the server, which gives it its own API key;
+3. writes the agent's configuration and a systemd unit, then starts the
+   `croncrow-agent` service.
+
+Prefer to read a script before running it as root? Download it first:
+
+```bash
+curl -fsSLo install.sh https://croncrow.example.com/install.sh
+less install.sh
+sudo sh install.sh --token 'the-enrollment-token'
+```
+
+The install script sets the agent up as a systemd service, on any Linux
+distribution that uses systemd (Debian, Ubuntu, RHEL and its rebuilds, Fedora,
+Arch…). For a host without systemd, see the
+[FAQ](./faq.md#does-it-work-without-systemd).
+
+## 5. See your jobs
+
+Within a minute the host appears under **Hosts**, and its jobs under **Jobs**:
+each crontab line and each systemd timer, with its schedule in plain words and
+its next run.
+
+From now on:
+
+- systemd timers get their full run history (output, exit status, duration)
+  from journald;
+- cron jobs get their start times from the system log. Whether a cron job
+  failed depends on your cron daemon: [the agent](./agent.md#cron-and-the-system-log)
+  explains exactly what each one logs;
+- for a cron job whose output and exit code you want, turn on
+  [full tracking](./agent.md#full-tracking) on that job.
+
+Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
+stops reporting reaches you.
+
+## Removing the agent
+
+```bash
+sudo systemctl disable --now croncrow-agent
+```
+
+Turn off full tracking on the host's jobs **before** removing the binary: a
+wrapped crontab line calls the agent binary, so the agent must be there to run
+it (see [Security model](./security.md#reverting-full-tracking)). Then delete the
+binary, its configuration folder and its unit file, and remove the host in
+**Hosts**.

@@ -1,0 +1,122 @@
+---
+description: The Croncrow security model, outbound-only agents, enrollment tokens and API keys, TLS through a reverse proxy, and exactly what full tracking edits on a server and how to revert it.
+---
+
+# Security model
+
+Croncrow puts an agent running as root on every server you monitor. This page
+says what that agent can and cannot do, how it proves who it is, and what the
+server can change on a host.
+
+## In short
+
+- The agent **only connects out**, to the server, over HTTPS. Monitored servers
+  need no open port, and the server holds no credential to log into them.
+- The agent **reads**. The only change it can make on a host is wrapping a
+  crontab line for [full tracking](./agent.md#full-tracking), when the admin
+  asks for it on that job, and only if `allow_crontab_edits` is true in the
+  agent's configuration.
+- The server **does not send commands**. It can ask an agent for one thing:
+  turn full tracking on or off for a job.
+- Every host has **its own API key**, stored hashed on the server. A key only
+  gives access to that host's own data.
+
+## Agents and the server
+
+```txt
+ monitored host                         your network / the internet
+┌────────────────┐   HTTPS, outbound   ┌──────────────┐     ┌──────────────────┐
+│ croncrow-agent │ ──────────────────▶ │ reverse proxy │ ──▶ │ croncrow server  │
+└────────────────┘                     │  (TLS)        │     │ :8080, SQLite    │
+                                       └──────────────┘     └──────────────────┘
+```
+
+The agent sends its inventory, run events, logs and a heartbeat to the agent
+API (`/api/agent/v1`). Instructions from the server (full tracking on or off)
+travel back in the reply to a heartbeat: the server never opens a connection to
+a host.
+
+## Enrollment and keys
+
+1. The admin creates an **enrollment token** in **Settings → Agents**. It is
+   only used to register a new agent.
+2. The install command registers the agent with that token. The server answers
+   with an **API key for that host only**, which the agent saves in its
+   configuration file (readable by root only). The server keeps only a hash of
+   the key.
+3. From then on, the agent authenticates every request with its own key.
+
+To cut a host off, remove it in the interface: its key stops working. Revoke an
+enrollment token you no longer need, and treat a token like a password while it
+is valid: anyone who has it can register an agent that reports to your server
+(it cannot read other hosts' data).
+
+## The admin account
+
+There is one admin account. Its password is hashed with argon2id, and the
+session is an HttpOnly cookie. Use a long, unique password: whoever signs in
+can see every job's command and output on every host, and turn full tracking on.
+
+## TLS
+
+The server speaks plain HTTP on port 8080 and expects a reverse proxy in front
+of it for TLS (see [Reverse proxy](./reverse-proxy.md)). The agent refuses an
+`http://` server URL unless `insecure: true` is set in its configuration: only
+use that on a private network you trust, as the API key and the job output then
+travel unencrypted.
+
+Publish the server's port on the loopback interface only
+(`127.0.0.1:8080:8080`), so it can't be reached around the proxy.
+
+## What full tracking changes
+
+Full tracking is the only change Croncrow makes on a host. For one job, after
+the admin turns it on in the interface, the agent:
+
+1. checks that `allow_crontab_edits` is true in its configuration, and refuses
+   otherwise;
+2. saves a backup copy of the whole crontab file;
+3. rewrites the one line of that job, prefixing its command with
+   `/usr/local/bin/croncrow-agent run --job <id> --`. The schedule, the user
+   field (in `/etc/crontab` and `/etc/cron.d`), and every other line, comment
+   and variable are left as they are.
+
+The wrapped command runs exactly as before: the agent starts it, passes its
+output through unchanged and exits with its exit code.
+
+Things to know:
+
+- **Job output reaches the server.** That is the point of full tracking, but a
+  job that prints secrets would send them too. Don't turn it on for such a job,
+  or make it quieter first.
+- **The wrapper is the agent binary.** If you uninstall the agent, turn full
+  tracking off on the host's jobs first; otherwise the wrapped lines fail with
+  "command not found".
+- **Edits made by hand are respected.** If you edit or remove the line, the
+  agent sees it on its next discovery.
+
+### Reverting full tracking
+
+In the interface: turn full tracking off on the job's page. The agent puts the
+line back as it was.
+
+By hand, if the server is gone: edit the crontab (`crontab -e -u <user>`, or the
+file in `/etc/cron.d`) and remove the prefix from the line:
+`/usr/local/bin/croncrow-agent run --job <id> --`. Nothing else was changed. The backups the agent
+made are in its data folder, under `/var/lib/croncrow-agent`.
+
+To make sure the server can never edit anything on a host, set
+`allow_crontab_edits: false` in `/etc/croncrow/agent.yml` and restart the agent.
+
+## What the server stores
+
+The server stores, in its data folder: the admin account, the hosts and their
+hashed keys, every job definition (including its full command line), the run
+history and, for systemd timers and fully tracked jobs, the output of each run
+(capped at 256 KB per run, kept 30 days by default). Protect and back up that
+folder accordingly: a command line can contain a secret, if a crontab has one.
+
+## Reporting a vulnerability
+
+Please use [private vulnerability reporting](https://github.com/achedon12/croncrow/security/advisories/new),
+as described in the [security policy](../SECURITY.md).

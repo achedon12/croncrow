@@ -1,0 +1,161 @@
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vitepress'
+
+const site = 'https://achedon12.github.io/croncrow/'
+const repo = 'https://github.com/achedon12/croncrow'
+const dockerHub = 'https://hub.docker.com/r/achedon12/croncrow'
+const description = 'Self-hosted monitoring for cron jobs and systemd timers: every scheduled job on every Linux server, on one screen, with run history, missed runs, logs and alerts. Nothing to change on your servers.'
+
+const srcDir = fileURLToPath(new URL('..', import.meta.url))
+// The configuration reference (api.md) is written with the server's code: until it
+// exists in this copy of the docs, links to it are not reported as dead.
+const hasApi = existsSync(`${srcDir}api.md`)
+
+export default defineConfig({
+  title: 'Croncrow',
+  titleTemplate: ':title · Croncrow',
+  description,
+  base: '/croncrow/',
+  lang: 'en-US',
+  cleanUrls: true,
+  lastUpdated: true,
+  srcExclude: ['README.md', 'docker-hub.md', 'node_modules/**'],
+  ignoreDeadLinks: hasApi ? false : [/(^|\/)api(#.*)?$/],
+  sitemap: { hostname: site },
+
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/croncrow/favicon.svg' }],
+    ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/croncrow/favicon-32.png' }],
+    ['link', { rel: 'apple-touch-icon', href: '/croncrow/apple-touch-icon.png' }],
+    ['meta', { name: 'theme-color', content: '#16171b' }],
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:site_name', content: 'Croncrow' }],
+    ['meta', { property: 'og:image', content: site + 'og.png' }],
+    ['meta', { property: 'og:image:width', content: '1280' }],
+    ['meta', { property: 'og:image:height', content: '640' }],
+    ['meta', { property: 'og:image:alt', content: 'Croncrow: every scheduled job on every server, on one screen' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ['meta', { name: 'twitter:image', content: site + 'og.png' }],
+  ],
+
+  transformHead({ pageData, title, description: pageDescription }) {
+    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+    const url = site + path
+    const head: [string, Record<string, string>, string?][] = [
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:title', content: title }],
+      ['meta', { property: 'og:description', content: pageDescription }],
+      ['meta', { name: 'twitter:title', content: title }],
+      ['meta', { name: 'twitter:description', content: pageDescription }],
+    ]
+    if (path === '') {
+      head.push(['script', { type: 'application/ld+json' }, JSON.stringify({
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: 'Croncrow',
+        description,
+        url: site,
+        applicationCategory: 'DeveloperApplication',
+        operatingSystem: 'Linux',
+        keywords: 'cron monitoring, systemd timer monitoring, crontab dashboard, self-hosted cron monitor, missed cron jobs, open source',
+        featureList: 'Discovers crontabs and systemd timers, run history and logs, missed run detection, opt-in full tracking per cron job, alerts by email and webhooks',
+        screenshot: site + 'og.png',
+        codeRepository: repo,
+        sameAs: [repo, dockerHub],
+        license: 'https://opensource.org/licenses/MIT',
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'EUR' },
+        author: { '@type': 'Person', name: 'Achedon12', url: 'https://github.com/achedon12' },
+      })])
+    }
+    return head
+  },
+
+  markdown: {
+    theme: { light: 'github-light', dark: 'github-dark' },
+    // The docs also read on GitHub, where `../SECURITY.md` is a file of the repository:
+    // on the website those links point at GitHub.
+    config(md) {
+      const render = md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+      md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+        const href = tokens[idx].attrGet('href')
+        if (href?.startsWith('../')) {
+          tokens[idx].attrSet('href', `${repo}/blob/develop/${href.replace(/^(\.\.\/)+/, '')}`)
+          tokens[idx].attrSet('target', '_blank')
+        }
+        return render(tokens, idx, options, env, self)
+      }
+    },
+  },
+
+  themeConfig: {
+    logo: { light: '/logo.svg', dark: '/logo-dark.svg', alt: '' },
+    siteTitle: 'Croncrow',
+
+    nav: [
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|alerts|faq|comparison)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|security|upgrading)' },
+      { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
+      {
+        text: 'Links',
+        items: [
+          { text: 'Changelog', link: '/changelog' },
+          { text: 'Releases', link: `${repo}/releases` },
+          { text: 'Get notified of releases', link: `${repo}/releases.atom` },
+          { text: 'Docker Hub', link: dockerHub },
+          { text: 'Report a bug', link: `${repo}/issues/new/choose` },
+        ],
+      },
+    ],
+
+    sidebar: [
+      {
+        text: 'Guide',
+        items: [
+          { text: 'Getting started', link: '/getting-started' },
+          { text: 'The agent', link: '/agent' },
+          { text: 'Alerts', link: '/alerts' },
+          { text: 'FAQ', link: '/faq' },
+          { text: 'How it compares', link: '/comparison' },
+        ],
+      },
+      {
+        text: 'Self-hosting',
+        items: [
+          { text: 'Server configuration', link: '/configuration' },
+          { text: 'Reverse proxy', link: '/reverse-proxy' },
+          { text: 'Security model', link: '/security' },
+          { text: 'Upgrading', link: '/upgrading' },
+        ],
+      },
+      {
+        text: 'Reference',
+        items: [
+          { text: 'Configuration and API', link: '/api' },
+          { text: 'Architecture', link: '/architecture' },
+          { text: 'Contributing', link: '/contributing' },
+          { text: 'Changelog', link: '/changelog' },
+        ],
+      },
+    ],
+
+    socialLinks: [
+      { icon: 'github', link: repo },
+      { icon: 'docker', link: dockerHub },
+    ],
+
+    editLink: {
+      pattern: `${repo}/edit/develop/docs/:path`,
+      text: 'Edit this page on GitHub',
+    },
+
+    search: { provider: 'local' },
+    outline: { level: [2, 3] },
+
+    footer: {
+      message: 'Released under the MIT License.',
+      copyright: 'Copyright © 2026 Achedon12',
+    },
+  },
+})

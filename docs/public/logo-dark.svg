@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Croncrow">
+  <title>Croncrow</title>
+  <!-- For dark backgrounds: the silhouette in paper, the eye and clock hands in ink. -->
+  <g fill="#f6f4ef">
+    <path d="M15 45 1 57l3 4 18-9z"/>
+    <path d="M15.99 23.04 34.44 10.69A10 10 0 0 1 49.58 21.85L43.25 43.13A18 18 0 1 1 15.99 23.04z"/>
+    <path d="m47 12 17 8-17 6z"/>
+  </g>
+  <circle cx="42" cy="17" r="2.5" fill="#16171b"/>
+  <path fill="none" stroke="#16171b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" d="M26 28v10l8 5"/>
+  <path fill="none" stroke="#f6f4ef" stroke-width="3" stroke-linecap="round" d="M21 55v7m10-7v7"/>
+</svg>
