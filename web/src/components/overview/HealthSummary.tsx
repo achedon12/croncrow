@@ -117,7 +117,10 @@ export function HealthSummary({ data, hosts }: { data: Overview; hosts: Host[] |
                     <Icon className="size-3.5 shrink-0" aria-hidden="true" />
                     <span className="truncate">{host.hostname}</span>
                     {host.failing_count ? (
-                      <span className="tabular rounded bg-danger-soft px-1 text-[0.6875rem] text-danger">{f.number(host.failing_count)}</span>
+                      <span className="tabular rounded bg-danger-soft px-1 text-[0.6875rem] text-danger" title={tn('hosts.failingCount', host.failing_count)}>
+                        <span aria-hidden="true">{f.number(host.failing_count)}</span>
+                        <span className="sr-only">{tn('hosts.failingCount', host.failing_count)}</span>
+                      </span>
                     ) : null}
                     <span className="sr-only">{online ? t('host.online') : t('host.offline')}</span>
                   </Link>

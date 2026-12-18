@@ -115,7 +115,7 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output' 
       )}
     >
       <div className="flex flex-wrap items-center gap-2 border-b border-code-border bg-code-bar px-2 py-1.5 sm:flex-nowrap sm:px-3">
-        <div className="flex min-w-0 items-center gap-2 pl-1 sm:max-w-[40%]">
+        <div className="flex min-w-0 flex-1 items-center gap-2 pl-1 sm:max-w-[40%] sm:flex-none">
           <span aria-hidden="true" className="hidden gap-1.5 sm:flex">
             <span className="size-2.5 rounded-full bg-white/15" />
             <span className="size-2.5 rounded-full bg-white/15" />

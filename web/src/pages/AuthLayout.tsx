@@ -89,8 +89,9 @@ export function AuthLayout({ title, lead, children }: { title: string; lead: Rea
       <BrandPanel />
       <div className="flex min-h-dvh flex-col">
         <header className="flex items-center justify-between gap-3 px-4 pt-[max(1rem,env(safe-area-inset-top))] sm:px-6">
-          <span className="lg:invisible">
-            <Wordmark />
+          <span className="min-w-0 lg:invisible">
+            <Wordmark compact className="xs:hidden" />
+            <Wordmark className="hidden xs:inline-flex" />
           </span>
           <div className="flex items-center gap-2">
             <LanguagePicker className="w-36" />

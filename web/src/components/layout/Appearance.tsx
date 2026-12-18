@@ -68,20 +68,20 @@ export function ThemePicker({ className }: { className?: string }) {
             onClick={() => setTheme(name)}
             onKeyDown={onKeyDown}
             className={cn(
-              'group rounded-xl border bg-surface p-2 text-left transition-[border-color,box-shadow] duration-150',
+              'group flex flex-col rounded-xl border bg-surface p-2 text-left transition-[border-color,box-shadow] duration-150',
               active ? 'border-accent ring-1 ring-accent' : 'border-border hover:border-border-strong',
             )}
           >
             <ThemePreview theme={name} mode={resolved} className="aspect-[16/10] w-full" />
-            <span className="mt-2 flex items-center justify-between gap-2 px-0.5">
+            <span className="mt-2 flex items-start justify-between gap-2 px-0.5">
               <span className="min-w-0">
                 <span className="block text-13 font-medium text-fg">{THEME_LABELS[name]}</span>
-                <span className="block truncate text-xs text-fg-3">{t(`theme.${name}`)}</span>
+                <span className="mt-0.5 block text-xs leading-snug text-pretty text-fg-3">{t(`theme.${name}`)}</span>
               </span>
               <span
                 aria-hidden="true"
                 className={cn(
-                  'grid size-4 shrink-0 place-items-center rounded-full',
+                  'mt-0.5 grid size-4 shrink-0 place-items-center rounded-full',
                   active ? 'bg-accent text-accent-fg' : 'border border-border-strong',
                 )}
               >

@@ -152,9 +152,11 @@ export function FleetActivity({ hosts, jobs, runsByJob, loading }: { hosts: Host
         ))}
         <div aria-hidden="true" className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_5.5rem]">
           <span />
-          <div className="tabular grid grid-cols-4 text-[0.6875rem] text-fg-3">
+          <div className="tabular grid grid-cols-2 text-[0.6875rem] whitespace-nowrap text-fg-3 sm:grid-cols-4">
             {[0, 6, 12, 18].map((i) => (
-              <span key={i}>{f.time(new Date(axis[i]!.start))}</span>
+              <span key={i} className={i % 12 ? 'hidden sm:block' : undefined}>
+                {f.time(new Date(axis[i]!.start))}
+              </span>
             ))}
           </div>
         </div>

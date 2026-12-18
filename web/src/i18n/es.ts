@@ -297,6 +297,8 @@ export const es: Messages = {
   'job.stats.scope': 'En las últimas {count} ejecuciones.',
 
   'chart.title': 'Duración',
+  'chart.runs_one': 'Última ejecución',
+  'chart.runs_other': 'Últimas {count} ejecuciones',
   'chart.longest': 'Máxima: {duration}',
   'chart.mean': 'Duración media: {duration}.',
   'chart.latest': 'Última',

@@ -295,6 +295,8 @@ export const en = {
   'job.stats.scope': 'Over the last {count} runs.',
 
   'chart.title': 'Duration',
+  'chart.runs_one': 'Last run',
+  'chart.runs_other': 'Last {count} runs',
   'chart.longest': 'Longest: {duration}',
   'chart.mean': 'Average duration {duration}.',
   'chart.latest': 'Latest',

@@ -82,7 +82,7 @@ function DurationPanel({ job }: { job: JobDetail }) {
     <Panel
       id="durations"
       title={t('chart.title')}
-      description={runs.data?.length ? tn('strip.lastRuns', Math.min(runs.data.length, CHART_RUNS)) : undefined}
+      description={runs.data?.length ? tn('chart.runs', Math.min(runs.data.length, CHART_RUNS)) : undefined}
       icon={<ChartColumn className="size-4" aria-hidden="true" />}
     >
       {runs.isPending ? (

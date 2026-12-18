@@ -176,7 +176,9 @@ function CommandBox({ text, testId, prompt = true }: { text: string; testId: str
         {prompt ? <span className="select-none text-code-muted">$ </span> : null}
         {text}
       </pre>
-      <CopyButton text={text} iconOnly size="xs" variant="ghost" className="absolute top-2 right-2 text-code-muted hover:bg-white/10 hover:text-code-fg" />
+      <div className="absolute top-2 right-2">
+        <CopyButton text={text} iconOnly size="xs" variant="ghost" className="text-code-muted hover:bg-white/10 hover:text-code-fg" />
+      </div>
     </div>
   )
 }
