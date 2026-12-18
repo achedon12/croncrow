@@ -1060,7 +1060,7 @@ func TestInboxPerUserDirectories(t *testing.T) {
 		if _, err := inbox.Own(); err == nil {
 			t.Fatal("wrapper used a directory owned by someone else")
 		}
-		closeSources(a.inboxSources(slogDiscard()))
+		closeSources(a.inboxSources(slogDiscard(), time.Now()))
 		if _, err := os.Lstat(victim); !os.IsNotExist(err) {
 			t.Fatal("directory planted under another uid kept")
 		}
@@ -1090,7 +1090,7 @@ func TestInboxPerUserDirectories(t *testing.T) {
 	_ = os.Mkdir(filepath.Join(parent, strconv.Itoa(uid+1)), 0o700)
 	_ = os.Mkdir(filepath.Join(parent, "x"+strconv.Itoa(uid)), 0o700)
 
-	sources := a.inboxSources(slogDiscard())
+	sources := a.inboxSources(slogDiscard(), time.Now())
 	defer closeSources(sources)
 	if len(sources) != 1 || sources[0].uid != uint32(uid) || sources[0].legacy {
 		t.Fatalf("sources = %+v", sources)
@@ -1120,7 +1120,7 @@ func TestInboxPerUserDirectories(t *testing.T) {
 	if _, err := inbox.Own(); err == nil {
 		t.Fatal("wrapper used a directory others can write to")
 	}
-	if s := a.inboxSources(slogDiscard()); len(s) != 0 {
+	if s := a.inboxSources(slogDiscard(), time.Now()); len(s) != 0 {
 		closeSources(s)
 		t.Fatalf("loose directory used: %+v", s)
 	}
@@ -1136,7 +1136,7 @@ func TestInboxSurvivesADirectorySwappedForALink(t *testing.T) {
 	own := ownInbox(t, a)
 	writeInbox(t, own.Dir, "result.json", `{"runs":[]}`, time.Now().Add(-time.Minute))
 
-	sources := a.inboxSources(slogDiscard())
+	sources := a.inboxSources(slogDiscard(), time.Now())
 	defer closeSources(sources)
 	if len(sources) != 1 || len(sources[0].files) != 1 {
 		t.Fatalf("sources = %+v", sources)
@@ -1165,7 +1165,7 @@ func TestInboxSurvivesADirectorySwappedForALink(t *testing.T) {
 		t.Fatal("the file listed was not the one removed")
 	}
 	// The next scan removes the link from the parent, not its target.
-	closeSources(a.inboxSources(slogDiscard()))
+	closeSources(a.inboxSources(slogDiscard(), time.Now()))
 	if _, err := os.Lstat(own.Dir); !os.IsNotExist(err) {
 		t.Fatal("link kept in the inbox")
 	}

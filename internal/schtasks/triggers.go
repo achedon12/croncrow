@@ -170,7 +170,7 @@ func parseBoundary(s string, local *time.Location) (t time.Time, zone string, ok
 
 // trimFraction drops fractional seconds from a time without a zone.
 func trimFraction(s string) string {
-	if i := strings.IndexByte(s, '.'); i > 0 && strings.IndexAny(s[i:], "Z+-") < 0 {
+	if i := strings.IndexByte(s, '.'); i > 0 && !strings.ContainsAny(s[i:], "Z+-") {
 		return s[:i]
 	}
 	return s

@@ -144,9 +144,9 @@ func (s *Spool) Len() int {
 // from the open descriptor, so it cannot be swapped between the checks and
 // the read.
 func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
-	fd, err := os.OpenFile(f.Path, os.O_RDONLY|oNoFollow|syscall.O_NONBLOCK, 0)
+	fd, err := openNoFollow(f.Path, os.O_RDONLY|syscall.O_NONBLOCK)
 	if err != nil {
-		if errors.Is(err, syscall.ELOOP) {
+		if errors.Is(err, errLink) {
 			return protocol.EventsRequest{}, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
 		}
 		return protocol.EventsRequest{}, 0, err
@@ -166,13 +166,9 @@ func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, err
 	if !info.Mode().IsRegular() {
 		return req, 0, fmt.Errorf("%w: not a regular file", ErrBadSpoolFile)
 	}
-	st, ok := statOf(info)
-	if !ok {
-		return req, 0, fmt.Errorf("%w: no owner information", ErrBadSpoolFile)
-	}
-	if st.Nlink != 1 {
-		// A hard link: its owner did not necessarily write it here.
-		return req, 0, fmt.Errorf("%w: %d hard links", ErrBadSpoolFile, st.Nlink)
+	st, ok := fileStatOf(fd, info)
+	if err := checkSpoolStat(st, ok); err != nil {
+		return req, 0, err
 	}
 	var r io.Reader = fd
 	if maxBytes > 0 {
@@ -192,6 +188,19 @@ func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, err
 		return req, st.UID, fmt.Errorf("%w: %v", ErrBadSpoolFile, err)
 	}
 	return req, st.UID, nil
+}
+
+// checkSpoolStat refuses a spool file whose owner is not known (ok false:
+// never trusted by default) or that has several hard links (its owner did
+// not necessarily write it here).
+func checkSpoolStat(st fileStat, ok bool) error {
+	if !ok {
+		return fmt.Errorf("%w: no owner information", ErrBadSpoolFile)
+	}
+	if st.Nlink != 1 {
+		return fmt.Errorf("%w: %d hard links", ErrBadSpoolFile, st.Nlink)
+	}
+	return nil
 }
 
 // Remove deletes a batch (a symlink itself, never its target).

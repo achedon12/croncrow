@@ -165,18 +165,14 @@ func removeTreeAt(dirfd int, name string, depth int, budget *int) {
 // Files of the old flat layout written before the daemon started are
 // drained during the first 24 hours, with the per-file checks, then
 // removed like any stray entry. The caller closes the sources.
-func (a *Agent) inboxSources(log *slog.Logger) []inboxSource {
+func (a *Agent) inboxSources(log *slog.Logger, since time.Time) []inboxSource {
 	parentPath := a.Inbox.Dir
 	parent, err := os.OpenFile(parentPath, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil
 	}
 	pfd := int(parent.Fd())
-	now := time.Now()
-	if a.inboxSince.IsZero() {
-		a.inboxSince = now
-	}
-	draining := now.Sub(a.inboxSince) < inboxMaxAge
+	draining := time.Since(since) < inboxMaxAge
 	var sources []inboxSource
 	legacy := inboxSource{legacy: true, dir: parent, maxBytes: a.Inbox.MaxBytes}
 	removed, loose := 0, 0
@@ -199,7 +195,7 @@ func (a *Agent) inboxSources(log *slog.Logger) []inboxSource {
 					}
 					continue
 				}
-			} else if draining && mode == unix.S_IFREG && time.Unix(st.Mtim.Unix()).Before(a.inboxSince) && filepath.Ext(name) == spoolExt {
+			} else if draining && mode == unix.S_IFREG && time.Unix(st.Mtim.Unix()).Before(since) && filepath.Ext(name) == spoolExt {
 				legacy.files = append(legacy.files, SpoolFile{Path: filepath.Join(parentPath, name), ModTime: time.Unix(st.Mtim.Unix())})
 				continue
 			}

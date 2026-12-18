@@ -255,7 +255,7 @@ func ReadRunSpec(path string) (*RunSpec, error) {
 		return nil, errors.New("not a run spec")
 	}
 	defer os.Remove(path)
-	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
+	f, err := openNoFollow(path, os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func ReadRunSpec(path string) (*RunSpec, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, ok := statOf(info)
+	st, ok := fileStatOf(f, info)
 	if !info.Mode().IsRegular() || !ok || st.UID != 0 || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("the run spec must be a private file of root")
 	}

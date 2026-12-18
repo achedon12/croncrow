@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/user"
@@ -79,8 +78,22 @@ const (
 	InboxDir  = "inbox"
 )
 
-// PrepareStateDir creates the state directory layout.
+// PrepareStateDir creates the state directory layout and checks who can
+// write in it (see secureStateDir): it refuses a directory others could
+// change.
 func PrepareStateDir(dir string) error {
+	_, err := os.Lstat(dir)
+	created := errors.Is(err, os.ErrNotExist)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if created {
+		// Locked down before anything goes in, so that what is created
+		// inside inherits it.
+		if err := lockStateDir(dir); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(filepath.Join(dir, OutboxDir), 0o700); err != nil {
 		return err
 	}
@@ -91,24 +104,7 @@ func PrepareStateDir(dir string) error {
 	if err := os.MkdirAll(inbox, 0o755); err != nil {
 		return err
 	}
-	for _, p := range []string{dir, inbox} {
-		info, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s must be a directory, not a link", p)
-		}
-		if !ownedBySelf(info) {
-			return fmt.Errorf("%s must be owned by the agent's user", p)
-		}
-	}
-	// Sticky and write-only for others: anyone may drop a file, nobody may
-	// list, rename or remove the files of another user.
-	if err := os.Chmod(inbox, os.ModeSticky|0o733); err != nil {
-		return err
-	}
-	return os.Chmod(dir, 0o755)
+	return secureStateDir(dir, inbox)
 }
 
 // NewSpools returns the outbox and inbox spools for a state directory.
@@ -426,7 +422,10 @@ type inboxItem struct {
 // are removed, and a transient server error keeps the remaining files for
 // the next cycle.
 func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
-	sources := a.inboxSources(log)
+	if a.inboxSince.IsZero() {
+		a.inboxSince = time.Now()
+	}
+	sources := a.inboxSources(log, a.inboxSince)
 	if len(sources) == 0 {
 		return
 	}

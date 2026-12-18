@@ -17,7 +17,7 @@ func osInfo(string) (name, kernel string) {
 	if err != nil {
 		return "Windows", ""
 	}
-	defer k.Close()
+	defer func() { _ = k.Close() }()
 	name, _, _ = k.GetStringValue("ProductName")
 	if name == "" {
 		name = "Windows"
@@ -50,7 +50,7 @@ func Timezone(string) string {
 	if err != nil {
 		return "UTC"
 	}
-	defer k.Close()
+	defer func() { _ = k.Close() }()
 	name, _, err := k.GetStringValue("TimeZoneKeyName")
 	if err != nil {
 		return "UTC"

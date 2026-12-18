@@ -2,6 +2,7 @@ package agent
 
 import (
 	"log/slog"
+	"time"
 
 	"github.com/achedon12/croncrow/internal/protocol"
 )
@@ -28,4 +29,4 @@ func (*inboxSource) hardLinked(SpoolFile) bool { return false }
 
 func closeSources([]inboxSource) {}
 
-func (a *Agent) inboxSources(*slog.Logger) []inboxSource { return nil }
+func (a *Agent) inboxSources(*slog.Logger, time.Time) []inboxSource { return nil }
