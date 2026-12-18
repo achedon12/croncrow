@@ -14,12 +14,15 @@ import (
 //
 //	/usr/local/bin/croncrow-agent run --job <key> -- /bin/sh -c 'backup.sh --all && echo done'
 //
+// where /bin/sh is the shell cron would have used: the crontab's SHELL=
+// in effect for the line, /bin/sh by default.
+//
 // The original command is quoted so that operators (&&, |, ;) and
 // redirections keep applying to the original command only. Anything after
 // the first unescaped '%' (cron's standard input) stays outside the quotes,
 // where cron still handles it.
 
-var wrapped = regexp.MustCompile(`^(\S*croncrow-agent) run --job ([A-Za-z0-9_.-]+) -- /bin/sh -c '((?:[^']|'\\'')*)'(.*)$`)
+var wrapped = regexp.MustCompile(`^(\S*croncrow-agent) run --job ([A-Za-z0-9_.-]+) -- (/[A-Za-z0-9_./-]+) -c '((?:[^']|'\\'')*)'(.*)$`)
 
 var (
 	validKey    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -34,6 +37,22 @@ func ValidKey(key string) bool { return validKey.MatchString(key) }
 // match [A-Za-z0-9_.-]+, so that nothing but the quoted original command
 // can reach the shell.
 func Wrap(cmd, binary, key string) (string, error) {
+	return WrapShell(cmd, binary, key, "")
+}
+
+// DefaultShell is the shell cron runs commands with when no SHELL= is set.
+const DefaultShell = "/bin/sh"
+
+// WrapShell is Wrap for a crontab whose SHELL= is shell ("" for the
+// default): the wrapper runs the command with that same shell. shell must
+// be an absolute path made of safe characters.
+func WrapShell(cmd, binary, key, shell string) (string, error) {
+	if shell == "" {
+		shell = DefaultShell
+	}
+	if !validBinary.MatchString(shell) || strings.Contains(shell, "..") {
+		return "", fmt.Errorf("unsupported SHELL %q: full tracking needs an absolute path", shell)
+	}
 	if !validKey.MatchString(key) {
 		return "", fmt.Errorf("invalid job key %q", key)
 	}
@@ -44,7 +63,7 @@ func Wrap(cmd, binary, key string) (string, error) {
 		return "", fmt.Errorf("command must be a single line")
 	}
 	head, tail := CommandHead(cmd)
-	return binary + " run --job " + key + " -- /bin/sh -c " + shellQuote(head) + tail, nil
+	return binary + " run --job " + key + " -- " + shell + " -c " + shellQuote(head) + tail, nil
 }
 
 // Unwrap reverses Wrap. ok is false when cmd is not wrapped.
@@ -53,7 +72,7 @@ func Unwrap(cmd string) (key, inner string, ok bool) {
 	if m == nil {
 		return "", "", false
 	}
-	return m[2], strings.ReplaceAll(m[3], `'\''`, `'`) + m[4], true
+	return m[2], strings.ReplaceAll(m[4], `'\''`, `'`) + m[5], true
 }
 
 func shellQuote(s string) string {

@@ -289,7 +289,8 @@ A host is offline after three heartbeat intervals without a heartbeat.
   or `/var/log/messages`; syslog lines cannot be authenticated (any local user
   can write one with `logger`), so runs read from syslog files are best effort.
   Cron logs carry no exit status: such runs have status `unknown`.
-- **full tracking**: `croncrow-agent run --job <key> -- /bin/sh -c '<command>'`
+- **full tracking**: `croncrow-agent run --job <key> -- <shell> -c '<command>'`
+  (`<shell>`: the crontab's `SHELL=` for that line, `/bin/sh` by default)
   reports exit code, duration and output. Jobs running as a regular user drop
   their result in `/var/lib/croncrow/inbox/<uid>/`, a 0700 directory of their
   own inside the sticky, write-only `inbox` directory (the daemon ignores any

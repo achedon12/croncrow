@@ -104,8 +104,10 @@ its next heartbeat reply, to wrap that one crontab line. The agent then:
 
 3. reports back, and the job's page shows full tracking as on.
 
-The original command is kept whole, in single quotes, and run by `/bin/sh` as
-cron would: pipes, `&&`, `;` and redirections apply to it exactly as before.
+The original command is kept whole, in single quotes, and run by the shell cron
+would use for it: the crontab's `SHELL=` in effect for that line (for example
+`-- /bin/bash -c '…'`), `/bin/sh` without one. A `SHELL=` that is not an absolute
+path made of plain characters is refused, and the line left as it is. Pipes, `&&`, `;` and redirections apply to it exactly as before.
 Anything after a `%` (cron's standard input for the job) stays outside the
 quotes, where cron still handles it.
 

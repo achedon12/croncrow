@@ -439,3 +439,22 @@ func TestWrappedKeyMustMatchDefinition(t *testing.T) {
 		t.Error("KeyForEntry disagrees with discovery")
 	}
 }
+
+func TestWrapUsesTheCrontabShell(t *testing.T) {
+	entries := ParseCrontab("0 1 * * * echo a\nSHELL=/bin/bash\n0 2 * * * echo b\nSHELL=\"/usr/bin/zsh\"\n0 3 * * * echo c\n", false, "alice")
+	if entries[0].Shell != "" || entries[1].Shell != "/bin/bash" || entries[2].Shell != "/usr/bin/zsh" {
+		t.Fatalf("shells = %q %q %q", entries[0].Shell, entries[1].Shell, entries[2].Shell)
+	}
+	w, err := WrapShell("echo $((1+1)) && [[ -n x ]]", "/usr/local/bin/croncrow-agent", "k", "/bin/bash")
+	if err != nil || !strings.HasPrefix(w, "/usr/local/bin/croncrow-agent run --job k -- /bin/bash -c '") {
+		t.Fatalf("wrap = %q %v", w, err)
+	}
+	if key, inner, ok := Unwrap(w); !ok || key != "k" || inner != "echo $((1+1)) && [[ -n x ]]" {
+		t.Fatalf("unwrap = %q %q %v", key, inner, ok)
+	}
+	for _, bad := range []string{"bash", "/bin/sh -x", "/bin/$(id)", "/../bin/sh"} {
+		if _, err := WrapShell("echo", "/usr/local/bin/croncrow-agent", "k", bad); err == nil {
+			t.Errorf("SHELL %q accepted", bad)
+		}
+	}
+}

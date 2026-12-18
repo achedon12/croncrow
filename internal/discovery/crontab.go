@@ -21,6 +21,7 @@ type Entry struct {
 	User     string // owner (system crontabs) or crontab owner
 	Command  string // command as written (still wrapped when tracked)
 	Timezone string // CRON_TZ in effect, if any
+	Shell    string // SHELL in effect, if any (cron's default is /bin/sh)
 
 	// Set when the command is wrapped by croncrow-agent run.
 	Tracked    bool
@@ -43,7 +44,7 @@ var envLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 // owner is used as the user for per-user crontabs.
 func ParseCrontab(content string, system bool, owner string) []Entry {
 	var out []Entry
-	tz := ""
+	tz, shell := "", ""
 	sc := bufio.NewScanner(strings.NewReader(content))
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	n := 0
@@ -55,8 +56,11 @@ func ParseCrontab(content string, system bool, owner string) []Entry {
 			continue
 		}
 		if m := envLine.FindStringSubmatch(line); m != nil {
-			if m[1] == "CRON_TZ" {
+			switch m[1] {
+			case "CRON_TZ":
 				tz = unquote(strings.TrimSpace(m[2]))
+			case "SHELL":
+				shell = unquote(strings.TrimSpace(m[2]))
 			}
 			continue
 		}
@@ -70,6 +74,7 @@ func ParseCrontab(content string, system bool, owner string) []Entry {
 		e.Line = n
 		e.Raw = raw
 		e.Timezone = tz
+		e.Shell = shell
 		if key, inner, ok := Unwrap(e.Command); ok {
 			e.Tracked = true
 			e.TrackedKey = key

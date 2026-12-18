@@ -245,6 +245,28 @@ func TestSetTrackingUserCrontab(t *testing.T) {
 	}
 }
 
+func TestSetTrackingKeepsTheCrontabShell(t *testing.T) {
+	ed, root := editorFixture(t)
+	content := "SHELL=/bin/bash\n0 4 * * * root  echo $RANDOM >> /tmp/r\n"
+	if err := os.WriteFile(filepath.Join(root, "etc/cron.d/backup"), []byte(content), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	key := keysOf(t, root)[0].Key
+	if err := ed.SetTracking(key, true); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(root, "etc/cron.d/backup"))
+	if !strings.Contains(string(data), "run --job "+key+" -- /bin/bash -c 'echo $RANDOM >> /tmp/r'") {
+		t.Fatalf("wrapped = %s", data)
+	}
+	if err := ed.SetTracking(key, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "etc/cron.d/backup")); string(data) != content {
+		t.Fatalf("not restored: %s", data)
+	}
+}
+
 func TestSetTrackingListsOnlyTheMatchingUser(t *testing.T) {
 	root := t.TempDir()
 	spool := filepath.Join(root, "var/spool/cron/crontabs")

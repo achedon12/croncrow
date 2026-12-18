@@ -166,7 +166,7 @@ func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, ke
 	var newCmd string
 	if enable {
 		// A line wrapped with a wrong key is wrapped again, correctly.
-		w, err := discovery.Wrap(e.EffectiveCommand(), ed.Binary, key)
+		w, err := discovery.WrapShell(e.EffectiveCommand(), ed.Binary, key, e.Shell)
 		if err != nil {
 			return err
 		}

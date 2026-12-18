@@ -135,12 +135,15 @@ the admin turns it on in the interface, the agent:
    otherwise;
 2. saves a backup copy of the whole crontab file;
 3. rewrites the one line of that job: its command, quoted whole, becomes the
-   argument of `/usr/local/bin/croncrow-agent run --job <key> -- /bin/sh -c`.
+   argument of `/usr/local/bin/croncrow-agent run --job <key> -- <shell> -c`,
+   where `<shell>` is the crontab's `SHELL=` in effect for that line, or
+   `/bin/sh` (cron's default) without one.
    The schedule, the user field (in `/etc/crontab` and `/etc/cron.d`), any
    `%` standard input, and every other line, comment and variable are left as
    they are.
 
-The wrapped command runs exactly as before, through `/bin/sh` like cron runs it:
+The wrapped command runs exactly as before, through the same shell cron would
+have used for it (a `SHELL=` that is not a plain absolute path is refused):
 the agent starts it, passes its output through unchanged and exits with its
 exit code. The job key is restricted to letters, digits, `.`, `_` and `-`, so
 nothing but the original command reaches the shell.
@@ -187,7 +190,8 @@ file in `/etc/cron.d`) and turn the wrapped line back into the original:
 30 2 * * * /usr/local/bin/backup.sh --all
 ```
 
-Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` and the
+Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` (or the
+crontab's shell instead of `/bin/sh`) and the
 single quotes around the command (a `'\''` inside it stands for one `'`).
 Nothing else was changed. The agent also keeps a copy of each crontab as it was
 before every edit, in `/var/lib/croncrow/backups/` (the 10 newest copies of each
