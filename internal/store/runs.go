@@ -74,9 +74,30 @@ type RunUpdate struct {
 	PrevState string // previous run status ("" when created)
 }
 
+// RunOptions bound what a run event may store.
+type RunOptions struct {
+	// MaxOutput is the number of output bytes kept per run.
+	MaxOutput int
+	// Grace: a run that starts within the grace period of a missed slot
+	// cancels the missed run recorded for it.
+	Grace time.Duration
+	// Now is the time the event was received (time.Now() when zero). No
+	// time later than Now is ever stored, so a run dated in the future can
+	// neither stay on top of the job's history nor outlive the retention.
+	Now time.Time
+}
+
 // ApplyRunEvent creates or updates the run identified by the agent's run
-// id. Output is appended up to maxOutput bytes.
-func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev protocol.RunEvent, maxOutput int, grace time.Duration) (*RunUpdate, error) {
+// id within one job: a run id only ever refers to a run of the same host
+// and the same job, so an event cannot touch another job's run. Once a run
+// exists, its start time never moves. Output is appended up to
+// opts.MaxOutput bytes.
+func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev protocol.RunEvent, opts RunOptions) (*RunUpdate, error) {
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.UTC()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -88,27 +109,33 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 	var started int64
 	var ended, exit sql.NullInt64
 	var trunc int
-	err = tx.QueryRowContext(ctx, `SELECT id, status, source, started_at, ended_at, exit_code, output, output_truncated FROM runs WHERE host_id = ? AND agent_run_id = ?`,
-		hostID, ev.RunID).Scan(&id, &prevStatus, &source, &started, &ended, &exit, &output, &trunc)
+	err = tx.QueryRowContext(ctx, `SELECT id, status, source, started_at, ended_at, exit_code, output, output_truncated FROM runs
+		WHERE host_id = ? AND job_id = ? AND agent_run_id = ?`,
+		hostID, jobID, ev.RunID).Scan(&id, &prevStatus, &source, &started, &ended, &exit, &output, &trunc)
 	created := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !created {
 		return nil, err
 	}
 
-	startedAt := ev.StartedAt.UTC()
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
 	if created {
+		startedAt := ev.StartedAt.UTC()
+		if startedAt.IsZero() || startedAt.After(now) {
+			startedAt = now
+		}
 		source = ev.Source
 		started = startedAt.Unix()
 		output = ""
-	} else if ev.StartedAt.IsZero() {
-		startedAt = time.Unix(started, 0)
 	}
+	startedAt := time.Unix(started, 0).UTC()
 	endedAt := timePtr(ended)
 	if ev.EndedAt != nil {
 		t := ev.EndedAt.UTC()
+		if t.After(now) {
+			t = now
+		}
+		if t.Before(startedAt) {
+			t = startedAt
+		}
 		endedAt = &t
 	}
 	exitCode := intPtr(exit)
@@ -117,7 +144,7 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 	}
 	truncated := trunc != 0 || ev.OutputTruncated
 	if ev.Output != "" && !truncated {
-		room := maxOutput - len(output)
+		room := opts.MaxOutput - len(output)
 		if len(ev.Output) > room {
 			if room > 0 {
 				output += ev.Output[:room]
@@ -132,10 +159,13 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 	status := runStatus(source, endedAt, exitCode)
 	var dur any
 	if endedAt != nil {
-		dur = endedAt.Sub(time.Unix(started, 0)).Milliseconds()
-		if ev.EndedAt != nil && !ev.StartedAt.IsZero() {
-			dur = ev.EndedAt.Sub(ev.StartedAt).Milliseconds()
+		d := endedAt.Sub(startedAt).Milliseconds()
+		// The event's own times are more precise than the stored seconds:
+		// use them when they agree with what is stored.
+		if ev.EndedAt != nil && !ev.StartedAt.IsZero() && ev.StartedAt.Unix() == started && endedAt.Equal(ev.EndedAt.UTC()) {
+			d = ev.EndedAt.Sub(ev.StartedAt).Milliseconds()
 		}
+		dur = d
 	}
 	var exitArg any
 	if exitCode != nil {
@@ -151,15 +181,15 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 		id, _ = res.LastInsertId()
 		// A run that arrives late (spooled while offline) cancels the
 		// missed run recorded for the same slot.
-		if grace > 0 {
+		if opts.Grace > 0 {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE job_id = ? AND status = 'missed' AND scheduled_at BETWEEN ? AND ?`,
-				jobID, started-int64(grace.Seconds()), started+60); err != nil {
+				jobID, started-int64(opts.Grace.Seconds()), started+60); err != nil {
 				return nil, err
 			}
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status = ?, started_at = ?, ended_at = ?, exit_code = ?, duration_ms = ?, output = ?, output_truncated = ? WHERE id = ?`,
-			status, startedAt.Unix(), nullTime(endedAt), exitArg, dur, output, b2i(truncated), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status = ?, ended_at = ?, exit_code = ?, duration_ms = ?, output = ?, output_truncated = ? WHERE id = ?`,
+			status, nullTime(endedAt), exitArg, dur, output, b2i(truncated), id); err != nil {
 			return nil, err
 		}
 	}
@@ -332,9 +362,13 @@ func (s *Store) RunCountsSince(ctx context.Context, t time.Time) (map[string]int
 }
 
 // Prune deletes runs and alerts older than before, and jobs removed from
-// their host before that date. It returns the number of runs deleted.
+// their host before that date. Runs still flagged running are deleted too
+// once they are that old (their end was lost), and so is any run dated
+// more than a day in the future (none is stored since run times are
+// capped at the time of receipt, but older databases may hold some). It
+// returns the number of runs deleted.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM runs WHERE started_at < ? AND status != 'running'`, before.Unix())
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM runs WHERE started_at < ? OR started_at > ?`, before.Unix(), time.Now().Add(24*time.Hour).Unix())
 	if err != nil {
 		return 0, err
 	}

@@ -290,7 +290,9 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 		var ok []protocol.RunEvent
 		for _, r := range req.Runs {
 			u, known := users[r.JobKey]
-			if !known || r.Source != protocol.SourceWrapper {
+			// Only run ids made by the wrapper: journal and syslog run ids
+			// can be computed by anyone who reads the logs.
+			if !known || r.Source != protocol.SourceWrapper || !wrapperRunID.MatchString(r.RunID) {
 				continue
 			}
 			if uid != 0 && (owner == "" || owner != u) {

@@ -198,9 +198,13 @@ lines); the key written in a full-tracking wrapper is never trusted.
 
 `RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
-are upserts by `run_id`: a run can be sent when it starts and again when it
-ends; `output` is appended (capped per run, see `CRONCROW_OUTPUT_LIMIT_KB`).
-Events for unknown job keys are ignored.
+are upserts by `run_id` within one job: a run can be sent when it starts and
+again when it ends; `output` is appended (capped per run, see
+`CRONCROW_OUTPUT_LIMIT_KB`). A `run_id` only ever refers to a run of the same
+host and job, and once a run exists its `started_at` never changes. Events for
+unknown job keys are ignored, and so are events dated more than 24 hours in the
+future, older than the retention, or ending before they start. Times later than
+the moment the server receives the event are stored as that moment.
 
 `Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
 applies it only when `allow_crontab_edits` is true, edits only the matching
@@ -225,7 +229,9 @@ A host is offline after three heartbeat intervals without a heartbeat.
 - **full tracking**: `croncrow-agent run --job <key> -- /bin/sh -c '<command>'`
   reports exit code, duration and output. Jobs running as a regular user drop
   their result in `/var/lib/croncrow/inbox` (sticky, write-only); the daemon
-  forwards it only if the file's owner is the job's user.
+  forwards it only if the file's owner is the job's user, and only run ids in
+  the wrapper's own format (`w-` and 24 hex digits): the run ids of journal and
+  syslog runs can be computed by anyone who reads the logs.
 
 Missed runs: a cron slot is missed when no run starts between one minute before
 it and the grace period after it; a timer is missed when its reported next

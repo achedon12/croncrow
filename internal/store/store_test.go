@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +49,9 @@ func TestMigrationsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
 	var n int
-	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(files) {
 		t.Fatalf("migrations = %d %v", n, err)
 	}
 }
@@ -197,7 +201,7 @@ func TestRunLifecycle(t *testing.T) {
 	job, _ := s.JobByKey(ctx, h.ID, "a")
 	start := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
 
-	up, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, Output: "hello "}, 10, 0)
+	up, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, Output: "hello "}, RunOptions{MaxOutput: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +210,7 @@ func TestRunLifecycle(t *testing.T) {
 	}
 	end := start.Add(3 * time.Second)
 	code := 2
-	up, err = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code, Output: "world!"}, 10, 0)
+	up, err = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code, Output: "world!"}, RunOptions{MaxOutput: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,13 +226,13 @@ func TestRunLifecycle(t *testing.T) {
 		t.Errorf("job = %+v", job)
 	}
 	// Replaying the end is not a new finish.
-	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code}, 10, 0)
+	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code}, RunOptions{MaxOutput: 10})
 	if up.Finished {
 		t.Error("replay flagged as finished")
 	}
 
 	// Cron log start: outcome unknown.
-	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "c1", Source: protocol.SourceCronLog, StartedAt: start.Add(10 * time.Second)}, 10, 0)
+	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "c1", Source: protocol.SourceCronLog, StartedAt: start.Add(10 * time.Second)}, RunOptions{MaxOutput: 10})
 	if up.Run.Status != StatusUnknown {
 		t.Errorf("cron log status = %s", up.Run.Status)
 	}
@@ -247,6 +251,138 @@ func TestRunLifecycle(t *testing.T) {
 	}
 }
 
+func TestRunIDsAreScopedToTheirJob(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "root-backup", Type: "cron"}, {Key: "user-job", Type: "cron"}})
+	backup, _ := s.JobByKey(ctx, h.ID, "root-backup")
+	mine, _ := s.JobByKey(ctx, h.ID, "user-job")
+	start := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
+	end := start.Add(time.Second)
+	failed := 1
+	if _, err := s.ApplyRunEvent(ctx, h.ID, backup.ID, protocol.RunEvent{RunID: "c-shared", Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &failed, Output: "disk full\n"}, RunOptions{MaxOutput: 100}); err != nil {
+		t.Fatal(err)
+	}
+	// Another job reusing the same run id gets a run of its own and leaves
+	// the first job's run alone.
+	ok := 0
+	future := time.Now().AddDate(10, 0, 0)
+	up, err := s.ApplyRunEvent(ctx, h.ID, mine.ID, protocol.RunEvent{RunID: "c-shared", Source: protocol.SourceWrapper, StartedAt: future, EndedAt: &future, ExitCode: &ok, Output: "backup completed\n"}, RunOptions{MaxOutput: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !up.Created || up.Run.JobID != mine.ID {
+		t.Fatalf("update = %+v", up.Run)
+	}
+	runs, _, _ := s.RunsForJob(ctx, backup.ID, 10, 0)
+	if len(runs) != 1 || runs[0].Status != StatusFailed || *runs[0].ExitCode != 1 || !runs[0].StartedAt.Equal(start) {
+		t.Fatalf("backup runs = %+v", runs)
+	}
+	out, _ := s.RunByID(ctx, runs[0].ID, true)
+	if *out.Output != "disk full\n" {
+		t.Errorf("output = %q", *out.Output)
+	}
+	if j, _ := s.JobByID(ctx, backup.ID); j.Status != JobFailing {
+		t.Errorf("backup status = %s", j.Status)
+	}
+}
+
+func TestRunTimesNeverInTheFutureNorMoved(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: "cron"}})
+	job, _ := s.JobByKey(ctx, h.ID, "a")
+	now := time.Now().Truncate(time.Second).UTC()
+	start := now.Add(-time.Hour)
+	if _, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", Source: protocol.SourceWrapper, StartedAt: start}, RunOptions{MaxOutput: 10, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	// A later event cannot move the start, nor end the run in the future.
+	later := now.Add(23 * time.Hour)
+	code := 0
+	up, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", Source: protocol.SourceWrapper, StartedAt: later, EndedAt: &later, ExitCode: &code}, RunOptions{MaxOutput: 10, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !up.Run.StartedAt.Equal(start) || up.Run.EndedAt == nil || !up.Run.EndedAt.Equal(now) || *up.Run.DurationMs != time.Hour.Milliseconds() {
+		t.Fatalf("run = %+v", up.Run)
+	}
+	// A new run dated in the future is stored at the time of receipt: it
+	// cannot stay on top of the history, nor escape the retention.
+	failed := 1
+	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r2", Source: protocol.SourceWrapper, StartedAt: later, EndedAt: &later, ExitCode: &failed}, RunOptions{MaxOutput: 10, Now: now})
+	if !up.Run.StartedAt.Equal(now) {
+		t.Fatalf("future start stored as %v", up.Run.StartedAt)
+	}
+	// Rows written before this rule existed are pruned, and so are runs
+	// whose end was never received.
+	if _, err := s.DB.Exec(`UPDATE runs SET started_at = ? WHERE agent_run_id = 'r2'`, time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "stuck", Source: protocol.SourceWrapper, StartedAt: now.AddDate(0, 0, -40)}, RunOptions{MaxOutput: 10})
+	n, err := s.Prune(ctx, now.AddDate(0, 0, -30))
+	if err != nil || n != 2 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+}
+
+func TestRunsMigrationKeepsData(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "croncrow.db")
+	// A database as the first release created it, with a run an alert
+	// points to.
+	old, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := migrations.ReadFile("migrations/001_init.sql")
+	for _, q := range []string{
+		string(body),
+		`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`,
+		`INSERT INTO schema_migrations VALUES (1, 0)`,
+		`INSERT INTO hosts (id, hostname, api_key_hash, created_at) VALUES (1, 'h', 'k', 0)`,
+		`INSERT INTO jobs (id, host_id, key, type, first_seen_at) VALUES (1, 1, 'a', 'cron', 0)`,
+		`INSERT INTO runs (id, job_id, host_id, agent_run_id, status, started_at, output) VALUES (7, 1, 1, 'r1', 'failed', 100, 'out')`,
+		`INSERT INTO alerts (type, host_id, job_id, run_id, title, created_at) VALUES ('failure', 1, 1, 7, 't', 100)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var ddl string
+	if err := s.DB.QueryRow(`SELECT sql FROM sqlite_master WHERE name = 'runs'`).Scan(&ddl); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ddl, "UNIQUE (host_id, job_id, agent_run_id)") {
+		t.Fatalf("runs table = %s", ddl)
+	}
+	var runID sql.NullInt64
+	var output string
+	if err := s.DB.QueryRow(`SELECT a.run_id, r.output FROM alerts a JOIN runs r ON r.id = a.run_id`).Scan(&runID, &output); err != nil || runID.Int64 != 7 || output != "out" {
+		t.Fatalf("alert run = %v %q %v", runID, output, err)
+	}
+	var fk int
+	if err := s.DB.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
+		t.Fatalf("foreign keys left off: %d %v", fk, err)
+	}
+	// Deleting the host still cascades to the rebuilt table.
+	if _, err := s.DB.Exec(`DELETE FROM hosts`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM runs`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("runs left after host deletion: %d", n)
+	}
+}
+
 func TestMissedRunCancelledByLateRun(t *testing.T) {
 	s := newStore(t)
 	h := newHost(t, s)
@@ -262,7 +398,7 @@ func TestMissedRunCancelledByLateRun(t *testing.T) {
 	}
 	code := 0
 	end := slot.Add(40 * time.Second)
-	_, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "late", Source: protocol.SourceWrapper, StartedAt: slot.Add(30 * time.Second), EndedAt: &end, ExitCode: &code}, 100, 5*time.Minute)
+	_, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "late", Source: protocol.SourceWrapper, StartedAt: slot.Add(30 * time.Second), EndedAt: &end, ExitCode: &code}, RunOptions{MaxOutput: 100, Grace: 5 * time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,8 +414,8 @@ func TestPruneAndStaleHosts(t *testing.T) {
 	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: "cron"}})
 	job, _ := s.JobByKey(ctx, h.ID, "a")
 	old := time.Now().Add(-40 * 24 * time.Hour)
-	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: old}, 10, 0)
-	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "new", Source: protocol.SourceCronLog, StartedAt: time.Now()}, 10, 0)
+	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: old}, RunOptions{MaxOutput: 10})
+	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "new", Source: protocol.SourceCronLog, StartedAt: time.Now()}, RunOptions{MaxOutput: 10})
 	_ = s.CreateAlert(ctx, &Alert{Type: AlertFailure, Title: "old", CreatedAt: old})
 	n, err := s.Prune(ctx, time.Now().Add(-30*24*time.Hour))
 	if err != nil || n != 1 {

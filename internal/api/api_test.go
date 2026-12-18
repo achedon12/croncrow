@@ -416,6 +416,35 @@ func TestAgentFlowAndUI(t *testing.T) {
 	expect(t, e.agent(key, "/heartbeat", protocol.HeartbeatRequest{}), 401)
 }
 
+func TestEventsRefuseImplausibleTimes(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	_, key := e.enroll()
+	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{{Key: "k", Type: protocol.JobCron, Schedule: "* * * * *", Command: "true"}}}), 204)
+	now := time.Now().UTC()
+	far := now.Add(25 * time.Hour)
+	old := now.AddDate(0, 0, -31)
+	early := now.Add(-time.Hour)
+	r := e.agent(key, "/events", protocol.EventsRequest{Runs: []protocol.RunEvent{
+		{RunID: "w-future", JobKey: "k", Source: protocol.SourceWrapper, StartedAt: far},
+		{RunID: "w-old", JobKey: "k", Source: protocol.SourceWrapper, StartedAt: old},
+		{RunID: "w-end-future", JobKey: "k", Source: protocol.SourceWrapper, StartedAt: now, EndedAt: &far},
+		{RunID: "w-end-before-start", JobKey: "k", Source: protocol.SourceWrapper, StartedAt: now, EndedAt: &early},
+		{RunID: "w-ok", JobKey: "k", Source: protocol.SourceWrapper, StartedAt: now.Add(time.Hour)},
+	}})
+	expect(t, r, 200)
+	var er protocol.EventsResponse
+	r.json(t, &er)
+	if er.Accepted != 1 || er.Ignored != 4 {
+		t.Fatalf("events = %+v", er)
+	}
+	var jobs paged[jobDTO]
+	e.do("GET", "/api/jobs", nil).json(t, &jobs)
+	if jobs.Items[0].LastRun == nil || jobs.Items[0].LastRun.StartedAt.After(time.Now()) {
+		t.Fatalf("a run is dated in the future: %+v", jobs.Items[0].LastRun)
+	}
+}
+
 func TestChannelsAndSettings(t *testing.T) {
 	e := newEnv(t)
 	e.setup()

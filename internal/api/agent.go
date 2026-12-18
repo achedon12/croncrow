@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/protocol"
@@ -20,7 +21,27 @@ const (
 	maxEventsBytes    = 32 << 20
 	maxInventoryJobs  = 10000
 	maxEventRuns      = 2000
+	// maxClockSkew is how far in the future a run time may be. Later
+	// times are refused; times up to it are stored as the time of receipt.
+	maxClockSkew = 24 * time.Hour
 )
+
+// runTimesOK refuses run times that are implausibly far in the future, or
+// older than the retention (they would be pruned at once anyway).
+func runTimesOK(ev protocol.RunEvent, now time.Time, retentionDays int) bool {
+	oldest := now.AddDate(0, 0, -retentionDays)
+	newest := now.Add(maxClockSkew)
+	ok := func(t time.Time) bool { return !t.Before(oldest) && !t.After(newest) }
+	if !ev.StartedAt.IsZero() && !ok(ev.StartedAt) {
+		return false
+	}
+	if ev.EndedAt != nil {
+		if !ok(*ev.EndedAt) || (!ev.StartedAt.IsZero() && ev.EndedAt.Before(ev.StartedAt)) {
+			return false
+		}
+	}
+	return true
+}
 
 func hostFrom(ctx context.Context) int64 {
 	id, _ := ctx.Value(hostKey).(int64)
@@ -163,8 +184,10 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 	jobs := map[string]*store.Job{}
 	resp := protocol.EventsResponse{}
 	limit := s.Config.OutputLimitKB * 1024
+	now := time.Now()
+	retention := s.Monitor.Settings(ctx).RetentionDays
 	for _, ev := range req.Runs {
-		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" {
+		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" || !runTimesOK(ev, now, retention) {
 			resp.Ignored++
 			continue
 		}
@@ -188,7 +211,7 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 			resp.Ignored++
 			continue
 		}
-		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, limit, s.Monitor.Grace(ctx, job))
+		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now})
 		if err != nil {
 			s.internalError(w, r, err)
 			return

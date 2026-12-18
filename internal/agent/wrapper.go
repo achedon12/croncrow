@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"sync"
 	"syscall"
 	"time"
@@ -68,6 +69,10 @@ type Wrapper struct {
 	Stdout    io.Writer
 	Stderr    io.Writer
 }
+
+// wrapperRunID matches the run ids made by newRunID, the only ones the
+// inbox accepts.
+var wrapperRunID = regexp.MustCompile(`^w-[0-9a-f]{24}$`)
 
 func newRunID() string {
 	var b [12]byte

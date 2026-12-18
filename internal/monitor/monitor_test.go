@@ -113,7 +113,7 @@ func TestMissedCronRuns(t *testing.T) {
 	hourly := e.job(t, "hourly")
 	// One observed run activates detection; it covers the first slot.
 	firstSlot := start.Truncate(time.Hour).Add(time.Hour)
-	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r1", Source: protocol.SourceCronLog, StartedAt: firstSlot.Add(2 * time.Second)}, 1000, 0)
+	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r1", Source: protocol.SourceCronLog, StartedAt: firstSlot.Add(2 * time.Second)}, store.RunOptions{MaxOutput: 1000})
 	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Unix())
 
 	e.m.CheckMissed(ctx)
@@ -148,7 +148,7 @@ func TestMissedCronRuns(t *testing.T) {
 	// The next run recovers the job.
 	code := 0
 	end := e.now.Add(time.Second)
-	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r2", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &end, ExitCode: &code}, 1000, 0)
+	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, hourly.ID, protocol.RunEvent{RunID: "r2", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 1000})
 	e.m.OnRun(ctx, e.job(t, "hourly"), up)
 	if k := e.hook.kinds(); len(k) != 2 || k[1] != store.AlertRecovered {
 		t.Fatalf("notifications = %v", k)
@@ -210,7 +210,7 @@ func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
 	fail := func(id string) {
 		code := 3
 		end := e.now
-		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: e.now.Add(-time.Second), EndedAt: &end, ExitCode: &code}, 1000, 0)
+		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: e.now.Add(-time.Second), EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 1000})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
 	// Muted jobs record alerts but do not notify.
 	_ = e.s.SetJobMuted(ctx, j.ID, true)
 	code := 0
-	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "3", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &e.now, ExitCode: &code}, 1000, 0)
+	up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "3", Source: protocol.SourceWrapper, StartedAt: e.now, EndedAt: &e.now, ExitCode: &code}, store.RunOptions{MaxOutput: 1000})
 	e.m.OnRun(ctx, e.job(t, "a"), up)
 	if len(e.hook.kinds()) != 1 {
 		t.Fatal("muted job notified")
@@ -281,7 +281,7 @@ func TestSettingsAndPrune(t *testing.T) {
 	}
 	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron}})
 	j := e.job(t, "a")
-	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: e.now.Add(-48 * time.Hour)}, 10, 0)
+	_, _ = e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: e.now.Add(-48 * time.Hour)}, store.RunOptions{MaxOutput: 10})
 	e.m.Prune(ctx)
 	if len(e.runs(t, j)) != 0 {
 		t.Fatal("old run kept")

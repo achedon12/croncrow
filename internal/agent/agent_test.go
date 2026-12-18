@@ -459,7 +459,7 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 	// A result dropped by a wrapper running as the job's user is accepted,
 	// one written by another user is not.
 	pgKey := jobs[0].Key
-	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: "w-1", JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
+	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("1"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
 		t.Fatal(err)
 	}
 	fs.mu.Lock()
@@ -478,7 +478,7 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 		t.Fatalf("runs after flush = %d", n)
 	}
 
-	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: "w-2", JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
+	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("2"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
 		t.Fatal(err)
 	}
 	a.LookupUser = func(uint32) string { return "mallory" }
@@ -638,6 +638,10 @@ func writeInbox(t *testing.T, dir, name string, body string, mtime time.Time) st
 	return p
 }
 
+// wid returns a run id in the wrapper's format, the only one the inbox
+// accepts.
+func wid(name string) string { return "w-" + discovery.JobKey(name) + "00000000" }
+
 func inboxRun(key, id string) string {
 	b, _ := json.Marshal(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: time.Unix(1797588000, 0)}}})
 	return string(b)
@@ -685,7 +689,7 @@ func TestSpoolOrdersByModTime(t *testing.T) {
 }
 
 func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
-	fs := &fakeServer{reject: map[string]int{"w-rejected": http.StatusBadRequest, "w-transient": http.StatusServiceUnavailable}}
+	fs := &fakeServer{reject: map[string]int{wid("rejected"): http.StatusBadRequest, wid("transient"): http.StatusServiceUnavailable}}
 	srv := httptest.NewServer(fs.handler(t))
 	defer srv.Close()
 	a, root := newTestAgent(t, srv.URL)
@@ -697,12 +701,12 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 	dir := a.Inbox.Dir
 	writeInbox(t, dir, "a.json", "garbage", base)
 	_ = os.Symlink("/etc/passwd", filepath.Join(dir, "b.json"))
-	writeInbox(t, dir, "c.json", inboxRun(key, "w-rejected"), base.Add(time.Second))
-	writeInbox(t, dir, "d.json", inboxRun(key, "w-good"), base.Add(2*time.Second))
+	writeInbox(t, dir, "c.json", inboxRun(key, wid("rejected")), base.Add(time.Second))
+	writeInbox(t, dir, "d.json", inboxRun(key, wid("good")), base.Add(2*time.Second))
 	// The symlink's own mtime is "now": put the transient failure after it.
 	later := time.Now().Add(time.Hour)
-	writeInbox(t, dir, "e.json", inboxRun(key, "w-transient"), later)
-	writeInbox(t, dir, "f.json", inboxRun(key, "w-after"), later.Add(time.Second))
+	writeInbox(t, dir, "e.json", inboxRun(key, wid("transient")), later)
+	writeInbox(t, dir, "f.json", inboxRun(key, wid("after")), later.Add(time.Second))
 
 	a.processInbox(context.Background(), slogDiscard())
 	fs.mu.Lock()
@@ -711,7 +715,7 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 		got[r.RunID] = true
 	}
 	fs.mu.Unlock()
-	if os.Geteuid() != 0 && !got["w-good"] {
+	if os.Geteuid() != 0 && !got[wid("good")] {
 		t.Fatalf("good run not delivered past bad files: %v", got)
 	}
 	left := map[string]bool{}
@@ -729,6 +733,34 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 	}
 	if _, err := os.Stat("/etc/passwd"); err != nil {
 		t.Error("symlink target touched")
+	}
+}
+
+func TestInboxOnlyAcceptsWrapperRunIDs(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL)
+	a.LookupUser = func(uint32) string { return "postgres" }
+	key := keysOf(t, root)[0].Key
+	a.Cycle(context.Background())
+	// Journal and syslog run ids can be computed by anyone who reads the
+	// logs: a local user must not be able to reuse them to rewrite a run.
+	forged := []string{"u-0123456789abcdef", "c-0123456789abcdef", "w-short", "w-" + strings.Repeat("A", 24), wid("ok") + "0"}
+	now := time.Now().UTC()
+	var runs []protocol.RunEvent
+	for _, id := range forged {
+		runs = append(runs, protocol.RunEvent{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
+	}
+	runs = append(runs, protocol.RunEvent{RunID: wid("ok"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
+	if err := a.Inbox.Put(protocol.EventsRequest{Runs: runs}); err != nil {
+		t.Fatal(err)
+	}
+	a.processInbox(context.Background(), slogDiscard())
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(fs.runs) != 1 || fs.runs[0].RunID != wid("ok") {
+		t.Fatalf("forwarded = %+v", fs.runs)
 	}
 }
 
