@@ -35,8 +35,13 @@ func NewIndex(jobs []protocol.Job) *Index {
 			if j.FullTracking {
 				continue
 			}
-			ix.cron[j.User+"\x00"+j.Command] = j.Key
-			ix.cronNorm[j.User+"\x00"+norm(j.Command)] = j.Key
+			// Identical lines cannot be told apart in logs: the first wins.
+			if _, dup := ix.cron[j.User+"\x00"+j.Command]; !dup {
+				ix.cron[j.User+"\x00"+j.Command] = j.Key
+			}
+			if _, dup := ix.cronNorm[j.User+"\x00"+norm(j.Command)]; !dup {
+				ix.cronNorm[j.User+"\x00"+norm(j.Command)] = j.Key
+			}
 			ix.cronList = append(ix.cronList, cronJob{j.User, j.Command, j.Key})
 		case protocol.JobRunParts:
 			ix.runParts[j.Command] = j.Key
