@@ -25,7 +25,7 @@ const headers = () => ({ 'X-CSRF-Token': csrf })
 
 test('the failed backup opened an incident that can be acknowledged', async () => {
   const list = (await (await api.get('/api/incidents?status=active')).json()) as { items: { id: number; job_label: string; status: string }[] }
-  const incident = list.items.find((i) => i.job_label === 'backup')
+  const incident = list.items.find((i) => i.job_label === 'backup-db')
   expect(incident?.status).toBe('open')
   const ack = await api.post(`/api/incidents/${incident!.id}/ack`, { headers: headers() })
   expect(ack.status()).toBe(200)
@@ -34,7 +34,7 @@ test('the failed backup opened an incident that can be acknowledged', async () =
 
 test('run output is searchable', async () => {
   const res = (await (await api.get('/api/search?q=space+left&scope=output')).json()) as { runs: { snippet: string; job: { label: string } }[] }
-  expect(res.runs[0]?.job.label).toBe('backup')
+  expect(res.runs[0]?.job.label).toBe('backup-db')
   expect(res.runs[0]?.snippet).toContain('\u0002space\u0003')
 })
 

@@ -87,9 +87,11 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f := store.IncidentFilter{Status: q.Get("status"), Q: q.Get("q"), Limit: limit, Offset: offset}
 	switch f.Status {
+	case "all":
+		f.Status = ""
 	case "", "active", store.IncidentOpen, store.IncidentAcknowledged, store.IncidentResolved:
 	default:
-		writeError(w, http.StatusBadRequest, "status must be active, open, acknowledged or resolved")
+		writeError(w, http.StatusBadRequest, "status must be all, active, open, acknowledged or resolved")
 		return
 	}
 	if len(f.Q) > 200 {

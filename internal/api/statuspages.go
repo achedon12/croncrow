@@ -325,7 +325,10 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 			bar := publicBar{Class: "none", Title: d.Day.Format("2006-01-02") + ": " + tr(lang, "day.none")}
 			n := d.Success + d.Failed + d.Missed + d.Other
 			if n > 0 {
-				bar.Class = store.JobOK
+				// Runs of unknown outcome only: grey, but counted in the title.
+				if d.Success+d.Failed+d.Missed > 0 {
+					bar.Class = store.JobOK
+				}
 				if d.Missed > 0 {
 					bar.Class = store.JobMissed
 				}
@@ -340,12 +343,13 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 					bar.Title += fmt.Sprintf(", %d %s", d.Missed, tr(lang, "day.missed"))
 				}
 			}
+
 			good += d.Success
 			total += d.Success + d.Failed + d.Missed
 			item.Bars = append(item.Bars, bar)
 		}
 		if total > 0 {
-			item.Success = tr(lang, "page.success", "p", strconv.FormatFloat(float64(good)*100/float64(total), 'f', 1, 64)+" %")
+			item.Success = tr(lang, "page.success", "p", percent(lang, float64(good)*100/float64(total)))
 		} else {
 			item.Success = tr(lang, "page.noData")
 		}
@@ -367,6 +371,19 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 		writePublicPage(w, http.StatusInternalServerError, lang, "Croncrow", "", "no-referrer")
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	// Not cached: a new address must revoke the old one at once.
+	w.Header().Set("Cache-Control", "no-store")
 	writePublicPage(w, http.StatusOK, lang, p.Title, template.HTML(b.String()), "no-referrer")
+}
+
+// percent writes a percentage the way the page's language does.
+func percent(lang string, v float64) string {
+	n := strconv.FormatFloat(v, 'f', 1, 64)
+	switch lang {
+	case "en":
+		return n + "%"
+	case "nl":
+		return strings.Replace(n, ".", ",", 1) + "%"
+	}
+	return strings.Replace(n, ".", ",", 1) + "\u00a0%"
 }

@@ -70,7 +70,7 @@ test.describe('0.4 features against the mock API', () => {
     await item.getByLabel(/Public label/).fill('Database backup')
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog).toBeHidden()
-    await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible()
+    await expect(page.getByRole('group', { name: 'Actions for Backups' })).toBeVisible()
     await expect(page.getByTestId('status-page-url')).toHaveCount(2)
   })
 })

@@ -346,7 +346,7 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         const event: IncidentEvent = { id: db.nextEventId(), at: db.now().toISOString(), kind: 'note', run_id: null, actor: { kind: 'user', name: db.state.email }, text }
         db.patchIncident(incident.id, { events: [event] })
         db.record('incident.note', 'incident', incident.id, incident.title)
-        return HttpResponse.json(event, { status: 201 })
+        return HttpResponse.json(db.incident(incident.id))
       }),
     ),
 

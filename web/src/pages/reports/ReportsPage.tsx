@@ -293,7 +293,7 @@ export function ReportsPage() {
                     key: 'host',
                     label: t('job.host'),
                     render: (row) => (
-                      <span translate="no" className="font-medium text-fg">
+                      <span translate="no" className="font-medium whitespace-nowrap text-fg">
                         {row.key}
                       </span>
                     ),

@@ -674,8 +674,8 @@ successful run (`recovered` in its timeline) or by an admin.
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
 | POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: `Incident` with `events` |
 
-`status`: `active` (open or acknowledged), `open`, `acknowledged`,
-`resolved`. `q` searches the title, the job and the host.
+`status`: `all` (the default), `active` (open or acknowledged), `open`,
+`acknowledged`, `resolved`. `q` searches the title, the job and the host.
 
 ```json
 {
@@ -848,7 +848,7 @@ script, showing the title and, for each item, its label, its state
 and one bar per day for the last 30 days with that day's outcome, nothing
 else (no host, command, output nor schedule). It has its own
 `Content-Security-Policy` (`default-src 'none'`, a nonce for its style
-sheet), sends no referrer, is cached 60 seconds, and is limited to 60
+sheet), sends no referrer, is not cached (`no-store`), and is limited to 60
 requests then 1 per second per address. Unknown addresses get `404`.
 
 ### Settings

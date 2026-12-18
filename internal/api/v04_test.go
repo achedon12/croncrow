@@ -267,6 +267,10 @@ func TestOutputAssertionsAndIncidents(t *testing.T) {
 		t.Fatalf("open = %+v", list)
 	}
 	expect(t, v.do("GET", "/api/incidents?status=weird", nil), 400)
+	v.do("GET", "/api/incidents?status=all", nil).json(t, &list)
+	if list.Total != 1 {
+		t.Fatalf("all = %+v", list)
+	}
 
 	// A good run resolves it.
 	v.run("w-3", 0, "done\n", now.Add(-30*time.Minute))

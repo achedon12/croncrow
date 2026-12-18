@@ -40,6 +40,6 @@ or anything else about the jobs. Runs started by hand are left out.
   script, with a `Content-Security-Policy` that only allows its own style
   sheet, no frames, no forms, and no referrer sent.
 - **Rate-limited**: 60 requests at once, then 1 per second, per address. It
-  is cached for 60 seconds.
+  is never cached, so a revoked address stops working at once.
 - Search engines are asked not to index it (`noindex`).
 - It follows the visitor's language when it is one of Croncrow's.

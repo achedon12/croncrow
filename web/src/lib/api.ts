@@ -6,7 +6,6 @@ import type {
   EscalationInput,
   EscalationRule,
   Incident,
-  IncidentEvent,
   IncidentFilters,
   Report,
   ReportFilters,
@@ -270,7 +269,7 @@ export const api = {
   incident: (id: number) => request<Incident>('GET', `/api/incidents/${id}`),
   ackIncident: (id: number) => request<Incident>('POST', `/api/incidents/${id}/ack`),
   resolveIncident: (id: number, note?: string) => request<Incident>('POST', `/api/incidents/${id}/resolve`, note ? { note } : {}),
-  addIncidentNote: (id: number, text: string) => request<IncidentEvent>('POST', `/api/incidents/${id}/notes`, { text }),
+  addIncidentNote: (id: number, text: string) => request<Incident>('POST', `/api/incidents/${id}/notes`, { text }),
 
   escalations: () => request<EscalationRule[]>('GET', '/api/escalations'),
   createEscalation: (body: EscalationInput) => request<EscalationRule>('POST', '/api/escalations', body),
