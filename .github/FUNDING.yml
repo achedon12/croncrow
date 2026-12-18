@@ -1,0 +1,7 @@
+# Shows the "Sponsor" button on the repository page.
+# PayPal has no dedicated key: it goes through "custom".
+github: [achedon12]
+ko_fi: achedon12
+custom:
+  - "https://www.paypal.me/achedon12"
+  - "https://leoderoin.fr"

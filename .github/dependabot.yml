@@ -1,0 +1,73 @@
+version: 2
+
+# Automatic dependency updates, grouped to limit the noise: one pull request per
+# batch rather than one per package. They target develop, like every pull
+# request: they reach users with the next release.
+updates:
+  # The server and the agent.
+  - package-ecosystem: gomod
+    directory: "/"
+    target-branch: develop
+    # A freshly published version waits a week: time for a compromised package
+    # to be spotted and pulled before it gets here.
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # Minor and patch updates are grouped, safe to take as a batch; major
+    # versions come one by one, to be reviewed and tested.
+    groups:
+      go:
+        update-types:
+          - minor
+          - patch
+
+  # The web interface, embedded in the server.
+  - package-ecosystem: npm
+    directory: "/web"
+    target-branch: develop
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      web:
+        update-types:
+          - minor
+          - patch
+
+  # The documentation website (VitePress), a separate package.
+  - package-ecosystem: npm
+    directory: "/docs"
+    target-branch: develop
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: monthly
+    groups:
+      docs:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: develop
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The Dockerfile's base images (Node, Go, Alpine).
+  - package-ecosystem: docker
+    directory: "/"
+    target-branch: develop
+    cooldown:
+      default-days: 7
+    schedule:
+      interval: monthly

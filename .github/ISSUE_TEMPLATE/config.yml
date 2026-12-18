@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/achedon12/croncrow/security/advisories/new
+    about: Please report vulnerabilities privately.
+  - name: Documentation
+    url: https://achedon12.github.io/croncrow/
+    about: Installation, the agent, alerts, the security model and the FAQ.

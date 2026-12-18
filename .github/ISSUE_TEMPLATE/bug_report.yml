@@ -1,0 +1,53 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Add this line to /etc/cron.d/backup…\n2. Wait for the next run…"
+    validations:
+      required: true
+  - type: input
+    id: server-version
+    attributes:
+      label: Server version
+      description: Image tag, or Settings → About in the interface.
+    validations:
+      required: true
+  - type: input
+    id: agent-version
+    attributes:
+      label: Agent version
+      description: "`croncrow-agent version` on the host."
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run the server?
+      options: [Docker, Docker Compose, Binary, Other]
+  - type: input
+    id: host
+    attributes:
+      label: Monitored host
+      description: Distribution, version and cron daemon, when the agent is involved.
+      placeholder: Debian 13, cron 3.0pl1 / Alpine 3.24, busybox crond / Fedora 43, cronie
+  - type: textarea
+    id: sample
+    attributes:
+      label: Crontab line, timer unit or log lines
+      description: The job or the log lines that are read wrong. Replace anything private.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server or agent logs
+      description: "`docker logs croncrow`, `journalctl -u croncrow-agent`."
+      render: text
