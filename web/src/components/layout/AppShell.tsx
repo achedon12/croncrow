@@ -1,23 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
-import { Menu } from 'lucide-react'
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, onUnauthorized, setCsrfToken } from '../../lib/api'
 import { keys } from '../../lib/queries'
 import { useSession, useSetupStatus } from '../../lib/session'
+import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
-import { IconButton } from '../ui/Button'
 import { ErrorState } from '../ui/States'
-import { Spinner } from '../ui/Spinner'
-import { Wordmark } from '../Logo'
-import { MobileDrawer } from './MobileDrawer'
-import { NavFooter, NavLinks } from './Nav'
+import { CrowMark } from '../Logo'
+import { Sidebar } from './Sidebar'
+import { TopBar } from './TopBar'
+import { BottomNav, MoreSheet } from './MobileNav'
+import { CommandPalette } from './CommandPalette'
+
+const SIDEBAR_KEY = 'croncrow.sidebar'
 
 export function FullPageLoader() {
   const { t } = useI18n()
   return (
-    <div role="status" className="grid min-h-dvh place-items-center text-muted">
-      <Spinner className="size-6" />
+    <div role="status" className="grid min-h-dvh place-items-center">
+      <CrowMark className="size-10 text-fg-3 motion-safe:animate-[pulse-dot_1.4s_ease-in-out_infinite]" />
       <span className="sr-only">{t('common.loading')}</span>
     </div>
   )
@@ -26,9 +28,7 @@ export function FullPageLoader() {
 function useLogout() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const [pending, setPending] = useState(false)
-  const logout = async () => {
-    setPending(true)
+  return useCallback(async () => {
     try {
       await api.logout()
     } catch {
@@ -36,13 +36,19 @@ function useLogout() {
     }
     setCsrfToken(null)
     queryClient.clear()
-    setPending(false)
     navigate('/login', { replace: true })
-  }
-  return { logout, pending }
+  }, [navigate, queryClient])
 }
 
-/** The signed-in layout: sidebar on wide screens, top bar and drawer on small ones. */
+function savedCollapsed() {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'
+  } catch {
+    return false
+  }
+}
+
+/** The signed-in layout: sidebar and top bar on wide screens, top bar and bottom bar on small ones. */
 export function AppShell() {
   const { t } = useI18n()
   const location = useLocation()
@@ -50,8 +56,10 @@ export function AppShell() {
   const queryClient = useQueryClient()
   const setup = useSetupStatus()
   const session = useSession(setup.data?.needed === false)
-  const { logout, pending } = useLogout()
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const logout = useLogout()
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(savedCollapsed)
   const mainRef = useRef<HTMLElement>(null)
   const firstRender = useRef(true)
   const here = useRef(location)
@@ -68,15 +76,39 @@ export function AppShell() {
     return () => onUnauthorized(null)
   }, [navigate, queryClient])
 
+  // ⌘K / Ctrl+K opens the command palette from anywhere.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   // Move focus to the page on navigation so screen readers announce it.
   useEffect(() => {
     if (firstRender.current) {
       firstRender.current = false
       return
     }
-    setDrawerOpen(false)
+    setMoreOpen(false)
     mainRef.current?.focus({ preventScroll: true })
   }, [location.pathname])
+
+  const toggleSidebar = () =>
+    setCollapsed((value) => {
+      try {
+        localStorage.setItem(SIDEBAR_KEY, value ? 'expanded' : 'collapsed')
+      } catch {
+        // Not persisted.
+      }
+      return !value
+    })
+
+  const closePalette = useCallback(() => setPaletteOpen(false), [])
 
   if (setup.isPending || (setup.data?.needed === false && session.isPending)) return <FullPageLoader />
   if (setup.isError) return <ErrorState error={setup.error} onRetry={() => setup.refetch()} className="min-h-dvh justify-center" />
@@ -92,55 +124,26 @@ export function AppShell() {
   const email = session.data?.email
 
   return (
-    <div className="min-h-dvh lg:pl-64">
+    <div className={cn('min-h-dvh transition-[padding] duration-200 ease-out', collapsed ? 'lg:pl-16' : 'lg:pl-60')}>
       <a
         href="#main"
-        className="sr-only z-50 rounded-lg bg-accent px-4 py-2 font-medium text-on-accent focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        className="sr-only z-50 rounded-lg bg-accent px-4 py-2 font-medium text-accent-fg focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
         {t('app.skip')}
       </a>
-
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-line bg-surface lg:flex">
-        <div className="flex h-16 shrink-0 items-center px-6">
-          <Link to="/" className="rounded-md" aria-label={t('nav.overview')}>
-            <Wordmark />
-          </Link>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-3 pb-4 pt-2">
-          <NavLinks />
-          <NavFooter email={email} onLogout={logout} loggingOut={pending} />
-        </div>
-      </aside>
-
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-surface/90 px-2 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-surface/80 lg:hidden">
-        <IconButton
-          label={t('nav.open')}
-          aria-expanded={drawerOpen}
-          aria-controls="mobile-nav"
-          onClick={() => setDrawerOpen(true)}
-        >
-          <Menu className="size-5" aria-hidden="true" />
-        </IconButton>
-        <Link to="/" className="rounded-md" aria-label={t('nav.overview')}>
-          <Wordmark />
-        </Link>
-      </header>
-
-      <MobileDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
-        <NavLinks onNavigate={() => setDrawerOpen(false)} />
-        <div className="mt-6">
-          <NavFooter email={email} onLogout={logout} loggingOut={pending} />
-        </div>
-      </MobileDrawer>
-
+      <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
+      <TopBar email={email} onLogout={logout} onSearch={() => setPaletteOpen(true)} />
       <main
         id="main"
         ref={mainRef}
         tabIndex={-1}
-        className="mx-auto w-full max-w-6xl px-4 pb-16 pt-6 outline-none sm:px-6 sm:pt-8 lg:px-10 lg:pt-10"
+        className="mx-auto w-full max-w-[90rem] px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] outline-none sm:px-6 lg:px-8 lg:pt-8 lg:pb-16"
       >
         <Outlet />
       </main>
+      <BottomNav onMore={() => setMoreOpen(true)} moreOpen={moreOpen} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} email={email} onLogout={logout} />
+      <CommandPalette open={paletteOpen} onClose={closePalette} />
     </div>
   )
 }
