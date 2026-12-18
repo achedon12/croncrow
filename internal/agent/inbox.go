@@ -2,14 +2,19 @@ package agent
 
 import (
 	"errors"
-	"io"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/achedon12/croncrow/internal/protocol"
 )
 
 // The inbox is laid out per user: the parent directory belongs to root,
@@ -53,67 +58,154 @@ func ownedDir(info os.FileInfo, uid uint32) bool {
 }
 
 // inboxSource is a set of inbox files from one writer: a user directory,
-// or (uid unknown until each file is read) the old flat layout.
+// or (uid unknown until each file is read) the old flat layout. Every
+// operation on its entries (stat, open, unlink) is relative to dir, a
+// descriptor of the directory opened without following links and checked
+// with fstat, kept open from the listing to the removal: a user who swaps
+// their directory for a link meanwhile changes nothing.
 type inboxSource struct {
-	uid    uint32
-	legacy bool
-	spool  *Spool
-	files  []SpoolFile
+	uid      uint32
+	legacy   bool
+	dir      *os.File
+	maxBytes int64
+	files    []SpoolFile
+}
+
+func (src *inboxSource) fd() int { return int(src.dir.Fd()) }
+
+// read opens a file of the source without following links and reads it
+// with the fstat checks of readBatch.
+func (src *inboxSource) read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
+	fd, err := unix.Openat(src.fd(), filepath.Base(f.Path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return protocol.EventsRequest{}, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
+		}
+		return protocol.EventsRequest{}, 0, err
+	}
+	file := os.NewFile(uintptr(fd), f.Path)
+	defer file.Close()
+	return readBatch(file, src.maxBytes)
+}
+
+// remove unlinks a name of the source (a link itself, never its target).
+func (src *inboxSource) remove(f SpoolFile) { _ = unix.Unlinkat(src.fd(), filepath.Base(f.Path), 0) }
+
+// hardLinked reports whether a name of the source is a regular file with
+// more than one link.
+func (src *inboxSource) hardLinked(f SpoolFile) bool {
+	var st unix.Stat_t
+	if unix.Fstatat(src.fd(), filepath.Base(f.Path), &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return false
+	}
+	return st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink > 1
+}
+
+func closeSources(sources []inboxSource) {
+	for _, src := range sources {
+		_ = src.dir.Close()
+	}
+}
+
+// openDirAt opens name in the directory dirfd as a directory, without
+// following links, and returns it with its fstat.
+func openDirAt(dirfd int, name string) (*os.File, unix.Stat_t, error) {
+	var st unix.Stat_t
+	fd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, st, err
+	}
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return nil, st, err
+	}
+	return os.NewFile(uintptr(fd), name), st, nil
+}
+
+// removeTreeAt removes name from dirfd: a file or link is unlinked, a
+// directory is emptied through descriptors (never following links) and
+// removed. budget bounds the entries visited, so a huge tree only costs a
+// bounded amount of work per cycle (what is left goes next cycle).
+func removeTreeAt(dirfd int, name string, depth int, budget *int) {
+	*budget--
+	if *budget < 0 {
+		return
+	}
+	var st unix.Stat_t
+	if unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		return
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		_ = unix.Unlinkat(dirfd, name, 0)
+		return
+	}
+	if depth > 0 {
+		if d, _, err := openDirAt(dirfd, name); err == nil {
+			for *budget > 0 {
+				names, err := d.Readdirnames(256)
+				for _, n := range names {
+					removeTreeAt(int(d.Fd()), n, depth-1, budget)
+				}
+				if err != nil {
+					break
+				}
+			}
+			_ = d.Close()
+		}
+	}
+	_ = unix.Unlinkat(dirfd, name, unix.AT_REMOVEDIR)
 }
 
 // inboxSources scans the inbox parent. User directories are opened
-// without following links and checked with fstat; entries that are not a
-// valid user directory are removed (or ignored when they are a user's own
-// directory with loose permissions) and logged. Files of the old flat
-// layout written before the daemon started are drained during the first
-// 24 hours, with the per-file checks, then removed like any stray entry.
+// relative to the parent without following links and checked with fstat;
+// entries that are not a valid user directory are removed (or ignored when
+// they are a user's own directory with loose permissions) and logged.
+// Files of the old flat layout written before the daemon started are
+// drained during the first 24 hours, with the per-file checks, then
+// removed like any stray entry. The caller closes the sources.
 func (a *Agent) inboxSources(log *slog.Logger) []inboxSource {
-	parent := a.Inbox.Dir
-	d, err := os.Open(parent)
+	parentPath := a.Inbox.Dir
+	parent, err := os.OpenFile(parentPath, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil
 	}
-	defer d.Close()
+	pfd := int(parent.Fd())
 	now := time.Now()
 	if a.inboxSince.IsZero() {
 		a.inboxSince = now
 	}
 	draining := now.Sub(a.inboxSince) < inboxMaxAge
 	var sources []inboxSource
-	legacy := inboxSource{legacy: true, spool: a.Inbox}
+	legacy := inboxSource{legacy: true, dir: parent, maxBytes: a.Inbox.MaxBytes}
 	removed, loose := 0, 0
+	budget := inboxParentRemovals * 10
 	for {
-		names, err := d.Readdirnames(256)
+		names, err := parent.Readdirnames(256)
 		for _, name := range names {
-			p := filepath.Join(parent, name)
-			info, lerr := os.Lstat(p)
-			if lerr != nil {
+			var st unix.Stat_t
+			if unix.Fstatat(pfd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil {
 				continue
 			}
-			if info.IsDir() {
+			mode := st.Mode & unix.S_IFMT
+			if mode == unix.S_IFDIR {
 				uid, perr := strconv.ParseUint(name, 10, 32)
-				st, _ := info.Sys().(*syscall.Stat_t)
-				if perr == nil && strconv.FormatUint(uid, 10) == name && st != nil && st.Uid == uint32(uid) {
-					if src, ok := openUserInbox(p, uint32(uid), a.Inbox.MaxBytes); ok {
+				if perr == nil && strconv.FormatUint(uid, 10) == name && st.Uid == uint32(uid) {
+					if src, ok := openUserInbox(pfd, name, uint32(uid), a.Inbox.MaxBytes); ok {
 						sources = append(sources, src)
 					} else {
 						loose++ // the user's own directory, left alone
 					}
 					continue
 				}
-			} else if draining && info.Mode().IsRegular() && info.ModTime().Before(a.inboxSince) && filepath.Ext(name) == spoolExt {
-				legacy.files = append(legacy.files, SpoolFile{Path: p, ModTime: info.ModTime()})
+			} else if draining && mode == unix.S_IFREG && time.Unix(st.Mtim.Unix()).Before(a.inboxSince) && filepath.Ext(name) == spoolExt {
+				legacy.files = append(legacy.files, SpoolFile{Path: filepath.Join(parentPath, name), ModTime: time.Unix(st.Mtim.Unix())})
 				continue
 			}
 			// Not a valid entry: a directory named after another uid (it
 			// would block that user's wrapper), a file, a link. Nobody's
 			// data lives in the parent, so removing the name is safe.
 			if removed < inboxParentRemovals {
-				if info.IsDir() {
-					_ = os.RemoveAll(p) // does not follow links
-				} else {
-					_ = os.Remove(p)
-				}
+				removeTreeAt(pfd, name, 8, &budget)
 				removed++
 			}
 		}
@@ -122,65 +214,61 @@ func (a *Agent) inboxSources(log *slog.Logger) []inboxSource {
 		}
 	}
 	if removed > 0 {
-		log.Warn("removed stray entries from the inbox (only inbox/<uid> directories owned by that uid are used)", "dir", parent, "removed", removed)
+		log.Warn("removed stray entries from the inbox (only inbox/<uid> directories owned by that uid are used)", "dir", parentPath, "removed", removed)
 	}
 	if loose > 0 {
-		log.Warn("ignoring inbox directories that others can write to (they must be mode 0700)", "dir", parent, "count", loose)
+		log.Warn("ignoring inbox directories that others can write to (they must be mode 0700)", "dir", parentPath, "count", loose)
 	}
 	if len(legacy.files) > 0 {
 		sort.Slice(legacy.files, func(i, j int) bool { return legacy.files[i].ModTime.Before(legacy.files[j].ModTime) })
 		sources = append(sources, legacy)
+	} else {
+		_ = parent.Close()
 	}
 	sort.Slice(sources, func(i, j int) bool { return sources[i].uid < sources[j].uid })
 	return sources
 }
 
-// openUserInbox opens inbox/<uid> without following links, checks it with
-// fstat and lists it. Entries that are not regular files of the user with
-// a single link are removed: they are in the user's own directory. All
-// entries count towards the user's backlog, and the oldest files beyond it
-// are removed.
-func openUserInbox(dir string, uid uint32, maxBytes int64) (inboxSource, bool) {
-	src := inboxSource{uid: uid, spool: &Spool{Dir: dir, MaxBytes: maxBytes}}
-	fd, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+// openUserInbox opens <uid> relative to the parent's descriptor without
+// following links, checks it with fstat and lists it. Entries that are not
+// regular files of the user with a single link are removed: they are in
+// the user's own directory. All entries count towards the user's backlog,
+// and the oldest files beyond it are removed.
+func openUserInbox(pfd int, name string, uid uint32, maxBytes int64) (inboxSource, bool) {
+	dir, st, err := openDirAt(pfd, name)
 	if err != nil {
-		return src, false
+		return inboxSource{}, false
 	}
-	defer fd.Close()
-	info, err := fd.Stat()
-	if err != nil || !ownedDir(info, uid) {
-		return src, false
+	if st.Uid != uid || st.Mode&0o022 != 0 {
+		_ = dir.Close()
+		return inboxSource{}, false
 	}
-	// Names are resolved through the directory path: it is the user's
-	// own, and checked again on every file read (O_NOFOLLOW, fstat).
+	src := inboxSource{uid: uid, dir: dir, maxBytes: maxBytes}
+	dfd := src.fd()
 	seen := 0
 	for {
-		names, rerr := fd.Readdirnames(256)
-		for _, name := range names {
-			p := filepath.Join(dir, name)
+		names, rerr := dir.Readdirnames(256)
+		for _, n := range names {
 			seen++
 			if seen > inboxScanPerUser {
-				_ = os.Remove(p) // far beyond the backlog: drop unseen
+				_ = unix.Unlinkat(dfd, n, 0) // far beyond the backlog: drop unseen
 				continue
 			}
-			fi, err := os.Lstat(p)
-			if err != nil {
+			var fst unix.Stat_t
+			if unix.Fstatat(dfd, n, &fst, unix.AT_SYMLINK_NOFOLLOW) != nil {
 				continue
 			}
-			if len(name) > 5 && name[:5] == ".tmp-" && time.Since(fi.ModTime()) < time.Minute {
+			mtime := time.Unix(fst.Mtim.Unix())
+			if strings.HasPrefix(n, ".tmp-") && time.Since(mtime) < time.Minute {
 				continue // being written
 			}
-			st, _ := fi.Sys().(*syscall.Stat_t)
-			if !fi.Mode().IsRegular() || st == nil || st.Nlink != 1 || st.Uid != uid || filepath.Ext(name) != spoolExt {
-				_ = os.Remove(p) // a link, a directory, someone else's file: only the name goes
+			if fst.Mode&unix.S_IFMT != unix.S_IFREG || fst.Nlink != 1 || fst.Uid != uid || filepath.Ext(n) != spoolExt {
+				_ = unix.Unlinkat(dfd, n, 0) // a link, someone else's file: only the name goes
 				continue
 			}
-			src.files = append(src.files, SpoolFile{Path: p, ModTime: fi.ModTime(), UID: uid})
+			src.files = append(src.files, SpoolFile{Path: filepath.Join(dir.Name(), n), ModTime: mtime, UID: uid})
 		}
 		if rerr != nil {
-			if rerr != io.EOF {
-				return src, true
-			}
 			break
 		}
 	}
@@ -192,7 +280,7 @@ func openUserInbox(dir string, uid uint32, maxBytes int64) (inboxSource, bool) {
 	})
 	if drop := len(src.files) - inboxBacklogPerUser; drop > 0 {
 		for _, f := range src.files[:drop] {
-			_ = os.Remove(f.Path)
+			src.remove(f)
 		}
 		src.files = src.files[drop:]
 	}

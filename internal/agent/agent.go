@@ -305,6 +305,7 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	if len(sources) == 0 {
 		return
 	}
+	defer closeSources(sources)
 	a.mu.Lock()
 	users := jobUsers(a.jobs)
 	a.mu.Unlock()
@@ -315,11 +316,11 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	now := time.Now()
 	budget := map[uint32]int{}
 	for _, it := range inboxOrder(sources) {
-		f, sp := it.file, it.src.spool
+		f, src := it.file, it.src
 		if !it.src.legacy && budget[it.src.uid] >= inboxRunsPerUser {
 			continue // this user's share of the cycle is used: next cycle
 		}
-		req, uid, err := sp.Read(f)
+		req, uid, err := src.read(f)
 		if err == nil && !it.src.legacy && uid != it.src.uid {
 			err = ErrBadSpoolFile
 		}
@@ -327,9 +328,9 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			// In a user's own directory any bad name can go. In the old
 			// shared layout, a hard link may be another user's result:
 			// leave it, the drain window removes it later.
-			if errors.Is(err, ErrBadSpoolFile) && (!it.src.legacy || !hardLinked(f.Path)) {
+			if errors.Is(err, ErrBadSpoolFile) && (!it.src.legacy || !src.hardLinked(f)) {
 				log.Warn("dropping unusable inbox file", "file", f.Path, "err", err)
-				sp.Remove(f)
+				src.remove(f)
 			}
 			continue
 		}
@@ -376,24 +377,14 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			if _, err := a.Client.Events(ctx, batch); err != nil {
 				if permanent(err) {
 					log.Warn("server rejected inbox file", "file", f.Path, "err", err)
-					sp.Remove(f)
+					src.remove(f)
 					continue
 				}
 				return // transient: keep this and the remaining files
 			}
 		}
-		sp.Remove(f)
+		src.remove(f)
 	}
-}
-
-// hardLinked reports whether path (not followed) has more than one link.
-func hardLinked(path string) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	return ok && info.Mode().IsRegular() && st.Nlink > 1
 }
 
 // sourceRank orders crontab sources by privilege: system files first.

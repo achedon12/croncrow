@@ -123,15 +123,21 @@ func (s *Spool) Len() int {
 // from the open descriptor, so it cannot be swapped between the checks and
 // the read.
 func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
-	var req protocol.EventsRequest
 	fd, err := os.OpenFile(f.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return req, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
+			return protocol.EventsRequest{}, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
 		}
-		return req, 0, err
+		return protocol.EventsRequest{}, 0, err
 	}
 	defer fd.Close()
+	return readBatch(fd, s.MaxBytes)
+}
+
+// readBatch reads a batch from an open file, checking the file itself
+// (fstat): a regular file with a single link, at most maxBytes long.
+func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, error) {
+	var req protocol.EventsRequest
 	info, err := fd.Stat()
 	if err != nil {
 		return req, 0, err
@@ -148,17 +154,17 @@ func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
 		return req, 0, fmt.Errorf("%w: %d hard links", ErrBadSpoolFile, st.Nlink)
 	}
 	var r io.Reader = fd
-	if s.MaxBytes > 0 {
-		if info.Size() > s.MaxBytes {
+	if maxBytes > 0 {
+		if info.Size() > maxBytes {
 			return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
 		}
-		r = io.LimitReader(fd, s.MaxBytes+1)
+		r = io.LimitReader(fd, maxBytes+1)
 	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return req, st.Uid, err
 	}
-	if s.MaxBytes > 0 && int64(len(data)) > s.MaxBytes {
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
 		return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
 	}
 	if err := json.Unmarshal(data, &req); err != nil {

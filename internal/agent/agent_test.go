@@ -869,7 +869,7 @@ func TestInboxPerUserDirectories(t *testing.T) {
 		if _, err := inbox.Own(); err == nil {
 			t.Fatal("wrapper used a directory owned by someone else")
 		}
-		a.inboxSources(slogDiscard())
+		closeSources(a.inboxSources(slogDiscard()))
 		if _, err := os.Lstat(victim); !os.IsNotExist(err) {
 			t.Fatal("directory planted under another uid kept")
 		}
@@ -900,6 +900,7 @@ func TestInboxPerUserDirectories(t *testing.T) {
 	_ = os.Mkdir(filepath.Join(parent, "x"+strconv.Itoa(uid)), 0o700)
 
 	sources := a.inboxSources(slogDiscard())
+	defer closeSources(sources)
 	if len(sources) != 1 || sources[0].uid != uint32(uid) || sources[0].legacy {
 		t.Fatalf("sources = %+v", sources)
 	}
@@ -929,7 +930,56 @@ func TestInboxPerUserDirectories(t *testing.T) {
 		t.Fatal("wrapper used a directory others can write to")
 	}
 	if s := a.inboxSources(slogDiscard()); len(s) != 0 {
+		closeSources(s)
 		t.Fatalf("loose directory used: %+v", s)
+	}
+}
+
+func TestInboxSurvivesADirectorySwappedForALink(t *testing.T) {
+	state := t.TempDir()
+	if err := PrepareStateDir(state); err != nil {
+		t.Fatal(err)
+	}
+	_, inbox := NewSpools(state)
+	a := &Agent{Inbox: inbox}
+	own := ownInbox(t, a)
+	writeInbox(t, own.Dir, "result.json", `{"runs":[]}`, time.Now().Add(-time.Minute))
+
+	sources := a.inboxSources(slogDiscard())
+	defer closeSources(sources)
+	if len(sources) != 1 || len(sources[0].files) != 1 {
+		t.Fatalf("sources = %+v", sources)
+	}
+	// Between the listing and the removal, the user moves their directory
+	// away and puts a link to another directory in its place, holding a
+	// file of the same name.
+	victim := t.TempDir()
+	writeInbox(t, victim, "result.json", "precious", time.Now())
+	moved := own.Dir + "-moved"
+	if err := os.Rename(own.Dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, own.Dir); err != nil {
+		t.Fatal(err)
+	}
+	src := &sources[0]
+	if _, _, err := src.read(src.files[0]); err != nil {
+		t.Fatalf("read through the descriptor: %v", err)
+	}
+	src.remove(src.files[0])
+	if b, err := os.ReadFile(filepath.Join(victim, "result.json")); err != nil || string(b) != "precious" {
+		t.Fatal("removal followed the link")
+	}
+	if _, err := os.Lstat(filepath.Join(moved, "result.json")); !os.IsNotExist(err) {
+		t.Fatal("the file listed was not the one removed")
+	}
+	// The next scan removes the link from the parent, not its target.
+	closeSources(a.inboxSources(slogDiscard()))
+	if _, err := os.Lstat(own.Dir); !os.IsNotExist(err) {
+		t.Fatal("link kept in the inbox")
+	}
+	if _, err := os.Stat(filepath.Join(victim, "result.json")); err != nil {
+		t.Fatal("link target touched")
 	}
 }
 
