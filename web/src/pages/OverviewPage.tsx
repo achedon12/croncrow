@@ -15,6 +15,7 @@ import { ButtonLink } from '../components/ui/Button'
 import { RunStrip } from '../components/runs/RunStrip'
 import { HealthSummary } from '../components/overview/HealthSummary'
 import { FleetActivity } from '../components/overview/FleetActivity'
+import { StatsNotice } from '../components/overview/StatsNotice'
 
 function Row({ children }: { children: ReactNode }) {
   return <li className="relative flex items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-2/60 sm:px-5">{children}</li>
@@ -26,10 +27,14 @@ function JobMeta({ hostname, type }: { hostname: string; type: JobType }) {
   const TypeIcon = TYPE_ICON[type]
   return (
     <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-3">
-      <span className="max-w-[60%] shrink-0 truncate" translate="no">
-        {hostname}
-      </span>
-      <span aria-hidden="true" className="h-3 w-px bg-border-strong" />
+      {type === 'push' ? null : (
+        <>
+          <span className="max-w-[60%] shrink-0 truncate" translate="no">
+            {hostname}
+          </span>
+          <span aria-hidden="true" className="h-3 w-px bg-border-strong" />
+        </>
+      )}
       <TypeIcon className="size-3.5 shrink-0" aria-hidden="true" />
       <span className="min-w-0 truncate">{t(`type.${type}`)}</span>
     </p>
@@ -242,7 +247,7 @@ export function OverviewPage() {
       ) : overview.data.hosts.total === 0 ? (
         <Welcome />
       ) : (
-        <div className="space-y-5">
+        <div className="mb-5 space-y-5">
           <HealthSummary data={overview.data} hosts={hosts.data} />
           <FleetActivity
             hosts={hosts.data ?? []}
@@ -259,6 +264,7 @@ export function OverviewPage() {
           </div>
         </div>
       )}
+      <StatsNotice />
     </>
   )
 }
