@@ -17,11 +17,17 @@ the token returned by `GET /api/session`.
 |---|---|---|---|
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
-| POST | `/api/setup` | `{"email","password"}` | `201`, opens a session |
+| POST | `/api/setup` | `{"email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `409` when done |
 | POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `429` when rate limited |
 | POST | `/api/logout` | | `204` |
 | GET | `/api/session` | | `{"email","csrf_token"}` or `401` |
-| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204` |
+| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password |
+
+Passwords need at least 10 characters. Login is rate limited (10 attempts per 15
+minutes per IP and per email). The session cookie is `croncrow_session`
+(HttpOnly, SameSite=Lax, Secure behind HTTPS). Besides the CSRF header, state
+changing requests sent by a browser must be same-origin (`Origin` /
+`Sec-Fetch-Site`).
 
 ### Overview
 
@@ -39,6 +45,7 @@ the token returned by `GET /api/session`.
 
 `JobRef` is `{"id","host_id","hostname","label","type"}`; `label` is a short
 human name (timer unit, script name, or the first words of the command).
+`recent_failures` holds the last 10 failed runs of the past 7 days.
 
 ### Hosts
 
@@ -50,7 +57,8 @@ human name (timer unit, script name, or the first words of the command).
 
 `Host`:
 `{"id","hostname","os","kernel","arch","timezone","agent_version","log_source",
-"allow_crontab_edits","status":"online"|"offline","last_seen_at","job_count","failing_count"}`
+"allow_crontab_edits","status":"online"|"offline","last_seen_at","job_count","failing_count"}`,
+plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
 
 ### Jobs
 
@@ -58,8 +66,8 @@ human name (timer unit, script name, or the first words of the command).
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?}` | `Job` |
-| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}` |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?}` | `Job`; `grace_minutes: null` goes back to the default |
+| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
@@ -81,6 +89,13 @@ host name.
 }
 ```
 
+Also returned: `host_status` (`online`/`offline`), `tracking_error` (last
+failure reported by the agent when switching full tracking, empty otherwise),
+`grace_is_default`, `first_seen_at` and `removed`. `next_run_at` is computed
+from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
+host's zone); for timers it is the next elapse reported by systemd. Only
+`GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
+
 `Run`:
 
 ```json
@@ -92,6 +107,8 @@ host name.
   "output_size": 2048, "output_truncated": false
 }
 ```
+
+`scheduled_at` is set on `missed` runs (the slot that was missed).
 
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
@@ -106,22 +123,43 @@ not start within the grace period.
 | POST | `/api/channels` | `Channel` without `id` | `201` `Channel` |
 | PUT | `/api/channels/{id}` | `Channel` | `Channel` |
 | DELETE | `/api/channels/{id}` | | `204` |
-| POST | `/api/channels/{id}/test` | | `204` or `{"error"}` |
+| POST | `/api/channels/{id}/test` | | `204`, or `502` `{"error"}` with a generic message |
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered","host_id",
-"hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`
+"hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
+plus `title` and `run_id`. Failure and missed alerts are raised when a job
+changes state (not for every failed run) and resolved when it runs again;
+offline alerts are resolved when the host reports again. Muted jobs still get
+alerts in this list but no notifications.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
 "config":{…},"events":["failure","missed","host_offline","recovered"],"enabled"}`.
-`config` by type: email `{"to"}` (SMTP comes from the server configuration);
-webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy `{"url","topic","token"?}`.
-Secrets are returned masked (`"••••"`); sending the mask back keeps the stored value.
+`config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
+`{"url","topic","token"?}` (or the topic in the URL). Secrets (`secret`, `token`)
+are returned masked (`"••••"`); sending the mask back keeps the stored value.
+Channels also return `created_at`, `last_sent_at` and `last_error`.
+
+Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
+with a `secret`, the body is signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
+Discord gets an embed, Slack a `text` message, ntfy a plain text body with
+`Title`, `Tags`, `Priority` and `Click` headers.
+
+Outbound requests check the resolved address at connect time. Always refused:
+unspecified, multicast, link-local (169.254.0.0/16, fe80::/10, where cloud
+metadata services live) and the metadata addresses 100.100.100.200 and
+fd00:ec2::254. Loopback is refused unless `CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`
+(it is Croncrow's own host or container). Private ranges and 100.64.0.0/10
+(CGNAT, used by Tailscale) are allowed, because self-hosters notify services on
+their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
+Redirects are not followed. Alert texts never contain the job's command (it may
+hold secrets): they carry the label, host, schedule and a link to the job.
 
 ### Agents and enrollment
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","revoked"}]` |
+| GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","revoked"}]` (plus `last_used_at`, `expired`) |
 | POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?}` | `201` `{"id","token","install_command"}` (token shown once) |
 | DELETE | `/api/enrollment-tokens/{id}` | | `204` |
 
@@ -129,7 +167,113 @@ Secrets are returned masked (`"••••"`); sending the mask back keeps the 
 
 `GET /api/settings` and `PUT /api/settings` with
 `{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com"}`.
+Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`
+(read only). Defaults come from the environment (see Configuration);
+`public_url` is used in install commands and alert links, otherwise the
+request's own address is used.
 
 ## Agent API
 
-Versioned under `/api/agent/v1`; see `internal/protocol` for the message types.
+Versioned under `/api/agent/v1`. Message types live in `internal/protocol`.
+Every call except `register` sends `Authorization: Bearer <api key>`. The agent
+only talks to the server (outbound HTTPS); the server never connects to hosts.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
+| POST | `/heartbeat` | `{"host":HostInfo,"spool_size"}` | `{"heartbeat_interval","instructions":[Instruction]}` |
+| POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
+| POST | `/events` | `{"runs":[RunEvent]}` | `{"accepted","ignored"}` |
+| POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
+
+`HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
+"log_source","allow_crontab_edits"}`.
+
+`Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
+"command","unit","service","description","next_run_at","last_run_at",
+"full_tracking","trackable"}`. The inventory is the full list: jobs missing
+from it are marked removed. `key` is computed by the agent from the job's
+definition (source, user, schedule, command, and the occurrence of identical
+lines); the key written in a full-tracking wrapper is never trusted.
+
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log",
+"started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
+are upserts by `run_id`: a run can be sent when it starts and again when it
+ends; `output` is appended (capped per run, see `CRONCROW_OUTPUT_LIMIT_KB`).
+Events for unknown job keys are ignored.
+
+`Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
+applies it only when `allow_crontab_edits` is true, edits only the matching
+line (keys recomputed locally), keeps a timestamped backup of the file in
+`/var/lib/croncrow/backups`, and reports the result. Undelivered results are
+sent again after 10 minutes.
+
+A host is offline after three heartbeat intervals without a heartbeat.
+
+### Where runs come from
+
+- **systemd timers**: unit start, exit status, duration and output from the
+  journal (`journalctl -o json`, cursor kept in `/var/lib/croncrow`).
+- **cron**: start lines of the cron daemon (`CRON[pid]: (user) CMD (...)`,
+  cronie `CROND`, `CMDEND`, run-parts and anacron lines, busybox `crond`) from
+  the journal. Only entries whose journald-set fields prove their origin are
+  used (PID 1 for unit lifecycles, a root `cron`/`crond` process for cron
+  lines). Without a journal the agent reads `/var/log/syslog`, `/var/log/cron`
+  or `/var/log/messages`; syslog lines cannot be authenticated (any local user
+  can write one with `logger`), so runs read from syslog files are best effort.
+  Cron logs carry no exit status: such runs have status `unknown`.
+- **full tracking**: `croncrow-agent run --job <key> -- /bin/sh -c '<command>'`
+  reports exit code, duration and output. Jobs running as a regular user drop
+  their result in `/var/lib/croncrow/inbox` (sticky, write-only); the daemon
+  forwards it only if the file's owner is the job's user.
+
+Missed runs: a cron slot is missed when no run starts between one minute before
+it and the grace period after it; a timer is missed when its reported next
+elapse passes the grace period without a trigger. Detection starts once a job
+has been seen running at least once (or is fully tracked), never looks past
+the host's last heartbeat, and records at most 3 missed runs per job per check.
+
+## Configuration
+
+The server is configured with environment variables.
+
+| Variable | Default | Description |
+|---|---|---|
+| `CRONCROW_ADDR` | `:8080` | Listen address. |
+| `CRONCROW_DATA_DIR` | `/data` | Directory of the SQLite database (`croncrow.db`). |
+| `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). |
+| `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
+| `CRONCROW_DEFAULT_GRACE_MINUTES` | `5` | Default grace period before a run is missed (setting `default_grace_minutes`). |
+| `CRONCROW_HEARTBEAT_INTERVAL` | `60` | Seconds between agent heartbeats, sent to agents. |
+| `CRONCROW_OUTPUT_LIMIT_KB` | `256` | Output kept per run. |
+| `CRONCROW_SESSION_DAYS` | `30` | Session lifetime. |
+| `CRONCROW_SECURE_COOKIES` | `auto` | `auto` (Secure when the request is HTTPS), `true` or `false`. |
+| `CRONCROW_TRUST_PROXY` | `false` | Trust `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (set it behind a reverse proxy). |
+| `CRONCROW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `CRONCROW_AGENT_DOWNLOAD_URL` | `https://github.com/achedon12/croncrow/releases` | Where `/install.sh` downloads agent binaries (`<url>/download/vX.Y.Z/croncrow-agent-linux-<arch>` and `checksums.txt`, or `<url>/latest/download/...` for development builds). |
+| `CRONCROW_SMTP_HOST` | | SMTP server; email channels need it and `CRONCROW_SMTP_FROM`. |
+| `CRONCROW_SMTP_PORT` | `587` / `465` / `25` | Depends on `CRONCROW_SMTP_TLS`. |
+| `CRONCROW_SMTP_USERNAME` | | SMTP user (optional). |
+| `CRONCROW_SMTP_PASSWORD` | | SMTP password. |
+| `CRONCROW_SMTP_FROM` | | Sender address. |
+| `CRONCROW_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, port 465) or `none`. |
+| `CRONCROW_NOTIFY_ALLOW_LOOPBACK` | `false` | Let webhook channels reach loopback addresses. Off because loopback is Croncrow's own host or container. |
+| `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+
+### Agent configuration
+
+`/etc/croncrow/agent.yml`, written by `croncrow-agent register` (mode 0600):
+
+| Key | Default | Description |
+|---|---|---|
+| `server_url` | | Server URL. `http://` is refused unless `insecure: true`. |
+| `api_key` | | Key returned at registration. |
+| `interval` | `60s` | Heartbeat interval (the server's value wins). |
+| `allow_crontab_edits` | `true` | Lets the server switch full tracking on and off for a cron line. `false` keeps every crontab untouched. |
+| `insecure` | `false` | Allow a plain `http://` server URL. |
+| `state_dir` | `/var/lib/croncrow` | Journal cursor, spools and crontab backups. |
+| `hostname` | system hostname | Name reported to the server. |
+
+Agent commands: `croncrow-agent daemon`, `register --server URL --token TOKEN
+[--insecure] [--no-crontab-edits] [--hostname NAME]`, `run --job KEY -- CMD...`,
+`discover` (prints the jobs found, as JSON) and `version`.
