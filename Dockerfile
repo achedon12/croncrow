@@ -9,7 +9,8 @@
 # stage.
 
 # ---- web: the interface, built into web/dist ----
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+# node:24-alpine, pinned by digest (Dependabot updates the tag and digest together)
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -17,7 +18,8 @@ COPY web/ ./
 RUN npm run build
 
 # ---- build: the server, with web/dist embedded ----
-FROM --platform=$BUILDPLATFORM golang:1 AS build
+# golang:1, pinned by digest
+FROM --platform=$BUILDPLATFORM golang:1@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -40,7 +42,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # image could not carry a HEALTHCHECK (the server has no health subcommand of
 # its own). Alpine adds ~8 MB for busybox's wget, CA certificates (SMTP and
 # webhooks over TLS) and time zones (schedules in the host's local time).
-FROM alpine:3.24
+# alpine:3.24, pinned by digest
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Croncrow" \
