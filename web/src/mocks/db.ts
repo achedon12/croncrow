@@ -26,6 +26,19 @@ import {
   toJob,
   type RunRecord,
 } from './fixtures'
+import {
+  MOCK_VERSION,
+  PUSH_HOST_ID,
+  baseUrl,
+  buildCheckRuns,
+  checkJob,
+  initialChecks,
+  initialSilences,
+  olderVersion,
+  type MockApiToken,
+  type MockCheck,
+  type MockSilence,
+} from './extras'
 
 const STORAGE_KEY = 'croncrow.mock'
 /** Set this key to "ready" (e.g. from a test) to start signed in with the demo account. */
@@ -37,6 +50,14 @@ interface JobPatch {
   muted?: boolean
   full_tracking?: boolean
   pending?: { enabled: boolean; since: number }
+  max_runtime_minutes?: number | null
+  slow_factor?: number | null
+  badge_id?: string | null
+}
+
+export interface MockStats {
+  enabled: boolean
+  notice: boolean
 }
 
 export interface MockState {
@@ -52,6 +73,10 @@ export interface MockState {
   jobPatches: Record<number, JobPatch>
   deletedHosts: number[]
   nextId: number
+  checks: MockCheck[]
+  silences: MockSilence[]
+  apiTokens: MockApiToken[]
+  stats: MockStats
 }
 
 function randomToken(length: number) {
@@ -74,7 +99,11 @@ export function freshState(now: Date, ready = false): MockState {
     settings: { ...INITIAL_SETTINGS },
     jobPatches: {},
     deletedHosts: [],
-    nextId: 100,
+    nextId: 1000,
+    checks: initialChecks(now),
+    silences: initialSilences(now),
+    apiTokens: [],
+    stats: { enabled: true, notice: true },
   }
 }
 
@@ -94,7 +123,86 @@ export class MockDb {
     this.state = options.state ?? this.load(at)
     this.save()
     this.runs = buildRuns(at)
-    this.alerts = buildAlerts(at, this.runs)
+    for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
+    this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
+  }
+
+  /** A failed push check and an alert raised during the backup-1 silence. */
+  private extraAlerts(at: Date): Alert[] {
+    const ago = (ms: number) => new Date(at.getTime() - ms).toISOString()
+    const out: Alert[] = []
+    const failed = this.runsOf(902)[0]
+    if (failed?.status === 'failed') {
+      out.push({
+        id: 501,
+        kind: 'failure',
+        host_id: PUSH_HOST_ID,
+        hostname: 'push checks',
+        job_id: 902,
+        job_label: 'Invoice export (Windows)',
+        title: 'Invoice export (Windows) failed',
+        message: 'Invoice export (Windows) reported exit code 1.',
+        created_at: new Date(new Date(failed.ended_at ?? failed.started_at).getTime() + 2_000).toISOString(),
+        resolved_at: null,
+        run_id: failed.id,
+        push: true,
+      })
+    }
+    out.push({
+      id: 502,
+      kind: 'missed',
+      host_id: 3,
+      hostname: 'backup-1',
+      job_id: 19,
+      job_label: 'sync-offsite.sh',
+      title: 'sync-offsite.sh missed a run',
+      message: 'sync-offsite.sh did not start at its scheduled time (grace period 5 min).',
+      created_at: ago(25 * 60_000),
+      resolved_at: null,
+      silenced: true,
+    })
+    return out
+  }
+
+  /** The demo's push checks, as jobs. */
+  checkJobs(): Job[] {
+    const at = this.now()
+    return this.state.checks.map((check) => this.applyPatch(checkJob(check, this.runsOf(check.id), at, baseUrl(this.state.settings.public_url))))
+  }
+
+  /** Creates the run list of a new check. */
+  addCheck(check: MockCheck) {
+    this.state.checks.push(check)
+    this.runs.set(check.id, [])
+    this.save()
+  }
+
+  /** Per-job settings: duration alerts, mute and badge. */
+  private applyPatch(job: Job): Job {
+    const patch = this.state.jobPatches[job.id] ?? {}
+    const slowDefault = patch.slow_factor === undefined || patch.slow_factor === null
+    const origin = baseUrl(this.state.settings.public_url)
+    return {
+      ...job,
+      muted: patch.muted ?? job.muted,
+      max_runtime_minutes: patch.max_runtime_minutes ?? null,
+      slow_factor: slowDefault ? (this.state.settings.slow_factor ?? 0) : patch.slow_factor!,
+      slow_factor_is_default: slowDefault,
+      overrunning: false,
+      badge_url: patch.badge_id ? `${origin}/badge/${patch.badge_id}.svg` : undefined,
+    }
+  }
+
+  /** Median duration of the last 20 finished runs. */
+  private median(jobId: number): number | undefined {
+    const durations = this.runsOf(jobId)
+      .filter((r) => r.duration_ms != null && r.status !== 'running')
+      .slice(0, 20)
+      .map((r) => r.duration_ms!)
+      .sort((a, b) => a - b)
+    if (!durations.length) return undefined
+    const mid = Math.floor(durations.length / 2)
+    return durations.length % 2 ? durations[mid] : Math.round((durations[mid - 1]! + durations[mid]!) / 2)
   }
 
   private load(at: Date): MockState {
@@ -157,6 +265,10 @@ export class MockDb {
   }
 
   jobs(): Job[] {
+    return [...this.agentJobs(), ...this.checkJobs()]
+  }
+
+  private agentJobs(): Job[] {
     const at = this.now()
     return this.jobSeeds().map((seed) => {
       this.settle(seed.id)
@@ -164,7 +276,7 @@ export class MockDb {
       const host = HOSTS.find((h) => h.id === seed.host_id)!
       const patch = this.state.jobPatches[seed.id] ?? {}
       const graceDefault = patch.grace_minutes === null || (patch.grace_minutes === undefined && seed.grace === undefined)
-      return {
+      return this.applyPatch({
         ...job,
         host_status: host.status,
         tracking_error: '',
@@ -175,15 +287,16 @@ export class MockDb {
         full_tracking_pending: Boolean(patch.pending),
         first_seen_at: new Date(at.getTime() - 40 * 24 * 3600_000).toISOString(),
         removed: false,
-      }
+      })
     })
   }
 
   job(id: number): JobDetail | null {
     const job = this.jobs().find((j) => j.id === id)
+    if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
-    if (!job || !seed) return null
-    return { ...job, next_runs: nextRuns(seed, this.runsOf(id), this.now()) }
+    const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
+    return { ...job, next_runs: next, median_duration_ms: this.median(id) }
   }
 
   patchJob(id: number, patch: JobPatch) {
@@ -205,6 +318,9 @@ export class MockDb {
         created_at: new Date(at - 40 * 24 * 3600_000).toISOString(),
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
+        ...(olderVersion(seed.agent_version, MOCK_VERSION)
+          ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }
+          : {}),
       }
     })
   }
