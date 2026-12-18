@@ -237,6 +237,15 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.PasswordHash = hash
+		// The link allowed when the account was created without a
+		// password does not outlive the password: an admin allows it
+		// again explicitly (sso_link).
+		if body.SSOLink == nil {
+			if err := s.Store.ClearUserOIDCLinkEmail(r.Context(), u.ID); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+		}
 		s.Log.Info("account password reset", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
 	}
 	if body.SSOLink != nil {

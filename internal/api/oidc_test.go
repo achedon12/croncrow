@@ -543,6 +543,23 @@ func TestSSOAdminAllowsLink(t *testing.T) {
 	}
 	// An account without a password keeps a way to sign in.
 	expect(t, e.do("PATCH", "/api/users/"+itoa(dana.ID), map[string]any{"sso_link": false}), 409)
+	// A password given to such an account withdraws the allowed link.
+	r = e.do("POST", "/api/users", map[string]string{"email": "gus@example.com", "role": "viewer"})
+	expect(t, r, 201)
+	var gus userDTO
+	r.json(t, &gus)
+	r = e.do("PATCH", "/api/users/"+itoa(gus.ID), map[string]any{"password": "long enough pw"})
+	expect(t, r, 200)
+	r.json(t, &gus)
+	if gus.SSOLinkAllowed {
+		t.Fatalf("link still allowed with a password: %+v", gus)
+	}
+	f.set(func(f *fakeIdP) {
+		f.user = map[string]any{"sub": "gus", "email": "gus@example.com", "email_verified": true}
+	})
+	if loc, _ := e.sso("/"); loc != "/login?sso_error=link_required" {
+		t.Fatalf("password set after creation: %s", loc)
+	}
 	// A changed email is not the one the admin allowed.
 	r = e.do("POST", "/api/users", map[string]string{"email": "fay@example.com", "role": "viewer"})
 	expect(t, r, 201)

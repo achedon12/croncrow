@@ -82,6 +82,13 @@ func (s *Store) LinkUserOIDC(ctx context.Context, id int64, issuer, sub string) 
 	return nil
 }
 
+// ClearUserOIDCLinkEmail withdraws the link an admin allowed, keeping any
+// identity already linked.
+func (s *Store) ClearUserOIDCLinkEmail(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET oidc_link_email = NULL WHERE id = ?`, id)
+	return err
+}
+
 // AllowUserOIDCLink unlinks an account's identity and lets the next single
 // sign-on with the verified email email link it; an empty email only
 // unlinks.
