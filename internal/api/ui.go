@@ -638,9 +638,13 @@ type channelBody struct {
 // returned them, keep the stored ones: a secret field sent as the mask, or
 // the URL sent exactly as masked. A kept ntfy token is dropped when the
 // URL now points to another host, so it is never sent where it was not
-// meant to go.
+// meant to go, and nothing kept is carried over when the type changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
+	if old != nil && b.Type != oldType {
+		// A secret is never carried over to another kind of service.
+		old = nil
+	}
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
 	c.Config = map[string]string{}
