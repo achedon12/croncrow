@@ -1,0 +1,16 @@
+# Build output
+/bin/
+/dist/
+
+# UI
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# Test artefacts
+/web/test-results/
+/web/playwright-report/
+/web/blob-report/
+/web/.e2e-data/
+/coverage.out
+*.test
