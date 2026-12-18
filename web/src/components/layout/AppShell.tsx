@@ -12,6 +12,7 @@ import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { BottomNav, MoreSheet } from './MobileNav'
 import { CommandPalette } from './CommandPalette'
+import { SilenceBanner } from './SilenceBanner'
 
 const SIDEBAR_KEY = 'croncrow.sidebar'
 
@@ -139,6 +140,7 @@ export function AppShell() {
         tabIndex={-1}
         className="mx-auto w-full max-w-[90rem] px-4 pt-6 pb-[calc(6rem+env(safe-area-inset-bottom))] outline-none sm:px-6 lg:px-8 lg:pt-8 lg:pb-16"
       >
+        <SilenceBanner />
         <Outlet />
       </main>
       <BottomNav onMore={() => setMoreOpen(true)} moreOpen={moreOpen} />

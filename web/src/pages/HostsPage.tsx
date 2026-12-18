@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { Cpu, Plus, Server, ServerOff } from 'lucide-react'
+import { ArrowUpCircle, Cpu, Plus, Server, ServerOff } from 'lucide-react'
 import { useHosts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { cn } from '../lib/cn'
@@ -7,7 +7,7 @@ import { useI18n } from '../i18n/useI18n'
 import type { Host } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Card } from '../components/ui/Card'
-import { HostStatusBadge } from '../components/ui/Badge'
+import { Badge, HostStatusBadge } from '../components/ui/Badge'
 import { EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, Skeleton } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
@@ -80,7 +80,14 @@ function HostCard({ host }: { host: Host }) {
         </div>
         <div className="min-w-0 text-right">
           <dt className="text-fg-3">{t('hosts.agent')}</dt>
-          <dd className="mt-0.5 truncate font-mono text-fg-2">{host.agent_version || '—'}</dd>
+          <dd className="mt-0.5 flex items-center justify-end gap-1.5 truncate font-mono text-fg-2">
+            {host.agent_outdated ? (
+              <Badge tone="warning" icon={ArrowUpCircle} className="relative z-10 font-sans">
+                {t('hosts.outdated')}
+              </Badge>
+            ) : null}
+            {host.agent_version || '—'}
+          </dd>
         </div>
       </dl>
     </li>
