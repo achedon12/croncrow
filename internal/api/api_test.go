@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -239,6 +242,65 @@ func TestSetupTokenAndURL(t *testing.T) {
 	}
 	if _, needed, _ := e.server.PrepareSetup(t.Context()); needed {
 		t.Error("setup still needed")
+	}
+}
+
+func TestSetupTokenAnnouncedFiledAndSingleUse(t *testing.T) {
+	e := newEnv(t)
+	var logs bytes.Buffer
+	e.server.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	// A token from CRONCROW_SETUP_TOKEN is never logged nor written.
+	var out bytes.Buffer
+	e.server.AnnounceSetup(t.Context(), &out, testSetupToken)
+	if strings.Contains(logs.String()+out.String(), testSetupToken) || !strings.Contains(logs.String(), "CRONCROW_SETUP_TOKEN") {
+		t.Fatalf("env token announced: %q %q", logs.String(), out.String())
+	}
+	path := filepath.Join(e.server.Config.DataDir, SetupTokenFile)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("env token written to a file")
+	}
+
+	// A generated one is printed as one plain line and filed with 0600.
+	e.server.Config.SetupToken = ""
+	old, _, err := e.server.PrepareSetup(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm() != 0o600 || !info.Mode().IsRegular() {
+		t.Fatalf("token file: %v %v", info, err)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.TrimSpace(string(b)) != old {
+		t.Fatalf("file holds %q", b)
+	}
+	out.Reset()
+	logs.Reset()
+	e.server.AnnounceSetup(t.Context(), &out, old)
+	if !strings.Contains(out.String(), "/setup?token="+old) || strings.Contains(logs.String(), old) {
+		t.Fatalf("announce: %q / logs %q", out.String(), logs.String())
+	}
+
+	// A restart generates a new token: the old one stops working, and a
+	// link planted in place of the file is replaced, not followed.
+	target := filepath.Join(t.TempDir(), "target")
+	_ = os.WriteFile(target, []byte("keep"), 0o600)
+	_ = os.Remove(path)
+	_ = os.Symlink(target, path)
+	tok, _, err := e.server.PrepareSetup(t.Context())
+	if err != nil || tok == old {
+		t.Fatalf("restart token = %q %v", tok, err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "keep" {
+		t.Fatal("symlink followed")
+	}
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": old, "email": "admin@example.com", "password": "correct horse battery"}), 403)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": tok, "email": "admin@example.com", "password": "correct horse battery"}), 201)
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("token file kept after setup")
+	}
+	if e.server.checkSetupToken(tok) {
+		t.Fatal("token accepted after setup")
 	}
 }
 

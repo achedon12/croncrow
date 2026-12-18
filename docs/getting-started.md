@@ -84,19 +84,23 @@ docker logs croncrow 2>&1 | grep setup
 ```
 
 ```txt
-level=WARN msg="no admin account yet: open the setup address to create it …" url="http://localhost:8080/setup?token=ccsu_…" setup_token=ccsu_…
+croncrow: no admin account yet. To create it, open http://localhost:8080/setup?token=ccsu_…
+croncrow: this setup token is also in /data/setup-token, works once, and changes at every start until the account exists.
 ```
 
-(with Docker Compose: `docker compose logs croncrow`). Open that address, with
+(with Docker Compose: `docker compose logs croncrow`; the token is also in the
+file `setup-token` of the data folder, `docker exec croncrow cat /data/setup-token`). Open that address, with
 your public address instead of `http://localhost:8080` if you browse through the
 proxy, and choose the email address and password of the admin account. There is
 one account in this version.
 
 The setup page only works with the token, so whoever reaches a fresh server
 before you cannot claim it. A new token is generated at every start until the
-account exists, and it stops working once the account is created. To choose
-the token yourself (for automated installs), set `CRONCROW_SETUP_TOKEN` (16
-characters or more) in the container's environment.
+account exists (a token from an older log line no longer works), and it stops
+working, and its file is deleted, once the account is created. To choose the
+token yourself (for automated installs), set `CRONCROW_SETUP_TOKEN` (16
+characters or more) in the container's environment: the server then never logs
+it nor writes it to a file, and the log only says that setup is pending.
 
 ## 4. Install the agent on a server
 

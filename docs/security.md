@@ -53,6 +53,15 @@ is valid: anyone who has it can register an agent that reports to your server
 
 ## The admin account
 
+The first-run setup, which creates the admin account, needs a **setup token**.
+While no admin account exists, the server generates a new one at every start,
+prints the setup address with it (`docker logs croncrow`) and writes it to
+`setup-token` in its data folder (mode 0600). A token from an older start no
+longer works. It can be used once: when the account is created, the token stops
+working and its file is deleted. With `CRONCROW_SETUP_TOKEN` set, that token is
+used instead and is never logged nor written anywhere. Whoever reaches a fresh
+server before you cannot claim it without the token.
+
 There is one admin account. Its password is hashed with argon2id, and the
 session is an HttpOnly cookie. Use a long, unique password: whoever signs in
 can see every job's command and output on every host, and turn full tracking on.

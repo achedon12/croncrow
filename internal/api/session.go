@@ -5,12 +5,17 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
@@ -150,23 +155,82 @@ func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"needed": n == 0})
 }
 
+// SetupTokenFile is the file, in the data directory, that holds a
+// generated setup token while no admin account exists.
+const SetupTokenFile = "setup-token"
+
+func (s *Server) setupTokenPath() string { return filepath.Join(s.Config.DataDir, SetupTokenFile) }
+
 // PrepareSetup readies the first-run setup when no admin account exists:
-// the setup token is CRONCROW_SETUP_TOKEN, or a random one. It returns the
+// the setup token is CRONCROW_SETUP_TOKEN, or a random one generated at
+// every start (so a token seen in an old log line is useless after a
+// restart) and written to <data dir>/setup-token (0600). It returns the
 // token and whether setup is needed. POST /api/setup requires the token,
 // so that whoever reaches a fresh server first cannot claim it.
 func (s *Server) PrepareSetup(ctx context.Context) (token string, needed bool, err error) {
 	n, err := s.Store.UserCount(ctx)
-	if err != nil || n > 0 {
+	if err != nil {
 		return "", false, err
+	}
+	if n > 0 {
+		s.removeSetupTokenFile()
+		return "", false, nil
 	}
 	token = s.Config.SetupToken
 	if token == "" {
 		token = auth.Token("ccsu_")
+		if err := s.writeSetupTokenFile(token); err != nil {
+			return "", false, fmt.Errorf("setup token file: %w", err)
+		}
+	} else {
+		s.removeSetupTokenFile()
 	}
 	s.setupMu.Lock()
 	s.setupToken = token
 	s.setupMu.Unlock()
 	return token, true, nil
+}
+
+// writeSetupTokenFile replaces the token file: the old one is removed (a
+// link itself, never its target), then the new one created exclusively,
+// without following links, readable by the server's user only.
+func (s *Server) writeSetupTokenFile(token string) error {
+	if s.Config.DataDir == "" {
+		return nil
+	}
+	path := s.setupTokenPath()
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(token + "\n")
+	if err := f.Close(); werr == nil {
+		werr = err
+	}
+	return werr
+}
+
+func (s *Server) removeSetupTokenFile() {
+	if s.Config.DataDir != "" {
+		_ = os.Remove(s.setupTokenPath())
+	}
+}
+
+// AnnounceSetup tells the operator how to finish the setup. A token taken
+// from CRONCROW_SETUP_TOKEN is never logged. A generated one is printed to
+// out as one plain line (the documented way to find it is `docker logs`),
+// not as a structured log field that log pipelines would index.
+func (s *Server) AnnounceSetup(ctx context.Context, out io.Writer, token string) {
+	if s.Config.SetupToken != "" {
+		s.Log.Warn("setup pending: no admin account yet, use the token from CRONCROW_SETUP_TOKEN", "url", s.SetupURL(ctx, ""))
+		return
+	}
+	fmt.Fprintf(out, "croncrow: no admin account yet. To create it, open %s\n"+
+		"croncrow: this setup token is also in %s, works once, and changes at every start until the account exists.\n",
+		s.SetupURL(ctx, token), s.setupTokenPath())
 }
 
 // SetupURL is the address of the setup page with its token: the public
@@ -182,6 +246,9 @@ func (s *Server) SetupURL(ctx context.Context, token string) string {
 			host = "localhost"
 		}
 		base = "http://" + net.JoinHostPort(host, port)
+	}
+	if token == "" {
+		return base + "/setup"
 	}
 	return base + "/setup?token=" + url.QueryEscape(token)
 }
@@ -276,6 +343,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	s.setupMu.Lock()
 	s.setupToken = "" // used: it opens nothing anymore
 	s.setupMu.Unlock()
+	s.removeSetupTokenFile()
 	csrf, err := s.startSession(w, r, u)
 	if err != nil {
 		s.internalError(w, r, err)

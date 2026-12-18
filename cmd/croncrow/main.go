@@ -81,12 +81,7 @@ func run() error {
 		return err
 	}
 	if needed {
-		from := "generated at this start"
-		if cfg.SetupToken != "" {
-			from = "CRONCROW_SETUP_TOKEN"
-		}
-		log.Warn("no admin account yet: open the setup address to create it (the setup token is "+from+")",
-			"url", srv.SetupURL(ctx, token), "setup_token", token)
+		srv.AnnounceSetup(ctx, os.Stderr, token)
 	}
 	go mon.Run(ctx)
 
