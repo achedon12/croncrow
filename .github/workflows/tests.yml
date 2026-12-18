@@ -1,9 +1,11 @@
 name: Tests
 
 # Go (vet, formatting, tests with the race detector and coverage), the web
-# interface (types and Vitest), and end-to-end tests (Playwright against a real
-# server fed by a fake agent). Three jobs, so that one does not hide the other.
-# The interface's lint runs in Quality.
+# interface (types and Vitest), end-to-end tests (Playwright against a real
+# server fed by a fake agent), and the agent's .deb and .rpm packages
+# (installed, upgraded and removed in Debian, Ubuntu and Rocky Linux
+# containers). Four jobs, so that one does not hide the other. The interface's
+# lint runs in Quality.
 on:
   push:
     branches: [main, develop]
@@ -140,3 +142,26 @@ jobs:
             web/playwright-report/
             web/test-results/
           retention-days: 7
+
+  packages:
+    name: Agent packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Two versions of the amd64 packages, installed, upgraded, removed and
+      # purged in containers without systemd, as most are.
+      - name: Install, upgrade and remove (no systemd)
+        run: make test-packages
+
+      # The same with systemd running: the service stays stopped until the
+      # agent is registered, an upgrade restarts it, a removal stops it.
+      - name: Install, upgrade and remove (systemd)
+        run: SYSTEMD=1 sh scripts/test-packages.sh bin/test-packages/0.0.1 bin/test-packages/0.0.2

@@ -75,11 +75,15 @@ Hosts whose agent is older than the server show an **Agent outdated** badge in
 working with a newer server: upgrading them brings their own fixes and
 features, not compatibility.
 
+An agent installed from a `.deb` or an `.rpm` is upgraded with the newer
+package instead: see [Upgrade](./agent.md#upgrade).
+
 Agent binaries are attached to every
 [GitHub release](https://github.com/achedon12/croncrow/releases):
 `croncrow-agent-linux-amd64`, `croncrow-agent-linux-arm64`,
-`croncrow-agent-linux-armv7`, and `checksums.txt`, each with a signed build
-provenance attestation: see [Verifying a release](./security.md#verifying-a-release).
+`croncrow-agent-linux-armv7`, the `.deb` and `.rpm` packages, and
+`checksums.txt`, each with a signed build provenance attestation: see
+[Verifying a release](./security.md#verifying-a-release).
 
 ## Rolling back
 

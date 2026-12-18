@@ -150,7 +150,8 @@ Publish the server's port on the loopback interface only
 
 The agent runs as root, because it reads every crontab and the system journal
 and, for full tracking, edits crontabs. The systemd unit the install script
-writes confines it to that:
+writes, the same as the one the [packages](./agent.md#install-from-a-package)
+ship (only the binary's path differs), confines it to that:
 
 - the whole file system is read-only (`ProtectSystem=strict`, `ProtectHome=read-only`),
   except its state directory `/var/lib/croncrow` and the crontab files and
@@ -197,7 +198,8 @@ Things to know:
   or make it quieter first.
 - **The wrapper is the agent binary.** If you uninstall the agent, turn full
   tracking off on the host's jobs first; otherwise the wrapped lines fail with
-  "command not found".
+  "command not found". Removing the package lists the crontabs that still
+  have wrapped lines.
 - **Edits made by hand are respected.** If you edit or remove the line, the
   agent sees it on its next discovery. Just before writing, the agent reads the
   crontab again: if anyone changed it since it was read, nothing is written and
@@ -234,7 +236,8 @@ file in `/etc/cron.d`) and turn the wrapped line back into the original:
 30 2 * * * /usr/local/bin/backup.sh --all
 ```
 
-Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` (or the
+Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` (or
+`/usr/bin/croncrow-agent` for a line wrapped by the packaged agent, and the
 crontab's shell instead of `/bin/sh`) and the
 single quotes around the command (a `'\''` inside it stands for one `'`).
 Nothing else was changed. The agent also keeps a copy of each crontab as it was
@@ -338,8 +341,8 @@ as described in the [security policy](../SECURITY.md).
 
 ## Verifying a release
 
-Every agent binary and the `checksums.txt` of a release carry a build
-provenance attestation, signed without a long-lived key through GitHub's OIDC
+Every agent binary, every agent package (`.deb`, `.rpm`) and the
+`checksums.txt` of a release carry a build provenance attestation, signed without a long-lived key through GitHub's OIDC
 token and Sigstore: it proves the file was built by this repository's release
 workflow for that tag. The install script checks the binary against
 `checksums.txt` (and stops if it cannot), but does not check the attestation,
@@ -355,5 +358,17 @@ sha256sum -c --ignore-missing checksums.txt
 ```
 
 then install that binary with `sudo sh install.sh --binary ./croncrow-agent-linux-amd64 …`.
+A package is checked the same way before `apt install` or `dnf install`:
+
+```bash
+gh release download v0.3.0 --repo achedon12/croncrow \
+  --pattern checksums.txt --pattern 'croncrow-agent_0.3.0-1_amd64.deb'
+gh attestation verify croncrow-agent_0.3.0-1_amd64.deb --repo achedon12/croncrow
+sha256sum -c --ignore-missing checksums.txt
+```
+
+The packages are not signed with a GPG key, and there is no APT or YUM
+repository: they are checked like the binaries, through `checksums.txt` and
+the attestations.
 The server image, on Docker Hub and on GHCR, carries its own provenance and SBOM
 attestations (`docker buildx imagetools inspect achedon12/croncrow:0.1.0`).

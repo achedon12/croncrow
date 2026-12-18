@@ -160,3 +160,23 @@ func TestServiceUnitIsHardened(t *testing.T) {
 		}
 	}
 }
+
+// The package ships the unit install.sh writes, with the binary in /usr/bin.
+func TestPackageUnitMatchesTheInstaller(t *testing.T) {
+	pkg, err := os.ReadFile(filepath.Join("..", "packaging", "croncrow-agent.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, unit, ok := bytes.Cut(InstallSh, []byte("<<'UNIT'\n"))
+	if ok {
+		unit, _, ok = bytes.Cut(unit, []byte("\nUNIT\n"))
+	}
+	if !ok {
+		t.Fatal("no unit in install.sh")
+	}
+	want := strings.Replace(string(unit)+"\n",
+		"\nExecStart=/usr/local/bin/croncrow-agent ", "\nExecStart=/usr/bin/croncrow-agent ", 1)
+	if string(pkg) != want {
+		t.Fatalf("packaging/croncrow-agent.service differs from the unit in install.sh:\n%s", pkg)
+	}
+}

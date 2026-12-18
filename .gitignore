@@ -14,3 +14,6 @@
 /web/.e2e-data/
 /coverage.out
 *.test
+
+# Agent packages (packaging/build.sh)
+/packaging/.build/

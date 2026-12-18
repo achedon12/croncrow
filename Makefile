@@ -1,6 +1,7 @@
 # Croncrow build. Needs Go (see go.mod) and Node.js + npm for the UI.
 #   make build        UI + server + agent into bin/
 #   make agents       release agent binaries for every architecture
+#   make packages     .deb and .rpm of the agent (nfpm, through Docker)
 #   make test lint e2e
 
 GO       ?= go
@@ -9,7 +10,7 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null | sed 's/^v
 LDFLAGS  := -s -w -X github.com/achedon12/croncrow/internal/version.Version=$(VERSION)
 GOBUILD  := CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: all ui build server agent agents test test-go test-ui lint lint-go lint-ui e2e clean
+.PHONY: all ui build server agent agents packages test-packages test test-go test-ui lint lint-go lint-ui e2e clean
 
 all: build
 
@@ -31,6 +32,23 @@ agents:
 	GOOS=linux GOARCH=arm64 $(GOBUILD) -o bin/croncrow-agent-linux-arm64 ./cmd/croncrow-agent
 	GOOS=linux GOARCH=arm GOARM=7 $(GOBUILD) -o bin/croncrow-agent-linux-armv7 ./cmd/croncrow-agent
 	cd bin && sha256sum croncrow-agent-linux-* > checksums.txt
+
+# The agent's .deb and .rpm for every architecture, into bin/packages/.
+# VERSION must look like X.Y.Z (git describe gives that from a tag).
+packages: agents
+	sh packaging/build.sh bin bin/packages $(VERSION)
+
+# Builds two versions of the amd64 packages and installs, upgrades and
+# removes them in Debian, Ubuntu and Rocky Linux containers (Docker).
+test-packages:
+	rm -rf bin/test-packages
+	for v in 0.0.1 0.0.2; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath \
+			-ldflags "-s -w -X github.com/achedon12/croncrow/internal/version.Version=$$v" \
+			-o bin/test-packages/$$v/croncrow-agent-linux-amd64 ./cmd/croncrow-agent && \
+		ARCHES=amd64 sh packaging/build.sh bin/test-packages/$$v bin/test-packages/$$v $$v || exit 1; \
+	done
+	sh scripts/test-packages.sh bin/test-packages/0.0.1 bin/test-packages/0.0.2
 
 test: test-go test-ui
 

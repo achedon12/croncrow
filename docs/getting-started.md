@@ -146,6 +146,9 @@ distribution that uses systemd (Debian, Ubuntu, RHEL and its rebuilds, Fedora,
 Arch…). For a host without systemd, see the
 [FAQ](./faq.md#does-it-work-without-systemd).
 
+Prefer apt or dnf? Each release also has `.deb` and `.rpm` packages of the
+agent: see [Install from a package](./agent.md#install-from-a-package).
+
 ## 5. See your jobs
 
 Within a minute the host appears under **Hosts**, and its jobs under **Jobs**:
@@ -171,6 +174,9 @@ Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
 stops reporting reaches you.
 
 ## Removing the agent
+
+Installed from a package? See [Remove](./agent.md#remove). Installed with the
+script:
 
 ```bash
 sudo systemctl disable --now croncrow-agent
