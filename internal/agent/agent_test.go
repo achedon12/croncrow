@@ -84,9 +84,11 @@ func TestConfigSaveRoundTrip(t *testing.T) {
 type fakeCrontab struct {
 	tabs      map[string]string
 	installed map[string]string
+	listed    []string
 }
 
 func (f *fakeCrontab) List(user string) (string, error) {
+	f.listed = append(f.listed, user)
 	if c, ok := f.installed[user]; ok {
 		return c, nil
 	}
@@ -243,6 +245,69 @@ func TestSetTrackingUserCrontab(t *testing.T) {
 	}
 }
 
+func TestSetTrackingListsOnlyTheMatchingUser(t *testing.T) {
+	root := t.TempDir()
+	spool := filepath.Join(root, "var/spool/cron/crontabs")
+	_ = os.MkdirAll(spool, 0o755)
+	tabs := map[string]string{}
+	for _, u := range []string{"alice", "bob", "carol"} {
+		tabs[u] = "0 * * * * /home/" + u + "/sync.sh\n"
+		_ = os.WriteFile(filepath.Join(spool, u), []byte(tabs[u]), 0o600)
+	}
+	ct := &fakeCrontab{tabs: tabs, installed: map[string]string{}}
+	ed := &Editor{Root: root, StateDir: filepath.Join(root, "state"), Binary: "/usr/local/bin/croncrow-agent", Crontab: ct}
+	var key string
+	for _, j := range keysOf(t, root) {
+		if j.User == "carol" {
+			key = j.Key
+		}
+	}
+	if err := ed.SetTracking(key, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ct.listed, ",") != "carol" {
+		t.Fatalf("crontab -l run for %v", ct.listed)
+	}
+	// A key matching the file but no longer what crontab -l returns.
+	ct.listed, ct.installed = nil, map[string]string{}
+	ct.tabs["bob"] = "0 * * * * /home/bob/other.sh\n"
+	for _, j := range keysOf(t, root) {
+		if j.User == "bob" {
+			key = j.Key
+		}
+	}
+	if err := ed.SetTracking(key, true); !errors.Is(err, ErrJobNotFound) || len(ct.installed) != 0 {
+		t.Fatalf("stale spool file trusted: %v %v", err, ct.installed)
+	}
+}
+
+func TestBackupsArePrunedAndNotRepeated(t *testing.T) {
+	ed, _ := editorFixture(t)
+	now := time.Unix(1797588000, 0)
+	ed.Now = func() time.Time { now = now.Add(time.Second); return now }
+	for i := 0; i < backupsPerSource+5; i++ {
+		if err := ed.backup("/etc/cron.d/backup", "content "+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = ed.backup("/etc/cron.d/backup", "content "+strconv.Itoa(backupsPerSource+4)) // same as the last one
+	_ = ed.backup("/etc/cron.d/other", "x")
+	ents, _ := os.ReadDir(filepath.Join(ed.StateDir, "backups"))
+	mine := 0
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), "etc_cron.d_backup.") {
+			mine++
+		}
+	}
+	if mine != backupsPerSource || len(ents) != backupsPerSource+1 {
+		t.Fatalf("backups = %d (%d in all)", mine, len(ents))
+	}
+	b, _ := os.ReadFile(filepath.Join(ed.StateDir, "backups", ents[backupsPerSource-1].Name()))
+	if string(b) != "content "+strconv.Itoa(backupsPerSource+4) {
+		t.Fatalf("newest backup = %q", b)
+	}
+}
+
 func TestApplyRespectsConfig(t *testing.T) {
 	ed, root := editorFixture(t)
 	jobs := keysOf(t, root)
@@ -263,14 +328,15 @@ func TestApplyRespectsConfig(t *testing.T) {
 // --- fake server -----------------------------------------------------------
 
 type fakeServer struct {
-	mu        sync.Mutex
-	runs      []protocol.RunEvent
-	inventory *protocol.Inventory
-	results   map[int64]protocol.InstructionResult
-	instr     []protocol.Instruction
-	down      bool
-	reject    map[string]int // run id -> HTTP status for /events
-	inboxUser []string       // InboxUser of each /events request
+	mu          sync.Mutex
+	runs        []protocol.RunEvent
+	inventory   *protocol.Inventory
+	results     map[int64]protocol.InstructionResult
+	instr       []protocol.Instruction
+	resultCount int
+	down        bool
+	reject      map[string]int // run id -> HTTP status for /events
+	inboxUser   []string       // InboxUser of each /events request
 }
 
 func (f *fakeServer) handler(t *testing.T) http.Handler {
@@ -314,6 +380,7 @@ func (f *fakeServer) handler(t *testing.T) http.Handler {
 				f.results = map[int64]protocol.InstructionResult{}
 			}
 			f.results[1] = res
+			f.resultCount++
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
@@ -1069,5 +1136,21 @@ func TestEnrollmentTokenSources(t *testing.T) {
 	}
 	if _, err := EnrollmentToken("", "-", env(""), strings.NewReader("a b")); err == nil {
 		t.Error("two words accepted")
+	}
+}
+
+func TestInstructionsPerHeartbeatAreCapped(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, _ := newTestAgent(t, srv.URL)
+	for i := 0; i < protocol.MaxInstructions+10; i++ {
+		fs.instr = append(fs.instr, protocol.Instruction{ID: int64(i + 1), Type: "unknown"})
+	}
+	a.Cycle(context.Background())
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if fs.resultCount != protocol.MaxInstructions {
+		t.Fatalf("instructions carried out = %d", len(fs.results))
 	}
 }

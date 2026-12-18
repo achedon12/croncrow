@@ -160,7 +160,8 @@ file in `/etc/cron.d`) and turn the wrapped line back into the original:
 Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` and the
 single quotes around the command (a `'\''` inside it stands for one `'`).
 Nothing else was changed. The agent also keeps a copy of each crontab as it was
-before every edit, in `/var/lib/croncrow/backups/`.
+before every edit, in `/var/lib/croncrow/backups/` (the 10 newest copies of each
+crontab).
 
 To make sure the server can never edit anything on a host, set
 `allow_crontab_edits: false` in `/etc/croncrow/agent.yml` and restart the agent.

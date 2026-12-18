@@ -266,8 +266,11 @@ root's wrapper). A host keeps at most 64 user budgets.
 `Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
 applies it only when `allow_crontab_edits` is true, edits only the matching
 line (keys recomputed locally), keeps a timestamped backup of the file in
-`/var/lib/croncrow/backups`, and reports the result. Undelivered results are
-sent again after 10 minutes.
+`/var/lib/croncrow/backups` (the 10 newest per crontab; none when the content
+is the same as the newest one), and reports the result. A heartbeat response
+carries at most 20 instructions, oldest first, and the agent carries out at most
+20 per heartbeat; the rest come with the next ones. Instructions delivered
+without a result are sent again after 10 minutes.
 
 A host is offline after three heartbeat intervals without a heartbeat.
 

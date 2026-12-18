@@ -521,3 +521,19 @@ func TestLabels(t *testing.T) {
 		t.Error(l)
 	}
 }
+
+func TestPendingInstructionsAreBatched(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	for i := 0; i < protocol.MaxInstructions+5; i++ {
+		if _, err := s.DB.ExecContext(ctx, `INSERT INTO instructions (host_id, type, job_key, enabled, created_at) VALUES (?, ?, ?, 1, 0)`,
+			h.ID, protocol.InstructionFullTracking, "k"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, _ := s.PendingInstructions(ctx, h.ID)
+	second, _ := s.PendingInstructions(ctx, h.ID)
+	if len(first) != protocol.MaxInstructions || len(second) != 5 || second[0].ID <= first[len(first)-1].ID {
+		t.Fatalf("batches = %d, %d", len(first), len(second))
+	}
+}

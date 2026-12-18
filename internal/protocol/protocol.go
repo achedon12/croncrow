@@ -69,6 +69,10 @@ type HeartbeatResponse struct {
 	Instructions      []Instruction `json:"instructions"`
 }
 
+// MaxInstructions is the most instructions a heartbeat response carries,
+// and the most an agent carries out per heartbeat.
+const MaxInstructions = 20
+
 // Instruction is an action the server asks the agent to perform.
 type Instruction struct {
 	ID      int64  `json:"id"`

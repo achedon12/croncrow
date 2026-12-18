@@ -287,13 +287,14 @@ func (s *Store) QueueTrackingInstruction(ctx context.Context, hostID, jobID int6
 	return tx.Commit()
 }
 
-// PendingInstructions returns undone instructions and marks them delivered.
+// PendingInstructions returns undone instructions, at most
+// protocol.MaxInstructions, oldest first, and marks them delivered.
 // Instructions delivered more than 10 minutes ago without a result are
 // sent again.
 func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protocol.Instruction, error) {
 	now := time.Now().Unix()
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, type, job_key, enabled FROM instructions
-		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR delivered_at < ?) ORDER BY id`, hostID, now-600)
+		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR delivered_at < ?) ORDER BY id LIMIT ?`, hostID, now-600, protocol.MaxInstructions)
 	if err != nil {
 		return nil, err
 	}

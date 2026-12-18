@@ -140,7 +140,11 @@ func (a *Agent) Cycle(ctx context.Context) {
 		if hb.HeartbeatInterval >= 10 {
 			a.interval = time.Duration(hb.HeartbeatInterval) * time.Second
 		}
-		for _, in := range hb.Instructions {
+		ins := hb.Instructions
+		if len(ins) > protocol.MaxInstructions {
+			ins = ins[:protocol.MaxInstructions] // the rest comes again later
+		}
+		for _, in := range ins {
 			res := a.Apply(in)
 			if res.OK {
 				changed = true

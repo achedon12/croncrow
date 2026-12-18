@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -96,28 +98,64 @@ func (ed *Editor) SetTracking(jobKey string, enable bool) error {
 	if !discovery.ValidKey(jobKey) {
 		return fmt.Errorf("invalid job key")
 	}
+	// Find the line in the files themselves, without running crontab(1)
+	// for every user: only the crontab that holds the line is read with
+	// it, and the line looked up again in what it returns.
 	for _, src := range ed.sources() {
-		content, err := ed.read(src)
+		b, err := readNoFollow(ed.path(src.path), maxCrontabSize)
 		if err != nil {
 			continue
 		}
-		entries := discovery.ParseCrontab(content, src.system, src.user)
-		for i := range entries {
-			if discovery.KeyForEntry(src.path, entries, i) != jobKey {
-				continue
-			}
-			return ed.apply(src, content, entries[i], jobKey, enable)
+		if _, ok := findKey(string(b), src, jobKey); !ok {
+			continue
 		}
+		content := string(b)
+		if src.user != "" && ed.Crontab != nil {
+			if content, err = ed.Crontab.List(src.user); err != nil {
+				return fmt.Errorf("crontab -u %s -l: %w", src.user, err)
+			}
+		}
+		e, ok := findKey(content, src, jobKey)
+		if !ok {
+			return ErrJobNotFound
+		}
+		return ed.apply(src, content, e, jobKey, enable)
 	}
 	return ErrJobNotFound
 }
 
-func (ed *Editor) read(src crontabSource) (string, error) {
-	if src.user != "" && ed.Crontab != nil {
-		return ed.Crontab.List(src.user)
+// maxCrontabSize bounds what the agent reads of one crontab file.
+const maxCrontabSize = 1 << 20
+
+func findKey(content string, src crontabSource, key string) (discovery.Entry, bool) {
+	entries := discovery.ParseCrontab(content, src.system, src.user)
+	for i := range entries {
+		if discovery.KeyForEntry(src.path, entries, i) == key {
+			return entries[i], true
+		}
 	}
-	b, err := os.ReadFile(ed.path(src.path))
-	return string(b), err
+	return discovery.Entry{}, false
+}
+
+// readNoFollow reads a regular file without following a link, at most max
+// bytes.
+func readNoFollow(path string, max int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New(path + " is not a regular file")
+	}
+	if info.Size() > max {
+		return nil, errors.New(path + " is too large")
+	}
+	return io.ReadAll(io.LimitReader(f, max))
 }
 
 func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, key string, enable bool) error {
@@ -170,6 +208,11 @@ func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, ke
 	return replaceFile(ed.path(src.path), []byte(updated))
 }
 
+// backupsPerSource is how many backups are kept for one crontab.
+const backupsPerSource = 10
+
+// backup saves content before an edit, unless the newest backup of that
+// crontab already holds it, and keeps the backupsPerSource newest ones.
 func (ed *Editor) backup(source, content string) error {
 	dir := filepath.Join(ed.StateDir, "backups")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -179,8 +222,32 @@ func (ed *Editor) backup(source, content string) error {
 	if ed.Now != nil {
 		now = ed.Now
 	}
-	name := strings.ReplaceAll(strings.TrimPrefix(source, "/"), "/", "_") + "." + now().UTC().Format("20060102T150405.000000000Z")
-	return os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600)
+	prefix := strings.ReplaceAll(strings.TrimPrefix(source, "/"), "/", "_") + "."
+	var mine []string
+	if ents, err := os.ReadDir(dir); err == nil {
+		for _, e := range ents {
+			// Names end with a fixed-width UTC time: they sort by age.
+			if rest, ok := strings.CutPrefix(e.Name(), prefix); ok && len(rest) == len("20060102T150405.000000000Z") && e.Type().IsRegular() {
+				mine = append(mine, e.Name())
+			}
+		}
+	}
+	sort.Strings(mine)
+	if n := len(mine); n > 0 {
+		if last, err := readNoFollow(filepath.Join(dir, mine[n-1]), maxCrontabSize); err == nil && string(last) == content {
+			return nil // unchanged since the last backup
+		}
+	}
+	name := prefix + now().UTC().Format("20060102T150405.000000000Z")
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		return err
+	}
+	mine = append(mine, name)
+	for len(mine) > backupsPerSource {
+		_ = os.Remove(filepath.Join(dir, mine[0]))
+		mine = mine[1:]
+	}
+	return nil
 }
 
 // replaceFile writes data atomically, keeping mode and ownership. Cron
