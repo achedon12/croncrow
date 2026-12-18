@@ -244,3 +244,31 @@ func (s *Server) deleteCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// lintSchedule returns the hints about a cron schedule being typed, for
+// the push check form (the jobs carry theirs in schedule_warnings).
+func (s *Server) lintSchedule(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	expr := strings.Join(strings.Fields(q.Get("schedule")), " ")
+	tz := strings.TrimSpace(q.Get("timezone"))
+	if len(expr) > 200 {
+		writeError(w, http.StatusBadRequest, "schedule is too long")
+		return
+	}
+	if sched, err := cronexpr.Parse(expr); err != nil || sched.IsReboot() {
+		writeError(w, http.StatusBadRequest, "schedule must be a cron expression (five fields or a @daily-style shortcut)")
+		return
+	}
+	loc := time.UTC
+	if tz != "" {
+		l, err := time.LoadLocation(tz)
+		if err != nil || len(tz) > 64 {
+			writeError(w, http.StatusBadRequest, "unknown time zone")
+			return
+		}
+		loc = l
+	}
+	out := []cronexpr.Warning{}
+	out = append(out, cronexpr.Lint(expr, cronexpr.LintOptions{Location: loc})...)
+	writeJSON(w, http.StatusOK, map[string]any{"schedule_warnings": out})
+}

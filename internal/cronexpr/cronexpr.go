@@ -180,8 +180,12 @@ func value(s string, names map[string]int) (int, error) {
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {
-	domOK := s.dom&(1<<uint(t.Day())) != 0
-	dowOK := s.dow&(1<<uint(t.Weekday())) != 0
+	return s.matchDay(t.Day(), t.Weekday())
+}
+
+func (s *Schedule) matchDay(day int, wd time.Weekday) bool {
+	domOK := s.dom&(1<<uint(day)) != 0
+	dowOK := s.dow&(1<<uint(wd)) != 0
 	// Vixie cron: when both fields are restricted, either may match.
 	if !s.domStar && !s.dowStar {
 		return domOK || dowOK

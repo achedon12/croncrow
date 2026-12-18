@@ -186,6 +186,8 @@ type jobDTO struct {
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
 	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
+	// ScheduleWarnings: possible mistakes in a cron schedule (hints only).
+	ScheduleWarnings []cronexpr.Warning `json:"schedule_warnings"`
 }
 
 func strPtr(s string) *string {
@@ -270,16 +272,21 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if len(next) > 0 {
 		d.NextRunAt = &next[0]
 	}
+	var median time.Duration
 	if withNext {
 		if next == nil {
 			next = []time.Time{}
 		}
 		d.NextRuns = &next
-		if median, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
-			ms := median.Milliseconds()
+		if m, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
+			ms := m.Milliseconds()
 			d.MedianDurationMs = &ms
+			if n >= overlapMinRuns {
+				median = m
+			}
 		}
 	}
+	d.ScheduleWarnings = scheduleWarnings(j, median)
 	if j.IsPush() {
 		d.Check = s.checkInfo(r, j)
 	}
@@ -287,6 +294,21 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.BadgeURL = s.badgeURL(r, j)
 	}
 	return d
+}
+
+// overlapMinRuns is how many finished runs the overlap hint needs before
+// it trusts the job's median duration.
+const overlapMinRuns = 5
+
+// scheduleWarnings lints the cron schedule of a cron job or a push check
+// (systemd timers, anacron and run-parts have none of their own). median is
+// the job's usual duration, 0 when unknown.
+func scheduleWarnings(j *store.Job, median time.Duration) []cronexpr.Warning {
+	out := []cronexpr.Warning{}
+	if j.Type != protocol.JobCron && !(j.IsPush() && j.PeriodSeconds == nil) {
+		return out
+	}
+	return append(out, cronexpr.Lint(j.Schedule, cronexpr.LintOptions{Location: j.Zone(), Median: median})...)
 }
 
 type alertDTO struct {
