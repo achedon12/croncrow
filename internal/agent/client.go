@@ -21,9 +21,17 @@ type Client struct {
 	HTTP    *http.Client
 }
 
-// NewClient returns a client with sane timeouts.
+// NewClient returns a client with sane timeouts. It never follows
+// redirects: the API key and job output go to the configured server only,
+// and a redirect is reported as an error (an HTTPError with its 3xx
+// status).
 func NewClient(baseURL, apiKey string) *Client {
-	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{BaseURL: baseURL, APIKey: apiKey, HTTP: &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
 }
 
 // HTTPError is returned for non-2xx answers.

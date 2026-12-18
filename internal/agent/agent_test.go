@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1313,5 +1314,29 @@ func TestWriteInPlaceKeepsTheFile(t *testing.T) {
 	_ = os.Symlink(target, filepath.Join(dir, "link"))
 	if err := writeInPlace(filepath.Join(dir, "link"), []byte("x")); err == nil {
 		t.Fatal("link followed")
+	}
+}
+
+func TestClientNeverFollowsRedirects(t *testing.T) {
+	var leaked atomic.Bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked.Store(true)
+	}))
+	defer elsewhere.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "ccak_secret")
+	_, err := c.Heartbeat(context.Background(), protocol.HeartbeatRequest{})
+	var he *HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusTemporaryRedirect {
+		t.Fatalf("err = %v", err)
+	}
+	if leaked.Load() {
+		t.Fatal("redirect followed: the key went to another server")
+	}
+	if permanent(err) {
+		t.Fatal("a redirect must not make the agent drop its data")
 	}
 }

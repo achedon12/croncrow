@@ -53,6 +53,10 @@ enrollment token you no longer need, and treat a token like a password while it
 is valid: anyone who has it can register an agent that reports to your server
 (it cannot read other hosts' data).
 
+The agent never follows HTTP redirects: its key and the job output only go to
+the `server_url` it was registered with (a redirect is logged as an error and
+the data kept for later).
+
 The install command passes the token in the environment (`CRONCROW_TOKEN`,
 kept by `sudo --preserve-env`), and the installer hands it to the agent in the
 environment too: it never appears on a command line, which every local user
