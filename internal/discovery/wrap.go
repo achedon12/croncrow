@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -20,10 +21,30 @@ import (
 
 var wrapped = regexp.MustCompile(`^(\S*croncrow-agent) run --job ([A-Za-z0-9_.-]+) -- /bin/sh -c '((?:[^']|'\\'')*)'(.*)$`)
 
+var (
+	validKey    = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+	validBinary = regexp.MustCompile(`^/[A-Za-z0-9_./-]+$`)
+)
+
+// ValidKey reports whether key may appear in a wrapped crontab line.
+func ValidKey(key string) bool { return validKey.MatchString(key) }
+
 // Wrap returns cmd wrapped for full tracking with the given agent binary.
-func Wrap(cmd, binary, key string) string {
+// binary must be an absolute path made of safe characters and key must
+// match [A-Za-z0-9_.-]+, so that nothing but the quoted original command
+// can reach the shell.
+func Wrap(cmd, binary, key string) (string, error) {
+	if !validKey.MatchString(key) {
+		return "", fmt.Errorf("invalid job key %q", key)
+	}
+	if !validBinary.MatchString(binary) || strings.Contains(binary, "..") {
+		return "", fmt.Errorf("invalid agent binary path %q", binary)
+	}
+	if strings.ContainsAny(cmd, "\n\r") {
+		return "", fmt.Errorf("command must be a single line")
+	}
 	head, tail := CommandHead(cmd)
-	return binary + " run --job " + key + " -- /bin/sh -c " + shellQuote(head) + tail
+	return binary + " run --job " + key + " -- /bin/sh -c " + shellQuote(head) + tail, nil
 }
 
 // Unwrap reverses Wrap. ok is false when cmd is not wrapped.

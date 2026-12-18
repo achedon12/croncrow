@@ -126,7 +126,10 @@ func TestWrapRoundTrip(t *testing.T) {
 		`a'b'c`,
 	}
 	for _, c := range cmds {
-		w := Wrap(c, "/usr/local/bin/croncrow-agent", "abc123")
+		w, err := Wrap(c, "/usr/local/bin/croncrow-agent", "abc123")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !strings.HasPrefix(w, "/usr/local/bin/croncrow-agent run --job abc123 -- /bin/sh -c '") {
 			t.Errorf("wrap prefix: %q", w)
 		}
@@ -135,7 +138,10 @@ func TestWrapRoundTrip(t *testing.T) {
 			t.Errorf("roundtrip %q -> %q -> (%q, %q, %v)", c, w, key, inner, ok)
 		}
 	}
-	w := Wrap("mail bob%hello", "croncrow-agent", "k")
+	w, err := Wrap("mail bob%hello", "/usr/bin/croncrow-agent", "k")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.HasSuffix(w, "'mail bob'%hello") {
 		t.Errorf("stdin part must stay outside quotes: %q", w)
 	}
@@ -375,5 +381,26 @@ func TestTimerJobsNoSystemd(t *testing.T) {
 	}
 	if len(jobs) == 0 {
 		t.Fatal("cron jobs must still be returned")
+	}
+}
+
+func TestWrapRejectsUnsafeInput(t *testing.T) {
+	badKeys := []string{"", "a b", "k;rm -rf /", "k$(id)", "k`id`", "k'x", "k\nx", "k|x", "k&x"}
+	for _, k := range badKeys {
+		if _, err := Wrap("echo hi", "/usr/local/bin/croncrow-agent", k); err == nil {
+			t.Errorf("key %q accepted", k)
+		}
+	}
+	badBins := []string{"", "croncrow-agent", "relative/croncrow-agent", "/usr/bin/x;id", "/tmp/a b", "/usr/bin/$(id)", "/opt/../tmp/x", "/usr/bin/x'"}
+	for _, b := range badBins {
+		if _, err := Wrap("echo hi", b, "abc"); err == nil {
+			t.Errorf("binary %q accepted", b)
+		}
+	}
+	if _, err := Wrap("echo hi\nid", "/usr/local/bin/croncrow-agent", "abc"); err == nil {
+		t.Error("multi-line command accepted")
+	}
+	if !ValidKey("0123456789abcdef") || ValidKey("x y") {
+		t.Error("ValidKey mismatch")
 	}
 }
