@@ -91,6 +91,11 @@ func TestUsersAPI(t *testing.T) {
 // call: they touch the caller's own account and nothing else.
 var selfServiceRoutes = map[string]bool{
 	"PUT /api/account": true,
+	// A user turns web push on or off for their own browsers: the
+	// subscription belongs to their account, and only their own can be
+	// removed through this route.
+	"POST /api/push/subscriptions":        true,
+	"DELETE /api/push/subscriptions/{id}": true,
 }
 
 // TestRouteTableAuthorization walks every route of the table and checks

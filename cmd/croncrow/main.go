@@ -66,6 +66,9 @@ func run() error {
 		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL},
 		Throttle: time.Duration(cfg.AlertThrottleMinutes) * time.Minute,
 	}
+	sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string {
+		return api.VAPIDSubject(cfg.WebPushSubject, mon.Settings(ctx).PublicURL)
+	})
 	srv := api.New(cfg, st, mon, log)
 	srv.InstallScript = scripts.InstallSh
 	if ui, ok := web.Dist(); ok {

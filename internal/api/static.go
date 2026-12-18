@@ -39,8 +39,17 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 	if name != "" {
 		if info, err := fs.Stat(s.UI, name); err == nil && !info.IsDir() {
-			if strings.HasPrefix(name, "assets/") {
+			switch {
+			case strings.HasPrefix(name, "assets/"):
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			case name == "sw.js":
+				// The browser checks for a new service worker on every
+				// visit; the scope is the whole app.
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			case name == "manifest.webmanifest":
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("Content-Type", "application/manifest+json")
 			}
 			http.ServeFileFS(w, r, s.UI, name)
 			return

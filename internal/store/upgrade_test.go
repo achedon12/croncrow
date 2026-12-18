@@ -200,6 +200,16 @@ func TestUpgradeFrom020(t *testing.T) {
 	if toks, err := s.APITokens(ctx); err != nil || len(toks) != 1 {
 		t.Fatalf("api tokens = %+v %v", toks, err)
 	}
+	// Web push starts with no device; the 0.2 admin can subscribe one.
+	if subs, err := s.PushSubscriptions(ctx, 0); err != nil || len(subs) != 0 {
+		t.Fatalf("push subscriptions = %+v %v", subs, err)
+	}
+	if err := s.SavePushSubscription(ctx, &PushSubscription{UserID: 1, Endpoint: "https://push.example.com/x", P256dh: "k", Auth: "a"}, 20, 1000); err != nil {
+		t.Fatalf("push subscription: %v", err)
+	}
+	if v := s.Setting(ctx, "retention_days", ""); v != "45" {
+		t.Errorf("setting lost: %q", v)
+	}
 	// Opening it again changes nothing.
 	s.Close()
 	if s, err = Open(dir); err != nil {
