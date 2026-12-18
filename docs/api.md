@@ -33,12 +33,14 @@ nor written to a file. The token is compared in constant time and stops working
 (its file is deleted) once the admin account exists.
 
 Passwords need at least 10 characters. Login attempts are limited to 10 per 15
-minutes per client address, and per client address and email (`429` with
-`Retry-After`). Failures on one email from all addresses together only slow
-down: past 20 in 15 minutes, that email accepts one attempt every 10 seconds
-from a browser it does not know (`429`, `Retry-After`), while a browser that
-logged in to the account before is not slowed down. A successful login sets
-that browser's `croncrow_device` cookie (HttpOnly, SameSite=Strict, path
+minutes per client address (IPv6 addresses grouped by /64), and per client
+address and email (`429` with `Retry-After`). Each email also has a backoff for
+browsers it does not know, whatever their address: after n consecutive failed
+attempts the next one waits 2^(n-1) seconds (1 s, 2 s, 4 s… at most 15
+minutes), and after 100 failures in a day it accepts none from them until the
+day is over (`429`, `Retry-After`). A browser that logged in to the account
+before skips the backoff, and a successful login resets it. Setup and every
+successful login set that browser's `croncrow_device` cookie (HttpOnly, SameSite=Strict, path
 `/api/login`, one year, signed with a key kept in the database). The client
 address is the connection's, or the one `X-Forwarded-For` gives when the
 request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `croncrow_session`

@@ -62,12 +62,18 @@ exposes the token that way.
 
 ## The admin account
 
-Logins are limited per client address, and per client address and email, so
-one machine cannot guess passwords quickly. Guesses spread over many addresses
-on the admin's email do not lock the admin out: past 20 failures in 15 minutes
-they only slow down to one attempt every 10 seconds for browsers the account
-has not logged in from, and the admin's own browser, which carries a signed
-device cookie from its last login, is not slowed down at all. Behind a reverse
+Logins are limited to 10 attempts per 15 minutes per client address (an IPv6
+address counts with its whole /64), and per client address and email, so one
+machine cannot guess passwords quickly. Guesses spread over many addresses are
+slowed down per account: for browsers the account has never logged in from,
+each consecutive failure doubles the wait before the next attempt (1 s, 2 s,
+4 s… up to 15 minutes), and after 100 failures in a day the account accepts no
+more attempts from them that day. This never locks the admin out of their own
+browser: the browser that created the account, and every browser that logs in,
+gets a signed device cookie (HttpOnly, one year, signed with a key kept in the
+database) that skips the backoff. A successful login resets it. If you lose
+that browser during an attack, wait for the backoff to end or log in from a
+known browser. Behind a reverse
 proxy, set `CRONCROW_TRUSTED_PROXIES` (see the
 [reverse proxy guide](./reverse-proxy.md)) so that limits apply to the real
 client addresses; `X-Forwarded-*` headers from any other peer are ignored.

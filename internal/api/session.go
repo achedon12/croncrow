@@ -296,7 +296,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "cross-site request refused")
 		return
 	}
-	if s.rateLimited(w, "ip:"+s.clientIP(r)) {
+	if s.rateLimited(w, "ip:"+limitKey(s.clientIP(r))) {
 		return
 	}
 	var c struct {
@@ -346,6 +346,9 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	s.setupMu.Unlock()
 	s.removeSetupTokenFile()
 	csrf, err := s.startSession(w, r, u)
+	if err == nil {
+		s.setDeviceCookie(w, r, u) // the browser that created the account is known
+	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -365,7 +368,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := s.clientIP(r)
 	email := strings.ToLower(strings.TrimSpace(c.Email))
-	ipKey, ipEmailKey := "ip:"+ip, "ip-email:"+ip+"\x00"+email
+	ipKey, ipEmailKey := "ip:"+limitKey(ip), "ip-email:"+limitKey(ip)+"\x00"+email
 	if s.rateLimited(w, ipKey, ipEmailKey) {
 		return
 	}
@@ -377,7 +380,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !s.knownDevice(r, u) {
 		if ok, wait := s.loginGuard.allow(email, now); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			writeError(w, http.StatusTooManyRequests, "too many attempts on this account, try again in a few seconds")
+			writeError(w, http.StatusTooManyRequests, "too many failed attempts on this account, try again later")
 			return
 		}
 	}
@@ -396,6 +399,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.loginLimiter.Reset(ipKey)
 	s.loginLimiter.Reset(ipEmailKey)
+	s.loginGuard.reset(email)
 	s.setDeviceCookie(w, r, u)
 	if _, err := s.startSession(w, r, u); err != nil {
 		s.internalError(w, r, err)

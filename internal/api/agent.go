@@ -86,7 +86,7 @@ func cleanHostInfo(h *protocol.HostInfo) {
 }
 
 func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
-	if ok, _ := s.registerLimiter.Allow(s.clientIP(r)); !ok {
+	if ok, _ := s.registerLimiter.Allow(limitKey(s.clientIP(r))); !ok {
 		writeError(w, http.StatusTooManyRequests, "too many attempts, try again later")
 		return
 	}

@@ -367,30 +367,62 @@ func TestLoginFailuresSlowDownButNeverLockOut(t *testing.T) {
 	}
 	e.client = &http.Client{} // no cookie jar: cookies only where the test sends them
 	// An attacker spreads guesses on the admin's email over many addresses
-	// (each under its own limit, so the server sees them all).
+	// (each under its own limits): after a failure, unknown browsers wait.
 	e.server.Config.TrustedProxies, _ = ParseTrustedProxies("127.0.0.0/8")
-	limited := 0
-	for i := 0; i < loginSoftCap+5; i++ {
-		r := e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "guess"}, "X-Forwarded-For", "198.51.100."+strconv.Itoa(i))
-		if r.status == 429 {
-			limited++
+	try := func(ip, password string, cookie ...string) resp {
+		h := []string{"X-Forwarded-For", ip}
+		if len(cookie) > 0 {
+			h = append(h, "Cookie", cookie[0])
 		}
+		return e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": password}, h...)
 	}
-	// Past the soft cap, unknown browsers are slowed down to one attempt
-	// per loginBackoff on that email...
-	if limited < 3 {
-		t.Fatalf("only %d attempts slowed down", limited)
-	}
-	r = e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.200")
+	expect(t, try("198.51.100.1", "guess"), 401)
+	r = try("198.51.100.2", "guess")
 	expect(t, r, 429)
 	if r.header.Get("Retry-After") == "" {
 		t.Error("Retry-After missing")
 	}
-	// ...while the admin's own browser still gets in at once.
-	r = e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.201", "Cookie", device.Name+"="+device.Value)
-	expect(t, r, 204)
-	// A forged or other user's device cookie does not help.
-	expect(t, e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.202", "Cookie", device.Name+"=1.9999999999.forged"), 429)
+	expect(t, try("198.51.100.3", "correct horse battery"), 429) // the right password too, from an unknown browser
+	// The admin's own browser gets in at once, and that resets the backoff.
+	expect(t, try("198.51.100.4", "correct horse battery", device.Name+"="+device.Value), 204)
+	expect(t, try("198.51.100.5", "guess"), 401)
+	// A forged device cookie does not help.
+	expect(t, try("198.51.100.6", "correct horse battery", device.Name+"=1.9999999999.forged"), 429)
+}
+
+func TestLoginBackoffGrowsAndCapsPerDay(t *testing.T) {
+	var g loginGuard
+	now := time.Now()
+	for i := 1; i <= 12; i++ {
+		ok, _ := g.allow("a", now)
+		if !ok {
+			t.Fatalf("attempt %d refused once its wait was over", i)
+		}
+		g.fail("a", now)
+		if ok, wait := g.allow("a", now); ok || wait != loginDelay(i) {
+			t.Fatalf("after %d failures: ok=%v wait=%v, want %v", i, ok, wait, loginDelay(i))
+		}
+		now = now.Add(loginDelay(i))
+	}
+	if loginDelay(10) != 512*time.Second || loginDelay(11) != loginMaxBackoff || loginDelay(40) != loginMaxBackoff {
+		t.Fatalf("delays: %v %v", loginDelay(11), loginDelay(12))
+	}
+	// The daily cap holds even when the waits are over.
+	g.accounts["a"].dayFails = loginDailyCap
+	if ok, wait := g.allow("a", now.Add(loginMaxBackoff)); ok || wait <= 0 {
+		t.Fatal("daily cap not enforced")
+	}
+	if ok, _ := g.allow("b", now); !ok {
+		t.Fatal("another email slowed down")
+	}
+	g.reset("a")
+	if ok, _ := g.allow("a", now); !ok {
+		t.Fatal("not reset")
+	}
+	if limitKey("2001:db8:1:2:3:4:5:6") != limitKey("2001:db8:1:2:ffff::1") || limitKey("2001:db8:1:2::1") == limitKey("2001:db8:1:3::1") ||
+		limitKey("192.0.2.1") == limitKey("192.0.2.2") || limitKey("::ffff:192.0.2.1") != "192.0.2.1" {
+		t.Fatal("address grouping")
+	}
 }
 
 func TestLoginRateLimit(t *testing.T) {

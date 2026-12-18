@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,80 +17,118 @@ import (
 	"github.com/achedon12/croncrow/internal/store"
 )
 
-// Login throttling. Failed logins are limited per client address and per
-// address and email (hard limits, 429). Failures on one email from all
-// addresses together only slow down: past loginSoftCap failures in the
-// window, that email accepts one attempt per loginBackoff from a browser
-// it does not know. A browser that logged in to the account before carries
-// a signed device cookie and is not slowed down, so an attacker spreading
-// guesses over many addresses can neither lock the admin out nor guess
-// fast.
+// Login throttling. Attempts are limited per client address (IPv6
+// grouped by /64), and per address and email (hard limits, 429). On top of
+// that, each email has a backoff for browsers it does not know: after n
+// consecutive failures, the next attempt waits 2^(n-1) seconds (at most
+// loginMaxBackoff), and after loginDailyCap failures in a day the email
+// takes no more attempts from unknown browsers that day. A browser that
+// logged in to the account before carries a signed device cookie and skips
+// the backoff, so the admin is never locked out of their own browser while
+// guesses spread over many addresses stay slow. A successful login resets
+// the email's backoff.
 const (
-	loginWindow   = 15 * time.Minute
-	loginSoftCap  = 20
-	loginBackoff  = 10 * time.Second
-	deviceCookie  = "croncrow_device"
-	deviceDays    = 365
-	deviceKeyName = "device_cookie_key"
+	loginWindow     = 15 * time.Minute
+	loginMaxBackoff = 15 * time.Minute
+	loginDailyCap   = 100
+	deviceCookie    = "croncrow_device"
+	deviceDays      = 365
+	deviceKeyName   = "device_cookie_key"
 )
 
-type loginGuard struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
-	next  map[string]time.Time
+type loginAccount struct {
+	consecutive int       // failures since the last success
+	next        time.Time // no attempt from an unknown browser before
+	day         time.Time // start of the daily window
+	dayFails    int
 }
 
-// allow reports whether an attempt on email from an unknown device may go
-// on, and if not how long to wait.
+type loginGuard struct {
+	mu       sync.Mutex
+	accounts map[string]*loginAccount
+}
+
+func loginDelay(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	if failures > 20 {
+		return loginMaxBackoff
+	}
+	return min(time.Duration(1<<(failures-1))*time.Second, loginMaxBackoff)
+}
+
+// allow reports whether an attempt on email from an unknown browser may
+// go on, and if not how long to wait. An allowed attempt takes the slot:
+// parallel attempts wait for the next one.
 func (g *loginGuard) allow(email string, now time.Time) (bool, time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if len(g.prune(email, now)) < loginSoftCap {
+	a := g.accounts[email]
+	if a == nil {
 		return true, 0
 	}
-	if n := g.next[email]; now.Before(n) {
-		return false, n.Sub(now)
+	if now.Sub(a.day) >= 24*time.Hour {
+		a.day, a.dayFails = now, 0
 	}
-	g.next[email] = now.Add(loginBackoff)
+	if a.dayFails >= loginDailyCap {
+		return false, a.day.Add(24 * time.Hour).Sub(now)
+	}
+	if now.Before(a.next) {
+		return false, a.next.Sub(now)
+	}
+	a.next = now.Add(loginDelay(a.consecutive))
 	return true, 0
 }
 
 func (g *loginGuard) fail(email string, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.fails == nil {
-		g.fails, g.next = map[string][]time.Time{}, map[string]time.Time{}
+	if g.accounts == nil {
+		g.accounts = map[string]*loginAccount{}
 	}
-	if len(g.fails) > 10000 {
-		for k := range g.fails {
-			g.prune(k, now)
+	a := g.accounts[email]
+	if a == nil {
+		if len(g.accounts) >= 10000 {
+			for k, o := range g.accounts {
+				if now.Sub(o.day) >= 24*time.Hour && !now.Before(o.next) {
+					delete(g.accounts, k)
+				}
+			}
 		}
+		a = &loginAccount{day: now}
+		g.accounts[email] = a
 	}
-	g.fails[email] = append(g.prune(email, now), now)
+	if now.Sub(a.day) >= 24*time.Hour {
+		a.day, a.dayFails = now, 0
+	}
+	a.consecutive++
+	a.dayFails++
+	if n := now.Add(loginDelay(a.consecutive)); n.After(a.next) {
+		a.next = n
+	}
 }
 
 func (g *loginGuard) reset(email string) {
 	g.mu.Lock()
-	delete(g.fails, email)
-	delete(g.next, email)
+	delete(g.accounts, email)
 	g.mu.Unlock()
 }
 
-// prune drops failures older than the window; the caller holds g.mu.
-func (g *loginGuard) prune(email string, now time.Time) []time.Time {
-	h := g.fails[email]
-	i := 0
-	for i < len(h) && now.Sub(h[i]) >= loginWindow {
-		i++
+// limitKey groups client addresses for rate limits: an IPv4 address on
+// its own, an IPv6 address by its /64, which one machine usually holds
+// whole.
+func limitKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
 	}
-	h = h[i:]
-	if len(h) == 0 {
-		delete(g.fails, email)
-		delete(g.next, email)
-		return nil
+	a = a.Unmap()
+	if a.Is6() {
+		p, _ := a.Prefix(64)
+		return p.String()
 	}
-	g.fails[email] = h
-	return h
+	return a.String()
 }
 
 // deviceKey is the key signing device cookies, created once and kept in
