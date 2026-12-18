@@ -1,0 +1,27 @@
+# Only what the image build needs: go.mod/go.sum, cmd/, internal/ and web/
+# sources. Everything else stays out of the build context.
+.git
+.github
+docs
+assets
+bin
+dist
+data
+coverage
+*.md
+!web/**/*.md
+
+# The interface is built inside the image from its sources.
+web/node_modules
+web/dist
+web/coverage
+web/playwright-report
+web/test-results
+
+# Local files that must never reach an image built from a working copy.
+.env*
+.idea
+.vscode
+*.db
+*.db-*
+*.sqlite
