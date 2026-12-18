@@ -42,7 +42,8 @@ What Croncrow defends against, and how:
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
 | A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
 | An admin writing a webhook body template, or whoever takes over that account | read server data or the jobs' commands through the template, or make it loop or grow without end | templates only see a flat set of documented fields and use a short list of functions (no `print`, `printf`, `call`, `with`, variables, `define` or `template`); one `range` level, only over the digest's lists (10 items); 200 actions and 4 levels of parentheses at most; what functions build and the output capped at 64 KB each; rendering given up after 1 second, the functions failing at once after that; header values masked like the other secrets |
-| A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
+| A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only by default, limited to listing routes (no run output, settings, channels or tokens); the few [opt-in scopes](#api-token-scopes) open an exact list of routes and only while the token's creator is an admin; tokens are stored hashed, shown once, and revoked in one click |
+| A configuration file applied by an admin or a CI job | pull the server's secrets into a URL it controls | secrets are exported as references, which only resolve whole, on secret fields, from `CRONCROW_CFG_…` variables named after their channel ([configuration as code](./config-as-code.md#secrets)) |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
 | A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
 | A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
@@ -135,6 +136,31 @@ them ping URLs, enrollment or API tokens, the list of accounts or the
 statistics settings. Every route of the server declares who may call it, and a
 test walks the whole route table as an anonymous client, a viewer and an
 admin.
+
+### API token scopes
+
+An [API token](./api.md#api-tokens) reads, and nothing else, unless an admin
+gives it a scope when creating it. Each scope opens an exact list of routes,
+and the server's tests walk the whole route table to prove a token can call
+nothing beyond them:
+
+| Scope | Routes |
+|---|---|
+| `read` (every token) | the listing routes of [API tokens](./api.md#api-tokens) |
+| `runs:output` | `GET /api/runs/{id}` (a run with its output, which can hold secrets a job prints) |
+| `incidents:ack` | `POST /api/incidents/{id}/ack`, `POST /api/incidents/{id}/notes` |
+| `config:write` | `GET /api/config/export`, `POST /api/config/import` |
+
+- Only an admin creates tokens, and a token records who created it. A scope
+  works only while that account is an admin: demoting or removing it turns the
+  token back into a read-only one (`403` on the scoped routes). Tokens created
+  before scopes existed have no creator and stay read-only.
+- A token never reaches any other route that changes something (`401` or
+  `405`), however it is scoped.
+- Tokens are sent in the `Authorization` header, never in a cookie, so they
+  need no CSRF token; they are looked up by their SHA-256 hash.
+- The audit log names the token each change was made with, next to its
+  creator.
 
 Passwords are hashed with argon2id, and the session is an HttpOnly cookie.
 Use long, unique passwords: whoever signs in can see every job's command and
@@ -444,6 +470,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Accepted run start times | from the retention period ago to 1 day ahead; an end never before its start, never in the future | fixed |
 | Problem notifications per job | one per 15 minutes, then a "flapping" summary | `CRONCROW_ALERT_THROTTLE_MINUTES` (`0`: every change) |
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
+| Configuration import | 1 MB file, 500 objects per section, 50 problems listed | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
@@ -467,7 +494,9 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
 `CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
-`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), the single sign-on
+`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), the `CRONCROW_CFG_…`
+variables that [configuration files](./config-as-code.md#secrets) refer to
+(the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
 agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
 is in the [reference](./api.md#configuration).

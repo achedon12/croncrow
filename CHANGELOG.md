@@ -30,6 +30,32 @@ always run on their own at startup; back up the data folder first all the same.
   hours, and can also get them by email at their own address once it is
   confirmed. Personal emails never include the run's output.
 
+- **Command-line client**: `croncrow jobs`, `runs`, `logs` (with `--follow`),
+  `incidents`, `ack` and `config export|diff|apply`, with a table for people
+  and `--json` for scripts, documented exit codes and `--help` everywhere. It
+  reads the URL and an API token from flags, `CRONCROW_URL` and
+  `CRONCROW_TOKEN`, or `~/.config/croncrow/cli.yml`. The server binary is the
+  client too (`docker exec croncrow croncrow jobs`), and each release has a
+  standalone `croncrow-cli` for Linux, macOS and Windows, in `checksums.txt`
+  and attested.
+- **API token scopes**: tokens stay read-only by default; an admin can add
+  `runs:output` (read run output), `incidents:ack` (acknowledge and annotate
+  incidents) or `config:write` (export and import the configuration). Each
+  opens an exact list of routes, only while the token's creator is an admin.
+  The tokens page shows each token's scopes and creator, and the audit log
+  names the token a change was made with.
+- **Configuration as code**: export channels, escalation rules, silences,
+  tags, retention rules, status pages and server settings as YAML, and apply a
+  file back after seeing what it would create, update and delete, all or
+  nothing, merging by default or also deleting what the file leaves out
+  (`--prune`). Secrets are never exported: they become
+  `${CRONCROW_CFG_…}` references, read from the server's environment on
+  import. In **Settings → Configuration**, through the API and the client.
+- **Microsoft Teams** (Workflows webhooks, with an Adaptive Card) and
+  **Mattermost** (incoming webhooks, with an optional channel and username)
+  notification channels, both with an optional message template and links to
+  the incident and its acknowledgement. Teams' retired Office 365 connector
+  URLs are refused.
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
   Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,
   `CRONCROW_OIDC_CLIENT_ID` and `CRONCROW_OIDC_CLIENT_SECRET`. Accounts link
@@ -156,6 +182,9 @@ always run on their own at startup; back up the data folder first all the same.
 
 ### Upgrading
 
+- Existing API tokens stay read-only and have no recorded creator: for
+  `croncrow logs`, `ack` or `config`, create a new token with the scope it
+  needs.
 - Upgrade the server before turning on the Kubernetes or Docker sources of an
   agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
   still come through). Agents without them send exactly what they sent

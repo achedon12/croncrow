@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -150,51 +151,67 @@ func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted_runs": n, "vacuumed": b.Vacuum})
 }
 
-func (s *Server) createRetentionRule(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Scope string `json:"scope"`
-		JobID *int64 `json:"job_id"`
-		Tag   string `json:"tag"`
-		Days  int    `json:"days"`
-	}
-	if !readJSON(w, r, 2048, &b) {
-		return
-	}
+// retentionBody is a retention rule as the API takes it.
+type retentionBody struct {
+	Scope string `json:"scope"`
+	JobID *int64 `json:"job_id"`
+	Tag   string `json:"tag"`
+	Days  int    `json:"days"`
+}
+
+// retentionRuleFrom validates a rule. The API and configuration imports
+// share it; a storeError is not the client's fault.
+func (s *Server) retentionRuleFrom(ctx context.Context, b *retentionBody) (*store.RetentionRule, *store.Job, error) {
 	if b.Days < 1 || b.Days > 3650 {
-		writeError(w, http.StatusBadRequest, "days must be between 1 and 3650")
-		return
+		return nil, nil, errors.New("days must be between 1 and 3650")
 	}
 	rule := &store.RetentionRule{Scope: b.Scope, Days: b.Days}
 	switch b.Scope {
 	case store.RetentionJob:
 		if b.JobID == nil {
-			writeError(w, http.StatusBadRequest, "job_id is required")
-			return
+			return nil, nil, errors.New("job_id is required")
 		}
-		j, err := s.Store.JobByID(r.Context(), *b.JobID)
+		j, err := s.Store.JobByID(ctx, *b.JobID)
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusBadRequest, "job_id must name a job")
-			return
+			return nil, nil, errors.New("job_id must name a job")
 		}
 		if err != nil {
-			s.internalError(w, r, err)
-			return
+			return nil, nil, storeError{err}
 		}
 		rule.JobID = &j.ID
-		auditTarget(r, "job", j.ID, j.Label()+where(j))
+		return rule, j, nil
 	case store.RetentionTag:
 		tag := strings.ToLower(strings.TrimSpace(b.Tag))
 		if !store.ValidTag(tag) {
-			writeError(w, http.StatusBadRequest, "tag must be 1 to 32 lowercase letters, digits, - or _")
-			return
+			return nil, nil, errors.New("tag must be 1 to 32 lowercase letters, digits, - or _")
 		}
 		rule.Tag = tag
-		auditTarget(r, "tag", 0, tag)
-	default:
-		writeError(w, http.StatusBadRequest, "scope must be job or tag")
+		return rule, nil, nil
+	}
+	return nil, nil, errors.New("scope must be job or tag")
+}
+
+func (s *Server) createRetentionRule(w http.ResponseWriter, r *http.Request) {
+	var b retentionBody
+	if !readJSON(w, r, 2048, &b) {
 		return
 	}
-	err := s.Store.SaveRetentionRule(r.Context(), rule)
+	rule, j, err := s.retentionRuleFrom(r.Context(), &b)
+	if err != nil {
+		var se storeError
+		if errors.As(err, &se) {
+			s.internalError(w, r, se.err)
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if j != nil {
+		auditTarget(r, "job", j.ID, j.Label()+where(j))
+	} else {
+		auditTarget(r, "tag", 0, rule.Tag)
+	}
+	err = s.Store.SaveRetentionRule(r.Context(), rule)
 	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "too many retention rules (at most 500)")
 		return

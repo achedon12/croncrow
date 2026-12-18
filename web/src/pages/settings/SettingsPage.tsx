@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
-import { BellRing, KeyRound, Palette, Server, UserRound, Users } from 'lucide-react'
+import { BellRing, FileCode2, KeyRound, Palette, Server, UserRound, Users } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../lib/api'
@@ -28,6 +28,7 @@ import { StatsPanel } from './StatsPanel'
 import { BackupsPanel } from './BackupsPanel'
 import { UsersPanel } from './UsersPanel'
 import { SecurityPanel, TwoFactorPanel } from './TwoFactorPanel'
+import { ConfigPanel } from './ConfigPanel'
 
 /** Factors offered for unusually slow runs; 0 is off. */
 const SLOW_FACTORS = [0, 2, 3, 5, 10] as const
@@ -280,6 +281,7 @@ const ALL_TABS = [
   { id: 'server', icon: Server, label: 'settings.server', adminOnly: true },
   { id: 'users', icon: Users, label: 'users.title', adminOnly: true },
   { id: 'tokens', icon: KeyRound, label: 'apiTokens.title', adminOnly: true },
+  { id: 'configuration', icon: FileCode2, label: 'config.title', adminOnly: true },
   { id: 'account', icon: UserRound, label: 'settings.account', adminOnly: false },
 ] as const
 
@@ -373,6 +375,8 @@ export function SettingsPage() {
             <UsersPanel />
           ) : current === 'tokens' ? (
             <ApiTokensPanel />
+          ) : current === 'configuration' ? (
+            <ConfigPanel />
           ) : (
             <div className="space-y-5">
               <AccountForm />

@@ -175,8 +175,8 @@ func (s *Server) ackIncident(w http.ResponseWriter, r *http.Request) {
 	if inc == nil {
 		return
 	}
-	u := sessionFrom(r.Context()).user
-	err := s.Store.AcknowledgeIncident(r.Context(), inc.ID, &u.ID, u.Email, time.Now().UTC())
+	uid, name := actor(r)
+	err := s.Store.AcknowledgeIncident(r.Context(), inc.ID, uid, name, time.Now().UTC())
 	if errors.Is(err, store.ErrConflict) {
 		writeError(w, http.StatusConflict, "this incident is not open")
 		return
@@ -233,8 +233,8 @@ func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	u := sessionFrom(r.Context()).user
-	if err := s.Store.AddIncidentEvent(r.Context(), store.IncidentEvent{IncidentID: inc.ID, Kind: store.EventNote, UserID: &u.ID, Actor: u.Email, Text: text}); err != nil {
+	uid, name := actor(r)
+	if err := s.Store.AddIncidentEvent(r.Context(), store.IncidentEvent{IncidentID: inc.ID, Kind: store.EventNote, UserID: uid, Actor: name, Text: text}); err != nil {
 		s.internalError(w, r, err)
 		return
 	}

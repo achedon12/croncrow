@@ -29,13 +29,30 @@ settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
 A server holds at most 50 tokens; revoking one takes effect at once.
 
+An admin can give a token **scopes** beyond reading when creating it, for the
+[command-line client](./cli.md) and automation. Each opens an exact list of
+routes, and only while the account that created the token is an admin
+(otherwise, and without the scope, these routes answer `403`):
+
+| Scope | Opens |
+|---|---|
+| `runs:output` | `GET /api/runs/{id}` (a run with its output) |
+| `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
+| `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
+
+Requests with a token carry no cookie and need no CSRF token. Changes made
+with a token are recorded in the audit log as made by the token's creator,
+with `api_token` naming the token. See [API token scopes](./security.md#api-token-scopes).
+
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at"}]` |
-| POST | `/api/api-tokens` | `{"name"}` (1 to 100 characters) | `201`, the same plus `token`, returned only this once |
+| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
-These three routes need a session. `last_used_at` is updated at most once a
+These three routes need an admin's session. `scopes` always holds `read`;
+`owner` is the email of the admin who created the token (`""` for tokens from
+before 0.5.0, which stay read-only). `last_used_at` is updated at most once a
 minute.
 
 ### Setup and session
@@ -487,7 +504,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -496,7 +513,10 @@ cannot be in both lists, and left out they are empty.
 `digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
 opt in to (it ignores `tags` and `exclude_tags`). `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
-(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; ntfy
+(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
+`{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
+URLs on `webhook.office.com` are refused); mattermost
+`{"url","channel"?,"username"?,"template"?}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
 pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
@@ -505,7 +525,9 @@ every subscribed device). Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
-last path segment of Discord and Slack webhooks (their token), and any path
+last path segment of Discord and Slack webhooks (their token), everything but
+the scheme and host of Teams and Mattermost webhooks
+(`https://host/••••`: the whole URL is the credential), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
@@ -836,14 +858,17 @@ paginated, newest first:
 
 ```json
 {"id": 1, "at": "…", "user_id": 1, "actor": "ana@example.com", "action": "channel.update",
- "target_type": "channel", "target_id": 2, "target": "Ops Slack", "details": "events: failure, missed", "ip": "203.0.113.7"}
+ "target_type": "channel", "target_id": 2, "target": "Ops Slack", "details": "events: failure, missed", "ip": "203.0.113.7",
+ "api_token": ""}
 ```
 
 Every change made through the API is recorded when it succeeds: accounts,
 roles, hosts, jobs (settings, full tracking, run now, badges, assertions),
 channels and their tests, enrollment and API tokens, push checks, silences,
 settings, incidents, escalation and retention rules, status pages, backups
-(made, downloaded, deleted), the manual cleanup. `action` filters by prefix
+(made, downloaded, deleted), the manual cleanup, configuration exports and
+imports. `api_token` names the API token a change was made with (`""` for a
+session). `action` filters by prefix
 when it ends with `.` (`channel.`), exactly otherwise; `from` and `to` are
 RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
@@ -926,6 +951,30 @@ else (no host, command, output nor schedule). It has its own
 `Content-Security-Policy` (`default-src 'none'`, a nonce for its style
 sheet), sends no referrer, is not cached (`no-store`), and is limited to 60
 requests then 1 per second per address. Unknown addresses get `404`.
+
+### Configuration as code
+
+Admins only, or an API token with the `config:write` scope. The file format,
+the matching of objects and the handling of secrets are described in
+[Configuration as code](./config-as-code.md).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/config/export` | | the YAML file (`application/yaml`, as an attachment) |
+| POST | `/api/config/import?dry_run=&prune=` | the YAML file (`application/yaml`, `text/yaml` or none; 1 MB at most) | `ConfigResult` |
+
+`dry_run=true` only computes the changes; `false` (the default) applies them
+in one transaction, all or nothing. `prune=true` also deletes, in each section
+of the file, what it does not list. `ConfigResult`:
+`{"dry_run","prune","applied","changes":[{"kind","key","action","fields"?}],"created","updated","deleted","unchanged"}`.
+`kind` is `settings`, `channel`, `escalation`, `silence`, `host_tags`,
+`job_tags`, `retention` or `status_page`; `key` the object's natural key;
+`action` `create`, `update` or `delete`; an update lists its
+`fields: [{"field","old","new","secret"?}]`, where a secret has `secret: true`
+and neither value. A file with problems answers `400`
+`{"error","problems":[…]}` (up to 50, each saying where), a larger one `413`,
+another content type `415`; nothing is applied. An applied import that changes
+something is one `config.import` entry of the audit log.
 
 ### Settings
 

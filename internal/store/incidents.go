@@ -445,13 +445,17 @@ func (s *Store) EscalationRuleByID(ctx context.Context, id int64) (*EscalationRu
 
 // SaveEscalationRule creates (ID 0) or updates a rule.
 func (s *Store) SaveEscalationRule(ctx context.Context, r *EscalationRule) error {
+	return saveEscalationRule(ctx, s.DB, r)
+}
+
+func saveEscalationRule(ctx context.Context, db querier, r *EscalationRule) error {
 	var ch any
 	if r.ChannelID != nil {
 		ch = *r.ChannelID
 	}
 	if r.ID == 0 {
 		r.CreatedAt = time.Now().UTC()
-		res, err := s.DB.ExecContext(ctx, `INSERT INTO escalation_rules (name, match, channel_id, tag, after_minutes, target_channel_id, enabled, created_at)
+		res, err := db.ExecContext(ctx, `INSERT INTO escalation_rules (name, match, channel_id, tag, after_minutes, target_channel_id, enabled, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.Name, r.Match, ch, r.Tag, r.AfterMinutes, r.TargetChannelID, b2i(r.Enabled), r.CreatedAt.Unix())
 		if err != nil {
 			return err
@@ -459,7 +463,7 @@ func (s *Store) SaveEscalationRule(ctx context.Context, r *EscalationRule) error
 		r.ID, _ = res.LastInsertId()
 		return nil
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE escalation_rules SET name = ?, match = ?, channel_id = ?, tag = ?, after_minutes = ?, target_channel_id = ?, enabled = ?
+	res, err := db.ExecContext(ctx, `UPDATE escalation_rules SET name = ?, match = ?, channel_id = ?, tag = ?, after_minutes = ?, target_channel_id = ?, enabled = ?
 		WHERE id = ?`, r.Name, r.Match, ch, r.Tag, r.AfterMinutes, r.TargetChannelID, b2i(r.Enabled), r.ID)
 	if err != nil {
 		return err

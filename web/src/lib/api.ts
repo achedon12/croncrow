@@ -22,6 +22,8 @@ import type {
   Storage,
   Alert,
   ApiToken,
+  ApiTokenScope,
+  ConfigResult,
   AuthMethods,
   Calendar,
   JobSettingsInput,
@@ -77,6 +79,17 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
     this.retryAfter = retryAfter
+  }
+}
+
+/** An import refused by the server, with every problem found in the file. */
+export class ConfigProblems extends ApiError {
+  readonly problems: string[]
+
+  constructor(status: number, message: string, problems: string[]) {
+    super(status, message)
+    this.name = 'ConfigProblems'
+    this.problems = problems
   }
 }
 
@@ -291,7 +304,7 @@ export const api = {
   allPushDevices: () => request<PushDevice[]>('GET', '/api/push/all-subscriptions'),
   removeAnyPushDevice: (id: number) => request<undefined>('DELETE', `/api/push/all-subscriptions/${id}`),
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
-  createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),
+  createApiToken: (name: string, scopes: ApiTokenScope[] = []) => request<ApiToken>('POST', '/api/api-tokens', { name, scopes }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),
 
   stats: () => request<StatsState>('GET', '/api/stats'),
@@ -355,6 +368,44 @@ export const api = {
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
 
+  configExportUrl: '/api/config/export',
+  importConfig: (yaml: string, dryRun: boolean, prune: boolean) => importConfig(yaml, dryRun, prune),
+
   settings: () => request<Settings>('GET', '/api/settings'),
   updateSettings: (body: SettingsInput) => request<Settings>('PUT', '/api/settings', body),
+}
+
+/** Sends a configuration file (YAML) to the server: a dry run answers the changes, otherwise they are applied. */
+async function importConfig(yaml: string, dryRun: boolean, prune: boolean): Promise<ConfigResult> {
+  await ensureCsrf()
+  const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/yaml' }
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  let response: Response
+  try {
+    response = await fetch(withQuery('/api/config/import', { dry_run: dryRun, prune }), {
+      method: 'POST',
+      headers,
+      credentials: 'same-origin',
+      body: yaml,
+    })
+  } catch (error) {
+    throw new NetworkError(error)
+  }
+  let data: { error?: unknown; problems?: unknown } | ConfigResult | undefined
+  try {
+    data = (await response.json()) as typeof data
+  } catch {
+    data = undefined
+  }
+  if (!response.ok) {
+    const answer = (data ?? {}) as { error?: unknown; problems?: unknown }
+    const message = typeof answer.error === 'string' && answer.error ? answer.error : response.statusText || `HTTP ${response.status}`
+    if (response.status === 401) {
+      csrfToken = null
+      unauthorizedHandler?.()
+    }
+    const problems = Array.isArray(answer.problems) ? answer.problems.filter((p): p is string => typeof p === 'string') : []
+    throw new ConfigProblems(response.status, message, problems.length ? problems : [message])
+  }
+  return data as ConfigResult
 }

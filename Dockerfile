@@ -4,6 +4,8 @@
 # Go binary, and shipped on a small Alpine base. The agent binary is shipped too
 # (/usr/local/bin/croncrow-agent, a few MB): the same image runs the agent in a
 # Kubernetes cluster (croncrow-agent kubernetes, see docs/kubernetes.md).
+# The server binary is also the command-line client (docs/cli.md): in a
+# container, `docker exec croncrow croncrow jobs` talks to the server itself.
 #
 # The first two stages run on the build machine's own platform
 # (--platform=$BUILDPLATFORM) and Go cross-compiles for the target: a

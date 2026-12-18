@@ -101,15 +101,22 @@ func (s *Store) setTags(ctx context.Context, table, column string, id int64, tag
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+column+` = ?`, id); err != nil {
+	if err := replaceTags(ctx, tx, table, column, id, tags); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replaceTags(ctx context.Context, db querier, table, column string, id int64, tags []string) error {
+	if _, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE `+column+` = ?`, id); err != nil {
 		return err
 	}
 	for _, t := range tags {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO `+table+` (`+column+`, tag) VALUES (?, ?)`, id, t); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO `+table+` (`+column+`, tag) VALUES (?, ?)`, id, t); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // SetJobTags replaces a job's own tags (already normalized).

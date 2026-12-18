@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/api"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/cli"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
@@ -28,10 +30,31 @@ func main() {
 		os.Stdout.WriteString(version.Version + "\n")
 		return
 	}
+	// The command-line client: "croncrow jobs", "croncrow config apply"...
+	// talk to this server (or the one CRONCROW_URL names).
+	if len(os.Args) > 1 && cli.IsCommand(os.Args[1]) {
+		os.Exit(cli.Main(os.Args[1:], localURL(os.Getenv("CRONCROW_ADDR"))))
+	}
 	if err := run(); err != nil {
 		slog.Error("croncrow stopped", "err", err)
 		os.Exit(1)
 	}
+}
+
+// localURL is the address of a server listening on addr, from this
+// machine (or container).
+func localURL(addr string) string {
+	if addr == "" {
+		addr = ":8080"
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func run() error {

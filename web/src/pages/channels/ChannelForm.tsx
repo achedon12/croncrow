@@ -11,9 +11,10 @@ import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form
 import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
 import { TagInput } from '../../components/tags/TagInput'
-import { CHANNEL_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, WEBHOOK_BODY_KEYS, isHttpUrl, parseUserIds } from '../../lib/channels'
+import { CHANNEL_EVENTS, CHANNEL_TYPES, CHAT_TEMPLATE_TYPES, CONFIG_FIELDS, SECRET_MASK, WEBHOOK_BODY_KEYS, isHttpUrl, parseUserIds } from '../../lib/channels'
 import { WebPushRecipients } from './WebPushRecipients'
 import { WebhookBodyFields } from './WebhookBodyFields'
+import { ChatTemplateField } from './ChatTemplateField'
 
 interface ChannelFormProps {
   open: boolean
@@ -81,6 +82,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (value) cleanConfig[field.key] = value
     }
     if (type === 'webpush' && pushChosen) cleanConfig.users = pushUsers.join(',')
+    if (CHAT_TEMPLATE_TYPES.includes(type) && config.template?.trim()) cleanConfig.template = config.template.trim()
     if (type === 'webhook') {
       for (const key of WEBHOOK_BODY_KEYS) {
         const value = (config[key] ?? '').trim()
@@ -175,6 +177,14 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
 
         {type === 'webpush' ? (
           <WebPushRecipients chosen={pushChosen} onChosen={setPushChosen} users={pushUsers} onUsers={setPushUsers} error={errors.users} />
+        ) : null}
+        {CHAT_TEMPLATE_TYPES.includes(type) ? (
+          <ChatTemplateField
+            value={config.template ?? ''}
+            onChange={(value) => setConfig((c) => ({ ...c, template: value }))}
+            events={events}
+            error={errors.template}
+          />
         ) : null}
         {type === 'webhook' ? (
           <WebhookBodyFields
