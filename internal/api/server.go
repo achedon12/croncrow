@@ -116,6 +116,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /ping/{uuid}/{action}", s.ping)
 	mux.HandleFunc("POST /ping/{uuid}/{action}", s.ping)
 
+	mux.HandleFunc("GET /metrics", s.metrics)
+
 	mux.HandleFunc("GET /install.sh", s.installScript)
 	mux.HandleFunc("GET /", s.static)
 

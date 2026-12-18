@@ -40,6 +40,9 @@ type Config struct {
 	// SetupToken, when set, is the first-run setup token instead of a
 	// random one (CRONCROW_SETUP_TOKEN).
 	SetupToken string
+	// MetricsToken turns /metrics on, for requests bearing it
+	// (CRONCROW_METRICS_TOKEN); empty: off.
+	MetricsToken string
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -55,6 +58,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		LogLevel:         strings.ToLower(str(getenv, "CRONCROW_LOG_LEVEL", "info")),
 		AgentDownloadURL: strings.TrimRight(str(getenv, "CRONCROW_AGENT_DOWNLOAD_URL", "https://github.com/achedon12/croncrow/releases"), "/"),
 		SetupToken:       strings.TrimSpace(getenv("CRONCROW_SETUP_TOKEN")),
+		MetricsToken:     strings.TrimSpace(getenv("CRONCROW_METRICS_TOKEN")),
 		SMTP: notify.SMTPConfig{
 			Host:     getenv("CRONCROW_SMTP_HOST"),
 			Username: getenv("CRONCROW_SMTP_USERNAME"),
@@ -118,6 +122,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}
 	if c.SetupToken != "" && len(c.SetupToken) < minSetupTokenLength {
 		return nil, fmt.Errorf("CRONCROW_SETUP_TOKEN must be at least %d characters long", minSetupTokenLength)
+	}
+	if c.MetricsToken != "" && len(c.MetricsToken) < minSetupTokenLength {
+		return nil, fmt.Errorf("CRONCROW_METRICS_TOKEN must be at least %d characters long", minSetupTokenLength)
 	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.PublicURL) {
