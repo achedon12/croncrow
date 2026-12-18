@@ -16,11 +16,26 @@
 # the service and the binary; -Purge also removes the configuration and
 # the state.
 #
-# ProgramData is open to every user: a configuration folder there that a
-# non-admin owns, or that holds anything a non-admin owns or a link, makes
-# the script stop before reading anything in it (-Force moves it aside and
-# starts afresh). The folder is then locked to SYSTEM and Administrators,
-# and checked again, before the configuration is kept or written.
+# The configuration folder, C:\ProgramData\Croncrow, is the security
+# boundary: the service runs as SYSTEM with what agent.yml says, and every
+# user may create files in ProgramData. Keep this order; each step relies
+# on the one before:
+#
+#   1. Lock the folder itself, and only it: Administrators as owner, a
+#      protected access list for SYSTEM and Administrators. From then on
+#      no other user can add, replace or change anything inside.
+#   2. Only then check the whole tree (links, owners, access lists). Do
+#      not check first and lock afterwards: a user could change the
+#      folder in between.
+#   3. Never repair what the check finds: no icacls /reset /T or
+#      /setowner /T on the children. Re-owning a file a user planted
+#      would make it look trusted. Anything not already private stops the
+#      script; with -Force the folder is moved aside (moved, not deleted,
+#      since a delete follows links) and a new one is created, which must
+#      not exist yet and must be empty once locked.
+#   4. Keep or write agent.yml only after that.
+#
+# Every icacls call has /L, to act on a link itself, never on its target.
 
 [CmdletBinding()]
 param(
@@ -121,43 +136,58 @@ if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
 # ARM64 runs the amd64 binary through emulation (Windows 11).
 if ($arch -ne 'AMD64' -and $arch -ne 'ARM64') { Die "unsupported architecture: $arch (64-bit Windows is required)" }
 
-# Configuration folder, before anything in it is read.
-if (Test-Path -LiteralPath $DataDir) {
-	$problems = @(Test-Private $DataDir)
-	if ($problems.Count -gt 0) {
-		if (-not $Force) {
-			$problems | ForEach-Object { Write-Host "croncrow:   $_" }
-			Die "$DataDir was not created by an administrator: someone may have planted a configuration. Check it, then run again with -Force to move it aside and start afresh"
+# Configuration folder: lock it, then check it (see the top of the
+# script), before anything in it is read.
+function Lock-DataDir {
+	& icacls.exe $DataDir /setowner '*S-1-5-32-544' /L /Q | Out-Null
+	if ($LASTEXITCODE -ne 0) { Die "cannot take ownership of $DataDir" }
+	& icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /L /Q | Out-Null
+	if ($LASTEXITCODE -ne 0) { Die "cannot restrict access to $DataDir" }
+	foreach ($ace in (Get-Acl -LiteralPath $DataDir).Access) {
+		$sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+		if ($TrustedSids -notcontains $sid) {
+			& icacls.exe $DataDir /remove "*$sid" /L /Q | Out-Null
+			if ($LASTEXITCODE -ne 0) { Die "cannot restrict access to $DataDir" }
 		}
-		# Moved, not deleted: deleting would follow the links inside.
+	}
+	$acl = Get-Acl -LiteralPath $DataDir
+	if (-not $acl.AreAccessRulesProtected -or $TrustedSids -notcontains (Get-OwnerSid $acl)) { Die "cannot lock $DataDir" }
+}
+
+# New-DataDir creates the folder, which must not exist, and locks it; it
+# must then be empty.
+function New-DataDir {
+	try {
+		New-Item -ItemType Directory -Path $DataDir | Out-Null
+	} catch {
+		Die "$DataDir appeared again while being replaced: someone is creating it, check this computer"
+	}
+	Lock-DataDir
+	if (@(Get-ChildItem -LiteralPath $DataDir -Force).Count -ne 0) { Die "$DataDir was filled while being created: check this computer" }
+	$problems = @(Test-Private $DataDir -Acl)
+	if ($problems.Count -gt 0) { $problems | ForEach-Object { Write-Host "croncrow:   $_" }; Die "cannot make $DataDir private" }
+}
+
+$item = Get-Item -LiteralPath $DataDir -Force -ErrorAction SilentlyContinue
+if ($null -eq $item) {
+	New-DataDir
+} else {
+	if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+		$problems = @("$DataDir is a link")
+	} else {
+		Lock-DataDir
+		$problems = @(Test-Private $DataDir -Acl)
+	}
+	if ($problems.Count -gt 0) {
+		$problems | ForEach-Object { Write-Host "croncrow:   $_" }
+		if (-not $Force) {
+			Die "$DataDir holds things an administrator did not create: someone may have planted a configuration. Check it, then run again with -Force to move it aside and start afresh"
+		}
 		$aside = "$DataDir.untrusted-" + (Get-Date -Format 'yyyyMMddHHmmss')
 		Move-Item -LiteralPath $DataDir -Destination $aside
 		Say "moved the untrusted $DataDir to $aside"
+		New-DataDir
 	}
-}
-if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
-# Locked to SYSTEM and Administrators first, then what it holds reset to
-# inherit only that, with Administrators as owner.
-& icacls.exe $DataDir /setowner '*S-1-5-32-544' /Q | Out-Null
-& icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
-if ($LASTEXITCODE -ne 0) { Die "cannot restrict access to $DataDir" }
-foreach ($ace in (Get-Acl -LiteralPath $DataDir).Access) {
-	$sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-	if ($TrustedSids -notcontains $sid) { & icacls.exe $DataDir /remove "*$sid" /Q | Out-Null }
-}
-if (@(Get-ChildItem -LiteralPath $DataDir -Force).Count -gt 0) {
-	& icacls.exe (Join-Path $DataDir '*') /reset /T /Q | Out-Null
-	& icacls.exe (Join-Path $DataDir '*') /setowner '*S-1-5-32-544' /T /Q | Out-Null
-}
-# The agent keeps its state folder out of inheritance; /reset undid it.
-$StateDir = Join-Path $DataDir 'state'
-if (Test-Path -LiteralPath $StateDir) {
-	& icacls.exe $StateDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
-}
-$problems = @(Test-Private $DataDir -Acl)
-if ($problems.Count -gt 0) {
-	$problems | ForEach-Object { Write-Host "croncrow:   $_" }
-	Die "cannot make $DataDir private to SYSTEM and Administrators"
 }
 
 $register = -not (Test-Path $ConfigPath) -or $ForceRegister

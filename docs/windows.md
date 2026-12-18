@@ -69,18 +69,26 @@ therefore create `C:\ProgramData\Croncrow` before the first install and put
 an `agent.yml` in it pointing to their own server, which the service would
 then run as SYSTEM. To prevent this:
 
-- The installer first checks that the folder, and everything in it, is
-  owned by SYSTEM or Administrators and holds no link (junction or symbolic
-  link). If not, it stops and lists what it found. It never keeps or reads
-  a configuration from such a folder.
+- The installer first locks the folder itself: it makes Administrators the
+  owner and keeps only SYSTEM and Administrators in its access list, with
+  nothing inherited from ProgramData. From then on, no other user can add
+  or change anything inside it. It changes nothing on the files and
+  folders inside.
+- Only then does it check the whole folder. Everything inside must already
+  be owned by SYSTEM or Administrators, must be open to nobody else, and
+  must not be a link (junction or symbolic link). The installer never
+  repairs what it finds: re-owning a file someone planted would make it
+  look trusted. If anything fails the check, it stops and lists what it
+  found, and it never reads or keeps a configuration from that folder.
 - With `-Force`, it moves that folder aside to
-  `C:\ProgramData\Croncrow.untrusted-<date>` and starts afresh. It moves the
-  folder rather than deleting it, because a delete would follow the links
-  inside. Look at the folder before you delete it.
-- It then makes Administrators the owner, keeps only SYSTEM and
-  Administrators in the access list with nothing inherited from
-  ProgramData, resets everything inside to inherit just that, and checks the
-  whole folder again.
+  `C:\ProgramData\Croncrow.untrusted-<date>` and creates a new one. It
+  moves the folder rather than deleting it, because a delete would follow
+  the links inside, so look at the old folder before you delete it. The new
+  folder must not exist yet, and it must still be empty once it is locked.
+  Otherwise the installer stops: someone is creating it at the same time.
+- `agent.yml` is kept, or written by registration, only after these steps.
+  Every `icacls` call acts on links themselves (`/L`), never on their
+  targets.
 - The agent checks this too. At every start it refuses an `agent.yml`, or a
   folder holding it, that a non-admin owns or that grants access to anyone
   other than SYSTEM and Administrators. It also refuses a state folder in
