@@ -23,7 +23,7 @@ describe('schedule warnings', () => {
     expect(text({ code: 'date_skips_months', months: [2, 4, 6] })).toBe('Some of these days don’t exist in every month: it doesn’t run in February, April, and June.')
     expect(text({ code: 'dst_skipped', time: '02:30', date: '2027-03-28', timezone: 'Europe/Paris' })).toMatch(/^02:30 in Europe\/Paris .*March 28, 2027/)
     expect(text({ code: 'dst_repeated', time: '02:30', date: '2027-10-31', timezone: 'Europe/Paris' })).toMatch(/twice/)
-    expect(text({ code: 'overlap', median_seconds: 90, interval_seconds: 60 })).toMatch(/take 1 min 30 s, longer than the 1 minute between/)
+    expect(text({ code: 'overlap', median_seconds: 90, interval_seconds: 60 })).toMatch(/take 1\smin 30\ss, longer than the 1 minute between/)
   })
 
   it('translates, and skips codes it does not know', () => {
