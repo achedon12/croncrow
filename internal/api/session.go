@@ -157,13 +157,13 @@ func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 // SetupTokenFile is the file, in the data directory, that holds a
-// generated setup token while no admin account exists.
+// random setup token while no admin account exists.
 const SetupTokenFile = "setup-token"
 
 func (s *Server) setupTokenPath() string { return filepath.Join(s.Config.DataDir, SetupTokenFile) }
 
 // PrepareSetup readies the first-run setup when no admin account exists:
-// the setup token is CRONCROW_SETUP_TOKEN, or a random one generated at
+// the setup token is CRONCROW_SETUP_TOKEN, or a random one drawn at
 // every start (so a token seen in an old log line is useless after a
 // restart) and written to <data dir>/setup-token (0600). It returns the
 // token and whether setup is needed. POST /api/setup requires the token,
@@ -221,7 +221,7 @@ func (s *Server) removeSetupTokenFile() {
 }
 
 // AnnounceSetup tells the operator how to finish the setup. A token taken
-// from CRONCROW_SETUP_TOKEN is never logged. A generated one is printed to
+// from CRONCROW_SETUP_TOKEN is never logged. A random one is printed to
 // out as one plain line (the documented way to find it is `docker logs`),
 // not as a structured log field that log pipelines would index.
 func (s *Server) AnnounceSetup(ctx context.Context, out io.Writer, token string) {

@@ -219,7 +219,7 @@ func TestSetupTokenAndURL(t *testing.T) {
 	e.server.Config.SetupToken = ""
 	tok, needed, err := e.server.PrepareSetup(t.Context())
 	if err != nil || !needed || !strings.HasPrefix(tok, "ccsu_") || len(tok) < 30 {
-		t.Fatalf("generated token = %q %v %v", tok, needed, err)
+		t.Fatalf("random token = %q %v %v", tok, needed, err)
 	}
 	if tok2, _, _ := e.server.PrepareSetup(t.Context()); tok2 == tok {
 		t.Error("tokens are not random")
@@ -260,7 +260,7 @@ func TestSetupTokenAnnouncedFiledAndSingleUse(t *testing.T) {
 		t.Fatal("env token written to a file")
 	}
 
-	// A generated one is printed as one plain line and filed with 0600.
+	// A random one is printed as one plain line and filed with 0600.
 	e.server.Config.SetupToken = ""
 	old, _, err := e.server.PrepareSetup(t.Context())
 	if err != nil {

@@ -95,7 +95,7 @@ proxy, and choose the email address and password of the admin account. There is
 one account in this version.
 
 The setup page only works with the token, so whoever reaches a fresh server
-before you cannot claim it. A new token is generated at every start until the
+before you cannot claim it. A new token is drawn at every start until the
 account exists (a token from an older log line no longer works), and it stops
 working, and its file is deleted, once the account is created. To choose the
 token yourself (for automated installs), set `CRONCROW_SETUP_TOKEN` (16

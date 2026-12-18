@@ -62,7 +62,7 @@ The first release.
 
 - **Setup token**: the first-run setup needs a one-time token, printed in the
   server's log (`docker logs croncrow`) and written to `setup-token` in the
-  data folder, or chosen with `CRONCROW_SETUP_TOKEN`. A new one is generated at
+  data folder, or chosen with `CRONCROW_SETUP_TOKEN`. A new one is drawn at
   every start until the admin account exists. The quick start publishes the
   port on `127.0.0.1` only.
 - **Login protection** that never locks the admin out: limits per address
