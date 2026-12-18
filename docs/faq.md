@@ -46,8 +46,10 @@ example), the install script does not set up a service in this version.
 
 Linux on `amd64`, `arm64` and `armv7` (a Raspberry Pi, for example), with
 Debian cron, cronie or BusyBox crond. That covers Debian, Ubuntu, RHEL and its
-rebuilds, Fedora, Arch and others. macOS, Windows and Kubernetes CronJobs are
-not supported.
+rebuilds, Fedora, Arch and others. Kubernetes CronJobs are discovered by the
+agent running in the cluster ([cluster mode](./kubernetes.md)). macOS and
+Windows are not supported: their jobs can report through
+[push checks](./push-checks.md).
 
 ## How much does it cost to run?
 

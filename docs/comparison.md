@@ -85,5 +85,6 @@ when a run fails or doesn't happen, without connecting to your servers over SSH.
   look at Cronicle or a workflow engine.
 - You monitor a handful of **critical jobs** and are happy to add a ping to
   each: Healthchecks does that very well.
-- Your jobs are **Kubernetes CronJobs**, or run on macOS or Windows: Croncrow
-  doesn't cover them.
+- Your jobs run on macOS or Windows: Croncrow doesn't discover them (push
+  checks can still watch them). Kubernetes CronJobs and Ofelia's Docker jobs
+  are discovered.
