@@ -17,6 +17,7 @@ import (
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
+	"github.com/achedon12/croncrow/internal/version"
 )
 
 // --- DTOs (see docs/api.md) ---------------------------------------------------
@@ -39,7 +40,65 @@ type hostDTO struct {
 	MissedCount       int        `json:"missed_count"`
 	SpoolSize         int        `json:"spool_size"`
 	HeartbeatInterval int        `json:"heartbeat_interval"`
-	Jobs              []jobDTO   `json:"jobs,omitempty"`
+	// AgentOutdated: the agent is older than the server; UpgradeCommand
+	// (set then) reruns the installer, which upgrades it in place.
+	AgentOutdated  bool     `json:"agent_outdated"`
+	UpgradeCommand string   `json:"upgrade_command,omitempty"`
+	Jobs           []jobDTO `json:"jobs,omitempty"`
+}
+
+// semver reads major.minor.patch, ignoring a leading v and a pre-release
+// or build suffix.
+func semver(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || len(p) > 6 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// agentOutdated reports whether an agent's version is older than the
+// server's. Unknown when either is not a release (a development build).
+func agentOutdated(agent, server string) bool {
+	a, ok1 := semver(agent)
+	s, ok2 := semver(server)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range a {
+		if a[i] != s[i] {
+			return a[i] < s[i]
+		}
+	}
+	return false
+}
+
+// UpgradeCommand reruns the installer: with a configuration in place, it
+// only replaces the binary and restarts the service.
+func UpgradeCommand(base string) string {
+	return fmt.Sprintf("curl -fsSL %s | sudo sh", shellQuote(base+"/install.sh"))
+}
+
+// toHost converts a host, with the upgrade command when its agent is older
+// than the server.
+func (s *Server) toHost(r *http.Request, h *store.Host) hostDTO {
+	d := toHost(h)
+	if d.AgentOutdated = agentOutdated(h.AgentVersion, version.Version); d.AgentOutdated {
+		d.UpgradeCommand = UpgradeCommand(s.baseURL(r))
+	}
+	return d
 }
 
 func toHost(h *store.Host) hostDTO {
@@ -259,7 +318,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for i := range hosts {
 		if hosts[i].Offline {
 			hc.Offline++
-			offline = append(offline, toHost(&hosts[i]))
+			offline = append(offline, s.toHost(r, &hosts[i]))
 		} else {
 			hc.Online++
 		}
@@ -318,7 +377,7 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]hostDTO, 0, len(hosts))
 	for i := range hosts {
-		out = append(out, toHost(&hosts[i]))
+		out = append(out, s.toHost(r, &hosts[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -342,7 +401,7 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	d := toHost(h)
+	d := s.toHost(r, h)
 	d.Jobs = make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
 		d.Jobs = append(d.Jobs, s.toJob(r, &jobs[i], false))
