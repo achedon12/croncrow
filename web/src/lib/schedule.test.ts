@@ -25,6 +25,12 @@ describe('humanizeSchedule', () => {
     expect(humanizeSchedule('*-*-* 03:30 extra', 'timer', 'en')).toBeNull()
   })
 
+  it('starts cron weeks on Sunday and systemd weeks on Monday', () => {
+    expect(humanizeSchedule('@weekly', 'cron', 'en')).toBe('Once a week, on Sunday at 00:00')
+    expect(humanizeSchedule('weekly', 'timer', 'en')).toBe('Once a week, on Monday at 00:00')
+    expect(humanizeSchedule('weekly', 'timer', 'fr')).toBe('Une fois par semaine, le lundi à 00:00')
+  })
+
   it('describes anacron periods', () => {
     expect(humanizeSchedule('1', 'anacron', 'en')).toBe('Once a day')
     expect(humanizeSchedule('7', 'anacron', 'en')).toBe('Once every 7 days')
@@ -33,7 +39,7 @@ describe('humanizeSchedule', () => {
 
   it.each([
     ['daily', 'Every day at 00:00'],
-    ['weekly', 'Once a week, on Sunday at 00:00'],
+    ['weekly', 'Once a week, on Monday at 00:00'],
     ['*-*-* 06:00:00', 'Every day at 06:00'],
     ['*-*-* 6:00', 'Every day at 06:00'],
     ['OnCalendar=*-*-* 00,12:00:00', 'Every day at 00:00 and 12:00'],
