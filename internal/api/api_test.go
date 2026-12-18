@@ -923,6 +923,58 @@ func TestBudgetReservationIsAtomicAndBounded(t *testing.T) {
 	}
 }
 
+func TestChannelURLsAreMasked(t *testing.T) {
+	cases := []struct{ typ, in, want string }{
+		{"discord", "https://discord.com/api/webhooks/1234/AbCdEf-token", "https://discord.com/api/webhooks/1234/" + secretMask},
+		{"slack", "https://hooks.slack.com/services/T0/B0/XyZ", "https://hooks.slack.com/services/T0/B0/" + secretMask},
+		{"webhook", "https://user:pw@example.com/hook?token=abc&x=1#frag", "https://" + secretMask + "@example.com/hook?token=" + secretMask + "&x=" + secretMask + "#" + secretMask},
+		{"webhook", "https://example.com/hooks/0123456789abcdef0123/run", "https://example.com/hooks/" + secretMask + "/run"},
+		{"ntfy", "https://ntfy.sh/backups", "https://ntfy.sh/backups"},
+		{"webhook", "::not a url", secretMask},
+	}
+	for _, c := range cases {
+		if got := maskURL(c.in, c.typ); got != c.want {
+			t.Errorf("%s %s: %s, want %s", c.typ, c.in, got, c.want)
+		}
+	}
+
+	e := newEnv(t)
+	e.setup()
+	discord := "https://discord.com/api/webhooks/1234/AbCdEf-token"
+	r := e.do("POST", "/api/channels", map[string]any{"name": "d", "type": "discord", "config": map[string]string{"url": discord}, "events": []string{"failure"}})
+	expect(t, r, 201)
+	var got struct {
+		ID     int64             `json:"id"`
+		Config map[string]string `json:"config"`
+	}
+	r.json(t, &got)
+	if strings.Contains(string(r.body), "AbCdEf") || got.Config["url"] != maskURL(discord, "discord") {
+		t.Fatalf("returned = %s", r.body)
+	}
+	// Sending the masked URL back keeps the stored one; a URL with a
+	// masked part that is not the stored one is refused.
+	path := "/api/channels/" + itoa(got.ID)
+	expect(t, e.do("PUT", path, map[string]any{"name": "d2", "type": "discord", "config": map[string]string{"url": got.Config["url"]}, "events": []string{"failure"}}), 200)
+	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["url"] != discord || ch.Name != "d2" {
+		t.Fatalf("stored = %+v", ch.Config)
+	}
+	expect(t, e.do("PUT", path, map[string]any{"name": "d", "type": "discord", "config": map[string]string{"url": "https://discord.com/api/webhooks/9999/" + secretMask}, "events": []string{"failure"}}), 400)
+
+	// A kept ntfy token stays with its host only.
+	r = e.do("POST", "/api/channels", map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://ntfy.example.com", "topic": "t", "token": "tk_secret"}, "events": []string{"failure"}})
+	expect(t, r, 201)
+	r.json(t, &got)
+	path = "/api/channels/" + itoa(got.ID)
+	expect(t, e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://ntfy.example.com", "topic": "t2", "token": secretMask}, "events": []string{"failure"}}), 200)
+	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["token"] != "tk_secret" {
+		t.Fatal("token not kept for the same host")
+	}
+	expect(t, e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://evil.example.net", "topic": "t2", "token": secretMask}, "events": []string{"failure"}}), 200)
+	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["token"] != "" {
+		t.Fatal("token kept for another host")
+	}
+}
+
 func TestChannelsAndSettings(t *testing.T) {
 	e := newEnv(t)
 	e.setup()

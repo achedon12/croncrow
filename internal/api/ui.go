@@ -541,6 +541,9 @@ func maskChannel(c store.Channel) store.Channel {
 			cfg[k] = secretMask
 		}
 	}
+	if cfg["url"] != "" {
+		cfg["url"] = maskURL(cfg["url"], c.Type)
+	}
 	c.Config = cfg
 	return c
 }
@@ -553,24 +556,44 @@ type channelBody struct {
 	Enabled *bool             `json:"enabled"`
 }
 
-func (b *channelBody) apply(c *store.Channel) {
-	old := c.Config
+// apply copies the body into c. Values sent back masked, as the API
+// returned them, keep the stored ones: a secret field sent as the mask, or
+// the URL sent exactly as masked. A kept ntfy token is dropped when the
+// URL now points to another host, so it is never sent where it was not
+// meant to go.
+func (b *channelBody) apply(c *store.Channel) error {
+	old, oldType := c.Config, c.Type
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
 	c.Config = map[string]string{}
+	keptToken := false
 	for k, v := range b.Config {
-		if v == secretMask && old != nil {
-			v = old[k]
+		v = strings.TrimSpace(v)
+		if old != nil {
+			switch {
+			case v == secretMask:
+				v = old[k]
+				keptToken = keptToken || k == "token"
+			case k == "url" && old["url"] != "" && v == maskURL(old["url"], oldType):
+				v = old["url"]
+			}
+		}
+		if k == "url" && strings.Contains(v, secretMask) {
+			return errors.New("the URL contains a masked part: enter the full URL")
 		}
 		if len(k) <= 64 && len(v) <= 2048 {
-			c.Config[k] = strings.TrimSpace(v)
+			c.Config[k] = v
 		}
+	}
+	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
+		delete(c.Config, "token")
 	}
 	c.Events = b.Events
 	if c.Events == nil {
 		c.Events = []string{}
 	}
 	c.Enabled = b.Enabled == nil || *b.Enabled
+	return nil
 }
 
 func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
@@ -592,7 +615,10 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &store.Channel{}
-	b.apply(c)
+	if err := b.apply(c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := notify.Validate(c); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -630,7 +656,10 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 16*1024, &b) {
 		return
 	}
-	b.apply(c)
+	if err := b.apply(c); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := notify.Validate(c); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

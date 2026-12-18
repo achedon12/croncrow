@@ -171,6 +171,13 @@ recorded in the alerts list and sent to each channel that missed something.
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL). Secrets (`secret`, `token`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
+`url` is returned with its secrets masked the same way: the userinfo
+(`https://••••@host`), every query value (`?token=••••`) and the fragment, the
+last path segment of Discord and Slack webhooks (their token), and any path
+segment of 16 characters or more of other URLs. Sending the URL back exactly as
+returned keeps the stored one; any other URL containing `••••` is refused
+(`400`): the full URL must be entered to change it. An ntfy `token` sent as the
+mask is dropped when the URL's host changes.
 Channels also return `created_at`, `last_sent_at` and `last_error`.
 
 Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
