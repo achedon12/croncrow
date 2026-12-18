@@ -104,6 +104,28 @@ travel unencrypted.
 Publish the server's port on the loopback interface only
 (`127.0.0.1:8080:8080`), so it can't be reached around the proxy.
 
+## The agent's service
+
+The agent runs as root, because it reads every crontab and the system journal
+and, for full tracking, edits crontabs. The systemd unit the install script
+writes confines it to that:
+
+- the whole file system is read-only (`ProtectSystem=strict`, `ProtectHome=read-only`),
+  except its state directory `/var/lib/croncrow` and the crontab files and
+  spools (`/etc/crontab`, `/etc/cron.d`, `/var/spool/cron`, `/etc/crontabs`);
+- it keeps only the capabilities it uses (reading any file, writing a crontab
+  for its owner through `crontab -u`), cannot gain privileges
+  (`NoNewPrivileges`, `RestrictSUIDSGID`), and has its own `/tmp` and no
+  devices;
+- it may only open Unix, IPv4 and IPv6 sockets, cannot touch kernel settings,
+  modules, logs, cgroups, the clock or the hostname, cannot create namespaces,
+  and runs with the system-service system call set, native architecture only,
+  no writable and executable memory, and a 64 MB memory limit.
+
+`systemd-analyze security croncrow-agent` rates it 2.8 ("OK") out of 10. Since
+`/etc` itself is read-only, the agent rewrites `/etc/crontab` in place rather
+than through a temporary file.
+
 ## What full tracking changes
 
 Full tracking is the only change Croncrow makes on a host. For one job, after

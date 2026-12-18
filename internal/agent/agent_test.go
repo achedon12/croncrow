@@ -1243,3 +1243,24 @@ func TestSyslogSourceReadsInChunksAndSkipsHugeLines(t *testing.T) {
 		t.Fatalf("third chunk = %v", got)
 	}
 }
+
+func TestWriteInPlaceKeepsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "crontab")
+	_ = os.WriteFile(p, []byte("a much longer original content\n"), 0o640)
+	before, _ := os.Stat(p)
+	if err := writeInPlace(p, []byte("short\n")); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(p)
+	b, _ := os.ReadFile(p)
+	if string(b) != "short\n" || !os.SameFile(before, after) || after.Mode().Perm() != 0o640 {
+		t.Fatalf("content %q, same inode %v, mode %v", b, os.SameFile(before, after), after.Mode())
+	}
+	target := filepath.Join(dir, "target")
+	_ = os.WriteFile(target, []byte("keep"), 0o600)
+	_ = os.Symlink(target, filepath.Join(dir, "link"))
+	if err := writeInPlace(filepath.Join(dir, "link"), []byte("x")); err == nil {
+		t.Fatal("link followed")
+	}
+}

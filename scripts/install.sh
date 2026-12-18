@@ -202,6 +202,36 @@ RestartSec=10
 User=root
 MemoryMax=64M
 Nice=10
+UMask=0077
+
+# Hardening: the agent only needs to read the system, write its state
+# directory and the crontab files and spool, and connect to the server.
+NoNewPrivileges=yes
+ProtectSystem=strict
+StateDirectory=croncrow
+ReadWritePaths=-/etc/crontab -/etc/cron.d -/var/spool/cron -/etc/crontabs
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+KeyringMode=private
+# Read every file, write crontabs as their owners' (crontab -u), nothing more.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_AUDIT_WRITE
 
 [Install]
 WantedBy=multi-user.target

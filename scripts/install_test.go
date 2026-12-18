@@ -147,3 +147,16 @@ func TestInstallTakesTheTokenFromTheEnvironmentOrAFile(t *testing.T) {
 		t.Fatalf("--token-file: %s", out)
 	}
 }
+
+func TestServiceUnitIsHardened(t *testing.T) {
+	for _, d := range []string{
+		"NoNewPrivileges=yes", "ProtectSystem=strict", "StateDirectory=croncrow",
+		"ReadWritePaths=-/etc/crontab -/etc/cron.d -/var/spool/cron -/etc/crontabs",
+		"ProtectHome=read-only", "PrivateTmp=yes", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
+		"MemoryDenyWriteExecute=yes", "SystemCallArchitectures=native", "RestrictNamespaces=yes", "CapabilityBoundingSet=",
+	} {
+		if !bytes.Contains(InstallSh, []byte("\n"+d)) {
+			t.Errorf("unit lacks %s", d)
+		}
+	}
+}

@@ -258,10 +258,42 @@ func replaceFile(path string, data []byte) error {
 		return err
 	}
 	if err := writeFileAtomic(path, data, info.Mode().Perm()); err != nil {
-		return err
+		// Under the hardened service unit only the crontab files are
+		// writable, not /etc itself: no temporary file next to
+		// /etc/crontab. Rewrite it in place then.
+		if !errors.Is(err, syscall.EROFS) && !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.EPERM) {
+			return err
+		}
+		return writeInPlace(path, data)
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
 		_ = os.Chown(path, int(st.Uid), int(st.Gid))
 	}
 	return nil
+}
+
+// writeInPlace overwrites an existing regular file without following a
+// link, keeping its inode, mode and owner.
+func writeInPlace(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New(path + " is not a regular file")
+	}
+	if err == nil {
+		_, err = f.WriteAt(data, 0)
+	}
+	if err == nil {
+		err = f.Truncate(int64(len(data)))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
