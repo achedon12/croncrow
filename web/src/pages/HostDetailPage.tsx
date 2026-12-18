@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { HeatmapPanel } from '../components/trends/HeatmapPanel'
 import { useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, BellOff, Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
@@ -204,6 +205,7 @@ export function HostDetailPage() {
             </div>
           )}
         </Panel>
+        {jobs.length ? <HeatmapPanel hostId={data.id} /> : null}
       </div>
       {silencing ? <SilenceDialog key={silencing} open onClose={() => setSilencing(0)} target={{ scope: 'host', hostId: data.id, name: data.hostname }} /> : null}
       <ConfirmDialog

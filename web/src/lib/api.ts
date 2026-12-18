@@ -59,6 +59,8 @@ import type {
   TotpSetup,
   TwoFactorMethods,
   TwoFactorState,
+  Trend,
+  Heatmap,
 } from './types'
 import type { PasskeyAssertion } from './passkeys'
 
@@ -202,6 +204,8 @@ export const api = {
     request<RecoveryCodes>('POST', '/api/account/2fa/passkeys', body),
   deletePasskey: (id: number, currentPassword: string) =>
     request<undefined>('DELETE', `/api/account/2fa/passkeys/${id}`, { current_password: currentPassword }),
+  jobTrends: (id: number, days: number) => request<Trend>('GET', `/api/jobs/${id}/trends`, undefined, { days }),
+  hostHeatmap: (id: number, days: number, tz?: string) => request<Heatmap>('GET', `/api/hosts/${id}/heatmap`, undefined, { days, tz }),
   resetUserTwoFactor: (id: number) => request<undefined>('POST', `/api/users/${id}/2fa/reset`),
   logout: () => request<undefined>('POST', '/api/logout'),
   session: () => request<Session>('GET', '/api/session'),

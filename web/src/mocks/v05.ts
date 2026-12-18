@@ -1,5 +1,5 @@
 // Demo data of the 0.5.0 features (two-factor authentication...).
-import type { Passkey } from '../lib/types'
+import type { Heatmap, Passkey, Run, Trend, TrendPoint } from '../lib/types'
 
 /** The two-factor state of the signed-in demo account. */
 export interface MockTwoFactor {
@@ -87,3 +87,74 @@ export function newRecoveryCodes(): string[] {
 
 /** The demo accepts any 6-digit code but 000000, which stands for a wrong one. */
 export const validDemoCode = (code: string) => /^\d{6}$/.test(code.replace(/\s/g, '')) && code.replace(/\s/g, '') !== '000000'
+
+const median = (values: number[]) => {
+  const s = [...values].sort((a, b) => a - b)
+  const n = s.length
+  return n % 2 ? s[(n - 1) / 2]! : (s[n / 2 - 1]! + s[n / 2]!) / 2
+}
+
+/** The server's comparison of a value with the ones before it (median and median absolute deviation). */
+export function anomaly(baseline: number[], v: number, floor: number): '' | 'high' | 'low' {
+  if (baseline.length < 8) return ''
+  const m = median(baseline)
+  const spread = Math.max(1.4826 * median(baseline.map((b) => Math.abs(b - m))), m * 0.05)
+  if (v > m + 4 * spread && v > m * 1.5 && v - m >= floor) return 'high'
+  if (v < m - 4 * spread && v < m / 2 && m - v >= floor) return 'low'
+  return ''
+}
+
+/** Builds a job's trend from its runs, oldest first, like GET /api/jobs/{id}/trends. */
+export function buildTrend(runs: Run[], days: number, now: Date): Trend {
+  const since = now.getTime() - days * 86_400_000
+  const kept = runs
+    .filter((r) => r.status !== 'running' && new Date(r.started_at).getTime() >= since)
+    .sort((a, b) => a.started_at.localeCompare(b.started_at))
+  const durs: number[] = []
+  const sizes: number[] = []
+  let anomalies = 0
+  const points: TrendPoint[] = kept.map((r) => {
+    let durationAnomaly: TrendPoint['duration_anomaly'] = ''
+    let outputAnomaly: TrendPoint['output_anomaly'] = ''
+    if (r.duration_ms !== null) {
+      durationAnomaly = anomaly(durs.slice(-30), r.duration_ms, 1000)
+      durs.push(r.duration_ms)
+    }
+    if (r.status !== 'missed') {
+      outputAnomaly = anomaly(sizes.slice(-30), r.output_size, 512)
+      sizes.push(r.output_size)
+    }
+    if (durationAnomaly || outputAnomaly) anomalies++
+    return {
+      run_id: r.id,
+      started_at: r.started_at,
+      status: r.status,
+      duration_ms: r.duration_ms,
+      output_bytes: r.output_size,
+      duration_anomaly: durationAnomaly,
+      output_anomaly: outputAnomaly,
+    }
+  })
+  return {
+    days,
+    points,
+    duration_median_ms: durs.length ? Math.round(median(durs)) : null,
+    output_median_bytes: sizes.length ? Math.round(median(sizes)) : null,
+    anomalies,
+  }
+}
+
+/** A host's runs and failures by weekday (Monday first) and hour, in UTC. */
+export function buildHeatmap(runs: Run[], days: number, now: Date): Heatmap {
+  const since = now.getTime() - days * 86_400_000
+  const grid = () => Array.from({ length: 7 }, () => Array<number>(24).fill(0))
+  const out: Heatmap = { days, timezone: 'UTC', runs: grid(), failed: grid() }
+  for (const r of runs) {
+    const at = new Date(r.started_at)
+    if (at.getTime() < since) continue
+    const day = (at.getUTCDay() + 6) % 7
+    out.runs[day]![at.getUTCHours()]! += 1
+    if (r.status === 'failed' || r.status === 'missed') out.failed[day]![at.getUTCHours()]! += 1
+  }
+  return out
+}

@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { TrendsPanel } from '../../components/trends/TrendsPanel'
 import { Link, useParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { Archive, BellOff, CalendarClock, ChartColumn, CircleAlert, CirclePause, Eye, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
@@ -371,6 +372,7 @@ export function JobDetailPage() {
           </div>
         </div>
         <RunsPanel job={data} />
+        <TrendsPanel jobId={data.id} />
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             {push ? null : <TrackingCard job={data} host={host} />}

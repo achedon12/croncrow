@@ -852,3 +852,32 @@ export interface StatusPageInput {
   title: string
   items: StatusItem[]
 }
+
+/** A run on a job's trend charts. */
+export interface TrendPoint {
+  run_id: number
+  started_at: string
+  status: RunStatus
+  duration_ms: number | null
+  output_bytes: number
+  /** How the value compares with the job's previous runs. */
+  duration_anomaly: '' | 'high' | 'low'
+  output_anomaly: '' | 'high' | 'low'
+}
+
+/** A job's durations and output sizes over 7, 30 or 90 days. */
+export interface Trend {
+  days: number
+  points: TrendPoint[]
+  duration_median_ms: number | null
+  output_median_bytes: number | null
+  anomalies: number
+}
+
+/** A host's runs and failures by weekday (0: Monday) and hour. */
+export interface Heatmap {
+  days: number
+  timezone: string
+  runs: number[][]
+  failed: number[][]
+}

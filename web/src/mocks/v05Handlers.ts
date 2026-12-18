@@ -1,7 +1,7 @@
 // MSW handlers of the 0.5.0 endpoints (docs/api.md), against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { MockDb } from './db'
-import { DEMO_TOTP_QR, DEMO_TOTP_SECRET, DEMO_TOTP_URL, newRecoveryCodes, twoFactorEnabled, validDemoCode } from './v05'
+import { DEMO_TOTP_QR, DEMO_TOTP_SECRET, DEMO_TOTP_URL, buildHeatmap, buildTrend, newRecoveryCodes, twoFactorEnabled, validDemoCode } from './v05'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
@@ -48,7 +48,32 @@ export function v05Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
   const lastFactor = (after: { totp: boolean; passkeys: number }) =>
     db.state.settings.require_2fa && !after.totp && after.passkeys === 0
 
+  const days = (url: URL) => {
+    const v = url.searchParams.get('days') ?? '30'
+    return ['7', '30', '90'].includes(v) ? Number(v) : null
+  }
+
   return [
+    http.get(
+      '/api/jobs/:id/trends',
+      authed(({ request, params }) => {
+        const d = days(new URL(request.url))
+        if (!d) return error(400, 'days must be 7, 30 or 90')
+        if (!db.job(Number(params.id))) return error(404, 'job not found')
+        return HttpResponse.json(buildTrend(db.runsOf(Number(params.id)), d, db.now()))
+      }),
+    ),
+    http.get(
+      '/api/hosts/:id/heatmap',
+      authed(({ request, params }) => {
+        const d = days(new URL(request.url))
+        if (!d) return error(400, 'days must be 7, 30 or 90')
+        const id = Number(params.id)
+        if (!db.host(id)) return error(404, 'host not found')
+        const runs = db.jobs().filter((j) => j.host_id === id).flatMap((j) => db.runsOf(j.id))
+        return HttpResponse.json(buildHeatmap(runs, d, db.now()))
+      }),
+    ),
     http.post('/api/login/2fa', async ({ request }) => {
       if (!tf().loginPending) return error(410, 'the sign-in expired: enter your password again')
       const body = (await request.json()) as { code?: string; recovery_code?: string }

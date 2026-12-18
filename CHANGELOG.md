@@ -20,6 +20,11 @@ always run on their own at startup; back up the data folder first all the same.
   factors of someone who lost them in **Settings → Users**. Single sign-on
   accounts keep relying on their identity provider. The documentation has a
   Two-factor authentication page.
+- **Trend charts**: each job's page charts the duration and output size of
+  its runs over 7, 30 or 90 days, with the median and the unusual runs
+  marked (much slower, quicker, larger or smaller than the runs before
+  them). Each host's page shows a heatmap of failures and missed runs by
+  weekday and hour.
 
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
   Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,

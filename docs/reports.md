@@ -35,3 +35,18 @@ cannot see further back than the [retention](./storage.md): with the default
 
 Viewers and [API tokens](./api.md#api-tokens) can read reports too
 (`GET /api/reports`, `GET /api/reports.csv`).
+
+## Trends of a job and failures of a host
+
+A job's page has a **Trends** panel: the duration and the output size of
+its runs over the last 7, 30 or 90 days, with their median as a dashed
+line. A red dot marks a run unusually slow or with an unusually large
+output, an amber one a run unusually quick or quiet: compared with the 30
+runs before it, far from their median and spread, and by at least a second
+or 512 bytes. A job that suddenly takes ten times as long, or whose
+output shrinks to nothing, stands out before anything fails.
+
+A host's page has a **Failures by day and hour** heatmap: its failed and
+missed runs over the same periods, by weekday and hour in the digest's time
+zone, which shows when things break (every Monday at 3 a.m., during the
+nightly backup…). Hover a cell for its counts.

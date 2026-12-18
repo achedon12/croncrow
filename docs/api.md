@@ -758,6 +758,25 @@ A rule covers every incident (`all`), those a channel is notified of
 `target_channel_id` too, once per rule and incident, and the timeline says
 so. Muted and silenced jobs are not escalated.
 
+### Trends
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/jobs/{id}/trends?days=` | `{"days","points":[Point],"duration_median_ms","output_median_bytes","anomalies"}` |
+| GET | `/api/hosts/{id}/heatmap?days=&tz=` | `{"days","timezone","runs":[[n]],"failed":[[n]]}` |
+
+`days` is 7, 30 (the default) or 90. A `Point` is a finished run, oldest
+first, at most 2,000 (the latest): `{"run_id","started_at","status",
+"duration_ms","output_bytes","duration_anomaly","output_anomaly"}`. An anomaly
+is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
+before it (at least 8), by their median and median absolute deviation; it is
+marked when it is more than four deviations away, more than 1.5 times (or
+less than half) the median, and at least 1 second or 512 bytes off. Missed
+runs have no output value. The heatmap counts the host's runs and the failed
+or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
+digest's time zone by default). Both are reads, open to viewers and API
+tokens.
+
 ### Reliability reports
 
 | Method | Path | Response |
