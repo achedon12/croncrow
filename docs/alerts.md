@@ -49,6 +49,36 @@ The generic JSON payload is described in the [API reference](./api.md).
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.
 
+## Routing by tag
+
+Admins put **tags** on jobs and hosts, on their pages: short lowercase words
+such as `backups`, `db` or `billing`. A host's tags apply to all its jobs. A
+channel sends everything by default; under **Which jobs** in its settings, it
+can be limited:
+
+- **Only tagged**: the channel sends the alerts of jobs and hosts carrying at
+  least one of these tags, and nothing else;
+- **Except tagged**: the channel never sends the alerts of jobs and hosts
+  carrying one of these tags, even when they match the first list.
+
+A job's alerts carry its own tags and its host's; a host's offline and
+recovery alerts carry the host's tags. A channel limited to some tags never
+gets the alerts that carry none, nor the summaries that are about no job in
+particular ("N notifications suppressed for …"). The events checked on the
+channel still apply on top.
+
+For example, to send backups by email and the rest to Discord:
+
+| Channel | Only tagged | Except tagged |
+|---|---|---|
+| Email to the storage team | `backups` | |
+| Discord `#ops` | | `backups` |
+
+Tag the backup jobs (or the backup server, so all its jobs follow) with
+`backups`: their alerts go by email only, everything else to Discord. Tags
+also filter the jobs list, the overview and the calendar, and a silence can
+cover a tag: every job carrying it and the hosts tagged with it.
+
 ## Avoiding noise
 
 - **Grace period.** A job that sometimes starts late (it waits on a lock, or on
@@ -115,7 +145,8 @@ notification, a new one is recorded in the alerts list but not sent.
 Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
 a database migrated overnight makes its backups fail. A **silence** (a
 maintenance window) mutes the notifications of one job, one host (its own
-alerts and its jobs'), or everything:
+alerts and its jobs'), everything carrying a [tag](#routing-by-tag), or
+everything:
 
 - **for a while**, from now: 1 hour, 4 hours, 24 hours, or until a date and
   time of your choice (a start later than now plans it ahead);

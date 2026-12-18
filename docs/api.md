@@ -23,7 +23,7 @@ curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?s
 
 A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
 `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
-`/api/checks` (without their ping URLs), `/api/calendar` and `/api/silences`,
+`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences` and `/api/tags`,
 and nothing else: never a route that changes something, nor run output,
 settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
@@ -109,7 +109,7 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 
 ### Overview
 
-`GET /api/overview`
+`GET /api/overview?tag=`
 
 ```json
 {
@@ -123,7 +123,9 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 
 `JobRef` is `{"id","host_id","hostname","label","type"}`; `label` is a short
 human name (timer unit, script name, or the first words of the command).
-`recent_failures` holds the last 10 failed runs of the past 7 days.
+`recent_failures` holds the last 10 failed runs of the past 7 days. With
+`?tag=`, everything is limited to the jobs carrying the [tag](#tags) (their own
+or their host's) and to the hosts that carry it or run one of those jobs.
 
 ### Hosts
 
@@ -131,6 +133,7 @@ human name (timer unit, script name, or the first words of the command).
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 
 `Host`:
@@ -139,22 +142,24 @@ human name (timer unit, script name, or the first words of the command).
 plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
 `agent_outdated` (the agent's version is older than the server's; never for a
 development build) with, then, `upgrade_command`: the one-line command that
-reruns the installer on the host to upgrade it.
+reruns the installer on the host to upgrade it. `tags` lists the host's
+[tags](#tags), which all its jobs carry too.
 
 ### Jobs
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/jobs?host=&type=&status=&q=&page=&per_page=` | | paginated `Job` |
+| GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?}` | `Job`; `grace_minutes: null` goes back to the default |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,
-`failing`, `missed`, `running`, `unknown`. `q` searches the command, unit, user and
+`failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
+tag, their own or through their host. `q` searches the command, unit, user and
 host name.
 
 `Job`:
@@ -181,7 +186,8 @@ for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
 the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 (of the last 20 finished runs). `schedule_warnings` lists the
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
-schedule (`[]` for everything else). `next_run_at` is computed
+schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
+`effective_tags` those and its host's, sorted. `next_run_at` is computed
 from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
 host's zone); for timers it is the next elapse reported by systemd. Only
 `GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
@@ -238,6 +244,27 @@ answers of `PATCH` and of the push check routes), not in the lists.
 `@daily`-style shortcut, not `@reboot`, at most 200 characters) or an unknown
 time zone (UTC by default).
 
+### Tags
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/tags` | `[{"tag","jobs","hosts"}]`, sorted by tag |
+
+Admins tag jobs (`PATCH /api/jobs/{id}`) and hosts (`PATCH /api/hosts/{id}`);
+a host's tags apply to all its jobs. A tag is 1 to 32 characters: lowercase
+letters, digits, `-` and `_`, starting with a letter or a digit (`backups`,
+`project-x`, `eu_west`). Input is trimmed and lowercased, duplicates are
+dropped; at most 10 tags per job and per host. Anything else answers `400`.
+`GET /api/tags` lists the tags in use: `jobs` counts the jobs carrying the
+tag, their own or through their host, `hosts` the hosts tagged with it.
+
+Tags filter the jobs list, the overview and the calendar (`?tag=`), scope
+[silences](#silences) (`"scope":"tag"`) and route notifications: a channel's
+`tags` and `exclude_tags` (see [Alerts](./alerts.md#routing-by-tag)). A job's
+tags are kept by its id: a job that disappears from the inventory and comes
+back under another key (its line moved to another file, for example) starts
+without tags.
+
 ### Badges
 
 | Method | Path | Response |
@@ -252,7 +279,7 @@ time zone (UTC by default).
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/api/calendar?hours=24\|168` | `Calendar` |
+| GET | `/api/calendar?hours=24\|168&tag=` | `Calendar` (with `tag`, only the jobs carrying it) |
 
 `Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
 "jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
@@ -342,7 +369,11 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
+"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled",
+"tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
+jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
+those carrying one of them; both are validated like [tags](#tags), a tag
+cannot be in both lists, and left out they are empty.
 `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
@@ -398,16 +429,17 @@ sends, `last` the one last sent. Session only.
 | DELETE | `/api/silences/{id}` | | `204`, ends it now |
 
 A silence mutes notifications (alerts are still recorded, with
-`silenced: true`). Body: `{"scope":"all"|"host"|"job","host_id"?,"job_id"?,"reason"?}`
+`silenced: true`). Body: `{"scope":"all"|"host"|"job"|"tag","host_id"?,"job_id"?,"tag"?,"reason"?}`
 and either a one-off window, `"duration_minutes"` (1 to 527040) or
 `"ends_at"` (at most a year ahead), with an optional future `"starts_at"`; or
 a weekly one, `"weekly":{"days":[0…6],"start":"HH:MM","duration_minutes",
 "timezone"}` (days from 0 = Sunday, duration 1 to 10080 minutes, an IANA time
 zone, UTC by default). A host silence covers the host's own alerts and those
-of its jobs. `reason` is at most 200 characters; a server holds at most 200
+of its jobs. A tag silence covers every job carrying the tag (its own or its
+host's) and the hosts tagged with it. `reason` is at most 200 characters; a server holds at most 200
 silences (`409`).
 
-`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"reason",
+`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"tag"?,"reason",
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
 "created_at"}`: `window_start` and `window_end` are the window open now, or the
 next one (`null` once `ended`).
