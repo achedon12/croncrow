@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -203,7 +204,8 @@ func TestMissedTimer(t *testing.T) {
 
 func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
 	e := setup(t)
-	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/opt/backup.sh"}})
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Source: "/etc/cron.d/backup",
+		Command: `PGPASSWORD=hunter2 /opt/backup.sh -H "Authorization: Bearer tok" https://u:pw@db/x?token=abc`}})
 	j := e.job(t, "a")
 	fail := func(id string) {
 		code := 3
@@ -222,6 +224,15 @@ func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
 	}
 	if e.hook.msgs[0].Title != "backup failed on db-1" {
 		t.Errorf("title = %q", e.hook.msgs[0].Title)
+	}
+	text := e.hook.msgs[0].Title + e.hook.msgs[0].Text
+	for _, secret := range []string{"hunter2", "tok", "pw@", "abc", "PGPASSWORD"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("alert leaks %q: %s", secret, text)
+		}
+	}
+	if !strings.Contains(text, "Schedule: * * * * *") || !strings.Contains(text, "Source: /etc/cron.d/backup") || e.hook.msgs[0].URL == "" {
+		t.Errorf("alert lacks context: %s (url %q)", text, e.hook.msgs[0].URL)
 	}
 	// Muted jobs record alerts but do not notify.
 	_ = e.s.SetJobMuted(ctx, j.ID, true)

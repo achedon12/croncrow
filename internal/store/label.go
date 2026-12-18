@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/redact"
 )
 
 // skipWords are shell words that do not name what a command does.
@@ -43,6 +44,7 @@ func base(w string) string {
 // "/usr/local/bin/vacuum.sh --all" -> "vacuum",
 // "cd / && run-parts --report /etc/cron.hourly" -> "run-parts cron.hourly".
 func CommandLabel(cmd string) string {
+	cmd = redact.Command(cmd)
 	words := strings.Fields(cmd)
 	for i := 0; i < len(words); i++ {
 		w := words[i]

@@ -191,6 +191,22 @@ func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
 
 func jobLink(j *store.Job) string { return fmt.Sprintf("/jobs/%d", j.ID) }
 
+// jobContext describes a job for outbound alerts. The command itself is
+// left out: it can hold secrets and alerts leave the server.
+func jobContext(j *store.Job) string {
+	parts := []string{"Host: " + j.Hostname}
+	if j.Schedule != "" {
+		parts = append(parts, "Schedule: "+j.Schedule)
+	}
+	switch {
+	case j.Unit != "":
+		parts = append(parts, "Unit: "+j.Unit)
+	case j.Source != "":
+		parts = append(parts, "Source: "+j.Source)
+	}
+	return strings.Join(parts, "\n")
+}
+
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
@@ -207,7 +223,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		m.raise(ctx, &store.Alert{
 			Type: store.AlertFailure, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
 			Title:   fmt.Sprintf("%s failed on %s", job.Label(), job.Hostname),
-			Message: fmt.Sprintf("%s failed%s at %s.\nCommand: %s", job.Label(), code, run.StartedAt.Format(time.RFC3339), job.Command),
+			Message: fmt.Sprintf("%s failed%s at %s.\n%s", job.Label(), code, run.StartedAt.Format(time.RFC3339), jobContext(job)),
 		}, !job.Muted, jobLink(job))
 	case store.StatusSuccess, store.StatusUnknown:
 		if job.AlertState == "ok" || job.AlertState == "" {
@@ -218,7 +234,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		m.raise(ctx, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
 			Title:   fmt.Sprintf("%s recovered on %s", job.Label(), job.Hostname),
-			Message: fmt.Sprintf("%s ran again at %s.", job.Label(), run.StartedAt.Format(time.RFC3339)),
+			Message: fmt.Sprintf("%s ran again at %s.\n%s", job.Label(), run.StartedAt.Format(time.RFC3339), jobContext(job)),
 		}, !job.Muted, jobLink(job))
 	}
 }
@@ -402,6 +418,6 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	m.raise(ctx, &store.Alert{
 		Type: store.AlertMissed, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
 		Title:   fmt.Sprintf("%s missed a run on %s", j.Label(), j.Hostname),
-		Message: fmt.Sprintf("%s was expected at %s (%s) and did not start.", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), j.Schedule),
+		Message: fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
 	}, !j.Muted, jobLink(j))
 }
