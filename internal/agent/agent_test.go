@@ -1115,6 +1115,8 @@ func TestInboxDrainsTheOldFlatLayoutOnce(t *testing.T) {
 	a.Cycle(context.Background())
 	if os.Geteuid() == 0 {
 		a.LookupUser = func(uint32) string { return "root" }
+	} else {
+		a.LookupUser = func(uint32) string { return "postgres" }
 	}
 	parent := a.Inbox.Dir
 	// Written by an older wrapper before the daemon started.
