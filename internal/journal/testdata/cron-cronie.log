@@ -1,0 +1,12 @@
+Dec 18 10:01:01 db-1 CROND[3101]: (root) CMD (run-parts /etc/cron.hourly)
+Dec 18 10:01:01 db-1 run-parts[3104]: (/etc/cron.hourly) starting 0anacron
+Dec 18 10:01:01 db-1 anacron[3110]: Anacron started on 2026-12-18
+Dec 18 10:01:01 db-1 run-parts[3112]: (/etc/cron.hourly) finished 0anacron
+Dec 18 10:01:01 db-1 CROND[3101]: (root) CMDEND (run-parts /etc/cron.hourly)
+Dec 18 10:05:01 db-1 anacron[3110]: Job `cron.daily' started
+Dec 18 10:05:01 db-1 run-parts[3120]: (/etc/cron.daily) starting logrotate
+Dec 18 10:05:02 db-1 run-parts[3125]: (/etc/cron.daily) finished logrotate
+Dec 18 10:05:02 db-1 anacron[3110]: Job `cron.daily' terminated
+Dec 18 10:25:01 db-1 anacron[3110]: Job `backup.check' started
+Dec 18 10:25:09 db-1 anacron[3110]: Job `backup.check' terminated (exit status: 2) (mailing output)
+Dec 18 10:45:01 db-1 crond[3300]: USER root pid 3301 cmd run-parts /etc/periodic/15min
