@@ -222,9 +222,16 @@ func (st *configState) channelName(id int64) string {
 
 // --- secrets ----------------------------------------------------------------------
 
-// secretConfig reports whether a channel config value is a secret: a
-// value the API masks (tokens, header values, a URL with a masked part).
-func secretConfig(typ, key, value string) bool {
+// urlIsCredential lists the channel types whose URL is the credential
+// itself (anyone holding it can post); for the others it is the address
+// of a server, and their secrets are separate keys.
+var urlIsCredential = map[string]bool{notify.TypeWebhook: true, notify.TypeDiscord: true, notify.TypeSlack: true}
+
+// secretKey reports whether a config key of a channel type holds a
+// secret: tokens, header values, and the URL of the types whose URL is
+// the credential. Only these keys are exported as references, and only
+// these may take one on import.
+func secretKey(typ, key string) bool {
 	for _, k := range notify.SecretKeys {
 		if key == k {
 			return true
@@ -234,54 +241,54 @@ func secretConfig(typ, key, value string) bool {
 	case notify.KeyHeaders:
 		return true
 	case "url":
-		return notify.SecretURL(typ) || maskURL(value, typ) != value
+		return notify.SecretURL(typ) || urlIsCredential[typ]
 	}
 	return false
 }
 
+// shownMasked reports whether the API masks a value, wholly or in part:
+// secret keys, and URLs with a masked part. The diff never shows them.
+func shownMasked(typ, key, value string) bool {
+	return secretKey(typ, key) || key == "url" && value != "" && maskURL(value, typ) != value
+}
+
 var envNamePart = regexp.MustCompile(`[^A-Z0-9]+`)
 
-// secretRef is the reference a secret is exported as.
+// secretRef is the reference a channel's secret is exported as: its name
+// says the channel and the key.
 func secretRef(channel, key string) string {
 	name := strings.Trim(envNamePart.ReplaceAllString(strings.ToUpper(channel+"_"+key), "_"), "_")
 	return "${" + configEnvPrefix + name + "}"
 }
 
-var envRef = regexp.MustCompile(`\$\{([^}]*)\}`)
+// envRef is a whole value that is a reference.
+var envRef = regexp.MustCompile(`^\$\{(CRONCROW_CFG_[A-Z0-9_]{1,100})\}$`)
 
-// resolveRefs replaces the ${CRONCROW_CFG_…} references of a value with
-// the server's environment. Only variables named CRONCROW_CFG_… can be
-// read, so a file cannot pull any other variable (such as the secret key)
-// into a URL that leaves the server; an unset one is an error.
-func resolveRefs(v string, lookup func(string) (string, bool)) (string, error) {
-	var bad error
-	out := envRef.ReplaceAllStringFunc(v, func(m string) string {
-		name := m[2 : len(m)-1]
-		if !strings.HasPrefix(name, configEnvPrefix) || !validEnvName(name) {
-			if bad == nil {
-				bad = fmt.Errorf("${%s}: only variables named %s… can be used", shorten(name, 64), configEnvPrefix)
-			}
-			return ""
-		}
-		val, ok := lookup(name)
-		if !ok {
-			if bad == nil {
-				bad = fmt.Errorf("${%s} is not set in the server's environment", name)
-			}
-			return ""
-		}
-		return val
-	})
-	return out, bad
-}
-
-func validEnvName(name string) bool {
-	for _, r := range name {
-		if !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_') {
-			return false
-		}
+// resolveRef reads the value of a channel config key in a file. A value
+// holding "${" must be a reference and nothing else, on a secret key,
+// named after its channel and key (the reference the export writes), so a
+// file can neither pull another variable of the server's environment (or
+// another channel's secret) nor send it somewhere by putting it in a
+// URL or a field the interface shows. An unset variable is an error.
+func resolveRef(channel, typ, key, v string, lookup func(string) (string, bool)) (string, error) {
+	if !strings.Contains(v, "${") {
+		return v, nil
 	}
-	return len(name) <= 128
+	m := envRef.FindStringSubmatch(v)
+	if m == nil {
+		return "", fmt.Errorf("a reference must be the whole value, ${%s<NAME>} (letters A-Z, digits and _)", configEnvPrefix)
+	}
+	if !secretKey(typ, key) {
+		return "", fmt.Errorf("references are only taken by secret fields, not by %s of a %s channel", key, typ)
+	}
+	if want := secretRef(channel, key); v != want {
+		return "", fmt.Errorf("the reference for this field must be %s", want)
+	}
+	val, ok := lookup(m[1])
+	if !ok {
+		return "", fmt.Errorf("${%s} is not set in the server's environment", m[1])
+	}
+	return val, nil
 }
 
 // --- export -----------------------------------------------------------------------
@@ -310,8 +317,13 @@ func (st *configState) export(now time.Time) *configFile {
 			if v == "" {
 				continue
 			}
-			if secretConfig(c.Type, k, v) {
+			switch {
+			case secretKey(c.Type, k):
 				v = secretRef(c.Name, k)
+			case k == "url" && maskURL(v, c.Type) != v:
+				// A server address with a token in it: exported as the API
+				// shows it, which an import of the same channel keeps.
+				v = maskURL(v, c.Type)
 			}
 			cc.Config[k] = v
 		}
@@ -642,7 +654,7 @@ func (p *configPlan) planChannels(st *configState, list []configChannel, prune b
 		b := channelBody{Name: cc.Name, Type: cc.Type, Events: cc.Events, Tags: cc.Tags, ExcludeTags: cc.ExcludeTags, Enabled: cc.Enabled, Config: map[string]string{}}
 		failed := false
 		for k, v := range cc.Config {
-			val, err := resolveRefs(v, lookup)
+			val, err := resolveRef(strings.TrimSpace(cc.Name), cc.Type, k, v, lookup)
 			if err != nil {
 				p.problem(where+": config."+k, err)
 				failed = true
@@ -661,7 +673,7 @@ func (p *configPlan) planChannels(st *configState, list []configChannel, prune b
 				cfg[k] = v
 				// A secret left out keeps the server's value: sent masked,
 				// as the API would get it back.
-				if _, given := b.Config[k]; !given && v != "" && cc.Type == old.Type && secretConfig(old.Type, k, v) {
+				if _, given := b.Config[k]; !given && v != "" && cc.Type == old.Type && secretKey(old.Type, k) {
 					switch k {
 					case "url":
 						b.Config[k] = maskURL(v, old.Type)
@@ -708,7 +720,7 @@ func (p *configPlan) planChannels(st *configState, list []configChannel, prune b
 			if ov == nv {
 				continue
 			}
-			if secretConfig(old.Type, k, ov) || secretConfig(c.Type, k, nv) {
+			if shownMasked(old.Type, k, ov) || shownMasked(c.Type, k, nv) {
 				fields = append(fields, fieldChange{Field: "config." + k, Secret: true})
 				continue
 			}
