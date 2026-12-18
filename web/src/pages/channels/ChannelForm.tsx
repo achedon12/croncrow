@@ -10,7 +10,8 @@ import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form'
 import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
-import { ALERT_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, isHttpUrl } from '../../lib/channels'
+import { ALERT_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, isHttpUrl, parseUserIds } from '../../lib/channels'
+import { WebPushRecipients } from './WebPushRecipients'
 
 interface ChannelFormProps {
   open: boolean
@@ -31,6 +32,8 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
   const [events, setEvents] = useState<AlertEvent[]>(channel?.events ?? ['failure', 'missed', 'host_offline'])
   const [enabled, setEnabled] = useState(channel?.enabled ?? true)
   const [errors, setErrors] = useState<Errors>({})
+  const [pushUsers, setPushUsers] = useState(() => parseUserIds(channel?.config.users))
+  const [pushChosen, setPushChosen] = useState(() => pushUsers.length > 0)
   const settings = useSettings()
 
   const save = useMutation({
@@ -56,6 +59,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (field.required && !value) next[field.key] = t('channels.required')
       else if (field.type === 'url' && value && !isHttpUrl(value)) next[field.key] = t('channels.invalidUrl')
     }
+    if (type === 'webpush' && pushChosen && !pushUsers.length) next.users = t('channels.webpushNoUser')
     if (!events.length) next.events = t('channels.noEvents')
     setErrors(next)
     const first = Object.keys(next)[0]
@@ -70,6 +74,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
     }
+    if (type === 'webpush' && pushChosen) cleanConfig.users = pushUsers.join(',')
     save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled })
   }
 
@@ -155,6 +160,10 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
             </Field>
           )
         })}
+
+        {type === 'webpush' ? (
+          <WebPushRecipients chosen={pushChosen} onChosen={setPushChosen} users={pushUsers} onUsers={setPushUsers} error={errors.users} />
+        ) : null}
 
         <fieldset>
           <legend className="text-13 font-medium text-fg">{t('channels.events')}</legend>

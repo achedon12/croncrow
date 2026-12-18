@@ -8,7 +8,10 @@ import { HOSTS, JOBS, nextRuns } from './fixtures'
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
 
-const SELF_SERVICE = new Set(['/api/account', '/api/logout'])
+const SELF_SERVICE = new Set(['/api/account', '/api/logout', '/api/push/subscriptions'])
+/** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
+export const MOCK_VAPID_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
+const PUSH_PER_USER = 20
 
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
@@ -52,7 +55,8 @@ export function createHandlers(db: MockDb) {
         return error(403, 'invalid CSRF token')
       }
       // Viewers only read, and change their own account.
-      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(new URL(info.request.url).pathname)) {
+      const path = new URL(info.request.url).pathname
+      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/')) {
         return error(403, 'this account can only read')
       }
       return resolver(info)
@@ -70,6 +74,8 @@ export function createHandlers(db: MockDb) {
   }
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
+  /** The signed-in account. */
+  const me = () => db.state.users[0]?.id ?? 1
 
   /** What the statistics ping would send, as the settings page shows it. */
   const statsState = (): StatsState => {
@@ -457,6 +463,70 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
+    http.get('/api/push/key', authed(() => HttpResponse.json({ public_key: MOCK_VAPID_KEY, subject_set: db.state.settings.public_url.startsWith('https://') }))),
+    http.get('/api/push/subscriptions', authed(() => HttpResponse.json(db.state.pushDevices.filter((d) => d.user_id === me()).map((d) => ({ ...d }))))),
+    http.post(
+      '/api/push/subscriptions',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as { endpoint?: string; keys?: { p256dh?: string; auth?: string }; label?: string }
+        const endpoint = body.endpoint ?? ''
+        if (!endpoint.startsWith('https://') || endpoint.length > 2048) return error(400, 'endpoint must be an https URL')
+        if ((body.keys?.p256dh ?? '').replace(/=+$/, '').length !== 87) return error(400, 'keys.p256dh must be a P-256 public key (65 bytes, base64url)')
+        if ((body.keys?.auth ?? '').replace(/=+$/, '').length !== 22) return error(400, 'keys.auth must be 16 bytes, base64url')
+        const label = (body.label ?? '').trim().slice(0, 100) || 'This browser'
+        const existing = db.state.pushDevices.find((d) => d.endpoint === endpoint)
+        if (existing) {
+          Object.assign(existing, { user_id: me(), label, failures: 0 })
+          db.save()
+          return HttpResponse.json(existing, { status: 201 })
+        }
+        if (db.state.pushDevices.filter((d) => d.user_id === me()).length >= PUSH_PER_USER) {
+          return error(409, 'too many devices: remove one first (at most 20 per account, 1000 per server)')
+        }
+        const device = {
+          id: db.nextId(),
+          user_id: me(),
+          label,
+          endpoint,
+          service: new URL(endpoint).host,
+          created_at: db.now().toISOString(),
+          last_success_at: null,
+          failures: 0,
+        }
+        db.state.pushDevices.push(device)
+        db.save()
+        return HttpResponse.json(device, { status: 201 })
+      }),
+    ),
+    http.delete(
+      '/api/push/subscriptions/:id',
+      authed(({ params }) => {
+        const before = db.state.pushDevices.length
+        db.state.pushDevices = db.state.pushDevices.filter((d) => !(d.id === id(params) && d.user_id === me()))
+        if (db.state.pushDevices.length === before) return error(404, 'device not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+    http.get(
+      '/api/push/all-subscriptions',
+      adminOnly(() =>
+        HttpResponse.json(
+          db.state.pushDevices.map(({ endpoint: _endpoint, ...d }) => ({ ...d, user_email: db.state.users.find((u) => u.id === d.user_id)?.email ?? '' })),
+        ),
+      ),
+    ),
+    http.delete(
+      '/api/push/all-subscriptions/:id',
+      adminOnly(({ params }) => {
+        const before = db.state.pushDevices.length
+        db.state.pushDevices = db.state.pushDevices.filter((d) => d.id !== id(params))
+        if (db.state.pushDevices.length === before) return error(404, 'device not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
     http.get('/api/api-tokens', adminOnly(() => HttpResponse.json(db.state.apiTokens))),
     http.post(
       '/api/api-tokens',
@@ -572,6 +642,12 @@ export function createHandlers(db: MockDb) {
         if (!channel) return error(404, 'channel not found')
         if (channel.type === 'email' && !db.state.settings.smtp_configured) {
           return error(502, 'the notification could not be delivered')
+        }
+        if (channel.type === 'webpush') {
+          const chosen = (channel.config.users ?? '').split(',').filter(Boolean).map(Number)
+          if (!db.state.pushDevices.some((d) => !chosen.length || chosen.includes(d.user_id))) {
+            return error(502, 'no device has turned notifications on for this channel')
+          }
         }
         return new HttpResponse(null, { status: 204 })
       }),

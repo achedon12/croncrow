@@ -6,7 +6,7 @@ export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
-export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover'
+export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover' | 'webpush'
 
 export interface Paginated<T> {
   items: T[]
@@ -316,6 +316,29 @@ export interface Calendar {
   to: string
   truncated: boolean
   hosts: CalendarHost[]
+}
+
+/** The server's VAPID public key, for PushManager.subscribe. */
+export interface PushKey {
+  public_key: string
+  /** A contact for push services is set (CRONCROW_WEBPUSH_SUBJECT or an https public URL); Safari needs one. */
+  subject_set: boolean
+}
+
+/** A browser that turned web push notifications on. */
+export interface PushDevice {
+  id: number
+  label: string
+  /** Only in the caller's own list. */
+  endpoint?: string
+  /** The push service's host (fcm.googleapis.com, web.push.apple.com…). */
+  service: string
+  user_id: number
+  /** Only in the admins' list of every device. */
+  user_email?: string
+  created_at: string
+  last_success_at: string | null
+  failures: number
 }
 
 export interface ApiToken {

@@ -10,6 +10,7 @@ import type {
   Job,
   JobDetail,
   Overview,
+  PushDevice,
   Role,
   Settings,
   User,
@@ -83,6 +84,8 @@ export interface MockState {
   role: Role
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { password: string })[]
+  /** Browsers with web push on, every account's. */
+  pushDevices: (Omit<PushDevice, 'user_email' | 'endpoint'> & { endpoint: string })[]
 }
 
 function randomToken(length: number) {
@@ -112,7 +115,17 @@ export function freshState(now: Date, ready = false): MockState {
     stats: { enabled: true, notice: true },
     role: 'admin',
     users: initialUsers(now),
+    pushDevices: initialPushDevices(now),
   }
+}
+
+/** Two colleagues' phones, so the admins' list of devices is not empty. */
+function initialPushDevices(now: Date): MockState['pushDevices'] {
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+  return [
+    { id: 801, user_id: 2, label: 'Chrome on Android', endpoint: 'https://fcm.googleapis.com/fcm/send/demo-oncall', service: 'fcm.googleapis.com', created_at: ago(12), last_success_at: ago(0.2), failures: 0 },
+    { id: 802, user_id: 3, label: 'Safari on iPhone', endpoint: 'https://web.push.apple.com/demo-dev-team', service: 'web.push.apple.com', created_at: ago(5), last_success_at: ago(1.5), failures: 0 },
+  ]
 }
 
 function initialUsers(now: Date): MockState['users'] {
