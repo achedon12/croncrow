@@ -17,7 +17,7 @@ const TokenEnv = "CRONCROW_TOKEN"
 func EnrollmentToken(flagValue, file string, getenv func(string) string, stdin io.Reader) (string, error) {
 	tok := flagValue
 	if tok == "" && file != "" {
-		var r io.Reader = stdin
+		r := stdin
 		if file != "-" {
 			f, err := os.Open(file)
 			if err != nil {

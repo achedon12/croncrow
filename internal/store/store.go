@@ -99,7 +99,7 @@ func (s *Store) applyMigration(ctx context.Context, version int, body string) er
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	rebuild := strings.HasPrefix(body, noForeignKeys)
 	if rebuild {
 		if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
