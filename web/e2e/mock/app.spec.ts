@@ -122,11 +122,11 @@ test.describe('against the mock API', () => {
     await form.getByRole('button', { name: 'Create Token' }).click()
 
     const created = page.getByRole('dialog', { name: 'Token created' })
-    await expect(created.getByTestId('install-command')).toContainText("| sudo CRONCROW_TOKEN='ccen_")
+    await expect(created.getByTestId('install-command')).toContainText("| CRONCROW_TOKEN='ccen_")
     await created.getByRole('button', { name: 'Copy' }).first().click()
     await expect(created.getByRole('button', { name: 'Copied' })).toBeVisible()
     const clip = await page.evaluate(() => navigator.clipboard.readText())
-    expect(clip).toMatch(/^curl -fsSL '.*\/install\.sh' \| sudo CRONCROW_TOKEN='ccen_\w+' sh$/)
+    expect(clip).toMatch(/^curl -fsSL '.*\/install\.sh' \| CRONCROW_TOKEN='ccen_\w+' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server '.*'$/)
     await created.getByRole('button', { name: 'Done' }).click()
     await expect(page.getByRole('main')).toContainText('Staging')
     await expect(page.getByRole('main')).toContainText('0 of 4')
