@@ -171,6 +171,10 @@ func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if err := s.Store.RecordAgentUpdate(r.Context(), id, req.Host, req.Update, time.Now()); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	if wasOffline {
 		if h, err := s.Store.HostByID(r.Context(), id); err == nil {
 			s.Monitor.OnHostBack(r.Context(), h)

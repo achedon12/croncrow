@@ -302,10 +302,14 @@ func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protoc
 	if err := s.expireRunNow(ctx, hostID, now); err != nil {
 		return nil, err
 	}
+	if err := s.expireAgentUpdate(ctx, hostID, now); err != nil {
+		return nil, err
+	}
 	// Full tracking changes are sent again when no result came back within
-	// 10 minutes; a run now is sent once, never twice.
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, type, job_key, enabled FROM instructions
-		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR (delivered_at < ? AND type != 'run_now')) ORDER BY id LIMIT ?`, hostID, now-600, protocol.MaxInstructions)
+	// 10 minutes; a run now or a self-update is sent once, never twice.
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, type, job_key, enabled, version FROM instructions
+		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR (delivered_at < ? AND type NOT IN ('run_now', 'self_update')))
+		ORDER BY id LIMIT ?`, hostID, now-600, protocol.MaxInstructions)
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +317,7 @@ func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protoc
 	for rows.Next() {
 		var in protocol.Instruction
 		var en int
-		if err := rows.Scan(&in.ID, &in.Type, &in.JobKey, &en); err != nil {
+		if err := rows.Scan(&in.ID, &in.Type, &in.JobKey, &en, &in.Version); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -346,6 +350,9 @@ func (s *Store) CompleteInstruction(ctx context.Context, hostID, id int64, ok bo
 	}
 	if _, err := s.DB.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = ?, error = ? WHERE id = ?`, time.Now().Unix(), b2i(ok), msg, id); err != nil {
 		return err
+	}
+	if typ == protocol.InstructionSelfUpdate && !ok {
+		return s.failAgentUpdate(ctx, hostID, msg)
 	}
 	if jobID.Valid && typ == protocol.InstructionFullTracking {
 		if ok {

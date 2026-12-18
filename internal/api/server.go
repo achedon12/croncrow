@@ -150,6 +150,8 @@ func (s *Server) routes() []route {
 		{"GET /api/hosts/{id}", accessRead, s.getHost},
 		{"PATCH /api/hosts/{id}", accessAdmin, s.patchHost},
 		{"DELETE /api/hosts/{id}", accessAdmin, s.deleteHost},
+		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
+		{"POST /api/hosts/{id}/agent-update", accessAdmin, s.requestAgentUpdate},
 		{"GET /api/tags", accessRead, s.listTags},
 		{"GET /api/jobs", accessRead, s.listJobs},
 		{"GET /api/jobs/{id}", accessRead, s.getJob},
