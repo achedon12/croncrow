@@ -67,6 +67,10 @@ updates:
   - package-ecosystem: docker
     directory: "/"
     target-branch: develop
+    ignore:
+      # Node: only even-numbered LTS releases.
+      - dependency-name: node
+        versions: ["25.x", "27.x", "29.x"]
     cooldown:
       default-days: 7
     schedule:
