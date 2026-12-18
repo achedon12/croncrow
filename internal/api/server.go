@@ -90,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/jobs/{id}", s.authed(s.patchJob))
 	mux.Handle("POST /api/jobs/{id}/full-tracking", s.authed(s.fullTracking))
 	mux.Handle("GET /api/jobs/{id}/runs", s.readable(s.listRuns))
+	mux.Handle("GET /api/jobs/{id}/runs.csv", s.readable(s.runsCSV))
 	mux.Handle("GET /api/runs/{id}", s.authed(s.getRun))
 	mux.Handle("GET /api/alerts", s.readable(s.listAlerts))
 	mux.Handle("GET /api/channels", s.authed(s.listChannels))
