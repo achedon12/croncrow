@@ -217,11 +217,13 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
 `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
-`{"url","topic","token"?}` (or the topic in the URL). Secrets (`secret`, `token`)
+`{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
+gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
+pushover `{"token","user_key"}`. Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -229,13 +231,17 @@ last path segment of Discord and Slack webhooks (their token), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
-mask is dropped when the URL's host changes.
+mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
+masked value is kept when the channel's type changes.
 Channels also return `created_at`, `last_sent_at` and `last_error`.
 
 Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
 with a `secret`, the body is signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
-`Title`, `Tags`, `Priority` and `Click` headers.
+`Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
+Pushover get a text message through their own APIs (`sendMessage`, `/message`,
+`m.room.message`, `/1/messages.json`); those requests go through the same
+address checks.
 
 Outbound requests check the resolved address at connect time. Always refused:
 unspecified, multicast, link-local (169.254.0.0/16, fe80::/10, where cloud

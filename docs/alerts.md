@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP) or webhooks in generic JSON, Discord, Slack and ntfy formats.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix and Pushover.
 ---
 
 # Alerts
@@ -36,6 +36,18 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 | **ntfy** | A topic on [ntfy.sh](https://ntfy.sh) or on your own ntfy server, for push notifications on a phone. |
 
 The generic JSON payload is described in the [API reference](./api.md).
+
+### Push services
+
+| Service | What it needs |
+|---|---|
+| **Telegram** | A bot token from [@BotFather](https://t.me/BotFather) (`123456:ABC…`) and the chat to write to: a numeric chat id (negative for groups; send a message to the bot, then read it from `https://api.telegram.org/bot<token>/getUpdates`) or a public `@channel` name where the bot is an administrator. |
+| **Gotify** | Your Gotify server's address and an application token (*Apps → Create application*). Failures and offline hosts are sent with priority 8, the rest with 5. |
+| **Matrix** | The homeserver's address (`https://matrix.example.org`), the access token of the account that posts (a dedicated bot account is best) and the room id (`!abcdef:example.org`, in the room's advanced settings); invite the account to the room first. |
+| **Pushover** | An application token (*Create an Application/API Token*) and your user key, or a group key. Failures and offline hosts are sent with high priority. |
+
+Every channel has a **Send a test** button, to check its settings before an
+alert needs them. Tokens and keys are never shown again once saved.
 
 ## Avoiding noise
 
