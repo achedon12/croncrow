@@ -140,6 +140,21 @@ A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
 
+### Calendar
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/calendar?hours=24\|168` | `Calendar` |
+
+`Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
+"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
+"collisions":[{"at","jobs":[id]}]}]}`: the upcoming starts of every job over the
+next 24 hours (default) or 7 days, by host (push checks in a last group with
+`push: true`). A job starting more often than every 10 minutes is `frequent`:
+its `runs` are left out, `count` says how many. systemd timers have only their
+next start (`next_only`). `collisions` are the minutes where 3 or more jobs of
+a host start together. At most 50000 starts in all (`truncated`).
+
 ### Push checks
 
 | Method | Path | Body | Response |

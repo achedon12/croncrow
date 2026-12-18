@@ -161,6 +161,11 @@ From now on:
 - for a cron job whose output and exit code you want, turn on
   [full tracking](./agent.md#full-tracking) on that job.
 
+**Calendar** shows what runs when, over the next 24 hours or 7 days, as a
+timeline per host. Minutes where three jobs or more start together on the same
+host are highlighted: they compete for the disk, the CPU or the database, and
+spreading them (`17 3 * * *` rather than `0 3 * * *`) is an easy win.
+
 Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
 stops reporting reaches you.
 
