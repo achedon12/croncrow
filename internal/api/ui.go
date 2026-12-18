@@ -42,9 +42,11 @@ type hostDTO struct {
 	HeartbeatInterval int        `json:"heartbeat_interval"`
 	// AgentOutdated: the agent is older than the server; UpgradeCommand
 	// (set then) reruns the installer, which upgrades it in place.
-	AgentOutdated  bool     `json:"agent_outdated"`
-	UpgradeCommand string   `json:"upgrade_command,omitempty"`
-	Jobs           []jobDTO `json:"jobs,omitempty"`
+	AgentOutdated  bool   `json:"agent_outdated"`
+	UpgradeCommand string `json:"upgrade_command,omitempty"`
+	// Tags apply to the host's own alerts and to all its jobs.
+	Tags []string `json:"tags"`
+	Jobs []jobDTO `json:"jobs,omitempty"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -110,7 +112,7 @@ func toHost(h *store.Host) hostDTO {
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
-		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags,
 	}
 }
 
@@ -188,6 +190,9 @@ type jobDTO struct {
 	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
 	// ScheduleWarnings: possible mistakes in a cron schedule (hints only).
 	ScheduleWarnings []cronexpr.Warning `json:"schedule_warnings"`
+	// Tags: the job's own; EffectiveTags: those and its host's.
+	Tags          []string `json:"tags"`
+	EffectiveTags []string `json:"effective_tags"`
 }
 
 func strPtr(s string) *string {
@@ -251,6 +256,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		Trackable: j.Trackable, Muted: j.Muted, FirstSeenAt: j.FirstSeenAt, Removed: j.RemovedAt != nil,
 		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
 		GraceIsDefault: j.GraceSeconds == nil,
+		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
 	}
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
@@ -332,10 +338,33 @@ type alertDTO struct {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
 	hosts, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	if tag != "" {
+		// The hosts carrying the tag, or one of the jobs that do.
+		tagged, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		keep := map[int64]bool{}
+		for i := range tagged {
+			keep[tagged[i].HostID] = true
+		}
+		kept := hosts[:0]
+		for _, h := range hosts {
+			if keep[h.ID] || store.HasAnyTag(h.Tags, []string{tag}) {
+				kept = append(kept, h)
+			}
+		}
+		hosts = kept
 	}
 	type counts struct {
 		Total   int `json:"total"`
@@ -352,7 +381,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			hc.Online++
 		}
 	}
-	sc, err := s.Store.StatusCounts(ctx)
+	sc, err := s.Store.StatusCounts(ctx, tag)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -361,7 +390,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for _, n := range sc {
 		total += n
 	}
-	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10)
+	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10, tag)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -374,7 +403,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, f.JobDesc)}
 		recent = append(recent, d)
 	}
-	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Limit: 50})
+	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Tag: tag, Limit: 50})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -455,6 +484,71 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.Store.HostByID(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	} else if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	var body map[string]json.RawMessage
+	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	if raw, ok := body["tags"]; ok {
+		tags, err := readTags(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.Store.SetHostTags(r.Context(), id, tags); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	h, err := s.Store.HostByID(r.Context(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toHost(r, h))
+}
+
+// --- tags -------------------------------------------------------------------------
+
+// readTags reads a JSON list of tags (null clears them).
+func readTags(raw json.RawMessage) ([]string, error) {
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, errors.New("tags must be a list of strings")
+	}
+	return store.NormalizeTags(list)
+}
+
+// queryTag reads the ?tag= filter: empty, or a valid tag.
+func queryTag(w http.ResponseWriter, r *http.Request) (string, bool) {
+	tag := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tag")))
+	if tag != "" && !store.ValidTag(tag) {
+		writeError(w, http.StatusBadRequest, "tag must be 1 to 32 lowercase letters, digits, - or _")
+		return "", false
+	}
+	return tag, true
+}
+
+func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.Store.Tags(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tags)
+}
+
 // --- jobs -------------------------------------------------------------------------
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
@@ -462,7 +556,11 @@ var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.JobFilter{Type: q.Get("type"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q"))}
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
+	f := store.JobFilter{Type: q.Get("type"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q")), Tag: tag}
 	if f.Type != "" && !jobTypes[f.Type] {
 		writeError(w, http.StatusBadRequest, "unknown type")
 		return
@@ -572,6 +670,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			f = &v
 		}
 		if err := s.Store.SetJobSlowFactor(r.Context(), j.ID, f); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["tags"]; ok {
+		tags, err := readTags(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.Store.SetJobTags(r.Context(), j.ID, tags); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -715,11 +824,13 @@ func maskChannel(c store.Channel) store.Channel {
 }
 
 type channelBody struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type"`
-	Config  map[string]string `json:"config"`
-	Events  []string          `json:"events"`
-	Enabled *bool             `json:"enabled"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Config      map[string]string `json:"config"`
+	Events      []string          `json:"events"`
+	Tags        []string          `json:"tags"`
+	ExcludeTags []string          `json:"exclude_tags"`
+	Enabled     *bool             `json:"enabled"`
 }
 
 // apply copies the body into c. Values sent back masked, as the API
@@ -761,6 +872,16 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Events = b.Events
 	if c.Events == nil {
 		c.Events = []string{}
+	}
+	var err error
+	if c.Tags, err = store.NormalizeTags(b.Tags); err != nil {
+		return fmt.Errorf("tags: %w", err)
+	}
+	if c.ExcludeTags, err = store.NormalizeTags(b.ExcludeTags); err != nil {
+		return fmt.Errorf("exclude_tags: %w", err)
+	}
+	if store.HasAnyTag(c.Tags, c.ExcludeTags) {
+		return errors.New("a tag cannot be both in tags and exclude_tags")
 	}
 	c.Enabled = b.Enabled == nil || *b.Enabled
 	return nil

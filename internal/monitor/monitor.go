@@ -180,8 +180,9 @@ func (m *Monitor) Prune(ctx context.Context) {
 
 func ptr(v int64) *int64 { return &v }
 
-// raise records an alert and notifies the subscribed channels, unless a
-// silence covers it: then it is only recorded, marked silenced.
+// raise records an alert and notifies the subscribed channels whose tag
+// filter takes it, unless a silence covers it: then it is only recorded,
+// marked silenced.
 func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
 	if notifyChannels {
 		silenced, err := m.Store.Silenced(ctx, a.HostID, a.JobID, m.now())
@@ -204,15 +205,21 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
 		msg.URL = base + link
 	}
-	m.dispatch(ctx, msg, a.HostID)
+	// The tags of the job (its own and its host's), or of the host.
+	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
+	if err != nil {
+		m.log().Error("tags", "err", err)
+	}
+	m.dispatch(ctx, msg, a.HostID, tags)
 }
 
-// Dispatch sends a message to every enabled channel subscribed to its type.
+// Dispatch sends a message about nothing tagged to every enabled channel
+// subscribed to its type and not limited to tags.
 func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
-	m.dispatch(ctx, msg, nil)
+	m.dispatch(ctx, msg, nil, nil)
 }
 
-func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64) {
+func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64, tags []string) {
 	channels, err := m.Store.Channels(ctx)
 	if err != nil {
 		m.log().Error("channels", "err", err)
@@ -220,7 +227,7 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 	}
 	for i := range channels {
 		c := channels[i]
-		if !c.Enabled || !c.Wants(msg.Type) {
+		if !c.Enabled || !c.Wants(msg.Type) || !c.Routes(tags) {
 			continue
 		}
 		d := delivery{channel: c, msg: msg, hostID: hostID}

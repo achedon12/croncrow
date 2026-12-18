@@ -81,6 +81,9 @@ type Job struct {
 	// setting, 0: off).
 	MaxRuntimeSeconds *int     `json:"-"`
 	SlowFactor        *float64 `json:"-"`
+	// Tags: the job's own, and its host's (which apply to it too).
+	Tags     []string `json:"-"`
+	HostTags []string `json:"-"`
 }
 
 // IsPush reports whether the job is a push check.
@@ -108,7 +111,7 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
-	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, '')`
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), ` + jobTagsCol + `, ` + hostTagsCol
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
@@ -116,10 +119,11 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
+	var tags, hostTags string
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
-		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID); err != nil {
+		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID, &tags, &hostTags); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -132,6 +136,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	if slow.Valid {
 		j.SlowFactor = &slow.Float64
 	}
+	j.Tags, j.HostTags = splitTags(tags), splitTags(hostTags)
 	return &j, nil
 }
 
@@ -182,10 +187,12 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 
 // JobFilter selects jobs.
 type JobFilter struct {
-	HostID  int64
-	Type    string
-	Status  string
-	Query   string
+	HostID int64
+	Type   string
+	Status string
+	Query  string
+	// Tag: jobs carrying it, or whose host carries it.
+	Tag     string
 	Removed bool
 	Limit   int
 	Offset  int
@@ -215,6 +222,10 @@ func (s *Store) JobsPage(ctx context.Context, f JobFilter) ([]Job, int, error) {
 	if f.Status != "" {
 		where += ` AND j.status = ?`
 		args = append(args, f.Status)
+	}
+	if f.Tag != "" {
+		where += taggedJob
+		args = append(args, f.Tag, f.Tag)
 	}
 	if f.Query != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Query) + "%"
@@ -329,9 +340,16 @@ func refreshJobStatus(ctx context.Context, ex interface {
 	return err
 }
 
-// StatusCounts returns the number of active jobs per status.
-func (s *Store) StatusCounts(ctx context.Context) (map[string]int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT status, COUNT(*) FROM jobs WHERE removed_at IS NULL GROUP BY status`)
+// StatusCounts returns the number of active jobs per status, of the jobs
+// carrying tag (or whose host carries it) when it is not empty.
+func (s *Store) StatusCounts(ctx context.Context, tag string) (map[string]int, error) {
+	q := `SELECT status, COUNT(*) FROM jobs j WHERE removed_at IS NULL`
+	var args []any
+	if tag != "" {
+		q += taggedJob
+		args = append(args, tag, tag)
+	}
+	rows, err := s.DB.QueryContext(ctx, q+` GROUP BY status`, args...)
 	if err != nil {
 		return nil, err
 	}

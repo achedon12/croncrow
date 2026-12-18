@@ -93,13 +93,17 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "hours must be 24 or 168")
 		return
 	}
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
 	hosts, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	jobs, err := s.Store.Jobs(ctx, store.JobFilter{})
+	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
