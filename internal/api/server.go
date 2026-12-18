@@ -35,6 +35,9 @@ type Server struct {
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
 	loginGuard      loginGuard
+	// Public endpoints: per client address, and per push check.
+	pingIPLimiter    *bucketLimiter
+	pingCheckLimiter *bucketLimiter
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -53,6 +56,10 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		Config: cfg, Store: st, Monitor: mon, Log: log,
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
+		// 60 requests at once then 1 per second per address (IPv6: /64),
+		// 20 at once then 1 every 2 seconds per check.
+		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
+		pingCheckLimiter: newBucketLimiter(0.5, 20, 100000),
 	}
 }
 
@@ -87,6 +94,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/enrollment-tokens", s.authed(s.listTokens))
 	mux.Handle("POST /api/enrollment-tokens", s.authed(s.createToken))
 	mux.Handle("DELETE /api/enrollment-tokens/{id}", s.authed(s.revokeToken))
+	mux.Handle("GET /api/checks", s.authed(s.listChecks))
+	mux.Handle("POST /api/checks", s.authed(s.createCheck))
+	mux.Handle("PATCH /api/checks/{id}", s.authed(s.updateCheck))
+	mux.Handle("DELETE /api/checks/{id}", s.authed(s.deleteCheck))
+	mux.Handle("POST /api/checks/{id}/rotate", s.authed(s.rotateCheck))
 	mux.Handle("GET /api/settings", s.authed(s.getSettings))
 	mux.Handle("PUT /api/settings", s.authed(s.putSettings))
 
@@ -95,6 +107,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/agent/v1/inventory", s.agentAuthed(s.agentInventory))
 	mux.Handle("POST /api/agent/v1/events", s.agentAuthed(s.agentEvents))
 	mux.Handle("POST /api/agent/v1/instructions/{id}/result", s.agentAuthed(s.agentInstructionResult))
+
+	mux.HandleFunc("GET /ping/{uuid}", s.ping)
+	mux.HandleFunc("POST /ping/{uuid}", s.ping)
+	mux.HandleFunc("GET /ping/{uuid}/{action}", s.ping)
+	mux.HandleFunc("POST /ping/{uuid}/{action}", s.ping)
 
 	mux.HandleFunc("GET /install.sh", s.installScript)
 	mux.HandleFunc("GET /", s.static)

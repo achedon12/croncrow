@@ -117,6 +117,7 @@ type jobDTO struct {
 	Muted               bool        `json:"muted"`
 	FirstSeenAt         time.Time   `json:"first_seen_at"`
 	Removed             bool        `json:"removed"`
+	Check               *checkDTO   `json:"check,omitempty"`
 }
 
 func strPtr(s string) *string {
@@ -127,8 +128,24 @@ func strPtr(s string) *string {
 }
 
 // nextRuns returns upcoming activations: computed for cron expressions,
-// as reported by systemd for timers.
+// as reported by systemd for timers, one period apart from the last ping
+// for push checks with a period.
 func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
+	if j.IsPush() && j.PeriodSeconds != nil {
+		if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+			return nil
+		}
+		p := time.Duration(*j.PeriodSeconds) * time.Second
+		next := j.LastRunAt.Add(p)
+		if next.Before(now) {
+			next = next.Add((now.Sub(next)/p + 1) * p)
+		}
+		out := make([]time.Time, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, next.Add(time.Duration(i)*p).UTC())
+		}
+		return out
+	}
 	if j.Type == protocol.JobTimer {
 		if j.NextRunAt != nil {
 			return []time.Time{*j.NextRunAt}
@@ -146,7 +163,8 @@ func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
 	return out
 }
 
-func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO {
+func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
+	ctx := r.Context()
 	tz := j.Timezone
 	if tz == "" {
 		tz = j.HostTimezone
@@ -181,6 +199,9 @@ func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO 
 		if d.NextRuns == nil {
 			d.NextRuns = []time.Time{}
 		}
+	}
+	if j.IsPush() {
+		d.Check = s.checkInfo(r, j)
 	}
 	return d
 }
@@ -242,7 +263,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		f := &failures[i]
 		d := toRun(f)
 		d.Job = &jobRef{ID: f.JobID, HostID: f.HostID, Hostname: f.Hostname, Type: f.JobType,
-			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, "")}
+			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, f.JobDesc)}
 		recent = append(recent, d)
 	}
 	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Limit: 50})
@@ -304,7 +325,7 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 	d := toHost(h)
 	d.Jobs = make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
-		d.Jobs = append(d.Jobs, s.toJob(r.Context(), &jobs[i], false))
+		d.Jobs = append(d.Jobs, s.toJob(r, &jobs[i], false))
 	}
 	writeJSON(w, http.StatusOK, d)
 }
@@ -329,7 +350,7 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 // --- jobs -------------------------------------------------------------------------
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
-var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true}
+var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -358,7 +379,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
-		items = append(items, s.toJob(r.Context(), &jobs[i], false))
+		items = append(items, s.toJob(r, &jobs[i], false))
 	}
 	writeJSON(w, http.StatusOK, paged[jobDTO]{Items: items, Total: total})
 }
@@ -385,7 +406,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
 }
 
 func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +453,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
 }
 
 func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
@@ -519,7 +540,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
 			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt}
 		if a.JobID != nil && a.JobType != "" {
-			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, "")
+			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l
 		}
 		items = append(items, d)
