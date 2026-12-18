@@ -433,6 +433,7 @@ The server is configured with environment variables.
 | `CRONCROW_SMTP_FROM` | | Sender address. |
 | `CRONCROW_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, port 465) or `none`. |
 | `CRONCROW_NOTIFY_ALLOW_LOOPBACK` | `false` | Let webhook channels reach loopback addresses. Off because loopback is Croncrow's own host or container. |
+| `CRONCROW_METRICS_TOKEN` | | Turns on Prometheus metrics at `/metrics`, for requests with `Authorization: Bearer <token>` (16 characters or more). Off when unset. See [Prometheus metrics](./metrics.md). |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 
 ### Agent configuration

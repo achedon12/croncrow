@@ -65,3 +65,8 @@ hour, a host may create 20000 runs and store 512 MB of output per day, and a
 job sends at most one problem notification per 15 minutes. See
 [Security model](./security.md#limits) for every limit and the variables that
 change them.
+
+## Metrics
+
+Set `CRONCROW_METRICS_TOKEN` to serve Prometheus metrics at `/metrics` to
+requests that bear it: see [Prometheus metrics](./metrics.md).

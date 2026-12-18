@@ -95,7 +95,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|push-checks|alerts|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|security|upgrading)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|metrics|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       {
         text: 'Links',
@@ -126,6 +126,7 @@ export default defineConfig({
         items: [
           { text: 'Server configuration', link: '/configuration' },
           { text: 'Reverse proxy', link: '/reverse-proxy' },
+          { text: 'Prometheus metrics', link: '/metrics' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },
         ],

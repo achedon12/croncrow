@@ -31,6 +31,10 @@ always run on their own at startup; back up the data folder first all the same.
   or everything for an hour, four hours, a day, until a chosen time, or every
   week at set days and times. Alerts are still recorded, tagged silenced; a
   banner shows while a silence is active.
+- **Prometheus metrics** at `/metrics`, turned on by setting
+  `CRONCROW_METRICS_TOKEN` (requests must bear it): each job's status, last
+  run, last success, duration and missed runs, and whether each host is
+  online. The docs give a scrape configuration and Grafana panel queries.
 
 ### Upgrading
 
