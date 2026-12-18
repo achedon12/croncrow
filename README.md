@@ -1,0 +1,156 @@
+<div align="center">
+
+<img src="assets/brand/logo.svg" alt="" width="80" height="80" />
+
+# Croncrow
+
+**Every scheduled job on every server, on one screen. Nothing to change on your servers.**
+Self-hosted monitoring for cron jobs and systemd timers: last and next run,
+failures, missed runs and logs, for a whole fleet of Linux servers.
+Free and open source.
+
+[![Tests](https://github.com/achedon12/croncrow/actions/workflows/tests.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/tests.yml)
+[![Quality](https://github.com/achedon12/croncrow/actions/workflows/quality.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/quality.yml)
+[![Security](https://github.com/achedon12/croncrow/actions/workflows/security.yml/badge.svg?branch=develop)](https://github.com/achedon12/croncrow/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/achedon12/croncrow)](https://github.com/achedon12/croncrow/releases)
+[![Docker pulls](https://img.shields.io/docker/pulls/achedon12/croncrow)](https://hub.docker.com/r/achedon12/croncrow)
+[![License: MIT](https://img.shields.io/badge/license-MIT-f5a524.svg)](LICENSE)
+
+[Website](https://achedon12.github.io/croncrow/) | [Quick start](#quick-start) | [Features](#features) | [Documentation](https://achedon12.github.io/croncrow/getting-started) | [How it compares](#how-it-compares)
+
+</div>
+
+---
+
+Crontabs and systemd timers are spread across every server, and nobody sees
+them all. A backup that stopped running three weeks ago looks exactly like one
+that works, until the day you need it. Croncrow fixes that without asking you
+to touch a single job:
+
+1. **Install the server**: one container, SQLite inside.
+2. **Run one command on each server**: a small agent finds every crontab and
+   systemd timer that is already there.
+3. **Watch them all**: last run, next run, failures and missed runs, on one
+   screen, with alerts when something goes wrong.
+
+## Features
+
+- 🔍 **Discovery without changes.** System and user crontabs, `/etc/cron.d`,
+  anacron, the `cron.daily`-style folders and systemd timers, read as they are.
+  Nothing is modified on your servers by default.
+- 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
+  in plain words, last run, next runs and status. Filter by host, type, status
+  or name.
+- 📜 **Run history and logs.** Output, exit status and duration of systemd timer
+  runs from journald; start times of cron jobs from the system log. A log
+  viewer with ANSI colours and search.
+- ⏰ **Missed runs.** The server knows every schedule and flags a run that
+  should have happened and didn't.
+- 🎯 **Full tracking, opt-in per cron job.** One click wraps a single crontab
+  line to capture its output, exit code and duration. The crontab is backed up
+  first, output passes through unchanged (`MAILTO` and redirections keep
+  working), and one click reverts it.
+- 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP) and
+  webhooks (generic JSON, Discord, Slack, ntfy).
+- 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
+  its own key. Monitored servers need no open port and the server holds no SSH
+  key.
+- 🪶 **Light.** One static binary for the server (interface and SQLite
+  embedded), one for the agent. No external database, no message broker.
+- 📱 **Phone and desktop**, in English and French.
+
+Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
+
+## Screenshots
+
+> **TODO (screenshots):** the overview, a job's run history and the log viewer,
+> to be captured from the finished interface and added here (and to the docs'
+> home page) before the first release.
+
+## Quick start
+
+### 1. The server
+
+```bash
+docker run -d --name croncrow \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v croncrow-data:/data \
+  achedon12/croncrow:latest
+```
+
+Or with Docker Compose:
+
+```yaml
+services:
+  croncrow:
+    image: achedon12/croncrow:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # reachable through your reverse proxy only
+    volumes:
+      - croncrow-data:/data
+
+volumes:
+  croncrow-data:
+```
+
+Put it behind HTTPS (agents refuse plain HTTP): ready-made
+[Caddy, nginx and Traefik setups](docs/reverse-proxy.md). Then open it in a
+browser and create the admin account.
+
+### 2. The agent, on each server
+
+In **Settings → Agents**, create an enrollment token: the page shows the
+install command, which looks like this:
+
+```bash
+curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- --token 'the-enrollment-token'
+```
+
+It downloads the agent for the machine (linux amd64, arm64 or armv7) from the
+[releases](https://github.com/achedon12/croncrow/releases), checks it, enrolls
+it and starts its systemd service. A minute later, the server lists every job
+of that host.
+
+Full walkthrough: [Getting started](docs/getting-started.md). Every setting:
+[configuration reference](docs/api.md).
+
+## How it compares
+
+| | Croncrow | Healthchecks | Cronitor (Monitor.io) | Cronicle |
+|---|---|---|---|---|
+| Finds the jobs already on your servers | Yes | No, each job pings it | Yes, its CLI imports crontabs | No, it is the scheduler |
+| Changes to your jobs | None by default | A ping added to each | Rewrites the lines it monitors | Jobs move into it |
+| Self-hosted | Yes | Yes, or hosted | No, hosted | Yes |
+| License | MIT | BSD 3-Clause | Proprietary service | MIT |
+
+Details, and Cronboard too, in [how it compares](docs/comparison.md).
+
+## Documentation
+
+The [documentation website](https://achedon12.github.io/croncrow/) covers
+[getting started](docs/getting-started.md), [the agent](docs/agent.md) (what it
+reads, its permissions, and exactly what each cron daemon logs),
+[alerts](docs/alerts.md), the [security model](docs/security.md),
+[reverse proxies](docs/reverse-proxy.md), [upgrading](docs/upgrading.md) and
+the [FAQ](docs/faq.md). The design is in [docs/architecture.md](docs/architecture.md).
+
+## Stay up to date
+
+Click **Watch → Custom → Releases** at the top of
+[the repository](https://github.com/achedon12/croncrow), or follow the
+[releases feed](https://github.com/achedon12/croncrow/releases.atom). Each
+release lists what changed and what to do before upgrading: see
+[the changelog](CHANGELOG.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
+first: it explains the development setup and the few rules that keep the agent
+safe to run on your servers. Security issues go through
+[private reporting](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © Achedon12
