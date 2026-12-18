@@ -102,6 +102,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/checks/{id}", s.authed(s.updateCheck))
 	mux.Handle("DELETE /api/checks/{id}", s.authed(s.deleteCheck))
 	mux.Handle("POST /api/checks/{id}/rotate", s.authed(s.rotateCheck))
+	mux.Handle("GET /api/calendar", s.authed(s.calendar))
 	mux.Handle("GET /api/silences", s.authed(s.listSilences))
 	mux.Handle("POST /api/silences", s.authed(s.createSilence))
 	mux.Handle("DELETE /api/silences/{id}", s.authed(s.deleteSilence))
