@@ -74,7 +74,7 @@ test('the jobs show up and can be filtered', async () => {
   await expect(main.getByText('4 jobs')).toBeVisible()
   await page.getByLabel('Status').selectOption('failing')
   await expect(main.getByText('1 job', { exact: true })).toBeVisible()
-  await expect(main.getByText('e2e-web-1').first()).toBeVisible()
+  await expect(main.getByRole('table').getByText('e2e-web-1').first()).toBeVisible()
 })
 
 test('the failed run shows its coloured output', async () => {
