@@ -86,8 +86,13 @@ func DefaultConfig() *Config {
 		TaskScheduler: TaskSchedulerConfig{Exclude: append([]string(nil), schtasks.DefaultExclude...)}}
 }
 
-// LoadConfig reads and validates a config file.
+// LoadConfig reads and validates a config file. On Windows it first
+// refuses a file, or a folder holding it, that a non-admin owns or may
+// change.
 func LoadConfig(path string) (*Config, error) {
+	if err := checkConfigFile(path); err != nil {
+		return nil, err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err

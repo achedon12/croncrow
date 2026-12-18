@@ -49,3 +49,29 @@ func TestWindowsLooseStateDir(t *testing.T) {
 		t.Error("a state directory inheriting from its parent accepted")
 	}
 }
+
+// A configuration in a folder others may write is refused; in a folder
+// locked like the installer's, it loads.
+func TestWindowsConfigFile(t *testing.T) {
+	loose := filepath.Join(t.TempDir(), "agent.yml")
+	if err := os.WriteFile(loose, []byte("server_url: https://c.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(loose); err == nil {
+		t.Error("a configuration in an inheriting folder accepted")
+	}
+	dir := filepath.Join(t.TempDir(), "Croncrow")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := lockStateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "agent.yml")
+	if err := os.WriteFile(locked, []byte("server_url: https://c.example.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(locked); err != nil {
+		t.Errorf("locked configuration refused: %v", err)
+	}
+}

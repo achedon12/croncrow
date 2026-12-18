@@ -137,30 +137,55 @@ func lockStateDir(dir string) error {
 func secureStateDir(dir, inbox string) error {
 	trusted := trustedSIDs(selfSID())
 	for _, p := range []string{dir, filepath.Join(dir, OutboxDir), filepath.Join(dir, "backups"), inbox} {
-		info, err := os.Lstat(p)
+		si, err := securityOf(p)
 		if err != nil {
 			return err
 		}
-		if !info.IsDir() || info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return fmt.Errorf("%s must be a directory, not a link", p)
-		}
-		sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT,
-			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-		if err != nil {
-			return fmt.Errorf("%s: %w", p, err)
-		}
-		if err := checkOwner(ownerOf(sd), trusted); err != nil {
-			return fmt.Errorf("%s is %w", p, err)
-		}
-		present, protected, aces, err := daclOf(sd)
-		if err != nil {
-			return fmt.Errorf("%s: %w", p, err)
-		}
-		if err := checkDACL(present, protected, p == dir, aces, trusted); err != nil {
+		if err := checkPrivate(si, trusted, p == dir); err != nil {
 			return fmt.Errorf("%s is not private to SYSTEM and Administrators: %w", p, err)
 		}
 	}
 	return nil
+}
+
+// checkConfigFile refuses a configuration file, or a folder holding it,
+// that a non-admin owns or may change: the service runs as SYSTEM with
+// what it says (the server it talks to, its key).
+func checkConfigFile(path string) error {
+	trusted := trustedSIDs(selfSID())
+	for _, p := range []string{path, filepath.Dir(path)} {
+		si, err := securityOf(p)
+		if err != nil {
+			return err
+		}
+		if err := checkPrivate(si, trusted, false); err != nil {
+			return fmt.Errorf("%s is not private to SYSTEM and Administrators (reinstall with install-windows.ps1): %w", p, err)
+		}
+	}
+	return nil
+}
+
+// securityOf reads the reparse attribute, owner and access list of a path,
+// without following it.
+func securityOf(p string) (securityInfo, error) {
+	info, err := os.Lstat(p)
+	if err != nil {
+		return securityInfo{}, err
+	}
+	if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return securityInfo{Reparse: true}, nil
+	}
+	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return securityInfo{}, fmt.Errorf("%s: %w", p, err)
+	}
+	si := securityInfo{Owner: ownerOf(sd)}
+	si.Present, si.Protected, si.ACEs, err = daclOf(sd)
+	if err != nil {
+		return securityInfo{}, fmt.Errorf("%s: %w", p, err)
+	}
+	return si, nil
 }
 
 // daclOf reads the access list of a security descriptor.

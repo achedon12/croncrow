@@ -70,3 +70,26 @@ func checkDACL(present, protected, wantProtected bool, aces []aceInfo, trusted m
 	}
 	return nil
 }
+
+// securityInfo is what the agent checks of a file or directory it trusts:
+// whether it is a reparse point, its owner and its access list.
+type securityInfo struct {
+	Reparse   bool
+	Owner     string
+	Present   bool // a DACL is set (a null one lets everyone in)
+	Protected bool // the DACL does not inherit from the parent
+	ACEs      []aceInfo
+}
+
+// checkPrivate refuses a file or directory that is a reparse point, that
+// another account owns or that its access list opens to anyone but
+// trusted; wantProtected also refuses one inheriting from its parent.
+func checkPrivate(si securityInfo, trusted map[string]bool, wantProtected bool) error {
+	if si.Reparse {
+		return errors.New("a link (reparse point)")
+	}
+	if err := checkOwner(si.Owner, trusted); err != nil {
+		return err
+	}
+	return checkDACL(si.Present, si.Protected, wantProtected, si.ACEs, trusted)
+}

@@ -66,6 +66,10 @@ func secureStateDir(dir, inbox string) error {
 	return os.Chmod(dir, 0o755)
 }
 
+// checkConfigFile has nothing to check on Unix: install.sh and the
+// packages write the configuration as a private file of root in /etc.
+func checkConfigFile(string) error { return nil }
+
 // detach makes cmd run in a session of its own.
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

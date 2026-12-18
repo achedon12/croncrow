@@ -15,6 +15,12 @@
 # the configuration (-ForceRegister registers again). -Uninstall removes
 # the service and the binary; -Purge also removes the configuration and
 # the state.
+#
+# ProgramData is open to every user: a configuration folder there that a
+# non-admin owns, or that holds anything a non-admin owns or a link, makes
+# the script stop before reading anything in it (-Force moves it aside and
+# starts afresh). The folder is then locked to SYSTEM and Administrators,
+# and checked again, before the configuration is kept or written.
 
 [CmdletBinding()]
 param(
@@ -24,6 +30,7 @@ param(
 	[switch]$Insecure,
 	[switch]$SelfUpdate,
 	[switch]$ForceRegister,
+	[switch]$Force,
 	[switch]$Uninstall,
 	[switch]$Purge
 )
@@ -48,6 +55,41 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 	Die 'run this script in PowerShell as an administrator'
 }
 
+$TrustedSids = @('S-1-5-18', 'S-1-5-32-544')
+
+# Get-Tree lists a folder and everything in it without entering links
+# (junctions, symbolic links), which are listed but not followed.
+function Get-Tree([string]$Path) {
+	$item = Get-Item -LiteralPath $Path -Force
+	$item
+	if (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.PSIsContainer) {
+		foreach ($child in Get-ChildItem -LiteralPath $Path -Force) { Get-Tree $child.FullName }
+	}
+}
+
+function Get-OwnerSid($Acl) {
+	try { return ([Security.Principal.NTAccount]$Acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { return $Acl.Owner }
+}
+
+# Test-Private lists what is wrong with the configuration folder: links,
+# items a non-admin owns and, with -Acl, access granted to anyone else.
+function Test-Private([string]$Path, [switch]$Acl) {
+	$problems = @()
+	foreach ($item in Get-Tree $Path) {
+		if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { $problems += "$($item.FullName) is a link"; continue }
+		$itemAcl = Get-Acl -LiteralPath $item.FullName
+		$owner = Get-OwnerSid $itemAcl
+		if ($TrustedSids -notcontains $owner) { $problems += "$($item.FullName) is owned by $owner" }
+		if ($Acl) {
+			foreach ($ace in $itemAcl.Access) {
+				$sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+				if ($ace.AccessControlType -eq 'Allow' -and $TrustedSids -notcontains $sid) { $problems += "$($item.FullName) lets $sid in" }
+			}
+		}
+	}
+	return $problems
+}
+
 function Remove-AgentService {
 	$svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 	if ($null -ne $svc) {
@@ -62,7 +104,12 @@ if ($Uninstall) {
 	if ([Diagnostics.EventLog]::SourceExists($ServiceName)) { Remove-EventLog -Source $ServiceName }
 	if (Test-Path $BinDir) { Remove-Item -Recurse -Force $BinDir; Say "removed $BinDir" }
 	if ($Purge) {
-		if (Test-Path $DataDir) { Remove-Item -Recurse -Force $DataDir; Say "removed $DataDir" }
+		if (Test-Path -LiteralPath $DataDir) {
+			# Removing follows links: only a folder known to be private.
+			if (@(Test-Private $DataDir -Acl).Count -gt 0) { Die "$DataDir is not private to SYSTEM and Administrators: remove it by hand" }
+			Remove-Item -Recurse -Force -LiteralPath $DataDir
+			Say "removed $DataDir"
+		}
 	} elseif (Test-Path $DataDir) {
 		Say "kept the configuration and state in $DataDir (-Purge removes them; remove the host in Croncrow too)"
 	}
@@ -73,6 +120,45 @@ $arch = $env:PROCESSOR_ARCHITECTURE
 if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
 # ARM64 runs the amd64 binary through emulation (Windows 11).
 if ($arch -ne 'AMD64' -and $arch -ne 'ARM64') { Die "unsupported architecture: $arch (64-bit Windows is required)" }
+
+# Configuration folder, before anything in it is read.
+if (Test-Path -LiteralPath $DataDir) {
+	$problems = @(Test-Private $DataDir)
+	if ($problems.Count -gt 0) {
+		if (-not $Force) {
+			$problems | ForEach-Object { Write-Host "croncrow:   $_" }
+			Die "$DataDir was not created by an administrator: someone may have planted a configuration. Check it, then run again with -Force to move it aside and start afresh"
+		}
+		# Moved, not deleted: deleting would follow the links inside.
+		$aside = "$DataDir.untrusted-" + (Get-Date -Format 'yyyyMMddHHmmss')
+		Move-Item -LiteralPath $DataDir -Destination $aside
+		Say "moved the untrusted $DataDir to $aside"
+	}
+}
+if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
+# Locked to SYSTEM and Administrators first, then what it holds reset to
+# inherit only that, with Administrators as owner.
+& icacls.exe $DataDir /setowner '*S-1-5-32-544' /Q | Out-Null
+& icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+if ($LASTEXITCODE -ne 0) { Die "cannot restrict access to $DataDir" }
+foreach ($ace in (Get-Acl -LiteralPath $DataDir).Access) {
+	$sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+	if ($TrustedSids -notcontains $sid) { & icacls.exe $DataDir /remove "*$sid" /Q | Out-Null }
+}
+if (@(Get-ChildItem -LiteralPath $DataDir -Force).Count -gt 0) {
+	& icacls.exe (Join-Path $DataDir '*') /reset /T /Q | Out-Null
+	& icacls.exe (Join-Path $DataDir '*') /setowner '*S-1-5-32-544' /T /Q | Out-Null
+}
+# The agent keeps its state folder out of inheritance; /reset undid it.
+$StateDir = Join-Path $DataDir 'state'
+if (Test-Path -LiteralPath $StateDir) {
+	& icacls.exe $StateDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+}
+$problems = @(Test-Private $DataDir -Acl)
+if ($problems.Count -gt 0) {
+	$problems | ForEach-Object { Write-Host "croncrow:   $_" }
+	Die "cannot make $DataDir private to SYSTEM and Administrators"
+}
 
 $register = -not (Test-Path $ConfigPath) -or $ForceRegister
 $token = $null
@@ -124,19 +210,6 @@ try {
 	$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
 	if ($actual -ne $expected) { Die "checksum mismatch for ${Asset}: expected $expected, got $actual" }
 	Say 'checksum verified'
-
-	# Configuration directory: SYSTEM and Administrators only, nothing
-	# inherited from ProgramData (where every user may create files).
-	if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
-	& icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
-	if ($LASTEXITCODE -ne 0) { Die "cannot restrict access to $DataDir" }
-	& icacls.exe $DataDir /setowner '*S-1-5-32-544' /Q | Out-Null
-	foreach ($ace in (Get-Acl -LiteralPath $DataDir).Access) {
-		$sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-		if ($ace.AccessControlType -eq 'Allow' -and $sid -ne 'S-1-5-18' -and $sid -ne 'S-1-5-32-544') {
-			& icacls.exe $DataDir /remove:g "*$sid" /Q | Out-Null
-		}
-	}
 
 	$svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 	if ($null -ne $svc -and $svc.Status -ne 'Stopped') {

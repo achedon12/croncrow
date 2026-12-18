@@ -61,3 +61,29 @@ func TestUnknownOwnerIsRefused(t *testing.T) {
 		t.Errorf("a single link refused: %v", err)
 	}
 }
+
+// The configuration a non-admin could have planted is refused.
+func TestCheckPrivate(t *testing.T) {
+	trusted := trustedSIDs(sidSystem)
+	private := []aceInfo{{aceAllowed, sidSystem}, {aceAllowed, sidAdministrators}}
+	ok := securityInfo{Owner: sidAdministrators, Present: true, ACEs: private}
+	if err := checkPrivate(ok, trusted, false); err != nil {
+		t.Fatalf("private config refused: %v", err)
+	}
+	if err := checkPrivate(ok, trusted, true); err == nil {
+		t.Error("an inheriting directory accepted where it must be protected")
+	}
+	user := "S-1-5-21-1-2-3-1001"
+	for name, si := range map[string]securityInfo{
+		"owned by a user":     {Owner: user, Present: true, ACEs: private},
+		"no owner":            {Present: true, ACEs: private},
+		"users may write":     {Owner: sidAdministrators, Present: true, ACEs: append(private, aceInfo{aceAllowed, "S-1-5-32-545"})},
+		"its owner may write": {Owner: sidAdministrators, Present: true, ACEs: append(private, aceInfo{aceAllowed, user})},
+		"null DACL":           {Owner: sidAdministrators},
+		"a junction":          {Reparse: true, Owner: sidAdministrators, Present: true, ACEs: private},
+	} {
+		if checkPrivate(si, trusted, false) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
