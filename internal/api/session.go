@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	"net"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -148,6 +150,55 @@ func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"needed": n == 0})
 }
 
+// PrepareSetup readies the first-run setup when no admin account exists:
+// the setup token is CRONCROW_SETUP_TOKEN, or a random one. It returns the
+// token and whether setup is needed. POST /api/setup requires the token,
+// so that whoever reaches a fresh server first cannot claim it.
+func (s *Server) PrepareSetup(ctx context.Context) (token string, needed bool, err error) {
+	n, err := s.Store.UserCount(ctx)
+	if err != nil || n > 0 {
+		return "", false, err
+	}
+	token = s.Config.SetupToken
+	if token == "" {
+		token = auth.Token("ccsu_")
+	}
+	s.setupMu.Lock()
+	s.setupToken = token
+	s.setupMu.Unlock()
+	return token, true, nil
+}
+
+// SetupURL is the address of the setup page with its token: the public
+// URL when there is one, else the listen address.
+func (s *Server) SetupURL(ctx context.Context, token string) string {
+	base := s.Monitor.Settings(ctx).PublicURL
+	if base == "" {
+		host, port, err := net.SplitHostPort(s.Config.Addr)
+		if err != nil {
+			host, port = "", "8080"
+		}
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "localhost"
+		}
+		base = "http://" + net.JoinHostPort(host, port)
+	}
+	return base + "/setup?token=" + url.QueryEscape(token)
+}
+
+// checkSetupToken compares in constant time (hashes first, so the length
+// of the token does not show either).
+func (s *Server) checkSetupToken(got string) bool {
+	s.setupMu.Lock()
+	want := s.setupToken
+	s.setupMu.Unlock()
+	if want == "" || got == "" {
+		return false
+	}
+	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
+	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+}
+
 type credentials struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -180,8 +231,23 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	if s.rateLimited(w, "ip:"+s.clientIP(r)) {
 		return
 	}
-	var c credentials
+	var c struct {
+		SetupToken string `json:"setup_token"`
+		credentials
+	}
 	if !readJSON(w, r, 4096, &c) {
+		return
+	}
+	if n, err := s.Store.UserCount(r.Context()); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if n > 0 {
+		writeError(w, http.StatusConflict, "setup is already done")
+		return
+	}
+	if !s.checkSetupToken(c.SetupToken) {
+		s.Log.Warn("setup refused: wrong setup token", "ip", s.clientIP(r))
+		writeError(w, http.StatusForbidden, "invalid setup token")
 		return
 	}
 	c.Email = strings.TrimSpace(c.Email)
@@ -207,6 +273,9 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.setupMu.Lock()
+	s.setupToken = "" // used: it opens nothing anymore
+	s.setupMu.Unlock()
 	csrf, err := s.startSession(w, r, u)
 	if err != nil {
 		s.internalError(w, r, err)

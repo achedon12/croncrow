@@ -66,7 +66,8 @@ runs were missed, and their logs. It does not schedule anything itself.
 - Serves the React UI from `embed.FS`, the REST API under `/api`, the agent API
   under `/api/agent`, and `/install.sh`.
 - First launch: setup page creates the single admin account (email + password,
-  argon2id). Sessions in an HttpOnly cookie.
+  argon2id), with a one-time setup token printed in the server log (or set by
+  `CRONCROW_SETUP_TOKEN`). Sessions in an HttpOnly cookie.
 - Enrollment: the admin creates an enrollment token in the UI; the install command
   registers the agent, which receives its own API key (stored hashed).
 - Missed runs: the server parses cron expressions (5 fields, `@daily` etc.) and

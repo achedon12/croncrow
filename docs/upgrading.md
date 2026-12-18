@@ -31,7 +31,7 @@ with the same options and the same volume:
 docker pull achedon12/croncrow:latest
 docker stop croncrow && docker rm croncrow
 docker run -d --name croncrow --restart unless-stopped \
-  -p 8080:8080 -v croncrow-data:/data achedon12/croncrow:latest
+  -p 127.0.0.1:8080:8080 -v croncrow-data:/data achedon12/croncrow:latest
 ```
 
 The interface shows the server's version in **Settings**.

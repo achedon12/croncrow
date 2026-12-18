@@ -17,11 +17,17 @@ the token returned by `GET /api/session`.
 |---|---|---|---|
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
-| POST | `/api/setup` | `{"email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `409` when done |
+| POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `429` when rate limited |
 | POST | `/api/logout` | | `204` |
 | GET | `/api/session` | | `{"email","csrf_token"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password |
+
+First-run setup needs the setup token: while no admin account exists, the
+server prints it in its log at every start, as part of the setup address
+`<public URL, or http://<listen address>>/setup?token=<token>` (`docker logs
+croncrow`), or takes it from `CRONCROW_SETUP_TOKEN`. It is compared in constant
+time and stops working once the admin account exists.
 
 Passwords need at least 10 characters. Login is rate limited (10 attempts per 15
 minutes per IP and per email). The session cookie is `croncrow_session`
@@ -268,6 +274,7 @@ The server is configured with environment variables.
 |---|---|---|
 | `CRONCROW_ADDR` | `:8080` | Listen address. |
 | `CRONCROW_DATA_DIR` | `/data` | Directory of the SQLite database (`croncrow.db`). |
+| `CRONCROW_SETUP_TOKEN` | random | Token required by the first-run setup (16 characters or more). Without it, a random token is generated at every start while no admin exists, and printed in the log with the setup address. |
 | `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). |
 | `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
 | `CRONCROW_DEFAULT_GRACE_MINUTES` | `5` | Default grace period before a run is missed (setting `default_grace_minutes`). |

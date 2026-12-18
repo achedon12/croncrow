@@ -21,10 +21,15 @@ With Docker:
 ```bash
 docker run -d --name croncrow \
   --restart unless-stopped \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v croncrow-data:/data \
   achedon12/croncrow:latest
 ```
+
+The port is published on the loopback interface only (`127.0.0.1`): the server
+is reached through the reverse proxy of step 2, never around it. To try
+Croncrow on a machine with no proxy, browse to `http://localhost:8080` from that
+machine, or through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080 your-server`).
 
 Or with Docker Compose, in a `compose.yaml`:
 
@@ -71,9 +76,27 @@ Traefik setups.
 
 ## 3. Create the admin account
 
-Open the server's address in a browser. The first visit shows the setup page:
-choose the email address and password of the admin account. There is one
-account in this version.
+On its first start, as long as no admin account exists, the server prints a
+one-time **setup address** in its log:
+
+```bash
+docker logs croncrow 2>&1 | grep setup
+```
+
+```txt
+level=WARN msg="no admin account yet: open the setup address to create it …" url="http://localhost:8080/setup?token=ccsu_…" setup_token=ccsu_…
+```
+
+(with Docker Compose: `docker compose logs croncrow`). Open that address, with
+your public address instead of `http://localhost:8080` if you browse through the
+proxy, and choose the email address and password of the admin account. There is
+one account in this version.
+
+The setup page only works with the token, so whoever reaches a fresh server
+before you cannot claim it. A new token is generated at every start until the
+account exists, and it stops working once the account is created. To choose
+the token yourself (for automated installs), set `CRONCROW_SETUP_TOKEN` (16
+characters or more) in the container's environment.
 
 ## 4. Install the agent on a server
 

@@ -7,7 +7,8 @@
 #
 # Environment: CRONCROW_BIN (default bin/croncrow), CRONCROW_E2E_PORT
 # (default 18080), CRONCROW_E2E_DATA (default: a new temporary directory,
-# removed on exit).
+# removed on exit), CRONCROW_SETUP_TOKEN (default croncrow-e2e-setup-token,
+# the token the first-run setup asks for: open /setup?token=<it>).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${CRONCROW_BIN:-$ROOT/bin/croncrow}"
@@ -20,6 +21,9 @@ else
 	DATA="$(mktemp -d)"
 	trap 'rm -rf "$DATA"' EXIT INT TERM
 fi
+CRONCROW_SETUP_TOKEN="${CRONCROW_SETUP_TOKEN:-croncrow-e2e-setup-token}"
+export CRONCROW_SETUP_TOKEN
+echo "croncrow e2e: setup token $CRONCROW_SETUP_TOKEN (http://127.0.0.1:$PORT/setup?token=$CRONCROW_SETUP_TOKEN)" >&2
 CRONCROW_ADDR="127.0.0.1:$PORT" \
 CRONCROW_DATA_DIR="$DATA" \
 CRONCROW_LOG_LEVEL="${CRONCROW_LOG_LEVEL:-warn}" \

@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
@@ -35,6 +36,9 @@ type Server struct {
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
 	budgets         budgets
+
+	setupMu    sync.Mutex
+	setupToken string // first-run setup token, empty once an admin exists
 }
 
 // New returns a server.

@@ -84,10 +84,13 @@ Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and se
 ```bash
 docker run -d --name croncrow \
   --restart unless-stopped \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v croncrow-data:/data \
   achedon12/croncrow:latest
 ```
+
+The port is published on the loopback interface only: the server is reached
+through your reverse proxy, never around it.
 
 Or with Docker Compose:
 
@@ -106,8 +109,18 @@ volumes:
 ```
 
 Put it behind HTTPS (agents refuse plain HTTP): ready-made
-[Caddy, nginx and Traefik setups](docs/reverse-proxy.md). Then open it in a
-browser and create the admin account.
+[Caddy, nginx and Traefik setups](docs/reverse-proxy.md). Then create the admin
+account: on its first start the server prints a one-time setup address in its
+log,
+
+```bash
+docker logs croncrow 2>&1 | grep setup
+```
+
+with a `setup?token=…` link. Open it (replace `http://localhost:8080` with your
+public address if you browse through the proxy) to choose the admin's email and
+password. Without the token, nobody else who reaches the server first can claim
+it.
 
 ### 2. The agent, on each server
 

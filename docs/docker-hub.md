@@ -20,12 +20,14 @@ Self-hosted monitoring for cron jobs and systemd timers.</p>
 ```bash
 docker run -d --name croncrow \
   --restart unless-stopped \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v croncrow-data:/data \
   achedon12/croncrow:latest
 ```
 
-Open the server in a browser and create the admin account. Then, in
+On its first start the server prints a one-time setup address in its log
+(`docker logs croncrow`, a `/setup?token=…` link): open it to create the admin
+account. Without that token, nobody else can claim a fresh server. Then, in
 **Settings → Agents**, create an enrollment token and run the install command it
 shows on each Linux server to watch.
 

@@ -33,7 +33,13 @@ type Config struct {
 	// AlertThrottleMinutes: at most one problem notification per job in
 	// this window; further changes are summed up when it ends (0: off).
 	AlertThrottleMinutes int
+	// SetupToken, when set, is the first-run setup token instead of a
+	// random one (CRONCROW_SETUP_TOKEN).
+	SetupToken string
 }
+
+// minSetupTokenLength keeps a chosen setup token out of guessing range.
+const minSetupTokenLength = 16
 
 // ConfigFromEnv reads the configuration with getenv (os.Getenv).
 func ConfigFromEnv(getenv func(string) string) (*Config, error) {
@@ -44,6 +50,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		SecureCookies:    strings.ToLower(str(getenv, "CRONCROW_SECURE_COOKIES", "auto")),
 		LogLevel:         strings.ToLower(str(getenv, "CRONCROW_LOG_LEVEL", "info")),
 		AgentDownloadURL: strings.TrimRight(str(getenv, "CRONCROW_AGENT_DOWNLOAD_URL", "https://github.com/achedon12/croncrow/releases"), "/"),
+		SetupToken:       strings.TrimSpace(getenv("CRONCROW_SETUP_TOKEN")),
 		SMTP: notify.SMTPConfig{
 			Host:     getenv("CRONCROW_SMTP_HOST"),
 			Username: getenv("CRONCROW_SMTP_USERNAME"),
@@ -99,6 +106,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	case "starttls", "tls", "none":
 	default:
 		return nil, fmt.Errorf("CRONCROW_SMTP_TLS must be starttls, tls or none")
+	}
+	if c.SetupToken != "" && len(c.SetupToken) < minSetupTokenLength {
+		return nil, fmt.Errorf("CRONCROW_SETUP_TOKEN must be at least %d characters long", minSetupTokenLength)
 	}
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

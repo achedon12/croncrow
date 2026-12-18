@@ -76,6 +76,18 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	token, needed, err := srv.PrepareSetup(ctx)
+	if err != nil {
+		return err
+	}
+	if needed {
+		from := "generated at this start"
+		if cfg.SetupToken != "" {
+			from = "CRONCROW_SETUP_TOKEN"
+		}
+		log.Warn("no admin account yet: open the setup address to create it (the setup token is "+from+")",
+			"url", srv.SetupURL(ctx, token), "setup_token", token)
+	}
 	go mon.Run(ctx)
 
 	httpSrv := &http.Server{

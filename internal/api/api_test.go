@@ -41,7 +41,11 @@ func newEnv(t *testing.T) *testEnv {
 	t.Cleanup(func() { st.Close() })
 	mon := &monitor.Monitor{Store: st, Sender: notify.NewSender(notify.Policy{AllowLoopback: true}), Sync: true,
 		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
+	cfg.SetupToken = testSetupToken
 	s := New(cfg, st, mon, nil)
+	if _, _, err := s.PrepareSetup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	s.InstallScript = []byte("#!/bin/sh\nVERSION=\"__CRONCROW_VERSION__\"\nURL=\"__CRONCROW_DOWNLOAD_URL__\"\n")
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -112,9 +116,11 @@ func expect(t *testing.T, r resp, status int) {
 	}
 }
 
+const testSetupToken = "test-setup-token-0123456789"
+
 func (e *testEnv) setup() {
 	e.t.Helper()
-	r := e.do("POST", "/api/setup", map[string]string{"email": "admin@example.com", "password": "correct horse battery"})
+	r := e.do("POST", "/api/setup", map[string]string{"setup_token": testSetupToken, "email": "admin@example.com", "password": "correct horse battery"})
 	expect(e.t, r, http.StatusCreated)
 	var s struct {
 		CSRF string `json:"csrf_token"`
@@ -165,10 +171,17 @@ func TestSetupLoginAndSession(t *testing.T) {
 		t.Fatal("setup must be needed")
 	}
 	expect(t, e.do("GET", "/api/session", nil), 401)
-	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "bad", "password": "correct horse battery"}), 400)
-	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "a@example.com", "password": "short"}), 400)
+	// The setup token is required.
+	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "a@example.com", "password": "correct horse battery"}), 403)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": testSetupToken + "x", "email": "a@example.com", "password": "correct horse battery"}), 403)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": "", "email": "a@example.com", "password": "correct horse battery"}), 403)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": testSetupToken, "email": "bad", "password": "correct horse battery"}), 400)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": testSetupToken, "email": "a@example.com", "password": "short"}), 400)
 	e.setup()
-	expect(t, e.do("POST", "/api/setup", map[string]string{"email": "b@example.com", "password": "correct horse battery"}), 409)
+	expect(t, e.do("POST", "/api/setup", map[string]string{"setup_token": testSetupToken, "email": "b@example.com", "password": "correct horse battery"}), 409)
+	if e.server.checkSetupToken(testSetupToken) {
+		t.Error("setup token still valid after setup")
+	}
 
 	r := e.do("GET", "/api/session", nil)
 	expect(t, r, 200)
@@ -195,6 +208,37 @@ func TestSetupLoginAndSession(t *testing.T) {
 	expect(t, e.do("GET", "/api/session", nil), 200)
 	// Cross-site login attempts are refused.
 	expect(t, e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "x"}, "Origin", "https://evil.example"), 403)
+}
+
+func TestSetupTokenAndURL(t *testing.T) {
+	e := newEnv(t)
+	e.server.Config.SetupToken = ""
+	tok, needed, err := e.server.PrepareSetup(t.Context())
+	if err != nil || !needed || !strings.HasPrefix(tok, "ccsu_") || len(tok) < 30 {
+		t.Fatalf("generated token = %q %v %v", tok, needed, err)
+	}
+	if tok2, _, _ := e.server.PrepareSetup(t.Context()); tok2 == tok {
+		t.Error("tokens are not random")
+	}
+	e.server.Config.Addr = ":8080"
+	if u := e.server.SetupURL(t.Context(), "tok"); u != "http://localhost:8080/setup?token=tok" {
+		t.Errorf("url = %s", u)
+	}
+	e.server.Config.Addr = "127.0.0.1:9000"
+	if u := e.server.SetupURL(t.Context(), "a b"); u != "http://127.0.0.1:9000/setup?token=a+b" {
+		t.Errorf("url = %s", u)
+	}
+	_ = e.server.Store.SetSetting(t.Context(), monitor.KeyPublicURL, "https://cron.example.com")
+	if u := e.server.SetupURL(t.Context(), "tok"); u != "https://cron.example.com/setup?token=tok" {
+		t.Errorf("url = %s", u)
+	}
+	// Once an admin exists there is no setup token anymore.
+	if _, err := e.server.Store.CreateFirstUser(t.Context(), "a@example.com", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, needed, _ := e.server.PrepareSetup(t.Context()); needed {
+		t.Error("setup still needed")
+	}
 }
 
 func TestLoginRateLimit(t *testing.T) {
@@ -604,7 +648,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if cfg.Addr != ":9000" || cfg.RetentionDays != 7 || !cfg.Notify.BlockPrivate || cfg.Notify.AllowLoopback || cfg.SMTP.Port != 2525 || cfg.PublicURL != "https://c.example.com" || cfg.DataDir != "/data" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	for k, v := range map[string]string{"CRONCROW_RETENTION_DAYS": "0", "CRONCROW_TRUST_PROXY": "maybe", "CRONCROW_SECURE_COOKIES": "sometimes", "CRONCROW_PUBLIC_URL": "ftp://x", "CRONCROW_SMTP_TLS": "ssl"} {
+	for k, v := range map[string]string{"CRONCROW_RETENTION_DAYS": "0", "CRONCROW_TRUST_PROXY": "maybe", "CRONCROW_SECURE_COOKIES": "sometimes", "CRONCROW_PUBLIC_URL": "ftp://x", "CRONCROW_SMTP_TLS": "ssl", "CRONCROW_SETUP_TOKEN": "short"} {
 		if _, err := ConfigFromEnv(func(key string) string {
 			if key == k {
 				return v
