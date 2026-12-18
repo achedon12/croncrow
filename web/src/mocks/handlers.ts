@@ -8,6 +8,7 @@ import { HOSTS, JOBS, nextRuns } from './fixtures'
 import { lintSchedule } from './lint'
 import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
 import { backupView, patternError, settingsError, v04Handlers } from './v04Handlers'
+import { agentUpdateHandlers } from './agentUpdate'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -829,6 +830,7 @@ export function createHandlers(db: MockDb) {
     ),
 
     ...v04Handlers(db, authed, adminOnly),
+    ...agentUpdateHandlers(db, authed, adminOnly),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',

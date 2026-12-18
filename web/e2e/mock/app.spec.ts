@@ -41,7 +41,7 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/')
     const main = page.getByRole('main')
-    await expect(main.getByRole('region', { name: /4 jobs failing/ })).toContainText('34 jobs on 6 hosts')
+    await expect(main.getByRole('region', { name: /4 jobs failing/ })).toContainText('37 jobs on 7 hosts')
     await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText(/\d+ runs/)
     await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('sitemap-generate.sh')
     await expect(main.getByRole('region', { name: 'Missed runs', exact: true })).toContainText('vacuumdb')
@@ -52,7 +52,7 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/jobs')
     const main = page.getByRole('main')
-    await expect(main.getByText('34 jobs')).toBeVisible()
+    await expect(main.getByText('37 jobs')).toBeVisible()
 
     await main.getByRole('button', { name: /^Failing/ }).click()
     await expect(page).toHaveURL(/status=failing/)

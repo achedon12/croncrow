@@ -23,6 +23,7 @@ import { useToast } from '../components/ui/toast-context'
 import { useIsAdmin } from '../lib/session'
 import { JobTable } from '../components/jobs/JobTable'
 import { TagsPanel } from '../components/tags/TagsPanel'
+import { AgentUpdatePanel } from '../components/hosts/AgentUpdatePanel'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
@@ -187,6 +188,7 @@ export function HostDetailPage() {
             ) : null}
           </Callout>
         ) : null}
+        <AgentUpdatePanel host={data} />
         <HostInfo host={data} />
         <TagsPanel kind="host" tags={data.tags ?? []} onSave={isAdmin ? saveTags : undefined} />
         <Panel

@@ -1,4 +1,5 @@
 import type {
+  AgentUpdateInfo,
   AuditEntry,
   AuditFilters,
   Backup,
@@ -188,6 +189,8 @@ export const api = {
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
   updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
+  requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
   tags: () => request<TagCount[]>('GET', '/api/tags'),
 
   jobs: (filters: JobFilters, perPage: number) =>

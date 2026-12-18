@@ -1,9 +1,9 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'push'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover' | 'webpush'
@@ -328,6 +328,33 @@ export interface CreatedEnrollmentToken {
   id: number
   token: string
   install_command: string
+  /** The same in PowerShell, for a Windows server (0.5.0). */
+  install_command_windows?: string
+}
+
+export type AgentUpdateState = 'pending' | 'downloading' | 'verifying' | 'installing' | 'restarting' | 'done' | 'failed'
+
+/** Why an agent update cannot be requested now. */
+export type AgentUpdateReason = 'unreleased' | 'cluster' | 'disabled' | 'current' | 'in_progress' | 'offline'
+
+/** A host's agent self-update (GET /api/hosts/{id}/agent-update). */
+export interface AgentUpdateInfo {
+  /** The agent allows it (self_update: true in agent.yml). */
+  self_update: boolean
+  agent_version: string
+  /** The server's version, which an update installs; empty on a development build. */
+  target_version: string
+  can_update: boolean
+  reason?: AgentUpdateReason
+  /** The latest update requested, with the agent's progress. */
+  update: {
+    version: string
+    state: AgentUpdateState
+    message: string
+    requested_at: string | null
+    requested_by: string
+    changed_at: string | null
+  } | null
 }
 
 export interface Settings {

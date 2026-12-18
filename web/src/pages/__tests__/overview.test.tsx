@@ -11,7 +11,7 @@ describe('overview', () => {
     const failing = within(health).getByRole('link', { name: /^Failing/ })
     expect(failing).toHaveAttribute('href', '/jobs?status=failing')
     expect(failing).toHaveTextContent('4')
-    expect(within(health).getByText('34 jobs on 6 hosts')).toBeInTheDocument()
+    expect(within(health).getByText('37 jobs on 7 hosts')).toBeInTheDocument()
 
     const failures = screen.getByRole('region', { name: 'Recent failures' })
     expect(within(failures).getAllByRole('link', { name: 'sitemap-generate.sh' }).length).toBeGreaterThan(0)

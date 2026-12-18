@@ -1,8 +1,9 @@
-// Demo data for the mock API: four servers, a Kubernetes cluster and a Docker host,
+// Demo data for the mock API: four servers, a Windows server, a Kubernetes cluster and a Docker host,
 // about 30 jobs of every type, failures, a missed run, an offline host and outputs
 // with ANSI colours. Times are relative to
 // `now` so the demo always looks current.
 import type { Alert, Channel, EnrollmentToken, Host, Job, JobStatus, JobType, Run, RunSource, RunStatus, Settings } from '../lib/types'
+import { WINDOWS_HOSTS, WINDOWS_JOBS } from './windows'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -109,6 +110,7 @@ export const HOSTS: HostSeed[] = [
     status: 'online',
     last_seen_ago: 25_000,
   },
+  ...WINDOWS_HOSTS,
 ]
 
 type OutputKind =
@@ -205,6 +207,7 @@ export const JOBS: JobSeed[] = [
   { id: 29, host_id: 6, label: 'reload', type: 'ofelia', source: 'web-nginx-1:ofelia.job-exec.reload', line: null, user: 'root', schedule: '0 0 4 * * *', timezone: 'Europe/Paris', command: 'nginx -s reload', container: 'web-nginx-1', description: 'reload', every: DAY / MIN, at: { h: 4, m: 0 }, status: 'ok', runSource: 'ofelia', output: 'nginx-reload', trackable: false },
   { id: 30, host_id: 6, label: 'backup', type: 'ofelia', source: 'ofelia:ofelia.job-run.backup', line: null, user: '', schedule: '@every 6h', timezone: 'Europe/Paris', command: 'backup /data --tag ofelia', image: 'restic/restic:0.17.3', description: 'backup', every: 6 * 60, status: 'ok', runSource: 'ofelia', output: 'restic', trackable: false },
   { id: 31, host_id: 6, label: 'docker system prune', type: 'cron', source: '/etc/cron.d/docker-prune', line: 2, user: 'root', schedule: '0 3 * * 0', command: 'docker system prune --force --filter until=168h', every: 7 * DAY / MIN, at: { h: 3, m: 0, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  ...WINDOWS_JOBS,
 ]
 
 /** Small deterministic PRNG so the demo looks the same on every load. */
