@@ -618,7 +618,7 @@ func TestAgentFlowAndUI(t *testing.T) {
 	// Job detail and runs.
 	var detail jobDTO
 	e.do("GET", "/api/jobs/"+itoa(backup.ID), nil).json(t, &detail)
-	if len(detail.NextRuns) != 5 || detail.NextRuns[0].In(mustLoc(t, "Europe/Paris")).Hour() != 3 {
+	if detail.NextRuns == nil || len(*detail.NextRuns) != 5 || (*detail.NextRuns)[0].In(mustLoc(t, "Europe/Paris")).Hour() != 3 {
 		t.Fatalf("next runs = %v", detail.NextRuns)
 	}
 	var runs paged[runDTO]

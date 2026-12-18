@@ -147,36 +147,36 @@ type jobRef struct {
 }
 
 type jobDTO struct {
-	ID                  int64       `json:"id"`
-	HostID              int64       `json:"host_id"`
-	Hostname            string      `json:"hostname"`
-	HostStatus          string      `json:"host_status"`
-	Key                 string      `json:"key"`
-	Label               string      `json:"label"`
-	Type                string      `json:"type"`
-	Source              string      `json:"source"`
-	Line                int         `json:"line"`
-	User                string      `json:"user"`
-	Schedule            string      `json:"schedule"`
-	Timezone            string      `json:"timezone"`
-	Command             string      `json:"command"`
-	Unit                *string     `json:"unit"`
-	Service             *string     `json:"service"`
-	Description         *string     `json:"description"`
-	Status              string      `json:"status"`
-	LastRun             *runDTO     `json:"last_run"`
-	NextRunAt           *time.Time  `json:"next_run_at"`
-	NextRuns            []time.Time `json:"next_runs,omitempty"`
-	FullTracking        bool        `json:"full_tracking"`
-	FullTrackingPending bool        `json:"full_tracking_pending"`
-	TrackingError       string      `json:"tracking_error"`
-	Trackable           bool        `json:"trackable"`
-	GraceMinutes        int         `json:"grace_minutes"`
-	GraceIsDefault      bool        `json:"grace_is_default"`
-	Muted               bool        `json:"muted"`
-	FirstSeenAt         time.Time   `json:"first_seen_at"`
-	Removed             bool        `json:"removed"`
-	Check               *checkDTO   `json:"check,omitempty"`
+	ID                  int64        `json:"id"`
+	HostID              int64        `json:"host_id"`
+	Hostname            string       `json:"hostname"`
+	HostStatus          string       `json:"host_status"`
+	Key                 string       `json:"key"`
+	Label               string       `json:"label"`
+	Type                string       `json:"type"`
+	Source              string       `json:"source"`
+	Line                int          `json:"line"`
+	User                string       `json:"user"`
+	Schedule            string       `json:"schedule"`
+	Timezone            string       `json:"timezone"`
+	Command             string       `json:"command"`
+	Unit                *string      `json:"unit"`
+	Service             *string      `json:"service"`
+	Description         *string      `json:"description"`
+	Status              string       `json:"status"`
+	LastRun             *runDTO      `json:"last_run"`
+	NextRunAt           *time.Time   `json:"next_run_at"`
+	NextRuns            *[]time.Time `json:"next_runs,omitempty"` // job detail only, [] when none
+	FullTracking        bool         `json:"full_tracking"`
+	FullTrackingPending bool         `json:"full_tracking_pending"`
+	TrackingError       string       `json:"tracking_error"`
+	Trackable           bool         `json:"trackable"`
+	GraceMinutes        int          `json:"grace_minutes"`
+	GraceIsDefault      bool         `json:"grace_is_default"`
+	Muted               bool         `json:"muted"`
+	FirstSeenAt         time.Time    `json:"first_seen_at"`
+	Removed             bool         `json:"removed"`
+	Check               *checkDTO    `json:"check,omitempty"`
 	// BadgeURL: the public status badge, when it is on (sessions only).
 	BadgeURL            string  `json:"badge_url,omitempty"`
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
@@ -271,10 +271,10 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.NextRunAt = &next[0]
 	}
 	if withNext {
-		d.NextRuns = next
-		if d.NextRuns == nil {
-			d.NextRuns = []time.Time{}
+		if next == nil {
+			next = []time.Time{}
 		}
+		d.NextRuns = &next
 		if median, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
 			ms := median.Milliseconds()
 			d.MedianDurationMs = &ms
@@ -302,6 +302,8 @@ type alertDTO struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	ResolvedAt *time.Time `json:"resolved_at"`
 	Silenced   bool       `json:"silenced"`
+	// Push: the alert is about a push check (its host is not a server).
+	Push bool `json:"push"`
 }
 
 // --- overview -------------------------------------------------------------------
@@ -659,7 +661,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced}
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l

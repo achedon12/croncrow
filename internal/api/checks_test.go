@@ -73,6 +73,12 @@ func TestPushChecksAndPings(t *testing.T) {
 	if !strings.HasPrefix(url, e.srv.URL+"/ping/") || !pingUUID.MatchString(strings.TrimPrefix(url, e.srv.URL+"/ping/")) {
 		t.Fatalf("ping url = %q", url)
 	}
+	// Its detail always lists the next runs, even before the first ping.
+	var raw map[string]any
+	e.do("GET", "/api/jobs/"+itoa(c.ID), nil).json(t, &raw)
+	if next, ok := raw["next_runs"].([]any); !ok || next == nil {
+		t.Fatalf("next_runs = %#v", raw["next_runs"])
+	}
 	// Not in the host list, but in the jobs and the check list.
 	var hosts []hostDTO
 	e.do("GET", "/api/hosts", nil).json(t, &hosts)

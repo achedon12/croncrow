@@ -254,8 +254,9 @@ seconds per check, or past the run limits.
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
-plus `title`, `run_id` and `silenced` (true when it was raised during a
-[silence](#silences) and not sent). Failure and missed alerts are raised when a job
+plus `title`, `run_id`, `silenced` (true when it was raised during a
+[silence](#silences) and not sent) and `push` (the alert is about a push
+check, whose `host_id` is not a server). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
