@@ -86,7 +86,7 @@ plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?}` | `Job`; `grace_minutes: null` goes back to the default |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?}` | `Job`; `grace_minutes: null` goes back to the default |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
@@ -111,7 +111,13 @@ host name.
 
 Also returned: `host_status` (`online`/`offline`), `tracking_error` (last
 failure reported by the agent when switching full tracking, empty otherwise),
-`grace_is_default`, `first_seen_at` and `removed`. `next_run_at` is computed
+`grace_is_default`, `first_seen_at` and `removed`, and for duration alerts
+`max_runtime_minutes` (`null`: none; 1 to 10080), `slow_factor` (the factor in
+effect, `0` when off), `slow_factor_is_default` (true when it comes from the
+server setting; send `slow_factor: null` to go back to it, `0` to turn it off
+for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
+the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+(of the last 20 finished runs). `next_run_at` is computed
 from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
 host's zone); for timers it is the next elapse reported by systemd. Only
 `GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
@@ -190,7 +196,7 @@ seconds per check, or past the run limits.
 | DELETE | `/api/channels/{id}` | | `204` |
 | POST | `/api/channels/{id}/test` | | `204`, or `502` `{"error"}` with a generic message |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title` and `run_id`. Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
@@ -211,7 +217,7 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
-"config":{…},"events":["failure","missed","host_offline","recovered"],"enabled"}`.
+"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
 `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL). Secrets (`secret`, `token`)
@@ -264,7 +270,9 @@ public URL setting, or the request's origin.
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
-`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com"}`.
+`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0}`.
+`slow_factor` is the default factor of unusually slow runs (`0`: off, the
+default; or 1.5 to 100).
 Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`
 (read only). Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the

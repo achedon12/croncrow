@@ -11,6 +11,7 @@ Croncrow alerts you when something needs a look:
 | **Failed run** | A run ended with a non-zero exit status. Known for systemd timers and for cron jobs with [full tracking](./agent.md#full-tracking). |
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
+| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
 
 Alerts are set up in the interface, under **Alerts** and
 **Settings → Notifications**.
@@ -48,3 +49,27 @@ The generic JSON payload is described in the [API reference](./api.md).
 - **Missed runs need the start lines.** If a host's cron daemon doesn't log job
   starts, every run of its cron jobs would look missed: check the job's run
   history after installing the agent, and use full tracking on such a host.
+
+## Durations
+
+A job that hangs, or slowly takes longer and longer, has not failed yet.
+Two settings on the job's page, under **Alerting**, catch it early:
+
+- **Maximum runtime.** When a run is still going past it, Croncrow sends a
+  duration alert at once, without waiting for the end (and resolves it when
+  the run ends). A run that was not seen starting (a cron job without full
+  tracking only reports its end through the journal, for example) is alerted
+  when it ends, if it took longer. It needs runs whose start is known:
+  systemd timers, fully tracked cron jobs, and push checks that send `/start`.
+- **Unusually slow runs.** A run that took more than *N* times the median of
+  the job's last 20 runs, and at least one minute more, is alerted when it
+  ends. It needs 5 earlier runs to compare with. The factor comes from
+  **Settings → Server** (off by default) and each job can use its own, or
+  turn it off.
+
+The job's page shows the median duration of its last runs, and warns while a
+run is going past its maximum. Duration alerts are sent to the channels
+subscribed to **Slow or overrunning runs**; channels that sent failures
+before 0.2.0 were subscribed to them when upgrading. Within the throttle
+window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
+notification, a new one is recorded in the alerts list but not sent.

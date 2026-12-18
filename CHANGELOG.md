@@ -22,6 +22,18 @@ always run on their own at startup; back up the data folder first all the same.
   kept as the output). Missed, late and failed runs, run history and the log
   viewer work as for discovered jobs; the page of a check gives copy-paste
   snippets for curl, wget, PowerShell and Kubernetes.
+- **Duration alerts**: give a job a maximum runtime to be alerted while a run
+  is still going past it, and turn on unusually slow run detection (a run
+  taking more than N times the median of the last 20, off by default, set in
+  Settings and per job). The job's page shows the median duration and warns
+  while a run overruns.
+
+### Upgrading
+
+- Notification channels that send failures now also send the new duration
+  alerts (they only fire for jobs given a maximum runtime, or once slow-run
+  detection is on). Untick **Slow or overrunning runs** on a channel to opt
+  out.
 
 ## [0.1.0] - 2026-12-18
 
