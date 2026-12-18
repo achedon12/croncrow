@@ -68,7 +68,9 @@ machine cannot guess passwords quickly. Guesses spread over many addresses are
 slowed down per account: for browsers the account has never logged in from,
 each consecutive failure doubles the wait before the next attempt (1 s, 2 s,
 4 s… up to 15 minutes), and after 100 failures in a day the account accepts no
-more attempts from them that day. This never locks the admin out of their own
+more attempts from them that day. Only one attempt per account from unknown
+browsers is checked at a time, so parallel requests cannot slip in before a
+failure is counted. This never locks the admin out of their own
 browser: the browser that created the account, and every browser that logs in,
 gets a signed device cookie (HttpOnly, one year, signed with a key kept in the
 database) that skips the backoff. A successful login resets it. If you lose

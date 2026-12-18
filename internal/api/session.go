@@ -377,23 +377,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		u = nil
 	}
 	now := time.Now()
+	reserved := false
 	if !s.knownDevice(r, u) {
 		if ok, wait := s.loginGuard.allow(email, now); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 			writeError(w, http.StatusTooManyRequests, "too many failed attempts on this account, try again later")
 			return
 		}
+		reserved = true
 	}
 	if u == nil {
 		auth.SpendHashTime(c.Password)
-		s.loginGuard.fail(email, now)
+		s.loginGuard.fail(email, now, reserved)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
 	ok, err := auth.VerifyPassword(c.Password, u.PasswordHash)
 	if err != nil || !ok {
 		s.Log.Warn("failed login", "ip", ip)
-		s.loginGuard.fail(email, now)
+		s.loginGuard.fail(email, now, reserved)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}

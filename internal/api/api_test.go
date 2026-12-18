@@ -390,6 +390,37 @@ func TestLoginFailuresSlowDownButNeverLockOut(t *testing.T) {
 	expect(t, try("198.51.100.6", "correct horse battery", device.Name+"=1.9999999999.forged"), 429)
 }
 
+func TestLoginGuardReservesAttempts(t *testing.T) {
+	var g loginGuard
+	now := time.Now()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allowed := 0
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, _ := g.allow("fresh@example.com", now); ok {
+				mu.Lock()
+				allowed++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if allowed != 1 {
+		t.Fatalf("%d attempts checked at once on a fresh email", allowed)
+	}
+	// Once that attempt fails, the backoff applies.
+	g.fail("fresh@example.com", now, true)
+	if ok, wait := g.allow("fresh@example.com", now); ok || wait != time.Second {
+		t.Fatalf("after the failure: %v %v", ok, wait)
+	}
+	if ok, _ := g.allow("fresh@example.com", now.Add(time.Second)); !ok {
+		t.Fatal("not allowed once the wait is over")
+	}
+}
+
 func TestLoginBackoffGrowsAndCapsPerDay(t *testing.T) {
 	var g loginGuard
 	now := time.Now()
@@ -398,7 +429,7 @@ func TestLoginBackoffGrowsAndCapsPerDay(t *testing.T) {
 		if !ok {
 			t.Fatalf("attempt %d refused once its wait was over", i)
 		}
-		g.fail("a", now)
+		g.fail("a", now, true)
 		if ok, wait := g.allow("a", now); ok || wait != loginDelay(i) {
 			t.Fatalf("after %d failures: ok=%v wait=%v, want %v", i, ok, wait, loginDelay(i))
 		}

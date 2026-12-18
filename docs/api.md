@@ -38,7 +38,8 @@ address and email (`429` with `Retry-After`). Each email also has a backoff for
 browsers it does not know, whatever their address: after n consecutive failed
 attempts the next one waits 2^(n-1) seconds (1 s, 2 s, 4 s… at most 15
 minutes), and after 100 failures in a day it accepts none from them until the
-day is over (`429`, `Retry-After`). A browser that logged in to the account
+day is over (`429`, `Retry-After`); only one attempt per email from unknown
+browsers is checked at a time. A browser that logged in to the account
 before skips the backoff, and a successful login resets it. Setup and every
 successful login set that browser's `croncrow_device` cookie (HttpOnly, SameSite=Strict, path
 `/api/login`, one year, signed with a key kept in the database). The client

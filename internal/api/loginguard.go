@@ -37,6 +37,7 @@ const (
 )
 
 type loginAccount struct {
+	inFlight    bool      // an unknown-browser attempt is being checked
 	consecutive int       // failures since the last success
 	next        time.Time // no attempt from an unknown browser before
 	day         time.Time // start of the daily window
@@ -59,31 +60,34 @@ func loginDelay(failures int) time.Duration {
 }
 
 // allow reports whether an attempt on email from an unknown browser may
-// go on, and if not how long to wait. An allowed attempt takes the slot:
-// parallel attempts wait for the next one.
+// go on, and if not how long to wait. An allowed attempt is reserved under
+// the lock: only one such attempt per email is checked at a time, and it
+// takes the backoff slot, so parallel attempts cannot all get through
+// before a failure is recorded. Each allowed attempt must end with
+// fail(email, now, true) or reset(email).
 func (g *loginGuard) allow(email string, now time.Time) (bool, time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	a := g.accounts[email]
-	if a == nil {
-		return true, 0
-	}
+	a := g.account(email, now)
 	if now.Sub(a.day) >= 24*time.Hour {
 		a.day, a.dayFails = now, 0
 	}
 	if a.dayFails >= loginDailyCap {
 		return false, a.day.Add(24 * time.Hour).Sub(now)
 	}
+	if a.inFlight {
+		return false, time.Second
+	}
 	if now.Before(a.next) {
 		return false, a.next.Sub(now)
 	}
+	a.inFlight = true
 	a.next = now.Add(loginDelay(a.consecutive))
 	return true, 0
 }
 
-func (g *loginGuard) fail(email string, now time.Time) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+// account returns the email's entry, creating it; the caller holds g.mu.
+func (g *loginGuard) account(email string, now time.Time) *loginAccount {
 	if g.accounts == nil {
 		g.accounts = map[string]*loginAccount{}
 	}
@@ -91,13 +95,24 @@ func (g *loginGuard) fail(email string, now time.Time) {
 	if a == nil {
 		if len(g.accounts) >= 10000 {
 			for k, o := range g.accounts {
-				if now.Sub(o.day) >= 24*time.Hour && !now.Before(o.next) {
+				if !o.inFlight && now.Sub(o.day) >= 24*time.Hour && !now.Before(o.next) {
 					delete(g.accounts, k)
 				}
 			}
 		}
 		a = &loginAccount{day: now}
 		g.accounts[email] = a
+	}
+	return a
+}
+
+// fail records a failed attempt; reserved is true when allow let it in.
+func (g *loginGuard) fail(email string, now time.Time, reserved bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.account(email, now)
+	if reserved {
+		a.inFlight = false
 	}
 	if now.Sub(a.day) >= 24*time.Hour {
 		a.day, a.dayFails = now, 0
