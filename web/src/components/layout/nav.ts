@@ -1,4 +1,4 @@
-import { Bell, KeyRound, LayoutDashboard, ListChecks, Send, Server, Settings, type LucideIcon } from 'lucide-react'
+import { Bell, BellOff, CalendarRange, KeyRound, LayoutDashboard, ListChecks, RadioTower, Send, Server, Settings, type LucideIcon } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
 
 export interface NavItem {
@@ -18,11 +18,14 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/jobs', label: 'nav.jobs', icon: ListChecks, badge: 'jobs' },
       { to: '/hosts', label: 'nav.hosts', icon: Server, badge: 'hosts' },
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
+      { to: '/checks', label: 'nav.checks', icon: RadioTower },
+      { to: '/calendar', label: 'nav.calendar', icon: CalendarRange },
     ],
   },
   {
     label: 'nav.configuration',
     items: [
+      { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/agents', label: 'nav.agents', icon: KeyRound },
       { to: '/settings', label: 'nav.settings', icon: Settings },
@@ -33,5 +36,5 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */
-export const BOTTOM_ITEMS = NAV_GROUPS[0]!.items
-export const MORE_ITEMS = NAV_GROUPS[1]!.items
+export const BOTTOM_ITEMS = ALL_NAV_ITEMS.slice(0, 4)
+export const MORE_ITEMS = ALL_NAV_ITEMS.slice(4)
