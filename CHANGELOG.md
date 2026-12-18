@@ -29,6 +29,12 @@ always run on their own at startup; back up the data folder first all the same.
   everyone chooses which alerts reach them (by severity and tag), sets quiet
   hours, and can also get them by email at their own address once it is
   confirmed. Personal emails never include the run's output.
+- **OpenTelemetry export** (off by default): set `CRONCROW_OTEL_ENDPOINT`
+  and Croncrow sends a span for every finished or missed run, and run counters
+  and durations, to your collector over OTLP/HTTP, with optional headers
+  (`CRONCROW_OTEL_HEADERS`). Never the output or the command line.
+- **Grafana dashboard** for the Prometheus metrics, ready to import, in the
+  documentation.
 
 - **Command-line client**: `croncrow jobs`, `runs`, `logs` (with `--follow`),
   `incidents`, `ack` and `config export|diff|apply`, with a table for people

@@ -95,7 +95,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|config-as-code|reverse-proxy|sso|two-factor|metrics|security|upgrading)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -143,6 +143,7 @@ export default defineConfig({
           { text: 'Audit log', link: '/audit-log' },
           { text: 'Configuration as code', link: '/config-as-code' },
           { text: 'Prometheus metrics', link: '/metrics' },
+          { text: 'OpenTelemetry', link: '/opentelemetry' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },
         ],

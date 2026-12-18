@@ -131,6 +131,19 @@ To send nothing at all, not even a first ping, set
 Set `CRONCROW_METRICS_TOKEN` to serve Prometheus metrics at `/metrics` to
 requests that bear it: see [Prometheus metrics](./metrics.md).
 
+## OpenTelemetry
+
+Off unless an endpoint is set: the server then sends a span for every
+finished or missed run, and run counters and durations, to an OpenTelemetry
+collector over OTLP/HTTP. See [OpenTelemetry](./opentelemetry.md).
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_OTEL_ENDPOINT` | | The collector's base URL, like `https://otel-collector:4318`: `/v1/traces` and `/v1/metrics` are added to it. No user name, password, query or fragment. |
+| `CRONCROW_OTEL_HEADERS` | | Headers sent with every export, `name=value` pairs separated by commas, values URL-encoded (`x-api-key=abc,x-team=ops`). Never logged. |
+| `CRONCROW_OTEL_SERVICE_NAME` | `croncrow` | The `service.name` of the spans and metrics. |
+| `CRONCROW_OTEL_INTERVAL` | `30` | Seconds between two exports, 5 to 3600. |
+
 ## Web push
 
 Push notifications to the installed app need no setting, only HTTPS. One
