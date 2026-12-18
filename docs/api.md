@@ -46,14 +46,25 @@ minute.
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
-| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `200` `{"two_factor":{"totp","passkey","recovery"}}` when the account has a second factor (see below); `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login/2fa` | `{"code"}` or `{"recovery_code"}` | `204`, opens the session of the pending sign-in; `401` on a wrong code; `410` when the pending sign-in expired or used up its attempts |
+| POST | `/api/login/2fa/passkey/options` | | `{"challenge","rp_id","allow_credentials","timeout_ms"}` for `navigator.credentials.get()`; `410` as above |
+| POST | `/api/login/2fa/passkey` | `{"id","client_data_json","authenticator_data","signature"}` (base64url) | `204`, opens the session; `401` when the passkey does not verify; `410` as above |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked"}` or `401` |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","two_factor_setup_required"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
 | GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
 | GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
 | POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
 | DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
+| GET | `/api/account/2fa` | | `{"totp","passkeys":[{"id","name","created_at","last_used_at"}],"recovery_codes_left","required","available"}` |
+| POST | `/api/account/2fa/totp` | `{"current_password"}` | `{"secret","url","qr"}`: a new authenticator secret, its `otpauth://` address and its QR code (rows of `0`/`1`); not used until confirmed |
+| POST | `/api/account/2fa/totp/confirm` | `{"code"}` | `{"recovery_codes"?}`: the app is on; ten recovery codes when the account had none; `400` on a wrong code; `409` without a setup in progress |
+| DELETE | `/api/account/2fa/totp` | `{"current_password"}` | `204`; `409` when it is the last second factor and the server requires one |
+| POST | `/api/account/2fa/recovery-codes` | `{"current_password"}` | `{"recovery_codes"}`: ten new codes, the old ones stop working; `409` without a second factor |
+| POST | `/api/account/2fa/passkeys/options` | `{"current_password"}` | `{"challenge","rp_id","user_id","user_name","algorithms","exclude_credentials","timeout_ms"}` for `navigator.credentials.create()` |
+| POST | `/api/account/2fa/passkeys` | `{"name","client_data_json","attestation_object"}` (base64url) | `201` `{"recovery_codes"?}`; `400` when the response does not verify; `409` without options first, or for a passkey already registered |
+| DELETE | `/api/account/2fa/passkeys/{id}` | `{"current_password"}` | `204`; `409` as for the app |
 
 First-run setup needs the setup token. While no admin account exists, the
 server generates one at every start, prints it on one plain line of its output
@@ -80,6 +91,27 @@ request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `cro
 (HttpOnly, SameSite=Lax, Secure behind HTTPS). Besides the CSRF header, state
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
+
+**Two-factor authentication** (see [Two-factor authentication](./two-factor.md)):
+an account that signs in with a password can add an authenticator app (TOTP,
+RFC 6238: SHA-1, 6 digits, 30 seconds, one step of clock drift either way,
+each code accepted once) and passkeys (WebAuthn: ES256, EdDSA or RS256 keys,
+`none` attestation, the relying party id is the host name the browser shows),
+plus ten one-time recovery codes (only their hashes are kept). With either
+set up, the right password answers `200` with the methods instead of a
+session, and sets the `croncrow_2fa` cookie (HttpOnly, SameSite=Strict, path
+`/api/login/2fa`, 5 minutes). One of the `/api/login/2fa` routes then opens
+the session. A pending sign-in allows 5 attempts; one account has at most one
+(a new password sign-in replaces it) and one client address at most 5. Second
+steps share the login limit of the client address, which is only reset once
+the second factor is right, plus 10 per 15 minutes per account. Every change
+to the second factors needs the current password, a passkey challenge is used
+once, and passkey routes need the browser's `Origin` header. When the
+`require_2fa` setting is on, a session opened with a password by an account
+without a second factor answers `403` on every route but
+`/api/account/2fa…`, `/api/session` and `/api/logout`, and
+`two_factor_setup_required` is true. Accounts that signed in through single
+sign-on are left to their identity provider.
 
 **Single sign-on** (OpenID Connect, see [Single sign-on](./sso.md)): the
 browser opens `/api/oidc/login`, which sends it to the provider with PKCE
@@ -124,9 +156,10 @@ in which each route declares who may call it.
 | POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
 | PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
+| POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
 Admins only. `User` is `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed"}` (`has_password`
+"has_password","owner","self","sso_linked","sso_link_allowed","two_factor"}` (`has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
 sign-on with its email links it). An admin changes their own account in
@@ -856,7 +889,7 @@ requests then 1 per second per address. Unknown addresses get `404`.
 `GET /api/settings` and `PUT /api/settings` with
 `{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0,
 "digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC","audit_retention_days":365,
-"backup_interval_hours":24,"backup_keep":3}`.
+"backup_interval_hours":24,"backup_keep":3,"require_2fa":false}`.
 `slow_factor` is the default factor of unusually slow runs (`0`: off, the
 default; or 1.5 to 100). The weekly digest is sent on `digest_weekday` (`0`
 Sunday to `6` Saturday; Monday by default) at `digest_hour` (0 to 23; 8 by
@@ -865,7 +898,9 @@ Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`,
 `digest_next_at` and `digest_last_sent_at` (`null` before the first one),
 `backup_last_at`, `backup_next_at` (`null` when off) and `backup_error`, read
 only. `audit_retention_days`: 1 to 3650. `backup_interval_hours`: 0 (off) to
-168. `backup_keep`: 1 to 100. Defaults come from the environment (see Configuration);
+168. `backup_keep`: 1 to 100. `require_2fa`: accounts that sign in with a
+password must set up a second factor (turning it on answers `409` until the
+admin's own account has one). Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
 request's own address is used.
 

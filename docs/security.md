@@ -141,6 +141,37 @@ Use long, unique passwords: whoever signs in can see every job's command and
 output on every host, and an admin can turn full tracking on. A password
 reset by an admin, and removing an account, sign that account out everywhere.
 
+### Two-factor authentication
+
+Accounts that sign in with a password can add a second factor in
+**Settings → Account**: an authenticator app, passkeys, or both, with ten
+one-time recovery codes ([details](./two-factor.md)). Admins can require it
+for every password account in **Settings → Server**; such an account then
+reaches nothing but the setup until it has one.
+
+- A right password alone opens no session: it gives a pending sign-in, a
+  random cookie scoped to `/api/login/2fa` that lives 5 minutes and allows 5
+  codes. An account has one pending sign-in at a time and a client address
+  at most 5, so nobody fills the server's memory or crowds out other
+  people's sign-ins. Abandoned or failed second steps count against the
+  address's login limit.
+- Authenticator codes are checked in constant time, one step of clock drift
+  either way, and a code (time step) is accepted once. The TOTP secret is
+  stored in the database, like the channels' credentials: protect the data
+  folder and the backups.
+- Recovery codes have about 49 bits each, and only their SHA-256 is stored;
+  each works once.
+- Passkeys are checked by the server itself (no third-party library): the
+  challenge (single use, 5 minutes), the page origin, the relying party id
+  hash, user presence, the signature, and a signature counter that must go
+  up when the authenticator keeps one. They are bound to the host name the
+  browser shows: a passkey added through another address does not work.
+- Adding or removing a factor and drawing new recovery codes need the
+  current password, and are in the audit log. An admin can reset another
+  account's factors (lost phone and codes), which signs it out everywhere.
+- Accounts that sign in through single sign-on rely on their identity
+  provider's own second factor.
+
 ### Single sign-on
 
 With [single sign-on](./sso.md) on, an account is reached through an identity

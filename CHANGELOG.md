@@ -12,6 +12,15 @@ always run on their own at startup; back up the data folder first all the same.
 
 ### Added
 
+- **Two-factor authentication** for accounts that sign in with a password:
+  an authenticator app (any TOTP app, set up from a QR code) and passkeys
+  (security keys, or a device's fingerprint, face or PIN), with ten one-time
+  recovery codes. Set it up in **Settings → Account**. Admins can require it
+  for every password account in **Settings → Server**, and reset the second
+  factors of someone who lost them in **Settings → Users**. Single sign-on
+  accounts keep relying on their identity provider. The documentation has a
+  Two-factor authentication page.
+
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
   Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,
   `CRONCROW_OIDC_CLIENT_ID` and `CRONCROW_OIDC_CLIENT_SECRET`. Accounts link

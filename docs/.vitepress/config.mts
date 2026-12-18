@@ -95,7 +95,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|kubernetes|push-checks|alerts|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|sso|metrics|security|upgrading)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|sso|two-factor|metrics|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -136,6 +136,7 @@ export default defineConfig({
           { text: 'Server configuration', link: '/configuration' },
           { text: 'Reverse proxy', link: '/reverse-proxy' },
           { text: 'Single sign-on', link: '/sso' },
+          { text: 'Two-factor authentication', link: '/two-factor' },
           { text: 'Backups and restore', link: '/backups' },
           { text: 'Storage and retention', link: '/storage' },
           { text: 'Audit log', link: '/audit-log' },
