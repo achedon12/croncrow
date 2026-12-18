@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,11 @@ func TestValidate(t *testing.T) {
 		{Name: "d", Type: TypeDiscord, Config: map[string]string{"url": "https://discord.com/api/webhooks/1/abc"}},
 		{Name: "n", Type: TypeNtfy, Config: map[string]string{"url": "https://ntfy.sh", "topic": "ops"}},
 		{Name: "n2", Type: TypeNtfy, Config: map[string]string{"url": "https://ntfy.sh/ops"}},
+		{Name: "tg", Type: TypeTelegram, Config: map[string]string{"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat_id": "-1001234567890"}},
+		{Name: "tg2", Type: TypeTelegram, Config: map[string]string{"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat_id": "@ops_alerts"}},
+		{Name: "g", Type: TypeGotify, Config: map[string]string{"url": "https://gotify.example.com", "token": "AbCdEf.123"}},
+		{Name: "m", Type: TypeMatrix, Config: map[string]string{"url": "https://matrix.example.org", "token": "syt_abc_123", "room_id": "!AbCdEf:example.org"}},
+		{Name: "p", Type: TypePushover, Config: map[string]string{"token": "azGDORePK8gMaC0QOYAMyEEuzJnyUi", "user_key": "uQiRzpo4DXghDmr9QzzfQu27cmVRsG"}},
 	}
 	for _, c := range ok {
 		if err := Validate(&c); err != nil {
@@ -41,6 +47,15 @@ func TestValidate(t *testing.T) {
 		{Name: "x", Type: TypeNtfy, Config: map[string]string{"url": "https://ntfy.sh"}},
 		{Name: "x", Type: "sms", Config: map[string]string{}},
 		{Name: "x", Type: TypeSlack, Config: map[string]string{"url": "https://x"}, Events: []string{"reboot"}},
+		{Name: "x", Type: TypeTelegram, Config: map[string]string{"token": "nope", "chat_id": "1"}},
+		{Name: "x", Type: TypeTelegram, Config: map[string]string{"token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat_id": "../x"}},
+		{Name: "x", Type: TypeTelegram, Config: map[string]string{"token": "1/../../x:ABC-DEF1234ghIkl-zyx57W2v1u123ew11", "chat_id": "1"}},
+		{Name: "x", Type: TypeGotify, Config: map[string]string{"url": "https://g.example.com", "token": ""}},
+		{Name: "x", Type: TypeGotify, Config: map[string]string{"url": "file:///etc", "token": "a"}},
+		{Name: "x", Type: TypeMatrix, Config: map[string]string{"url": "https://m.example.org", "token": "t", "room_id": "#alias:example.org"}},
+		{Name: "x", Type: TypeMatrix, Config: map[string]string{"url": "https://m.example.org", "token": "t\nx", "room_id": "!a:example.org"}},
+		{Name: "x", Type: TypePushover, Config: map[string]string{"token": "short", "user_key": "uQiRzpo4DXghDmr9QzzfQu27cmVRsG"}},
+		{Name: "x", Type: TypePushover, Config: map[string]string{"token": "azGDORePK8gMaC0QOYAMyEEuzJnyUi"}},
 	}
 	for _, c := range bad {
 		if err := Validate(&c); err == nil {
@@ -284,5 +299,81 @@ func TestWebhookSSRFGuards(t *testing.T) {
 	err = NewSender(Policy{AllowLoopback: true}).Send(ctx, &store.Channel{Type: TypeSlack, Config: map[string]string{"url": "http://" + addr}}, msg)
 	if err == nil || err.Error() != "delivery failed (connection error)" {
 		t.Fatalf("conn error = %v", err)
+	}
+}
+
+func TestSendPushServices(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]*http.Request{}
+	bodies := map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		key := r.URL.Path
+		if strings.HasPrefix(key, "/_matrix/") {
+			key = "matrix"
+		}
+		got[key] = r
+		bodies[key] = string(b)
+	}))
+	defer srv.Close()
+	s := NewSender(Policy{AllowLoopback: true})
+	s.TelegramAPI, s.PushoverAPI = srv.URL, srv.URL
+	ctx := context.Background()
+	send := func(typ string, cfg map[string]string) {
+		t.Helper()
+		c := &store.Channel{Name: typ, Type: typ, Config: cfg}
+		if err := Validate(c); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+		if err := s.Send(ctx, c, msg); err != nil {
+			t.Fatalf("%s: %v", typ, err)
+		}
+	}
+
+	tgToken := "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+	send(TypeTelegram, map[string]string{"token": tgToken, "chat_id": "-100123"})
+	var tg map[string]any
+	if r := got["/bot"+tgToken+"/sendMessage"]; r == nil || r.Method != http.MethodPost {
+		t.Fatalf("telegram requests = %v", got)
+	}
+	_ = json.Unmarshal([]byte(bodies["/bot"+tgToken+"/sendMessage"]), &tg)
+	if tg["chat_id"] != "-100123" || !strings.Contains(tg["text"].(string), msg.Title) || !strings.Contains(tg["text"].(string), msg.URL) {
+		t.Errorf("telegram body = %v", tg)
+	}
+
+	send(TypeGotify, map[string]string{"url": srv.URL + "/", "token": "AppToken.1"})
+	r := got["/message"]
+	var gm map[string]any
+	_ = json.Unmarshal([]byte(bodies["/message"]), &gm)
+	if r == nil || r.Header.Get("X-Gotify-Key") != "AppToken.1" || gm["title"] != msg.Title || gm["priority"] != float64(8) {
+		t.Errorf("gotify = %v %v", r, gm)
+	}
+
+	send(TypeMatrix, map[string]string{"url": srv.URL, "token": "syt_tok", "room_id": "!room:example.org"})
+	r = got["matrix"]
+	if r == nil || r.Method != http.MethodPut || r.Header.Get("Authorization") != "Bearer syt_tok" ||
+		!strings.HasPrefix(r.URL.EscapedPath(), "/_matrix/client/v3/rooms/%21room:example.org/send/m.room.message/croncrow-") ||
+		!strings.Contains(bodies["matrix"], `"msgtype":"m.text"`) {
+		t.Errorf("matrix = %v %s", r, bodies["matrix"])
+	}
+
+	send(TypePushover, map[string]string{"token": "azGDORePK8gMaC0QOYAMyEEuzJnyUi", "user_key": "uQiRzpo4DXghDmr9QzzfQu27cmVRsG"})
+	r = got["/1/messages.json"]
+	form, _ := url.ParseQuery(bodies["/1/messages.json"])
+	if r == nil || form.Get("user") != "uQiRzpo4DXghDmr9QzzfQu27cmVRsG" || form.Get("title") != msg.Title || form.Get("priority") != "1" || form.Get("url") != msg.URL {
+		t.Errorf("pushover = %v", form)
+	}
+}
+
+func TestPushServicesKeepTokensOutOfLogs(t *testing.T) {
+	var buf strings.Builder
+	s := NewSender(Policy{})
+	s.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	s.TelegramAPI = "http://127.0.0.1:9"
+	err := s.Send(context.Background(), &store.Channel{Type: TypeTelegram, Config: map[string]string{"token": "123456:SECRETSECRETSECRETSECRET", "chat_id": "1"}}, msg)
+	if err == nil || strings.Contains(buf.String(), "SECRET") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("log=%q err=%v", buf.String(), err)
 	}
 }
