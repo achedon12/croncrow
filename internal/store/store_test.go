@@ -1,0 +1,351 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
+)
+
+var ctx = context.Background()
+
+func newStore(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func newHost(t *testing.T, s *Store) *Host {
+	t.Helper()
+	if _, err := s.CreateEnrollmentToken(ctx, "t", "tokhash-"+t.Name(), "ccen_ab", nil); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.RegisterHost(ctx, "tokhash-"+t.Name(), protocol.HostInfo{Hostname: "web-1", Timezone: "Europe/Paris", AllowCrontabEdits: true}, "keyhash-"+t.Name(), 60, "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestMigrationsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("migrations = %d %v", n, err)
+	}
+}
+
+func TestFirstUserOnlyOnce(t *testing.T) {
+	s := newStore(t)
+	if _, err := s.CreateFirstUser(ctx, "a@example.com", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateFirstUser(ctx, "b@example.com", "h"); !errors.Is(err, ErrSetupDone) {
+		t.Fatalf("second setup: %v", err)
+	}
+	u, err := s.UserByEmail(ctx, "A@Example.com")
+	if err != nil || u.Email != "a@example.com" {
+		t.Fatalf("lookup: %v %v", u, err)
+	}
+	if err := s.CreateSession(ctx, "sess", u.ID, "csrf", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, "old", u.ID, "csrf", time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SessionByHash(ctx, "old"); !errors.Is(err, ErrNotFound) {
+		t.Error("expired session accepted")
+	}
+	sess, err := s.SessionByHash(ctx, "sess")
+	if err != nil || sess.CSRFToken != "csrf" {
+		t.Fatalf("session: %v %v", sess, err)
+	}
+	_ = s.DeleteSession(ctx, "sess")
+	if _, err := s.SessionByHash(ctx, "sess"); !errors.Is(err, ErrNotFound) {
+		t.Error("deleted session still valid")
+	}
+}
+
+func TestEnrollmentTokens(t *testing.T) {
+	s := newStore(t)
+	past := time.Now().Add(-time.Hour)
+	tok, _ := s.CreateEnrollmentToken(ctx, "a", "h1", "p1", nil)
+	_, _ = s.CreateEnrollmentToken(ctx, "b", "h2", "p2", &past)
+	if _, err := s.RegisterHost(ctx, "h2", protocol.HostInfo{Hostname: "x"}, "k2", 60, ""); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("expired token: %v", err)
+	}
+	h, err := s.RegisterHost(ctx, "h1", protocol.HostInfo{Hostname: "x"}, "k1", 60, "")
+	if err != nil || h.Timezone != "UTC" {
+		t.Fatalf("register: %+v %v", h, err)
+	}
+	if err := s.RevokeEnrollmentToken(ctx, tok.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterHost(ctx, "h1", protocol.HostInfo{Hostname: "y"}, "k3", 60, ""); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("revoked token: %v", err)
+	}
+	list, _ := s.EnrollmentTokens(ctx)
+	if len(list) != 2 || list[1].Uses != 1 || list[1].RevokedAt == nil {
+		t.Fatalf("tokens = %+v", list)
+	}
+	if id, err := s.HostIDByAPIKey(ctx, "k1"); err != nil || id != h.ID {
+		t.Fatalf("api key lookup: %d %v", id, err)
+	}
+}
+
+func TestInventorySync(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	next := time.Now().Add(time.Hour).Truncate(time.Second).UTC()
+	jobs := []protocol.Job{
+		{Key: "a", Type: "cron", Schedule: "0 * * * *", Command: "a.sh", User: "root", Trackable: true},
+		{Key: "b", Type: "timer", Unit: "b.timer", Service: "b.service", NextRunAt: &next},
+	}
+	if err := s.SyncInventory(ctx, h.ID, jobs); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.Jobs(ctx, JobFilter{})
+	if len(list) != 2 || list[0].Hostname != "web-1" || list[0].Status != StatusNever {
+		t.Fatalf("jobs = %+v", list)
+	}
+	jb, _ := s.JobByKey(ctx, h.ID, "b")
+	if jb.NextRunAt == nil || !jb.NextRunAt.Equal(next) {
+		t.Errorf("next = %v", jb.NextRunAt)
+	}
+	ja, _ := s.JobByKey(ctx, h.ID, "a")
+	_ = s.QueueTrackingInstruction(ctx, h.ID, ja.ID, "a", true)
+	pending, _ := s.PendingInstructions(ctx, h.ID)
+	if len(pending) != 1 || !pending[0].Enabled || pending[0].JobKey != "a" {
+		t.Fatalf("pending = %+v", pending)
+	}
+	if again, _ := s.PendingInstructions(ctx, h.ID); len(again) != 0 {
+		t.Error("delivered instruction sent again immediately")
+	}
+	if err := s.CompleteInstruction(ctx, h.ID+1, pending[0].ID, true, ""); !errors.Is(err, ErrNotFound) {
+		t.Error("another host completed the instruction")
+	}
+	if err := s.CompleteInstruction(ctx, h.ID, pending[0].ID, true, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second inventory: a now tracked, b gone.
+	jobs = []protocol.Job{{Key: "a", Type: "cron", Schedule: "0 * * * *", Command: "a.sh", User: "root", Trackable: true, FullTracking: true}}
+	if err := s.SyncInventory(ctx, h.ID, jobs); err != nil {
+		t.Fatal(err)
+	}
+	ja, _ = s.JobByKey(ctx, h.ID, "a")
+	if !ja.FullTracking || ja.TrackingPending != nil {
+		t.Errorf("tracking state = %v pending %v", ja.FullTracking, ja.TrackingPending)
+	}
+	list, _ = s.Jobs(ctx, JobFilter{})
+	if len(list) != 1 {
+		t.Fatalf("removed job still listed: %d", len(list))
+	}
+	all, _ := s.Jobs(ctx, JobFilter{Removed: true})
+	if len(all) != 2 {
+		t.Fatalf("all = %d", len(all))
+	}
+	// Empty inventory removes everything.
+	_ = s.SyncInventory(ctx, h.ID, nil)
+	if list, _ := s.Jobs(ctx, JobFilter{}); len(list) != 0 {
+		t.Fatal("empty inventory kept jobs")
+	}
+}
+
+func TestJobFilters(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{
+		{Key: "a", Type: "cron", Command: "backup_100%.sh"},
+		{Key: "b", Type: "timer", Unit: "logrotate.timer", Command: "/usr/sbin/logrotate"},
+	})
+	for q, want := range map[string]int{"logrotate": 1, "100%": 1, "_": 1, "web-1": 2, "nothing": 0} {
+		got, err := s.Jobs(ctx, JobFilter{Query: q})
+		if err != nil || len(got) != want {
+			t.Errorf("q=%q: %d %v", q, len(got), err)
+		}
+	}
+	if got, _ := s.Jobs(ctx, JobFilter{Type: "timer"}); len(got) != 1 {
+		t.Error("type filter")
+	}
+	if got, _ := s.Jobs(ctx, JobFilter{HostID: h.ID + 5}); len(got) != 0 {
+		t.Error("host filter")
+	}
+}
+
+func TestRunLifecycle(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: "timer"}})
+	job, _ := s.JobByKey(ctx, h.ID, "a")
+	start := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
+
+	up, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, Output: "hello "}, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !up.Created || up.Run.Status != StatusRunning || up.Finished {
+		t.Fatalf("start = %+v", up)
+	}
+	end := start.Add(3 * time.Second)
+	code := 2
+	up, err = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code, Output: "world!"}, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if up.Created || !up.Finished || up.Run.Status != StatusFailed || *up.Run.DurationMs != 3000 || !up.Run.OutputTruncated {
+		t.Fatalf("end = %+v", up.Run)
+	}
+	full, _ := s.RunByID(ctx, up.Run.ID, true)
+	if *full.Output != "hello worl" {
+		t.Errorf("output = %q", *full.Output)
+	}
+	job, _ = s.JobByID(ctx, job.ID)
+	if job.Status != StatusFailed || job.LastExitCode == nil || *job.LastExitCode != 2 || job.RunCount != 1 {
+		t.Errorf("job = %+v", job)
+	}
+	// Replaying the end is not a new finish.
+	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "r1", JobKey: "a", Source: protocol.SourceJournal, StartedAt: start, EndedAt: &end, ExitCode: &code}, 10, 0)
+	if up.Finished {
+		t.Error("replay flagged as finished")
+	}
+
+	// Cron log start: outcome unknown.
+	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "c1", Source: protocol.SourceCronLog, StartedAt: start.Add(10 * time.Second)}, 10, 0)
+	if up.Run.Status != StatusStarted {
+		t.Errorf("cron log status = %s", up.Run.Status)
+	}
+
+	failed, _ := s.RecentRuns(ctx, []string{StatusFailed}, start.Add(-time.Hour), 10)
+	if len(failed) != 1 || failed[0].Hostname != "web-1" {
+		t.Fatalf("recent = %+v", failed)
+	}
+	runs, _ := s.RunsForJob(ctx, job.ID, 1, 0)
+	if len(runs) != 1 || runs[0].Status != StatusStarted {
+		t.Fatalf("page 1 = %+v", runs)
+	}
+	runs, _ = s.RunsForJob(ctx, job.ID, 5, runs[0].ID)
+	if len(runs) != 1 || runs[0].Status != StatusFailed {
+		t.Fatalf("page 2 = %+v", runs)
+	}
+}
+
+func TestMissedRunCancelledByLateRun(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: "cron", Schedule: "0 * * * *"}})
+	job, _ := s.JobByKey(ctx, h.ID, "a")
+	slot := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)
+	if _, err := s.RecordMissed(ctx, job, slot); err != nil {
+		t.Fatal(err)
+	}
+	job, _ = s.JobByID(ctx, job.ID)
+	if job.Status != StatusMissed {
+		t.Fatalf("status = %s", job.Status)
+	}
+	code := 0
+	end := slot.Add(40 * time.Second)
+	_, err := s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "late", Source: protocol.SourceWrapper, StartedAt: slot.Add(30 * time.Second), EndedAt: &end, ExitCode: &code}, 100, 5*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _ = s.JobByID(ctx, job.ID)
+	if job.Status != StatusSuccess || job.RunCount != 1 {
+		t.Fatalf("job after late run = %s, %d runs", job.Status, job.RunCount)
+	}
+}
+
+func TestPruneAndStaleHosts(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: "cron"}})
+	job, _ := s.JobByKey(ctx, h.ID, "a")
+	old := time.Now().Add(-40 * 24 * time.Hour)
+	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "old", Source: protocol.SourceCronLog, StartedAt: old}, 10, 0)
+	_, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "new", Source: protocol.SourceCronLog, StartedAt: time.Now()}, 10, 0)
+	_ = s.CreateAlert(ctx, &Alert{Type: AlertFailure, Title: "old", CreatedAt: old})
+	n, err := s.Prune(ctx, time.Now().Add(-30*24*time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+	if alerts, _ := s.Alerts(ctx, 10, 0); len(alerts) != 0 {
+		t.Error("old alert kept")
+	}
+
+	stale, _ := s.StaleHosts(ctx, time.Now())
+	if len(stale) != 0 {
+		t.Fatal("fresh host reported stale")
+	}
+	stale, _ = s.StaleHosts(ctx, time.Now().Add(181*time.Second))
+	if len(stale) != 1 {
+		t.Fatal("stale host not found")
+	}
+	_ = s.SetHostOffline(ctx, h.ID)
+	was, err := s.Heartbeat(ctx, h.ID, protocol.HostInfo{Hostname: "web-1b", Timezone: "UTC"}, 3, "10.0.0.2")
+	if err != nil || !was {
+		t.Fatalf("heartbeat: %v %v", was, err)
+	}
+	got, _ := s.HostByID(ctx, h.ID)
+	if got.Offline || got.Hostname != "web-1b" || got.SpoolSize != 3 || got.JobCount != 1 {
+		t.Fatalf("host = %+v", got)
+	}
+	if err := s.DeleteHost(ctx, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, _ := s.Jobs(ctx, JobFilter{Removed: true}); len(jobs) != 0 {
+		t.Error("jobs survived host deletion")
+	}
+}
+
+func TestChannelsAndSettings(t *testing.T) {
+	s := newStore(t)
+	c := &Channel{Name: "Ops", Type: "webhook", Config: map[string]string{"url": "https://x"}, Events: []string{AlertFailure, AlertMissed}, Enabled: true}
+	if err := s.SaveChannel(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	c.Name = "Ops 2"
+	if err := s.SaveChannel(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.ChannelDelivered(ctx, c.ID, errors.New(strings.Repeat("x", 600)))
+	got, _ := s.ChannelByID(ctx, c.ID)
+	if got.Name != "Ops 2" || !got.Wants(AlertMissed) || got.Wants(AlertOffline) || len(got.LastError) != 500 {
+		t.Fatalf("channel = %+v", got)
+	}
+	_ = s.ChannelDelivered(ctx, c.ID, nil)
+	got, _ = s.ChannelByID(ctx, c.ID)
+	if got.LastError != "" || got.LastSentAt == nil {
+		t.Fatal("delivery not recorded")
+	}
+	if err := s.DeleteChannel(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteChannel(ctx, c.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("double delete")
+	}
+	if v := s.Setting(ctx, "retention_days", "30"); v != "30" {
+		t.Fatal("default")
+	}
+	_ = s.SetSetting(ctx, "retention_days", "7")
+	_ = s.SetSetting(ctx, "retention_days", "8")
+	if v := s.Setting(ctx, "retention_days", "30"); v != "8" {
+		t.Fatalf("setting = %s", v)
+	}
+}

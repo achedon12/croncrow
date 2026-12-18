@@ -1,0 +1,343 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
+)
+
+// EnrollmentToken lets an agent register.
+type EnrollmentToken struct {
+	ID         int64      `json:"id"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  *time.Time `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	Uses       int        `json:"uses"`
+}
+
+// CreateEnrollmentToken stores a new token by hash.
+func (s *Store) CreateEnrollmentToken(ctx context.Context, name, hash, prefix string, expires *time.Time) (*EnrollmentToken, error) {
+	now := time.Now().UTC()
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO enrollment_tokens (name, token_hash, prefix, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		name, hash, prefix, unix(now), nullTime(expires))
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return &EnrollmentToken{ID: id, Name: name, Prefix: prefix, CreatedAt: now, ExpiresAt: expires}, nil
+}
+
+const tokenCols = `id, name, prefix, created_at, expires_at, revoked_at, last_used_at, uses`
+
+func scanToken(sc interface{ Scan(...any) error }) (*EnrollmentToken, error) {
+	var t EnrollmentToken
+	var created int64
+	var exp, rev, used sql.NullInt64
+	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &exp, &rev, &used, &t.Uses); err != nil {
+		return nil, err
+	}
+	t.CreatedAt = time.Unix(created, 0).UTC()
+	t.ExpiresAt, t.RevokedAt, t.LastUsedAt = timePtr(exp), timePtr(rev), timePtr(used)
+	return &t, nil
+}
+
+// EnrollmentTokens lists tokens, newest first.
+func (s *Store) EnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+tokenCols+` FROM enrollment_tokens ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []EnrollmentToken{}
+	for rows.Next() {
+		t, err := scanToken(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+// RevokeEnrollmentToken revokes a token.
+func (s *Store) RevokeEnrollmentToken(ctx context.Context, id int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE enrollment_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ErrTokenInvalid is returned for unknown, revoked or expired tokens.
+var ErrTokenInvalid = errors.New("enrollment token is invalid, revoked or expired")
+
+// Host is a machine running the agent.
+type Host struct {
+	ID                int64      `json:"id"`
+	Hostname          string     `json:"hostname"`
+	OS                string     `json:"os"`
+	Kernel            string     `json:"kernel"`
+	Arch              string     `json:"arch"`
+	Timezone          string     `json:"timezone"`
+	AgentVersion      string     `json:"agent_version"`
+	LogSource         string     `json:"log_source"`
+	AllowCrontabEdits bool       `json:"allow_crontab_edits"`
+	CreatedAt         time.Time  `json:"created_at"`
+	LastSeenAt        *time.Time `json:"last_seen_at"`
+	HeartbeatInterval int        `json:"heartbeat_interval"`
+	Offline           bool       `json:"offline"`
+	SpoolSize         int        `json:"spool_size"`
+	RemoteAddr        string     `json:"remote_addr"`
+	JobCount          int        `json:"job_count"`
+	FailingCount      int        `json:"failing_count"`
+	MissedCount       int        `json:"missed_count"`
+}
+
+// RegisterHost consumes an enrollment token and creates the host, in one
+// transaction.
+func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protocol.HostInfo, apiKeyHash string, interval int, remote string) (*Host, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	var tokenID int64
+	err = tx.QueryRowContext(ctx, `SELECT id FROM enrollment_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+		tokenHash, unix(now)).Scan(&tokenID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrTokenInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE enrollment_tokens SET uses = uses + 1, last_used_at = ? WHERE id = ?`, unix(now), tokenID); err != nil {
+		return nil, err
+	}
+	tz := info.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO hosts (hostname, os, kernel, arch, timezone, agent_version, log_source, allow_crontab_edits,
+		api_key_hash, enrollment_token_id, created_at, last_seen_at, heartbeat_interval, remote_addr)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion, info.LogSource, b2i(info.AllowCrontabEdits),
+		apiKeyHash, tokenID, unix(now), unix(now), interval, remote)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.HostByID(ctx, id)
+}
+
+const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits,
+	h.created_at, h.last_seen_at, h.heartbeat_interval, h.offline, h.spool_size, h.remote_addr,
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failed'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'missed')`
+
+func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
+	var h Host
+	var created int64
+	var seen sql.NullInt64
+	var edits, offline int
+	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits,
+		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount); err != nil {
+		return nil, err
+	}
+	h.AllowCrontabEdits, h.Offline = edits != 0, offline != 0
+	h.CreatedAt = time.Unix(created, 0).UTC()
+	h.LastSeenAt = timePtr(seen)
+	return &h, nil
+}
+
+// HostByID returns one host.
+func (s *Store) HostByID(ctx context.Context, id int64) (*Host, error) {
+	h, err := scanHost(s.DB.QueryRowContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return h, err
+}
+
+// HostIDByAPIKey authenticates an agent.
+func (s *Store) HostIDByAPIKey(ctx context.Context, keyHash string) (int64, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM hosts WHERE api_key_hash = ?`, keyHash).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return id, err
+}
+
+// Hosts lists every host.
+func (s *Store) Hosts(ctx context.Context) ([]Host, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h ORDER BY h.hostname COLLATE NOCASE, h.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Host{}
+	for rows.Next() {
+		h, err := scanHost(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *h)
+	}
+	return out, rows.Err()
+}
+
+// Heartbeat records liveness and host facts. It returns whether the host
+// was offline before (so a recovery can be reported).
+func (s *Store) Heartbeat(ctx context.Context, id int64, info protocol.HostInfo, spool int, remote string) (wasOffline bool, err error) {
+	var off int
+	if err := s.DB.QueryRowContext(ctx, `SELECT offline FROM hosts WHERE id = ?`, id).Scan(&off); err != nil {
+		return false, err
+	}
+	tz := info.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE hosts SET last_seen_at = ?, offline = 0, spool_size = ?, remote_addr = ?,
+		hostname = CASE WHEN ? != '' THEN ? ELSE hostname END, os = ?, kernel = ?, arch = ?, timezone = ?, agent_version = ?,
+		log_source = ?, allow_crontab_edits = ? WHERE id = ?`,
+		time.Now().Unix(), spool, remote, info.Hostname, info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion,
+		info.LogSource, b2i(info.AllowCrontabEdits), id)
+	return off != 0, err
+}
+
+// SetHostOffline flags a host offline.
+func (s *Store) SetHostOffline(ctx context.Context, id int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE hosts SET offline = 1 WHERE id = ?`, id)
+	return err
+}
+
+// StaleHosts returns online hosts not seen for 3 heartbeat intervals.
+func (s *Store) StaleHosts(ctx context.Context, now time.Time) ([]Host, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.offline = 0 AND h.last_seen_at IS NOT NULL
+		AND h.last_seen_at + 3 * h.heartbeat_interval < ?`, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Host
+	for rows.Next() {
+		h, err := scanHost(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *h)
+	}
+	return out, rows.Err()
+}
+
+// DeleteHost removes a host, its jobs and runs. Its API key stops working.
+func (s *Store) DeleteHost(ctx context.Context, id int64) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM hosts WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Instruction is an action queued for an agent.
+type Instruction struct {
+	protocol.Instruction
+	HostID int64
+	JobID  int64
+}
+
+// QueueTrackingInstruction replaces any pending tracking instruction for
+// the job with a new one.
+func (s *Store) QueueTrackingInstruction(ctx context.Context, hostID, jobID int64, key string, enabled bool) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	if _, err := tx.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = 0, error = 'superseded' WHERE job_id = ? AND done_at IS NULL`, now, jobID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO instructions (host_id, job_id, type, job_key, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		hostID, jobID, protocol.InstructionFullTracking, key, b2i(enabled), now); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET tracking_pending = ?, tracking_error = '' WHERE id = ?`, b2i(enabled), jobID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PendingInstructions returns undone instructions and marks them delivered.
+// Instructions delivered more than 10 minutes ago without a result are
+// sent again.
+func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protocol.Instruction, error) {
+	now := time.Now().Unix()
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, type, job_key, enabled FROM instructions
+		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR delivered_at < ?) ORDER BY id`, hostID, now-600)
+	if err != nil {
+		return nil, err
+	}
+	out := []protocol.Instruction{}
+	for rows.Next() {
+		var in protocol.Instruction
+		var en int
+		if err := rows.Scan(&in.ID, &in.Type, &in.JobKey, &en); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		in.Enabled = en != 0
+		out = append(out, in)
+	}
+	rows.Close()
+	for _, in := range out {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE instructions SET delivered_at = ? WHERE id = ?`, now, in.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// CompleteInstruction stores an agent's result. Only instructions of that
+// host can be completed.
+func (s *Store) CompleteInstruction(ctx context.Context, hostID, id int64, ok bool, msg string) error {
+	var jobID sql.NullInt64
+	err := s.DB.QueryRowContext(ctx, `SELECT job_id FROM instructions WHERE id = ? AND host_id = ? AND done_at IS NULL`, id, hostID).Scan(&jobID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if len(msg) > 1000 {
+		msg = msg[:1000]
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = ?, error = ? WHERE id = ?`, time.Now().Unix(), b2i(ok), msg, id); err != nil {
+		return err
+	}
+	if jobID.Valid {
+		if ok {
+			_, err = s.DB.ExecContext(ctx, `UPDATE jobs SET tracking_error = '' WHERE id = ?`, jobID.Int64)
+		} else {
+			_, err = s.DB.ExecContext(ctx, `UPDATE jobs SET tracking_pending = NULL, tracking_error = ? WHERE id = ?`, msg, jobID.Int64)
+		}
+	}
+	return err
+}

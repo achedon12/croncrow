@@ -1,0 +1,272 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
+)
+
+// Job statuses.
+const (
+	StatusNever   = "never"   // no run seen yet
+	StatusSuccess = "success" // last run exited 0
+	StatusFailed  = "failed"  // last run exited non-zero
+	StatusMissed  = "missed"  // last expected run did not happen
+	StatusRunning = "running" // a run is in progress
+	StatusStarted = "started" // started per cron logs, outcome unknown
+)
+
+// Job is a scheduled job on a host.
+type Job struct {
+	ID              int64      `json:"id"`
+	HostID          int64      `json:"host_id"`
+	Hostname        string     `json:"hostname"`
+	HostTimezone    string     `json:"host_timezone"`
+	HostOffline     bool       `json:"host_offline"`
+	Key             string     `json:"key"`
+	Type            string     `json:"type"`
+	Source          string     `json:"source"`
+	Line            int        `json:"line"`
+	User            string     `json:"user"`
+	Schedule        string     `json:"schedule"`
+	Timezone        string     `json:"timezone"`
+	Command         string     `json:"command"`
+	Unit            string     `json:"unit"`
+	Service         string     `json:"service"`
+	Description     string     `json:"description"`
+	NextRunAt       *time.Time `json:"next_run_at"`
+	LastTriggerAt   *time.Time `json:"-"`
+	FullTracking    bool       `json:"full_tracking"`
+	Trackable       bool       `json:"trackable"`
+	TrackingPending *bool      `json:"tracking_pending"`
+	TrackingError   string     `json:"tracking_error"`
+	GraceSeconds    *int       `json:"grace_seconds"`
+	Status          string     `json:"status"`
+	AlertState      string     `json:"-"`
+	LastRunAt       *time.Time `json:"last_run_at"`
+	LastExitCode    *int       `json:"last_exit_code"`
+	LastDurationMs  *int64     `json:"last_duration_ms"`
+	FirstSeenAt     time.Time  `json:"first_seen_at"`
+	CheckedUntil    *time.Time `json:"-"`
+	ExpectedAt      *time.Time `json:"-"`
+	RemovedAt       *time.Time `json:"removed_at"`
+	RunCount        int        `json:"run_count"`
+}
+
+// Zone returns the job's schedule time zone (CRON_TZ, else the host's).
+func (j *Job) Zone() *time.Location {
+	for _, name := range []string{j.Timezone, j.HostTimezone} {
+		if name == "" {
+			continue
+		}
+		if loc, err := time.LoadLocation(name); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
+const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.type, j.source, j.line, j.user, j.schedule, j.timezone,
+	j.command, j.unit, j.service, j.description, j.next_run_at, j.last_trigger_at, j.full_tracking, j.trackable,
+	j.tracking_pending, j.tracking_error, j.grace_seconds, j.status, j.alert_state, j.last_run_at, j.first_seen_at,
+	j.checked_until, j.expected_at, j.removed_at,
+	(SELECT r.exit_code FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
+	(SELECT r.duration_ms FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
+	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id)`
+
+func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
+	var j Job
+	var hostOff, full, trackable int
+	var next, trig, pending, grace, last, checked, expected, removed, exit, dur sql.NullInt64
+	var first int64
+	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
+		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
+		&pending, &j.TrackingError, &grace, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
+		&exit, &dur, &j.RunCount); err != nil {
+		return nil, err
+	}
+	j.HostOffline, j.FullTracking, j.Trackable = hostOff != 0, full != 0, trackable != 0
+	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
+	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
+	j.FirstSeenAt = time.Unix(first, 0).UTC()
+	j.CheckedUntil, j.ExpectedAt, j.RemovedAt = timePtr(checked), timePtr(expected), timePtr(removed)
+	j.LastExitCode, j.LastDurationMs = intPtr(exit), int64Ptr(dur)
+	return &j, nil
+}
+
+// SyncInventory upserts the jobs of a host and marks the ones that
+// disappeared as removed.
+func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol.Job) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	keys := make([]any, 0, len(jobs)+1)
+	keys = append(keys, hostID)
+	for _, j := range jobs {
+		if j.Key == "" {
+			continue
+		}
+		keys = append(keys, j.Key)
+		_, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, source, line, user, schedule, timezone, command, unit, service,
+			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (host_id, key) DO UPDATE SET type = excluded.type, source = excluded.source, line = excluded.line,
+				user = excluded.user, schedule = excluded.schedule, timezone = excluded.timezone, command = excluded.command,
+				unit = excluded.unit, service = excluded.service, description = excluded.description,
+				next_run_at = excluded.next_run_at, last_trigger_at = excluded.last_trigger_at,
+				full_tracking = excluded.full_tracking, trackable = excluded.trackable,
+				tracking_pending = CASE WHEN jobs.tracking_pending = excluded.full_tracking THEN NULL ELSE jobs.tracking_pending END,
+				checked_until = CASE WHEN jobs.removed_at IS NOT NULL THEN excluded.checked_until ELSE jobs.checked_until END,
+				removed_at = NULL`,
+			hostID, j.Key, j.Type, j.Source, j.Line, j.User, j.Schedule, j.Timezone, j.Command, j.Unit, j.Service,
+			j.Description, nullTime(j.NextRunAt), nullTime(j.LastRunAt), b2i(j.FullTracking), b2i(j.Trackable), now, now)
+		if err != nil {
+			return err
+		}
+	}
+	q := `UPDATE jobs SET removed_at = ? WHERE host_id = ? AND removed_at IS NULL`
+	args := []any{now}
+	args = append(args, keys...)
+	if len(keys) > 1 {
+		q += ` AND key NOT IN (?` + strings.Repeat(",?", len(keys)-2) + `)`
+	}
+	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// JobFilter selects jobs.
+type JobFilter struct {
+	HostID  int64
+	Type    string
+	Status  string
+	Query   string
+	Removed bool
+	Limit   int
+}
+
+// Jobs lists jobs.
+func (s *Store) Jobs(ctx context.Context, f JobFilter) ([]Job, error) {
+	q := `SELECT ` + jobCols + ` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE 1 = 1`
+	var args []any
+	if !f.Removed {
+		q += ` AND j.removed_at IS NULL`
+	}
+	if f.HostID > 0 {
+		q += ` AND j.host_id = ?`
+		args = append(args, f.HostID)
+	}
+	if f.Type != "" {
+		q += ` AND j.type = ?`
+		args = append(args, f.Type)
+	}
+	if f.Status != "" {
+		q += ` AND j.status = ?`
+		args = append(args, f.Status)
+	}
+	if f.Query != "" {
+		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Query) + "%"
+		q += ` AND (j.command LIKE ? ESCAPE '\' OR j.schedule LIKE ? ESCAPE '\' OR j.description LIKE ? ESCAPE '\'
+			OR j.source LIKE ? ESCAPE '\' OR j.unit LIKE ? ESCAPE '\' OR j.user LIKE ? ESCAPE '\' OR h.hostname LIKE ? ESCAPE '\')`
+		for i := 0; i < 7; i++ {
+			args = append(args, like)
+		}
+	}
+	q += ` ORDER BY h.hostname COLLATE NOCASE, j.type, j.source, j.line, j.id`
+	if f.Limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, f.Limit)
+	}
+	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Job{}
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *j)
+	}
+	return out, rows.Err()
+}
+
+// JobByID returns one job.
+func (s *Store) JobByID(ctx context.Context, id int64) (*Job, error) {
+	j, err := scanJob(s.DB.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return j, err
+}
+
+// JobByKey returns the job of a host by its agent key.
+func (s *Store) JobByKey(ctx context.Context, hostID int64, key string) (*Job, error) {
+	j, err := scanJob(s.DB.QueryRowContext(ctx, `SELECT `+jobCols+` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.host_id = ? AND j.key = ?`, hostID, key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return j, err
+}
+
+// SetJobGrace sets (or clears with nil) the grace period override.
+func (s *Store) SetJobGrace(ctx context.Context, id int64, seconds *int) error {
+	var v any
+	if seconds != nil {
+		v = *seconds
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET grace_seconds = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// SetJobAlertState records the alerting state (ok, failing, missed).
+func (s *Store) SetJobAlertState(ctx context.Context, id int64, state string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET alert_state = ? WHERE id = ?`, state, id)
+	return err
+}
+
+// SetJobCheck stores the missed-run checker's progress.
+func (s *Store) SetJobCheck(ctx context.Context, id int64, checkedUntil, expectedAt *time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET checked_until = ?, expected_at = ? WHERE id = ?`, nullTime(checkedUntil), nullTime(expectedAt), id)
+	return err
+}
+
+// refreshJobStatus sets the job status from its latest run.
+func refreshJobStatus(ctx context.Context, ex interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, jobID int64) error {
+	_, err := ex.ExecContext(ctx, `UPDATE jobs SET
+		status = COALESCE((SELECT r.status FROM runs r WHERE r.job_id = jobs.id ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT 1), 'never'),
+		last_run_at = (SELECT MAX(r.started_at) FROM runs r WHERE r.job_id = jobs.id AND r.status != 'missed')
+		WHERE id = ?`, jobID)
+	return err
+}
+
+// StatusCounts returns the number of active jobs per status.
+func (s *Store) StatusCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT status, COUNT(*) FROM jobs WHERE removed_at IS NULL GROUP BY status`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var st string
+		var n int
+		if err := rows.Scan(&st, &n); err != nil {
+			return nil, err
+		}
+		out[st] = n
+	}
+	return out, rows.Err()
+}
