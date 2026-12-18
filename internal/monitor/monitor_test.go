@@ -373,9 +373,9 @@ func TestNotificationQueueIsFairAndNeverSilent(t *testing.T) {
 	e.m.Workers, e.m.QueueSize, e.m.HostQueueSize = 1, 8, 3
 	noisy, quiet := int64(1), int64(2)
 	for i := 0; i < 20; i++ {
-		e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "noisy " + strconv.Itoa(i), Hostname: "noisy"}, &noisy)
+		e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "noisy " + strconv.Itoa(i), Hostname: "noisy"}, &noisy, nil)
 	}
-	e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "quiet", Hostname: "quiet"}, &quiet)
+	e.m.dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "quiet", Hostname: "quiet"}, &quiet, nil)
 	close(block)
 	e.m.Wait()
 	mu.Lock()

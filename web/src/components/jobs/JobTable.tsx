@@ -9,6 +9,8 @@ import { JobStatusBadge, MutedTag, TypeTag } from '../ui/Badge'
 import { RUN_STATUS, toneText } from '../ui/status'
 import { Countdown, RelativeTime } from '../ui/RelativeTime'
 import { RunStrip } from '../runs/RunStrip'
+import { TagChips } from '../tags/TagChips'
+import { hostTagsOf } from '../../lib/tags'
 
 function Schedule({ job, compact }: { job: Job; compact?: boolean }) {
   const human = useScheduleText(job)
@@ -91,6 +93,7 @@ function JobTitle({ job, showHost }: { job: Job; showHost: boolean }) {
           {job.command}
         </span>
       </p>
+      <TagChips tags={job.tags} inherited={hostTagsOf(job)} link className="mt-1.5" />
     </div>
   )
 }

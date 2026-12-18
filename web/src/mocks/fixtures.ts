@@ -497,10 +497,30 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
 }
 
 export const INITIAL_CHANNELS: Channel[] = [
-  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline'], enabled: true },
-  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true },
-  { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false },
+  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline'], enabled: true, tags: ['backups', 'db'], exclude_tags: [] },
+  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true, tags: [], exclude_tags: ['backups', 'home'] },
+  { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false, tags: [], exclude_tags: [] },
 ]
+
+/** Tags of the demo: a host's apply to all its jobs. */
+export const INITIAL_HOST_TAGS: Record<number, string[]> = {
+  1: ['prod', 'web'],
+  2: ['db', 'prod'],
+  3: ['backups', 'prod'],
+  4: ['home'],
+}
+
+export const INITIAL_JOB_TAGS: Record<number, string[]> = {
+  1: ['billing', 'shop'],
+  2: ['seo', 'shop'],
+  3: ['shop'],
+  10: ['backups'],
+  13: ['backups'],
+  19: ['offsite'],
+  23: ['sensors'],
+  24: ['sensors'],
+  902: ['billing'],
+}
 
 export function initialTokens(now: Date): EnrollmentToken[] {
   return [

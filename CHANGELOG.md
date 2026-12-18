@@ -28,6 +28,23 @@ always run on their own at startup; back up the data folder first all the same.
   enforces the role on every route; the interface hides what a viewer can't
   use. The account created at setup stays an admin; a 0.2 database keeps its
   admin as is.
+- **Schedule hints**: the page of a cron job or a push check points out the
+  traps of its cron expression, calmly and without blocking anything: a day of
+  the month and a day of the week both set (cron runs on either), steps that
+  do not fit their range (`*/7` minutes, `*/25` hours), `* 3 * * *` running 60
+  times, dates that never or rarely come (30 February, the 31st), `@reboot`, a
+  time inside the daylight-saving change of the job's time zone, and runs that
+  usually last longer than the interval between two starts. The push check
+  form checks the expression as you type it. The API returns them as
+  `schedule_warnings`.
+- **Tags** on jobs and hosts (`backups`, `db`, `billing`…), set by admins on
+  their pages; a host's tags apply to all its jobs. They show on the job and
+  host lists, filter the jobs list, the overview and the calendar, and scope
+  silences ("everything tagged `backups`"). A notification channel can be
+  limited to the alerts of some tags, or leave some out: backups by email,
+  the rest on Discord. A channel without tags still gets everything. In the
+  API: `tags` and `effective_tags` on jobs, `tags` on hosts and channels,
+  `PATCH /api/hosts/{id}`, `GET /api/tags` and `?tag=` filters.
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
 - **Push checks** for the jobs an agent cannot discover: other machines,

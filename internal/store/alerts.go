@@ -132,15 +132,31 @@ func (s *Store) ResolveHostAlerts(ctx context.Context, hostID int64) error {
 
 // Channel is a notification destination.
 type Channel struct {
-	ID         int64             `json:"id"`
-	Name       string            `json:"name"`
-	Type       string            `json:"type"` // email, webhook
-	Config     map[string]string `json:"config"`
-	Events     []string          `json:"events"`
-	Enabled    bool              `json:"enabled"`
-	CreatedAt  time.Time         `json:"created_at"`
-	LastSentAt *time.Time        `json:"last_sent_at"`
-	LastError  string            `json:"last_error"`
+	ID     int64             `json:"id"`
+	Name   string            `json:"name"`
+	Type   string            `json:"type"` // email, webhook
+	Config map[string]string `json:"config"`
+	Events []string          `json:"events"`
+	// Tags limits the channel to the alerts of jobs (or hosts) carrying
+	// one of them; ExcludeTags leaves out those carrying one of these.
+	// Empty: no filter.
+	Tags        []string   `json:"tags"`
+	ExcludeTags []string   `json:"exclude_tags"`
+	Enabled     bool       `json:"enabled"`
+	CreatedAt   time.Time  `json:"created_at"`
+	LastSentAt  *time.Time `json:"last_sent_at"`
+	LastError   string     `json:"last_error"`
+}
+
+// Routes reports whether the channel takes an alert whose job or host
+// carries tags: with Tags set, one of them must be there, and none of
+// ExcludeTags may be. An alert about nothing tagged only goes to channels
+// without Tags.
+func (c *Channel) Routes(tags []string) bool {
+	if len(c.Tags) > 0 && !HasAnyTag(tags, c.Tags) {
+		return false
+	}
+	return !HasAnyTag(tags, c.ExcludeTags)
 }
 
 // Wants reports whether the channel subscribes to an alert type.
@@ -155,13 +171,14 @@ func (c *Channel) Wants(alertType string) bool {
 
 func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	var c Channel
-	var cfg, events string
+	var cfg, events, tags, exclude string
 	var enabled int
 	var created int64
 	var sent sql.NullInt64
-	if err := sc.Scan(&c.ID, &c.Name, &c.Type, &cfg, &events, &enabled, &created, &sent, &c.LastError); err != nil {
+	if err := sc.Scan(&c.ID, &c.Name, &c.Type, &cfg, &events, &enabled, &created, &sent, &c.LastError, &tags, &exclude); err != nil {
 		return nil, err
 	}
+	c.Tags, c.ExcludeTags = splitTags(tags), splitTags(exclude)
 	c.Config = map[string]string{}
 	_ = json.Unmarshal([]byte(cfg), &c.Config)
 	c.Events = []string{}
@@ -174,7 +191,7 @@ func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	return &c, nil
 }
 
-const channelCols = `id, name, type, config, events, enabled, created_at, last_sent_at, last_error`
+const channelCols = `id, name, type, config, events, enabled, created_at, last_sent_at, last_error, tags, exclude_tags`
 
 // Channels lists channels.
 func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
@@ -210,18 +227,19 @@ func (s *Store) SaveChannel(ctx context.Context, c *Channel) error {
 		return err
 	}
 	events := strings.Join(c.Events, ",")
+	tags, exclude := strings.Join(c.Tags, ","), strings.Join(c.ExcludeTags, ",")
 	if c.ID == 0 {
 		c.CreatedAt = time.Now().UTC()
-		res, err := s.DB.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.CreatedAt.Unix())
+		res, err := s.DB.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at, tags, exclude_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.CreatedAt.Unix(), tags, exclude)
 		if err != nil {
 			return err
 		}
 		c.ID, _ = res.LastInsertId()
 		return nil
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ? WHERE id = ?`,
-		c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.ID)
+	res, err := s.DB.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ?, tags = ?, exclude_tags = ? WHERE id = ?`,
+		c.Name, c.Type, string(cfg), events, b2i(c.Enabled), tags, exclude, c.ID)
 	if err != nil {
 		return err
 	}

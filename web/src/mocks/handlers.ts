@@ -1,9 +1,11 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
-import { MockDb, type MockState } from './db'
+import { MockDb, normalizeTags, type MockState } from './db'
+import { isValidTag } from '../lib/filters'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
+import { lintSchedule } from './lint'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -36,6 +38,23 @@ function maskChannel(channel: Channel): Channel {
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
   if (config.url) config.url = maskUrl(config.url)
   return { ...channel, config }
+}
+
+/** The ?tag= filter: undefined when absent, null when invalid. */
+function tagParam(request: Request): string | undefined | null {
+  const tag = new URL(request.url).searchParams.get('tag')?.trim().toLowerCase()
+  if (!tag) return undefined
+  return isValidTag(tag) ? tag : null
+}
+
+/** A channel's routing tags, validated; a string is the error. */
+function channelTags(body: Partial<Channel>): Pick<Channel, 'tags' | 'exclude_tags'> | string {
+  const tags = normalizeTags(body.tags)
+  if (typeof tags === 'string') return `tags: ${tags}`
+  const exclude = normalizeTags(body.exclude_tags)
+  if (typeof exclude === 'string') return `exclude_tags: ${exclude}`
+  if (tags.some((tag) => exclude.includes(tag))) return 'a tag cannot be both in tags and exclude_tags'
+  return { tags, exclude_tags: exclude }
 }
 
 /** Builds the handlers around one database; tests create a fresh one per test. */
@@ -262,7 +281,29 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/overview', authed(() => HttpResponse.json(db.overview()))),
+    http.get(
+      '/api/overview',
+      authed(({ request }) => {
+        const tag = tagParam(request)
+        return tag === null ? error(400, 'invalid tag') : HttpResponse.json(db.overview(tag))
+      }),
+    ),
+    http.get('/api/tags', authed(() => HttpResponse.json(db.tagCounts()))),
+    http.patch(
+      '/api/hosts/:id',
+      authed(async ({ params, request }) => {
+        const hostId = id(params)
+        if (!db.host(hostId)) return error(404, 'host not found')
+        const body = (await request.json()) as { tags?: unknown }
+        if ('tags' in body) {
+          const tags = normalizeTags(body.tags)
+          if (typeof tags === 'string') return error(400, tags)
+          db.setHostTags(hostId, tags)
+        }
+        const { jobs: _jobs, ...host } = db.host(hostId)!
+        return HttpResponse.json(host)
+      }),
+    ),
 
     http.get('/api/hosts', authed(() => HttpResponse.json(db.hosts()))),
     http.get(
@@ -289,8 +330,11 @@ export function createHandlers(db: MockDb) {
         const type = url.searchParams.get('type') as JobType | null
         const status = url.searchParams.get('status') as JobStatus | null
         const q = url.searchParams.get('q')?.toLowerCase().trim()
+        const tag = tagParam(request)
+        if (tag === null) return error(400, 'invalid tag')
         const jobs = db
           .jobs()
+          .filter((job) => !tag || job.effective_tags?.includes(tag))
           .filter((job) => !host || job.host_id === host)
           .filter((job) => !type || job.type === type)
           .filter((job) => !status || job.status === status)
@@ -316,6 +360,12 @@ export function createHandlers(db: MockDb) {
         const jobId = id(params)
         if (!db.job(jobId)) return error(404, 'job not found')
         const body = (await request.json()) as JobSettingsInput
+        if ('tags' in body) {
+          const tags = normalizeTags(body.tags)
+          if (typeof tags === 'string') return error(400, tags)
+          db.setJobTags(jobId, tags)
+          delete body.tags
+        }
         if (body.grace_minutes !== undefined && body.grace_minutes !== null && (body.grace_minutes < 1 || body.grace_minutes > 1440)) {
           return error(400, 'grace_minutes must be between 1 and 1440')
         }
@@ -430,6 +480,18 @@ export function createHandlers(db: MockDb) {
         return HttpResponse.json(db.job(check.id))
       }),
     ),
+    http.get(
+      '/api/schedule-warnings',
+      authed(({ request }) => {
+        const url = new URL(request.url)
+        const schedule = (url.searchParams.get('schedule') ?? '').trim()
+        const timezone = (url.searchParams.get('timezone') ?? '').trim() || 'UTC'
+        if (!schedule || schedule.toLowerCase() === '@reboot' || (!schedule.startsWith('@') && schedule.split(/\s+/).length !== 5)) {
+          return error(400, 'schedule must be a cron expression (five fields or a @daily-style shortcut)')
+        }
+        return HttpResponse.json({ schedule_warnings: lintSchedule(schedule, timezone, db.now()) })
+      }),
+    ),
     http.post(
       '/api/checks/:id/rotate',
       authed(({ params }) => {
@@ -456,9 +518,15 @@ export function createHandlers(db: MockDb) {
       authed(({ request }) => {
         const hours = Number(new URL(request.url).searchParams.get('hours')) || 24
         if (hours !== 24 && hours !== 168) return error(400, 'hours must be 24 or 168')
+        const tag = tagParam(request)
+        if (tag === null) return error(400, 'invalid tag')
         const now = db.now()
-        const hosts = db.hosts().map((h) => ({ id: h.id, hostname: h.hostname, timezone: h.timezone, offline: h.status === 'offline' }))
-        const jobs = db.jobs().map((job) => ({
+        const tagged = db.jobs().filter((job) => !tag || job.effective_tags?.includes(tag))
+        const hosts = db
+          .hosts()
+          .filter((h) => !tag || tagged.some((j) => j.host_id === h.id))
+          .map((h) => ({ id: h.id, hostname: h.hostname, timezone: h.timezone, offline: h.status === 'offline' }))
+        const jobs = tagged.map((job) => ({
           job,
           next: (count: number) => {
             if (job.host_id === PUSH_HOST_ID) {
@@ -566,6 +634,8 @@ export function createHandlers(db: MockDb) {
       authed(async ({ request }) => {
         const body = (await request.json()) as Omit<Channel, 'id'>
         if (!body.name?.trim()) return error(400, 'name is required')
+        const routing = channelTags(body)
+        if (typeof routing === 'string') return error(400, routing)
         const channel: Channel = {
           id: db.nextId(),
           type: body.type as ChannelType,
@@ -573,6 +643,7 @@ export function createHandlers(db: MockDb) {
           config: body.config ?? {},
           events: (body.events ?? []) as AlertEvent[],
           enabled: body.enabled ?? true,
+          ...routing,
           created_at: db.now().toISOString(),
           last_sent_at: null,
           last_error: null,
@@ -588,12 +659,14 @@ export function createHandlers(db: MockDb) {
         const index = db.state.channels.findIndex((c) => c.id === id(params))
         if (index === -1) return error(404, 'channel not found')
         const body = (await request.json()) as Channel
+        const routing = channelTags(body)
+        if (typeof routing === 'string') return error(400, routing)
         const previous = db.state.channels[index]!
         const config = { ...body.config }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
-        const channel = { ...previous, ...body, id: previous.id, type: previous.type, config }
+        const channel = { ...previous, ...body, ...routing, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel
         db.save()
         return HttpResponse.json(maskChannel(channel))

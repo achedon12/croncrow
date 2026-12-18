@@ -3,7 +3,7 @@ import { BellOff, CalendarRange, Clock } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys, useHosts } from '../../lib/queries'
+import { keys, useHosts, useTags } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import { useFormat } from '../../lib/useFormat'
 import { useNow } from '../../lib/now'
@@ -35,6 +35,8 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
   const hosts = useHosts(open && !target)
   const [scope, setScope] = useState<SilenceScope>(target?.scope ?? 'all')
   const [hostId, setHostId] = useState<string>(target?.hostId ? String(target.hostId) : '')
+  const tags = useTags(open && !target)
+  const [tag, setTag] = useState('')
   const [when, setWhen] = useState<When>('once')
   const [preset, setPreset] = useState<Preset>(60)
   const [until, setUntil] = useState(() => localInputValue(new Date(Date.now() + 2 * 3600_000)))
@@ -65,6 +67,10 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
       else body.host_id = Number(hostId)
     }
     if (scope === 'job' && target?.jobId) body.job_id = target.jobId
+    if (scope === 'tag') {
+      if (!tag) found.tag = t('channels.required')
+      else body.tag = tag
+    }
     if (when === 'once') {
       if (preset === 'custom') {
         const end = new Date(until)
@@ -113,8 +119,21 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
               <Select name="scope" value={scope} onChange={(e) => setScope(e.target.value as SilenceScope)}>
                 <option value="all">{t('silences.scope.all')}</option>
                 <option value="host">{t('silences.scope.host')}</option>
+                <option value="tag">{t('silences.scope.tag')}</option>
               </Select>
             </Field>
+            {scope === 'tag' ? (
+              <Field label={t('tags.tag')} error={errors.tag} help={t('silences.tagHelp')}>
+                <Select name="tag" value={tag} onChange={(e) => setTag(e.target.value)}>
+                  <option value="">{t('silences.chooseTag')}</option>
+                  {(tags.data ?? []).map((c) => (
+                    <option key={c.tag} value={c.tag}>
+                      {c.tag}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            ) : null}
             {scope === 'host' ? (
               <Field label={t('job.host')} error={errors.host}>
                 <Select name="host" value={hostId} onChange={(e) => setHostId(e.target.value)}>

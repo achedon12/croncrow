@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { CalendarRange, RadioTower, Server, ServerOff, TriangleAlert } from 'lucide-react'
 import { useCalendar } from '../lib/queries'
+import { parseTag } from '../lib/filters'
+import { TagFilter } from '../components/tags/TagFilter'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
 import { cn } from '../lib/cn'
@@ -179,7 +181,9 @@ export function CalendarPage() {
   useDocumentTitle(t('calendar.title'))
   const [range, setRange] = useState<Range>('24')
   const hours = Number(range) as 24 | 168
-  const calendar = useCalendar(hours)
+  const [params, setParams] = useSearchParams()
+  const tag = parseTag(params)
+  const calendar = useCalendar(hours, tag)
   const total = calendar.data?.hosts.reduce((n, h) => n + h.collisions.length, 0) ?? 0
   return (
     <>
@@ -198,6 +202,7 @@ export function CalendarPage() {
           />
         }
       />
+      <TagFilter value={tag} onChange={(next) => setParams(next ? { tag: next } : {}, { replace: true })} className="mb-4" />
       {calendar.isPending ? (
         <LoadingRegion label={t('common.loading')}>
           <Skeleton className="h-64 rounded-xl" />

@@ -49,6 +49,36 @@ The generic JSON payload is described in the [API reference](./api.md).
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.
 
+## Routing by tag
+
+Admins put **tags** on jobs and hosts, on their pages: short lowercase words
+such as `backups`, `db` or `billing`. A host's tags apply to all its jobs. A
+channel sends everything by default; under **Which jobs** in its settings, it
+can be limited:
+
+- **Only tagged**: the channel sends the alerts of jobs and hosts carrying at
+  least one of these tags, and nothing else;
+- **Except tagged**: the channel never sends the alerts of jobs and hosts
+  carrying one of these tags, even when they match the first list.
+
+A job's alerts carry its own tags and its host's; a host's offline and
+recovery alerts carry the host's tags. A channel limited to some tags never
+gets the alerts that carry none, nor the summaries that are about no job in
+particular ("N notifications suppressed for …"). The events checked on the
+channel still apply on top.
+
+For example, to send backups by email and the rest to Discord:
+
+| Channel | Only tagged | Except tagged |
+|---|---|---|
+| Email to the storage team | `backups` | |
+| Discord `#ops` | | `backups` |
+
+Tag the backup jobs (or the backup server, so all its jobs follow) with
+`backups`: their alerts go by email only, everything else to Discord. Tags
+also filter the jobs list, the overview and the calendar, and a silence can
+cover a tag: every job carrying it and the hosts tagged with it.
+
 ## Avoiding noise
 
 - **Grace period.** A job that sometimes starts late (it waits on a lock, or on
@@ -61,6 +91,30 @@ alert needs them. Tokens and keys are never shown again once saved.
 - **Missed runs need the start lines.** If a host's cron daemon doesn't log job
   starts, every run of its cron jobs would look missed: check the job's run
   history after installing the agent, and use full tracking on such a host.
+
+## Schedule hints
+
+Cron has a few traps, and a schedule that looks right can run at other times
+than you think. The page of a cron job (and of a push check with a cron
+schedule) points them out under its schedule, one sentence each:
+
+- a day of the month **and** a day of the week (`0 0 13 * fri`): cron runs the
+  job on either, every 13th and every Friday;
+- a step that does not fit its range: `*/7` minutes runs at :56 and again at
+  :00, `*/25` hours only at midnight;
+- `* 3 * * *`, which runs every minute from 03:00 to 03:59, not once;
+- dates that never or rarely come: 30 February, 29 February (leap years only),
+  the 31st (seven months a year);
+- `@reboot`: it runs when the machine starts, so Croncrow can't know a run was
+  missed;
+- a time inside the daylight-saving change of the job's time zone (02:30 in
+  Europe/Paris): once a year that hour is skipped, and once it happens twice;
+- runs that usually last longer than the interval between two starts (from
+  the median of the last 20 runs, once there are 5): cron starts the next one
+  anyway, and they overlap unless the job takes a lock (`flock`).
+
+They are hints only: nothing is blocked or changed. The push check form shows
+them while you type the expression.
 
 ## Durations
 
@@ -91,7 +145,8 @@ notification, a new one is recorded in the alerts list but not sent.
 Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
 a database migrated overnight makes its backups fail. A **silence** (a
 maintenance window) mutes the notifications of one job, one host (its own
-alerts and its jobs'), or everything:
+alerts and its jobs'), everything carrying a [tag](#routing-by-tag), or
+everything:
 
 - **for a while**, from now: 1 hour, 4 hours, 24 hours, or until a date and
   time of your choice (a start later than now plans it ahead);

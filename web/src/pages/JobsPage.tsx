@@ -17,6 +17,7 @@ import { LoadingRegion, SkeletonRows } from '../components/ui/Skeleton'
 import { Pagination } from '../components/ui/Pagination'
 import { JOB_STATUS, toneText } from '../components/ui/status'
 import { JobTable } from '../components/jobs/JobTable'
+import { TagFilter } from '../components/tags/TagFilter'
 
 function useJobFilters() {
   const [params, setParams] = useSearchParams()
@@ -67,10 +68,10 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
 }
 
 /** Status filter as chips, with the fleet-wide count of each status. */
-function StatusChips({ value, onChange }: { value: JobStatus | undefined; onChange: (status: JobStatus | undefined) => void }) {
+function StatusChips({ value, tag, onChange }: { value: JobStatus | undefined; tag?: string; onChange: (status: JobStatus | undefined) => void }) {
   const { t } = useI18n()
   const f = useFormat()
-  const overview = useOverview()
+  const overview = useOverview(true, tag)
   const counts = overview.data?.jobs
   const chip = (active: boolean) =>
     cn(
@@ -144,7 +145,8 @@ export function JobsPage() {
             </Select>
           </div>
         </div>
-        <StatusChips value={filters.status} onChange={(status) => change({ status })} />
+        <StatusChips value={filters.status} tag={filters.tag} onChange={(status) => change({ status })} />
+        <TagFilter value={filters.tag} onChange={(tag) => change({ tag })} />
       </div>
 
       <div className="mb-2.5 flex min-h-8 items-center justify-between gap-3">

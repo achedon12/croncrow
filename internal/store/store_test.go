@@ -245,7 +245,7 @@ func TestRunLifecycle(t *testing.T) {
 		t.Errorf("cron log status = %s", up.Run.Status)
 	}
 
-	failed, _ := s.RecentRuns(ctx, []string{StatusFailed}, start.Add(-time.Hour), 10)
+	failed, _ := s.RecentRuns(ctx, []string{StatusFailed}, start.Add(-time.Hour), 10, "")
 	if len(failed) != 1 || failed[0].Hostname != "web-1" {
 		t.Fatalf("recent = %+v", failed)
 	}
@@ -669,8 +669,8 @@ func TestSilenceWindows(t *testing.T) {
 	}
 	host, job := int64(1), int64(2)
 	other := int64(3)
-	if !(&Silence{}).Covers(nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job) || (&Silence{HostID: &host}).Covers(&other, nil) ||
-		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil) {
+	if !(&Silence{}).Covers(nil, nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job, nil) || (&Silence{HostID: &host}).Covers(&other, nil, nil) ||
+		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job, nil) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil, nil) {
 		t.Error("scopes")
 	}
 }

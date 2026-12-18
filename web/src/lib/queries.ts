@@ -32,16 +32,25 @@ export const keys = {
   settings: ['settings'] as const,
   checks: ['jobs', 'checks'] as const,
   silences: ['silences'] as const,
-  calendar: (hours: number) => ['calendar', hours] as const,
+  calendar: (hours: number, tag = '') => ['calendar', hours, tag] as const,
+  tags: ['tags'] as const,
   apiTokens: ['api-tokens'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
+  scheduleWarnings: (schedule: string, timezone: string) => ['schedule-warnings', schedule, timezone] as const,
 }
 
 const LIVE = 30_000
 
-export const useOverview = (enabled = true) =>
-  useQuery({ queryKey: keys.overview, queryFn: api.overview, refetchInterval: LIVE, enabled })
+/** The overview, of the whole fleet or of what carries `tag`. */
+export const useOverview = (enabled = true, tag?: string) =>
+  useQuery({
+    queryKey: tag ? [...keys.overview, tag] : keys.overview,
+    queryFn: () => api.overview(tag),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+    enabled,
+  })
 export const useHosts = (enabled = true) => useQuery({ queryKey: keys.hosts, queryFn: api.hosts, refetchInterval: LIVE, enabled })
 export const useHost = (id: number) =>
   useQuery({ queryKey: keys.host(id), queryFn: () => api.host(id), refetchInterval: LIVE })
@@ -85,11 +94,27 @@ export const useTokens = () => useQuery({ queryKey: keys.tokens, queryFn: api.en
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.settings })
 export const useChecks = () => useQuery({ queryKey: keys.checks, queryFn: api.checks, refetchInterval: LIVE })
 export const useSilences = (enabled = true) => useQuery({ queryKey: keys.silences, queryFn: api.silences, refetchInterval: 60_000, enabled })
-export const useCalendar = (hours: 24 | 168) =>
-  useQuery({ queryKey: keys.calendar(hours), queryFn: () => api.calendar(hours), placeholderData: keepPreviousData, refetchInterval: 5 * 60_000 })
+export const useCalendar = (hours: 24 | 168, tag?: string) =>
+  useQuery({
+    queryKey: keys.calendar(hours, tag),
+    queryFn: () => api.calendar(hours, tag),
+    placeholderData: keepPreviousData,
+    refetchInterval: 5 * 60_000,
+  })
+/** The tags in use, with their counts. */
+export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, queryFn: api.tags, staleTime: 30_000, enabled })
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: api.users })
+/** The hints about a cron schedule being typed (`schedule` empty: none). */
+export const useScheduleWarnings = (schedule: string, timezone: string) =>
+  useQuery({
+    queryKey: keys.scheduleWarnings(schedule, timezone),
+    queryFn: async () => (await api.scheduleWarnings(schedule, timezone)).schedule_warnings,
+    enabled: schedule !== '',
+    retry: false,
+    staleTime: Infinity,
+  })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

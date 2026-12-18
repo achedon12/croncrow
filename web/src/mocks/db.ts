@@ -13,6 +13,7 @@ import type {
   Overview,
   Role,
   Settings,
+  TagCount,
   User,
 } from '../lib/types'
 import {
@@ -20,6 +21,8 @@ import {
   DEMO_SETUP_TOKEN,
   HOSTS,
   INITIAL_CHANNELS,
+  INITIAL_HOST_TAGS,
+  INITIAL_JOB_TAGS,
   INITIAL_SETTINGS,
   JOBS,
   buildAlerts,
@@ -42,6 +45,19 @@ import {
   type MockCheck,
   type MockSilence,
 } from './extras'
+import { lintSchedule } from './lint'
+import { TAGS_MAX, isValidTag } from '../lib/filters'
+
+/** Validates and normalizes a list of tags like the server; a string is the error. */
+export function normalizeTags(list: unknown): string[] | string {
+  if (list === null || list === undefined) return []
+  if (!Array.isArray(list) || list.some((tag) => typeof tag !== 'string')) return 'tags must be a list of strings'
+  const tags = [...new Set((list as string[]).map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort()
+  const bad = tags.find((tag) => !isValidTag(tag))
+  if (bad) return `tag ${JSON.stringify(bad)}: 1 to 32 lowercase letters, digits, - or _`
+  if (tags.length > TAGS_MAX) return `at most ${TAGS_MAX} tags`
+  return tags
+}
 
 const STORAGE_KEY = 'croncrow.mock'
 /** Set this key to "ready" (e.g. from a test) to start signed in with the demo account, or "viewer" to sign in as a viewer. */
@@ -88,6 +104,8 @@ export interface MockState {
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */
   ssoLinked: boolean
+  jobTags: Record<number, string[]>
+  hostTags: Record<number, string[]>
 }
 
 function randomToken(length: number) {
@@ -119,6 +137,8 @@ export function freshState(now: Date, ready = false): MockState {
     users: initialUsers(now),
     auth: { password: true, sso: false },
     ssoLinked: false,
+    jobTags: structuredClone(INITIAL_JOB_TAGS),
+    hostTags: structuredClone(INITIAL_HOST_TAGS),
   }
 }
 
@@ -215,7 +235,41 @@ export class MockDb {
       slow_factor_is_default: slowDefault,
       overrunning: false,
       badge_url: patch.badge_id ? `${origin}/badge/${patch.badge_id}.svg` : undefined,
+      schedule_warnings: this.warnings(job),
+      ...this.tagsOf(job),
     }
+  }
+
+  /** A job's own tags and, with its host's, the ones that count. */
+  private tagsOf(job: Job): Pick<Job, 'tags' | 'effective_tags'> {
+    const own = this.state.jobTags[job.id] ?? []
+    const host = this.state.hostTags[job.host_id] ?? []
+    return { tags: [...own], effective_tags: [...new Set([...own, ...host])].sort() }
+  }
+
+  /** The tags in use with how many jobs (own or through the host) and hosts carry them. */
+  tagCounts(): TagCount[] {
+    const counts = new Map<string, TagCount>()
+    const entry = (tag: string) => counts.get(tag) ?? counts.set(tag, { tag, jobs: 0, hosts: 0 }).get(tag)!
+    for (const job of this.jobs()) for (const tag of job.effective_tags ?? []) entry(tag).jobs++
+    for (const host of this.hosts()) for (const tag of host.tags ?? []) entry(tag).hosts++
+    return [...counts.values()].sort((a, b) => a.tag.localeCompare(b.tag))
+  }
+
+  setJobTags(id: number, tags: string[]) {
+    this.state.jobTags[id] = tags
+    this.save()
+  }
+
+  setHostTags(id: number, tags: string[]) {
+    this.state.hostTags[id] = tags
+    this.save()
+  }
+
+  /** Schedule hints of cron jobs and push checks with a schedule; with the median, overlaps too. */
+  private warnings(job: Job, medianMs?: number) {
+    const linted = job.type === 'cron' || (job.type === 'push' && !job.check?.period_seconds)
+    return linted ? lintSchedule(job.schedule, job.timezone, this.now(), medianMs) : []
   }
 
   /** Median duration of the last 20 finished runs. */
@@ -321,7 +375,9 @@ export class MockDb {
     if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
     const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
-    return { ...job, next_runs: next, median_duration_ms: this.median(id) }
+    const median = this.median(id)
+    const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
+    return { ...job, next_runs: next, median_duration_ms: median, schedule_warnings: this.warnings(job, finished >= 5 ? median : undefined) }
   }
 
   patchJob(id: number, patch: JobPatch) {
@@ -343,6 +399,7 @@ export class MockDb {
         created_at: new Date(at - 40 * 24 * 3600_000).toISOString(),
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
+        tags: [...(this.state.hostTags[seed.id] ?? [])],
         ...(olderVersion(seed.agent_version, MOCK_VERSION)
           ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }
           : {}),
@@ -361,9 +418,9 @@ export class MockDb {
     this.save()
   }
 
-  overview(): Overview {
-    const hosts = this.hosts()
-    const jobs = this.jobs()
+  overview(tag?: string): Overview {
+    const jobs = this.jobs().filter((j) => !tag || j.effective_tags?.includes(tag))
+    const hosts = this.hosts().filter((h) => !tag || h.tags?.includes(tag) || jobs.some((j) => j.host_id === h.id))
     const count = (status: Job['status']) => jobs.filter((j) => j.status === status).length
     const weekAgo = this.now().getTime() - 7 * 24 * 3600_000
     const failures = jobs

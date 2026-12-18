@@ -6,12 +6,14 @@ import (
 	"time"
 )
 
-// Silence mutes the notifications of a job, a host, or everything, for a
-// period or every week.
+// Silence mutes the notifications of a job, a host, a tag, or everything,
+// for a period or every week.
 type Silence struct {
-	ID       int64
-	HostID   *int64 // set for a host (or a job, with JobID)
-	JobID    *int64
+	ID     int64
+	HostID *int64 // set for a host (or a job, with JobID)
+	JobID  *int64
+	// Tag: every job carrying it (its own or its host's), and every host.
+	Tag      string
 	Reason   string
 	StartsAt time.Time
 	// EndsAt is the end of a one-off silence; nil for a weekly one.
@@ -79,9 +81,11 @@ func (s *Silence) ActiveAt(t time.Time) bool {
 }
 
 // Covers reports whether the silence applies to an alert of that host and
-// job (either may be nil).
-func (s *Silence) Covers(hostID, jobID *int64) bool {
+// job (either may be nil) that carries tags.
+func (s *Silence) Covers(hostID, jobID *int64, tags []string) bool {
 	switch {
+	case s.Tag != "":
+		return HasAnyTag(tags, []string{s.Tag})
 	case s.JobID != nil:
 		return jobID != nil && *jobID == *s.JobID
 	case s.HostID != nil:
@@ -93,16 +97,19 @@ func (s *Silence) Covers(hostID, jobID *int64) bool {
 // CreateSilence stores a silence.
 func (s *Store) CreateSilence(ctx context.Context, si *Silence) error {
 	si.CreatedAt = time.Now().UTC()
-	var host, job any
+	var host, job, tag any
 	if si.HostID != nil {
 		host = *si.HostID
 	}
 	if si.JobID != nil {
 		job = *si.JobID
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO silences (host_id, job_id, reason, starts_at, ends_at, weekdays, start_minute,
-		duration_minutes, timezone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		host, job, si.Reason, si.StartsAt.Unix(), nullTime(si.EndsAt), si.Weekdays, si.StartMinute, si.DurationMinutes, si.Timezone, si.CreatedAt.Unix())
+	if si.Tag != "" {
+		tag = si.Tag
+	}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO silences (host_id, job_id, tag, reason, starts_at, ends_at, weekdays, start_minute,
+		duration_minutes, timezone, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		host, job, tag, si.Reason, si.StartsAt.Unix(), nullTime(si.EndsAt), si.Weekdays, si.StartMinute, si.DurationMinutes, si.Timezone, si.CreatedAt.Unix())
 	if err != nil {
 		return err
 	}
@@ -112,7 +119,7 @@ func (s *Store) CreateSilence(ctx context.Context, si *Silence) error {
 
 // Silences lists every silence, newest first.
 func (s *Store) Silences(ctx context.Context) ([]Silence, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT si.id, si.host_id, si.job_id, si.reason, si.starts_at, si.ends_at, si.weekdays, si.start_minute,
+	rows, err := s.DB.QueryContext(ctx, `SELECT si.id, si.host_id, si.job_id, COALESCE(si.tag, ''), si.reason, si.starts_at, si.ends_at, si.weekdays, si.start_minute,
 		si.duration_minutes, si.timezone, si.created_at, COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''),
 		COALESCE(j.unit, ''), COALESCE(j.description, '')
 		FROM silences si LEFT JOIN jobs j ON j.id = si.job_id LEFT JOIN hosts h ON h.id = COALESCE(si.host_id, j.host_id)
@@ -126,7 +133,7 @@ func (s *Store) Silences(ctx context.Context) ([]Silence, error) {
 		var si Silence
 		var host, job, ends sql.NullInt64
 		var starts, created int64
-		if err := rows.Scan(&si.ID, &host, &job, &si.Reason, &starts, &ends, &si.Weekdays, &si.StartMinute, &si.DurationMinutes,
+		if err := rows.Scan(&si.ID, &host, &job, &si.Tag, &si.Reason, &starts, &ends, &si.Weekdays, &si.StartMinute, &si.DurationMinutes,
 			&si.Timezone, &created, &si.Hostname, &si.JobType, &si.JobCommand, &si.JobUnit, &si.JobDesc); err != nil {
 			return nil, err
 		}
@@ -162,8 +169,17 @@ func (s *Store) Silenced(ctx context.Context, hostID, jobID *int64, t time.Time)
 	if err != nil {
 		return false, err
 	}
+	var tags []string
 	for i := range list {
-		if list[i].Covers(hostID, jobID) && list[i].ActiveAt(t) {
+		if !list[i].ActiveAt(t) {
+			continue
+		}
+		if list[i].Tag != "" && tags == nil {
+			if tags, err = s.TagsFor(ctx, hostID, jobID); err != nil {
+				return false, err
+			}
+		}
+		if list[i].Covers(hostID, jobID, tags) {
 			return true, nil
 		}
 	}

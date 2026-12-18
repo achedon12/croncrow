@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys, useSettings } from '../../lib/queries'
+import { keys, useSettings, useTags } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import type { AlertEvent, Channel, ChannelInput, ChannelType } from '../../lib/types'
 import { Dialog } from '../../components/ui/Dialog'
@@ -10,6 +10,7 @@ import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form'
 import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
+import { TagInput } from '../../components/tags/TagInput'
 import { ALERT_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, isHttpUrl } from '../../lib/channels'
 
 interface ChannelFormProps {
@@ -30,6 +31,9 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
   const [config, setConfig] = useState<Record<string, string>>(channel?.config ?? {})
   const [events, setEvents] = useState<AlertEvent[]>(channel?.events ?? ['failure', 'missed', 'host_offline'])
   const [enabled, setEnabled] = useState(channel?.enabled ?? true)
+  const [tags, setTags] = useState<string[]>(channel?.tags ?? [])
+  const [excludeTags, setExcludeTags] = useState<string[]>(channel?.exclude_tags ?? [])
+  const known = useTags(open)
   const [errors, setErrors] = useState<Errors>({})
   const settings = useSettings()
 
@@ -57,6 +61,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       else if (field.type === 'url' && value && !isHttpUrl(value)) next[field.key] = t('channels.invalidUrl')
     }
     if (!events.length) next.events = t('channels.noEvents')
+    if (tags.some((tag) => excludeTags.includes(tag))) next.exclude_tags = t('channels.tagsOverlap')
     setErrors(next)
     const first = Object.keys(next)[0]
     if (first) {
@@ -70,7 +75,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
     }
-    save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled })
+    save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled, tags, exclude_tags: excludeTags })
   }
 
   const formId = 'channel-form'
@@ -172,6 +177,26 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
             ))}
           </div>
           {errors.events ? <p className="mt-1.5 text-[0.8125rem] font-medium text-danger">{errors.events}</p> : null}
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-13 font-medium text-fg">{t('channels.routing')}</legend>
+          <p className="-mt-1.5 text-xs leading-relaxed text-fg-3">{t('channels.routingHelp')}</p>
+          <TagInput
+            name="tags"
+            label={t('channels.onlyTagged')}
+            value={tags}
+            onChange={setTags}
+            suggestions={known.data?.map((c) => c.tag)}
+          />
+          <TagInput
+            name="exclude_tags"
+            label={t('channels.exceptTagged')}
+            value={excludeTags}
+            onChange={setExcludeTags}
+            suggestions={known.data?.map((c) => c.tag)}
+          />
+          {errors.exclude_tags ? <p className="text-[0.8125rem] font-medium text-danger">{errors.exclude_tags}</p> : null}
         </fieldset>
 
         <Switch checked={enabled} onChange={setEnabled} label={t('channels.enabled')} />
