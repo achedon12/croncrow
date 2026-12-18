@@ -163,6 +163,8 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
 | PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
+| GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
+| POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
 
 `Host`:
 `{"id","hostname","os","kernel","arch","timezone","agent_version","log_source",
@@ -170,8 +172,45 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
 `agent_outdated` (the agent's version is older than the server's; never for a
 development build) with, then, `upgrade_command`: the one-line command that
-reruns the installer on the host to upgrade it. `tags` lists the host's
+reruns the installer on the host to upgrade it (the PowerShell one for a
+Windows host, whose `os` starts with `Windows`). `tags` lists the host's
 [tags](#tags), which all its jobs carry too.
+
+#### Agent updates
+
+Since 0.5.0, an admin can ask an agent with `self_update: true` to update
+itself to the server's version ([updating agents](./agent.md#updating-agents)).
+`AgentUpdate`:
+
+```json
+{
+  "self_update": true,
+  "agent_version": "0.5.0",
+  "target_version": "0.5.1",
+  "can_update": false,
+  "reason": "in_progress",
+  "update": {
+    "version": "0.5.1",
+    "state": "verifying",
+    "message": "",
+    "requested_at": "2026-12-18T10:00:00Z",
+    "requested_by": "admin@example.com",
+    "changed_at": "2026-12-18T10:00:42Z"
+  }
+}
+```
+
+`reason` (left out when `can_update` is true) is the first that applies:
+`unreleased` (the server is a development build: `target_version` is empty),
+`cluster` (an agent in cluster mode), `disabled` (`self_update` is off, or the
+agent predates 0.5.0), `current` (the agent is not older than the server),
+`in_progress`, `offline`. `update` is the latest request, `null` when there is
+none: `state` is `pending` (waiting for the agent), `downloading`, `verifying`,
+`installing`, `restarting`, `done` or `failed`, and `message` is the agent's
+short reason (300 bytes at most). An update without progress for 30 minutes is
+`failed`. The POST answers `409` with the reason's message when `can_update` is
+false; it is for admins only (never an API token) and is audited as
+`host.agent_update`.
 
 ### Jobs
 
@@ -189,6 +228,7 @@ reruns the installer on the host to upgrade it. `tags` lists the host's
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
+`schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
 `push`. `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
@@ -644,7 +684,7 @@ next one (`null` once `ended`).
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","uses","revoked","expired","used_up"}]` (plus `last_used_at`) |
-| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?,"uses"?}` | `201` `{"id","token","install_command","expires_at","uses"}` (token shown once) |
+| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?,"uses"?}` | `201` `{"id","token","install_command","install_command_windows","expires_at","uses"}` (token shown once) |
 | DELETE | `/api/enrollment-tokens/{id}` | | `204` |
 
 Enrollment tokens: `expires_in_hours` is 1 to 8760, default **1**; a token
@@ -658,7 +698,16 @@ curl -fsSL '<base>/install.sh' | CRONCROW_TOKEN='<token>' sudo --preserve-env=CR
 ```
 
 (with ` --insecure` appended when the base URL is `http://`). `<base>` is the
-public URL setting, or the request's origin.
+public URL setting, or the request's origin. `install_command_windows` (0.5.0)
+is the same for PowerShell, run as an administrator, every value quoted:
+
+```powershell
+$env:CRONCROW_TOKEN='<token>'; & ([scriptblock]::Create((irm '<base>/install-windows.ps1'))) -Server '<base>'; Remove-Item Env:CRONCROW_TOKEN
+```
+
+(with ` -Insecure` before the last command for an `http://` base URL).
+`GET /install.sh` and `GET /install-windows.ps1` serve the installers, public,
+with the server's version filled in.
 
 ### Incidents
 
@@ -878,23 +927,34 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
-| POST | `/heartbeat` | `{"host":HostInfo,"spool_size"}` | `{"heartbeat_interval","instructions":[Instruction]}` |
+| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
 "log_source","allow_crontab_edits"}`, and since 0.4.0 `allow_run_now` (left
-out when false).
+out when false), since 0.5.0 `self_update` (left out when false). A Windows
+agent reports `log_source: "task-scheduler"`, and `allow_crontab_edits` and
+`allow_run_now` false.
+
+`update` (0.5.0, left out when there is nothing to report):
+`{"version","state","message"?}`, the progress of a self-update. `state` is
+one of `pending`, `downloading`, `verifying`, `installing`, `restarting`,
+`done`, `failed`. The server keeps it only for the version it asked for, and
+marks the update done once `agent_version` is that version.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
 "full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
 three (0.3.0) are left out when empty: an agent without the Kubernetes or
 Docker sources sends exactly what earlier agents sent. `container` is cut to
-256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`.
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob` and `schtask` (a disabled task).
 `type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
-`ofelia`; jobs of another type are left out of the inventory. A 0.2 server
+`ofelia`, `schtask` (0.5.0); jobs of another type are left out of the
+inventory. A `schtask`'s `schedule` is a go-cron expression (as for
+`k8s-cronjob`, `@every` included) when its triggers follow one exactly, and
+otherwise a description in words, from which no run is expected. A 0.2 server
 leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
 (unknown job keys), so a 0.3 agent with these sources on still reports its
 host's crontabs and timers to it. The inventory is the full list: jobs missing
@@ -902,7 +962,7 @@ from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -949,6 +1009,14 @@ never sent again, and expires after 10 minutes. Its result says whether the
 job started; the run itself comes as a `RunEvent` with `"manual": true` (left
 out otherwise). Older agents never report `allow_run_now`, so never get one.
 
+Since 0.5.0, `{"id","type":"self_update","version"}` asks the agent to update
+itself to that version ([updating agents](./agent.md#updating-agents)). It is
+only sent after an admin's request to a host reporting `self_update`, never
+sent again, and fails if not fetched within 30 minutes. The result says
+whether the agent started the update; its progress comes in the `update` of
+the following heartbeats. An agent that refuses answers with `ok: false` and
+its reason, and the update is marked failed.
+
 A host is offline after three heartbeat intervals without a heartbeat.
 
 ### Where runs come from
@@ -962,6 +1030,14 @@ A host is offline after three heartbeat intervals without a heartbeat.
 - **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
   log, read through the Docker API; the output is what Ofelia logs of the run
   (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
+- **Windows tasks** (`task-scheduler`): the history of the Task Scheduler,
+  read with `wevtutil` from the `Microsoft-Windows-TaskScheduler/Operational`
+  event log. Events 100 (started), 201 (action completed, with its result
+  code), 102 (finished), 103 (failed to start) and 101 (could not start) are
+  correlated by task instance. The exit code is the task's result code, and
+  there is no output. Run ids are `schtask-<instance GUID>`. The position in
+  the log is kept in the state directory. Each cycle reads at most 500
+  events, and the first one goes back 24 hours.
 - **cron**: start lines of the cron daemon (`CRON[pid]: (user) CMD (...)`,
   cronie `CROND`, `CMDEND`, run-parts and anacron lines, busybox `crond`) from
   the journal. Only entries whose journald-set fields prove their origin are
@@ -1055,11 +1131,13 @@ The server is configured with environment variables.
 | `allow_crontab_edits` | `true` | Lets the server switch full tracking on and off for a cron line. `false` keeps every crontab untouched. |
 | `allow_run_now` | `false` | Lets admins start a job now from Croncrow ([run now](./agent.md#run-now)). The agent must run as root. |
 | `insecure` | `false` | Allow a plain `http://` server URL. |
+| `self_update` | `false` | Lets admins update the agent from Croncrow ([updating agents](./agent.md#updating-agents)). |
 | `state_dir` | `/var/lib/croncrow` | Journal cursor, spools and crontab backups. |
+| `task_scheduler.include`, `.exclude` | all, except `\Microsoft\` | Windows: the task paths to report ([Windows servers](./windows.md#configuration)). |
 | `hostname` | system hostname | Name reported to the server. |
 
 Agent commands: `croncrow-agent daemon`, `register --server URL
-[--token-file PATH|-] [--insecure] [--no-crontab-edits] [--hostname NAME]` (the
+[--token-file PATH|-] [--insecure] [--no-crontab-edits] [--self-update] [--hostname NAME]` (the
 token comes from `CRONCROW_TOKEN`, `--token-file`, `-` for standard input, or
 `--token TOKEN`, which other local users can read in the process list), `run --job KEY -- CMD...`,
 `discover` (prints the jobs found, as JSON) and `version`. `run-now --spec PATH`

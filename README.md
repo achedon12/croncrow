@@ -40,7 +40,9 @@ to touch a single job:
 ## Features
 
 - 🔍 **Discovery without changes.** System and user crontabs, `/etc/cron.d`,
-  anacron, the `cron.daily`-style folders and systemd timers, read as they are.
+  anacron, the `cron.daily`-style folders and systemd timers, read as they are,
+  and the Task Scheduler on
+  [Windows servers](https://achedon12.github.io/croncrow/windows).
   Nothing is modified on your servers by default.
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status
@@ -64,6 +66,8 @@ to touch a single job:
   key.
 - 🪶 **Light.** One static binary for the server (interface and SQLite
   embedded), one for the agent. No external database, no message broker.
+  Agents can update themselves from the interface, opt-in, after checking the
+  release's checksum and signed build provenance.
 - 📱 **Phone and desktop**, in 7 languages (English, French, German, Spanish, Italian, Portuguese, Dutch), with 5 colour themes in light and dark.
 
 Croncrow does not schedule anything itself: your jobs stay in cron and systemd.

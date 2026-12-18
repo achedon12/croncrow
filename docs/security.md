@@ -220,6 +220,57 @@ user with a read-only root filesystem and a ServiceAccount that can only
 each request. Pod logs can hold secrets: they reach Croncrow like any job
 output, capped and kept for the retention period.
 
+### Windows
+
+On Windows the agent runs as the `croncrow-agent` service, as LocalSystem,
+and only reads:
+
+- the Task Scheduler's tasks, with `schtasks /query /xml ONE`;
+- their history, with `wevtutil`, from the system folder.
+
+Both run with fixed arguments, without a shell and without anything from the
+server. It never creates, changes or starts a task: run now, full tracking and
+crontab edits do not exist there.
+
+Every user can write to `C:\ProgramData`, so the agent's folder there is
+the security boundary:
+
+- The installer locks `C:\ProgramData\Croncrow` to SYSTEM and
+  Administrators before reading or writing anything in it.
+- It refuses a folder holding anything a non-admin owns or could change, and
+  never re-owns such files.
+- At every start the agent refuses a configuration file, configuration
+  folder or state folder that a non-admin owns, that grants access to
+  anyone else, or that is a link.
+- It opens its files without following reparse points.
+
+The details are in [Windows servers](./windows.md#security-of-the-configuration-folder).
+
+## Agent self-update
+
+[Self-update](./agent.md#updating-agents) is off unless `self_update: true` is
+in the host's `agent.yml`. When it is on:
+
+- Only admins can ask, in a signed-in session with its CSRF token. Viewers
+  and API tokens get `403`, and every request is in the audit log.
+- The server sends a version number and nothing else. The agent accepts only
+  a strict semantic version newer than its own, and builds the download
+  addresses itself, from the official GitHub repository. A compromised server
+  can at most make agents install a newer official release.
+- The agent installs nothing that fails one of these checks:
+  - the SHA-256 listed in the release's `checksums.txt`;
+  - the release's build provenance attestation, verified with sigstore-go
+    against the Sigstore public-good root. The certificate must come from
+    GitHub Actions' OIDC issuer for `release.yml` at that version's tag, the
+    attestation must be in the transparency log, and its subject must be the
+    binary's digest.
+- The new binary runs once with `version` before it replaces the old one,
+  atomically.
+- The agent refuses to update a binary that a package owns, a binary in a
+  folder it cannot write to, or a binary in cluster mode.
+- On Linux, the service can write to `/usr/local/bin` only when self-update
+  is on, through a drop-in that the install script adds.
+
 ## Run now
 
 [Run now](./agent.md#run-now) is the one way Croncrow starts something on a
@@ -451,9 +502,11 @@ as described in the [security policy](../SECURITY.md).
 Every agent binary, every agent package (`.deb`, `.rpm`) and the
 `checksums.txt` of a release carry a build provenance attestation, signed without a long-lived key through GitHub's OIDC
 token and Sigstore: it proves the file was built by this repository's release
-workflow for that tag. The install script checks the binary against
-`checksums.txt` (and stops if it cannot), but does not check the attestation,
-so that it only needs a shell, `curl` or `wget` and `sha256sum`. To check it
+workflow for that tag (the Windows binary, `croncrow-agent-windows-amd64.exe`,
+included). The install scripts check the binary against
+`checksums.txt` (and stop if they cannot), but do not check the attestation,
+so that they only need a shell, `curl` or `wget` and `sha256sum` (PowerShell on
+Windows); the agent's [self-update](#agent-self-update) checks both. To check it
 yourself, with the [GitHub CLI](https://cli.github.com/):
 
 ```bash

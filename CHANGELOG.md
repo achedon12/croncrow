@@ -135,6 +135,24 @@ always run on their own at startup; back up the data folder first all the same.
   revocable address showing the jobs and tags you choose, each under the
   label you give it, with its state and 30 days of daily bars, and nothing
   else.
+- **Windows servers**: the agent runs on Windows as a service and reports the
+  tasks of the Task Scheduler and their runs, from its history. Microsoft's
+  own tasks are left out by default, and folders can be included or
+  excluded. Schedules that cron expresses exactly get next and missed runs.
+  The others (at startup, at logon...) are shown in words. Disabled tasks
+  are shown as such. The agent changes nothing: no run now, no full
+  tracking. Install it with the PowerShell command of the enrollment dialog
+  (`install-windows.ps1`, which also upgrades and uninstalls it). The
+  release has `croncrow-agent-windows-amd64.exe`, in `checksums.txt` and
+  attested like the others. See the new Windows servers page.
+- **Agent self-update**, off by default (`self_update: true` in `agent.yml`,
+  `--self-update` or `-SelfUpdate` at install): admins update an outdated
+  agent to the server's version from its host page and follow its progress.
+  The agent downloads the release from GitHub by itself and checks its
+  SHA-256 and its signed build provenance (sigstore-go: the release workflow
+  of that tag, the transparency log). It tries the new binary, swaps it
+  atomically and restarts. It refuses packaged binaries and cluster mode.
+  Requests are audited.
 
 ### Upgrading
 
@@ -149,6 +167,11 @@ always run on their own at startup; back up the data folder first all the same.
   `CRONCROW_BACKUP_INTERVAL_HOURS=0` to turn them off.
 - Run now needs agents of this version, with `allow_run_now: true`; older
   agents keep working and simply never offer it.
+- Agent self-update needs agents of 0.5.0 or later with `self_update: true`.
+  Older agents keep working and are upgraded with the install command, as
+  before. On Linux, run `install.sh` again after turning it on by hand: it
+  lets the service write the binary through a systemd drop-in. The agent
+  binary grows from about 8 MB to about 19 MB (the Sigstore verification).
 
 ## [0.2.0] - 2026-12-18
 
