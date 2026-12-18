@@ -53,7 +53,7 @@ The first release.
   HttpOnly session cookie).
 - **Retention**: runs kept 30 days and output capped at 256 KB per run by
   default, both configurable.
-- **Interface** in English and French, on phones and desktops.
+- **Interface** on phones and desktops, in English, French, German, Spanish, Italian, Portuguese and Dutch, with five colour themes (Crow, Fjord, Forest, Dusk, Mono), each in light and dark, and a command palette (Ctrl+K).
 - **Docker image** `achedon12/croncrow` for linux/amd64 and linux/arm64,
   running as an unprivileged user, with a health check.
 

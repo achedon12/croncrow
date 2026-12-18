@@ -57,7 +57,7 @@ to touch a single job:
   key.
 - 🪶 **Light.** One static binary for the server (interface and SQLite
   embedded), one for the agent. No external database, no message broker.
-- 📱 **Phone and desktop**, in English and French.
+- 📱 **Phone and desktop**, in 7 languages (English, French, German, Spanish, Italian, Portuguese, Dutch), with 5 colour themes in light and dark.
 
 Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 
