@@ -1,0 +1,222 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  --color-ink: #16171b;
+  --color-paper: #f6f4ef;
+  --color-amber: #f5a524;
+  --color-amber-deep: #9a5b00;
+
+  --breakpoint-xs: 26rem;
+}
+
+/* Semantic colours. Every pair used for text meets WCAG AA in its theme. */
+:root {
+  --c-bg: #f5f5f3;
+  --c-surface: #ffffff;
+  --c-subtle: #f0f0ed;
+  --c-line: #e3e3df;
+  --c-line-strong: #cdcdc7;
+  --c-fg: #16171b;
+  --c-muted: #565961;
+  --c-link: #9a5b00;
+  --c-accent: #f5a524;
+  --c-accent-hover: #e8961a;
+  --c-accent-soft: #fdf0d8;
+  --c-on-accent: #16171b;
+  --c-focus: #9a5b00;
+
+  --c-ok: #157038;
+  --c-ok-soft: #e3f5e8;
+  --c-danger: #b42318;
+  --c-danger-soft: #fdeceb;
+  --c-warn: #b54708;
+  --c-warn-soft: #fef0e4;
+  --c-info: #1f4fd1;
+  --c-info-soft: #e7eefd;
+  --c-neutral: #565961;
+  --c-neutral-soft: #eeeeeb;
+
+  color-scheme: light;
+}
+
+.dark {
+  --c-bg: #0f1013;
+  --c-surface: #16171b;
+  --c-subtle: #1d1f24;
+  --c-line: #292b31;
+  --c-line-strong: #3a3d45;
+  --c-fg: #f6f4ef;
+  --c-muted: #a9abb0;
+  --c-link: #f5a524;
+  --c-accent: #f5a524;
+  --c-accent-hover: #ffb43d;
+  --c-accent-soft: #33280f;
+  --c-on-accent: #16171b;
+  --c-focus: #f5a524;
+
+  --c-ok: #5fd38d;
+  --c-ok-soft: #13291c;
+  --c-danger: #ff8a80;
+  --c-danger-soft: #3a1714;
+  --c-warn: #ffab6b;
+  --c-warn-soft: #36210f;
+  --c-info: #8db4ff;
+  --c-info-soft: #16233f;
+  --c-neutral: #a9abb0;
+  --c-neutral-soft: #24262b;
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-subtle: var(--c-subtle);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-link: var(--c-link);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-on-accent: var(--c-on-accent);
+  --color-focus: var(--c-focus);
+  --color-ok: var(--c-ok);
+  --color-ok-soft: var(--c-ok-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-warn: var(--c-warn);
+  --color-warn-soft: var(--c-warn-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-neutral: var(--c-neutral);
+  --color-neutral-soft: var(--c-neutral-soft);
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    @apply bg-bg font-sans text-fg antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+    min-height: 100dvh;
+  }
+
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--c-focus);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  select {
+    background-color: var(--c-surface);
+    color: var(--c-fg);
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--c-accent) 35%, transparent);
+  }
+
+  dialog::backdrop {
+    background: rgb(10 10 12 / 0.55);
+  }
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Terminal colours for the log viewer; the viewer is always dark. */
+.ansi-black-fg { color: #5c5f66; }
+.ansi-red-fg { color: #ff7b72; }
+.ansi-green-fg { color: #7ee787; }
+.ansi-yellow-fg { color: #f5c451; }
+.ansi-blue-fg { color: #79b8ff; }
+.ansi-magenta-fg { color: #d2a8ff; }
+.ansi-cyan-fg { color: #76e3ea; }
+.ansi-white-fg { color: #d9dadc; }
+.ansi-bright-black-fg { color: #8b8e95; }
+.ansi-bright-red-fg { color: #ffa198; }
+.ansi-bright-green-fg { color: #a6f0ae; }
+.ansi-bright-yellow-fg { color: #ffdd80; }
+.ansi-bright-blue-fg { color: #a5d0ff; }
+.ansi-bright-magenta-fg { color: #e2c5ff; }
+.ansi-bright-cyan-fg { color: #b3f0f5; }
+.ansi-bright-white-fg { color: #ffffff; }
+.ansi-black-bg { background-color: #2a2c32; }
+.ansi-red-bg { background-color: #6e1f1b; }
+.ansi-green-bg { background-color: #1d4d2a; }
+.ansi-yellow-bg { background-color: #5c4710; }
+.ansi-blue-bg { background-color: #1d3a6b; }
+.ansi-magenta-bg { background-color: #4f2a6b; }
+.ansi-cyan-bg { background-color: #174f55; }
+.ansi-white-bg { background-color: #6b6d73; }
+.ansi-bright-black-bg { background-color: #3a3d45; }
+.ansi-bright-red-bg { background-color: #8f2c26; }
+.ansi-bright-green-bg { background-color: #2a6b3b; }
+.ansi-bright-yellow-bg { background-color: #7a5f16; }
+.ansi-bright-blue-bg { background-color: #2a5299; }
+.ansi-bright-magenta-bg { background-color: #6c3a94; }
+.ansi-bright-cyan-bg { background-color: #1f6e76; }
+.ansi-bright-white-bg { background-color: #8b8e95; }
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
+}
