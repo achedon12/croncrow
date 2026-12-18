@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -33,9 +34,18 @@ type testEnv struct {
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with a configuration changed by edit first.
+func newEnvWith(t *testing.T, edit func(*Config)) *testEnv {
+	t.Helper()
 	cfg, err := ConfigFromEnv(func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
+	}
+	if edit != nil {
+		edit(cfg)
 	}
 	cfg.DataDir = t.TempDir()
 	st, err := store.Open(cfg.DataDir)
@@ -46,6 +56,7 @@ func newEnv(t *testing.T) *testEnv {
 	mon := &monitor.Monitor{Store: st, Sender: notify.NewSender(notify.Policy{AllowLoopback: true}), Sync: true,
 		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
 	cfg.SetupToken = testSetupToken
+	mon.Sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string { return VAPIDSubject(cfg.WebPushSubject, mon.Settings(ctx).PublicURL) })
 	s := New(cfg, st, mon, nil)
 	if _, _, err := s.PrepareSetup(t.Context()); err != nil {
 		t.Fatal(err)

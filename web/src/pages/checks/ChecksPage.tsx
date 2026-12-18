@@ -16,6 +16,7 @@ import { EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
+import { useIsAdmin } from '../../lib/session'
 import { CheckForm } from './CheckForm'
 
 function CheckRow({ job }: { job: Job }) {
@@ -62,7 +63,8 @@ export function ChecksPage() {
   const checks = useChecks()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(0)
-  const button = (
+  const isAdmin = useIsAdmin()
+  const button = !isAdmin ? undefined : (
     <Button variant="primary" onClick={() => setCreating(Date.now())} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('checks.new')}
     </Button>

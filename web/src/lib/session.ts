@@ -10,9 +10,21 @@ export async function fetchSession() {
 
 export const sessionQuery = { queryKey: keys.session, queryFn: fetchSession, retry: false, staleTime: 5 * 60_000 }
 export const setupQuery = { queryKey: keys.setup, queryFn: api.setupStatus, retry: 1, staleTime: Infinity }
+export const authMethodsQuery = { queryKey: keys.authMethods, queryFn: api.authMethods, retry: 1, staleTime: Infinity }
 
 export const useSession = (enabled = true) => useQuery({ ...sessionQuery, enabled })
 export const useSetupStatus = () => useQuery(setupQuery)
+/** Whether password sign-in and single sign-on are on: set by the server's configuration. */
+export const useAuthMethods = () => useQuery(authMethodsQuery)
+
+/**
+ * Whether the signed-in user may change things. Viewers only read: the
+ * interface hides what they can't use, and the server refuses it anyway.
+ */
+export function useIsAdmin(): boolean {
+  const session = useSession()
+  return session.data?.role !== 'viewer'
+}
 
 /**
  * Where to go after signing in: only a path of this app. It must start with a

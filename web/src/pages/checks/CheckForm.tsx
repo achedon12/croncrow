@@ -1,9 +1,9 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CalendarClock, RadioTower, Repeat } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys } from '../../lib/queries'
+import { keys, useScheduleWarnings } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import { humanizeSchedule } from '../../lib/schedule'
 import { CHECK_GRACE, CHECK_NAME_MAX, PERIOD, PERIOD_SECONDS, splitPeriod, type PeriodUnit } from '../../lib/checks'
@@ -12,6 +12,7 @@ import { Dialog } from '../../components/ui/Dialog'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Segmented, Select } from '../../components/ui/Form'
 import { InlineError } from '../../components/ui/States'
+import { ScheduleHints } from '../../components/jobs/ScheduleHints'
 
 type Mode = 'period' | 'schedule'
 
@@ -38,6 +39,16 @@ export function CheckForm({ open, onClose, check, onSaved }: { open: boolean; on
   const [errors, setErrors] = useState<Record<string, string>>({})
   const zones = useMemo(() => timeZones(), [])
   const human = mode === 'schedule' ? humanizeSchedule(schedule, 'cron', locale) : null
+  // Hints about the schedule, once typing pauses.
+  const [typed, setTyped] = useState({ schedule: '', timezone: '' })
+  useEffect(() => {
+    const expr = schedule.trim()
+    const cron = expr.split(/\s+/).length === 5 || (expr.startsWith('@') && expr.toLowerCase() !== '@reboot')
+    const next = { schedule: mode === 'schedule' && cron ? expr : '', timezone: timezone.trim() }
+    const timer = setTimeout(() => setTyped(next), 400)
+    return () => clearTimeout(timer)
+  }, [mode, schedule, timezone])
+  const hints = useScheduleWarnings(typed.schedule, typed.timezone)
 
   const save = useMutation({
     mutationFn: (body: PushCheckInput & { name: string }) => (check ? api.updateCheck(check.id, body) : api.createCheck(body)),
@@ -151,6 +162,7 @@ export function CheckForm({ open, onClose, check, onSaved }: { open: boolean; on
                   <option key={zone} value={zone} />
                 ))}
               </datalist>
+              {typed.schedule && hints.data ? <ScheduleHints warnings={hints.data} className="sm:col-span-2" /> : null}
             </div>
           )}
         </fieldset>

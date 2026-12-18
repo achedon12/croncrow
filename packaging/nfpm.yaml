@@ -1,0 +1,65 @@
+# nfpm configuration of the agent's .deb and .rpm packages. Built by
+# packaging/build.sh, which copies the binary for the architecture to
+# packaging/.build/croncrow-agent and sets:
+#   VERSION  the version, without the leading v (0.3.0)
+#   ARCH     amd64, arm64 or arm7 (armhf in the .deb, armv7hl in the .rpm)
+name: croncrow-agent
+version: ${VERSION}
+version_schema: semver
+release: 1
+arch: ${ARCH}
+platform: linux
+section: admin
+priority: optional
+maintainer: achedon12 <achedon12@users.noreply.github.com>
+vendor: Croncrow
+homepage: https://github.com/achedon12/croncrow
+license: MIT
+description: |-
+  Croncrow agent: reports the scheduled jobs of this host to a Croncrow server
+  It discovers crontabs, anacron, run-parts folders and systemd timers, follows
+  their runs in the system log and the journal, and sends them to a self-hosted
+  Croncrow server. It changes nothing on the host unless full tracking is
+  turned on for a cron job.
+
+contents:
+  - src: packaging/.build/croncrow-agent
+    dst: /usr/bin/croncrow-agent
+    file_info:
+      mode: 0755
+
+  # The same unit as the one scripts/install.sh writes, with the binary in
+  # /usr/bin (scripts/install_test.go keeps the two in step).
+  - src: packaging/croncrow-agent.service
+    dst: /usr/lib/systemd/system/croncrow-agent.service
+    file_info:
+      mode: 0644
+
+  # The configuration written by `croncrow-agent register` (it holds the
+  # host's key) and the state directory. The postinstall script sets the same
+  # modes on directories that already exist.
+  - dst: /etc/croncrow
+    type: dir
+    file_info:
+      mode: 0700
+  - dst: /var/lib/croncrow
+    type: dir
+    file_info:
+      mode: 0755
+
+  - src: LICENSE
+    dst: /usr/share/doc/croncrow-agent/copyright
+    file_info:
+      mode: 0644
+    packager: deb
+  - src: LICENSE
+    dst: /usr/share/licenses/croncrow-agent/LICENSE
+    type: license
+    file_info:
+      mode: 0644
+    packager: rpm
+
+scripts:
+  postinstall: packaging/scripts/postinstall.sh
+  preremove: packaging/scripts/preremove.sh
+  postremove: packaging/scripts/postremove.sh

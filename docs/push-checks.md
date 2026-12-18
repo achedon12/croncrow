@@ -4,9 +4,11 @@ description: Push checks in Croncrow watch the jobs an agent cannot discover (ot
 
 # Push checks
 
-The agent finds the jobs of the Linux servers it runs on. Some scheduled
-work lives elsewhere: a Kubernetes CronJob, a container, a Windows scheduled
-task, a CI pipeline, a NAS. A **push check** watches such a job: the job
+The agent finds the jobs of the Linux servers it runs on, the jobs of
+[Ofelia labels](./agent.md#docker-containers-ofelia) and, in
+[cluster mode](./kubernetes.md), Kubernetes CronJobs. Some scheduled work
+lives elsewhere: a container started by another scheduler, a Windows
+scheduled task, a CI pipeline, a NAS. A **push check** watches such a job: the job
 calls a unique URL when it runs, and Croncrow tells you when a call fails to
 arrive on time, or reports a failure.
 

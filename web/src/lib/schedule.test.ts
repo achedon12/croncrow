@@ -72,4 +72,35 @@ describe('humanizeSchedule', () => {
     expect(humanizeSchedule('Mon..Fri *-*-* 07:00:00', 'timer', locale)).toBe(weekdays)
     expect(humanizeSchedule('7', 'anacron', locale)).toBe(anacron)
   })
+
+  it('reads the go-cron syntax of Kubernetes CronJobs and Ofelia', () => {
+    expect(humanizeSchedule('30 2 * * *', 'k8s-cronjob', 'en')).toBe('Every day at 02:30')
+    expect(humanizeSchedule('CRON_TZ=Europe/Paris 30 2 * * *', 'k8s-cronjob', 'en')).toBe('Every day at 02:30')
+    expect(humanizeSchedule('@hourly', 'k8s-cronjob', 'fr')).toBe('Toutes les heures, à l’heure pile')
+    // Seconds first; on the minute they add nothing.
+    expect(humanizeSchedule('0 0 4 * * *', 'ofelia', 'en')).toBe('Every day at 04:00')
+    expect(humanizeSchedule('0 30 2 * * ?', 'ofelia', 'en')).toBe('Every day at 02:30')
+    expect(humanizeSchedule('*/10 * * * * *', 'ofelia', 'en')).toBe('Every 10 seconds')
+  })
+
+  it.each([
+    ['@every 6h', 'Every 6 hours', 'Toutes les 6 heures', 'Alle 6 Stunden'],
+    ['@every 1h30m', 'Every 90 minutes', 'Toutes les 90 minutes', 'Alle 90 Minuten'],
+    ['@every 48h', 'Every 2 days', 'Tous les 2 jours', 'Alle 2 Tage'],
+    ['@every 1m', 'Every minute', 'Toutes les minutes', 'Jede Minute'],
+    ['@every 10s', 'Every 10 seconds', 'Toutes les 10 secondes', 'Alle 10 Sekunden'],
+  ])('describes the interval %s', (expression, en, fr, de) => {
+    // French puts a no-break space between a number and its unit.
+    const text = (locale: 'en' | 'fr' | 'de') => humanizeSchedule(expression, 'ofelia', locale)?.replace(/\s/g, ' ')
+    expect(text('en')).toBe(en)
+    expect(text('fr')).toBe(fr)
+    expect(text('de')).toBe(de)
+  })
+
+  it('gives up on what it cannot read', () => {
+    expect(humanizeSchedule('@every 1.5h', 'ofelia', 'en')).toBeNull()
+    expect(humanizeSchedule('@every', 'ofelia', 'en')).toBeNull()
+    // A cron line keeps its 5 fields.
+    expect(humanizeSchedule('0 0 4 * * *', 'cron', 'en')).toBeNull()
+  })
 })

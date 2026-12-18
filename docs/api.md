@@ -23,7 +23,7 @@ curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?s
 
 A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
 `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
-`/api/checks` (without their ping URLs), `/api/calendar` and `/api/silences`,
+`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences` and `/api/tags`,
 and nothing else: never a route that changes something, nor run output,
 settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
@@ -45,10 +45,15 @@ minute.
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
-| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `429` when rate limited |
+| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
+| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `403` when password sign-in is off; `429` when rate limited |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"email","csrf_token"}` or `401` |
-| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked"}` or `401` |
+| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
+| GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
+| GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
+| POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
+| DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
 
 First-run setup needs the setup token. While no admin account exists, the
 server generates one at every start, prints it on one plain line of its output
@@ -76,9 +81,62 @@ request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `cro
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
 
+**Single sign-on** (OpenID Connect, see [Single sign-on](./sso.md)): the
+browser opens `/api/oidc/login`, which sends it to the provider with PKCE
+(S256), a state and a nonce, and sets the `croncrow_oidc` cookie (HttpOnly,
+SameSite=Lax, path `/api/oidc/`, 10 minutes) that binds the sign-in to this
+browser. The provider sends it back to `/api/oidc/callback`, which verifies
+the ID token, finds the account and opens the same session as a password
+sign-in (session, device cookie, last sign-in), then redirects to `next`: a
+path of this app only (`/` otherwise, and never an `/api/` path). Without a
+public URL the flow does not start. The error codes are `unavailable`,
+`expired` (unknown, used or old state, or another browser), `denied`,
+`failed` (the answer did not verify), `unverified`, `not_allowed`,
+`no_account`, `link_required` (an account has this email but was not linked
+with consent), `identity_taken` and `rate_limited`. A link flow
+(`POST /api/account/sso`) comes back to `/settings?tab=account` with
+`sso=linked` or `sso_error=<code>`, and links the identity to the account
+still signed in in that browser, without changing its role. These routes
+answer `404` when single sign-on is off, and share a limit of 30 requests per
+15 minutes per client address. An account without a password fails
+`POST /api/login` like a wrong password.
+
+### Users and roles
+
+Every account has a role:
+
+- `admin`: everything.
+- `viewer`: reads what the interface shows (overview, hosts, jobs, runs and
+  their output, alerts, checks without their ping URLs, calendar, silences,
+  channels with their secrets masked, settings) and changes nothing but their
+  own account (`PUT /api/account`, `POST /api/logout`). Every other
+  `POST`, `PUT`, `PATCH` and `DELETE` answers `403`, and so do the reads of
+  credentials and accounts: `/api/users`, `/api/api-tokens`,
+  `/api/enrollment-tokens` and `/api/stats`.
+
+The account created at setup is the **owner**: it stays an admin and cannot
+be removed. The server checks the role on every request, from a route table
+in which each route declares who may call it.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/users` | | `[User]`, oldest first |
+| POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
+| DELETE | `/api/users/{id}` | | `204`, signs the account out |
+
+Admins only. `User` is `{"id","email","role","created_at","last_login_at",
+"has_password","owner","self","sso_linked","sso_link_allowed"}` (`has_password`
+is false for an account that only signs in through single sign-on;
+`sso_linked`: an identity is linked; `sso_link_allowed`: the next single
+sign-on with its email links it). An admin changes their own account in
+`PUT /api/account`, not here (`409`), and the owner cannot be demoted or
+removed (`409`). Passwords need at least 10 characters; a server holds at most
+200 accounts.
+
 ### Overview
 
-`GET /api/overview`
+`GET /api/overview?tag=`
 
 ```json
 {
@@ -92,7 +150,9 @@ changing requests sent by a browser must be same-origin (`Origin` /
 
 `JobRef` is `{"id","host_id","hostname","label","type"}`; `label` is a short
 human name (timer unit, script name, or the first words of the command).
-`recent_failures` holds the last 10 failed runs of the past 7 days.
+`recent_failures` holds the last 10 failed runs of the past 7 days. With
+`?tag=`, everything is limited to the jobs carrying the [tag](#tags) (their own
+or their host's) and to the hosts that carry it or run one of those jobs.
 
 ### Hosts
 
@@ -100,6 +160,7 @@ human name (timer unit, script name, or the first words of the command).
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 
 `Host`:
@@ -108,22 +169,27 @@ human name (timer unit, script name, or the first words of the command).
 plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
 `agent_outdated` (the agent's version is older than the server's; never for a
 development build) with, then, `upgrade_command`: the one-line command that
-reruns the installer on the host to upgrade it.
+reruns the installer on the host to upgrade it. `tags` lists the host's
+[tags](#tags), which all its jobs carry too.
 
 ### Jobs
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/jobs?host=&type=&status=&q=&page=&per_page=` | | paginated `Job` |
+| GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?}` | `Job`; `grace_minutes: null` goes back to the default |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
-`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,
-`failing`, `missed`, `running`, `unknown`. `q` searches the command, unit, user and
+`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
+Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
+`ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
+`push`. `status` filter: `ok`,
+`failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
+tag, their own or through their host. `q` searches the command, unit, user and
 host name.
 
 `Job`:
@@ -148,16 +214,32 @@ effect, `0` when off), `slow_factor_is_default` (true when it comes from the
 server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
 the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
-(of the last 20 finished runs). `next_run_at` is computed
-from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
-host's zone); for timers it is the next elapse reported by systemd. Only
-`GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
+(of the last 20 finished runs). `schedule_warnings` lists the
+[schedule hints](#schedule-hints) of a cron job or a push check with a cron
+schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
+`effective_tags` those and its host's, sorted. `next_run_at` is computed
+from the cron expression in the job's time zone (`timezone` is `CRON_TZ`, a
+CronJob's `spec.timeZone`, or the host's zone); for timers it is the next
+elapse reported by systemd. Only `GET /api/jobs/{id}` (and `PATCH`) include
+`next_runs`.
+
+Kubernetes CronJobs and Ofelia jobs also carry `suspended` (a CronJob with
+`spec.suspend`: no next run, no missed run while it is set; always `false` for
+other types), `container` (Ofelia: the container the job runs in, else
+`null`) and `image` (the container image, else `null`). Their `source` is
+`namespace/name` for a CronJob and `<container>:ofelia.<kind>.<name>` (the
+container whose labels define it, and the label prefix) for an Ofelia job;
+`label` is the CronJob's or the Ofelia job's name. Their schedules use the
+go-cron syntax: an optional leading seconds field (6 fields), `?` for an
+unrestricted day, `@every <duration>` (next runs one interval apart from the
+latest run) and a leading `CRON_TZ=<zone>`. A 5-field expression means what it
+means in a crontab.
 
 `Run`:
 
 ```json
 {
-  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log",
+  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia",
   "started_at": "…", "ended_at": "…" | null, "duration_ms": 1200 | null,
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
@@ -170,6 +252,61 @@ host's zone); for timers it is the next elapse reported by systemd. Only
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
+
+### Schedule hints
+
+`schedule_warnings` points out the usual traps of a cron expression. They are
+hints, never errors: nothing is refused or changed because of them. Each one is
+`{"code", …parameters}`, so that a client can word it in its own language; a
+client should skip codes it does not know (later versions may add some).
+
+| `code` | When | Parameters |
+|---|---|---|
+| `reboot` | `@reboot`: no schedule to check, a run can't be missed | |
+| `dom_dow_or` | Both the day of the month and the day of the week are restricted: cron runs when **either** matches | `day_of_month`, `day_of_week` (as written) |
+| `step_too_large` | `*/n` with `n` at least the field's range (`*/25` hours, `*/60` minutes): only the first value ever matches | `field`, `step`, `size`, `value` |
+| `step_uneven` | `*/n` that does not divide the field's range (`*/7` minutes, `*/5` hours, `*/2` days of the month): steps restart every hour, day, month…, so the last interval is shorter | `field`, `step`, `size`, `last` (last value before the restart), `gap` (from it to the first value) |
+| `every_minute_in_hour` | `*` minutes with fixed hours (`* 3 * * *` runs 60 times, not once) | `hours`, `runs` (per day it runs) |
+| `date_never` | The days never exist in the months (30 February, 31 April) | `day_of_month`, `month` |
+| `date_leap_year` | Only 29 February matches: every four years | |
+| `date_skips_months` | Some of the days do not exist in some of the months (the 31st, 30 February counts with 28 days) | `months` (numbers, 1 = January) |
+| `dst_skipped` | A start in the hour skipped when the clocks go forward in the job's time zone (02:30 in Europe/Paris): depending on the cron daemon, that run is skipped or late | `time` (`HH:MM`), `date` (the next such day, `YYYY-MM-DD`), `timezone` |
+| `dst_repeated` | A start in the hour that happens twice when the clocks go back: depending on the cron daemon, it may run twice | the same |
+| `overlap` | The median duration of the last 20 finished runs (with 5 at least) is longer than the shortest interval between two of the next 100 starts: runs overlap | `median_seconds`, `interval_seconds` |
+
+`field` is `minute`, `hour`, `day_of_month`, `month` or `day_of_week`. Only
+`*/n` steps are checked (a range with a step, `10-50/7`, is taken as meant).
+The daylight-saving rules look at the next 366 days and leave out hours written
+with `*` (`*`, `*/2`), which cron daemons run normally across the change.
+`overlap` needs the run history: it is only on `GET /api/jobs/{id}` (and the
+answers of `PATCH` and of the push check routes), not in the lists.
+
+`GET /api/schedule-warnings?schedule=&timezone=` (any signed-in user) returns
+`{"schedule_warnings": [...]}` for an expression being typed, without
+`overlap`; `400` for an expression that is not a cron one (five fields or a
+`@daily`-style shortcut, not `@reboot`, at most 200 characters) or an unknown
+time zone (UTC by default).
+
+### Tags
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/tags` | `[{"tag","jobs","hosts"}]`, sorted by tag |
+
+Admins tag jobs (`PATCH /api/jobs/{id}`) and hosts (`PATCH /api/hosts/{id}`);
+a host's tags apply to all its jobs. A tag is 1 to 32 characters: lowercase
+letters, digits, `-` and `_`, starting with a letter or a digit (`backups`,
+`project-x`, `eu_west`). Input is trimmed and lowercased, duplicates are
+dropped; at most 10 tags per job and per host. Anything else answers `400`.
+`GET /api/tags` lists the tags in use: `jobs` counts the jobs carrying the
+tag, their own or through their host, `hosts` the hosts tagged with it.
+
+Tags filter the jobs list, the overview and the calendar (`?tag=`), scope
+[silences](#silences) (`"scope":"tag"`) and route notifications: a channel's
+`tags` and `exclude_tags` (see [Alerts](./alerts.md#routing-by-tag)). A job's
+tags are kept by its id: a job that disappears from the inventory and comes
+back under another key (its line moved to another file, for example) starts
+without tags.
 
 ### Badges
 
@@ -185,7 +322,7 @@ not start within the grace period.
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/api/calendar?hours=24\|168` | `Calendar` |
+| GET | `/api/calendar?hours=24\|168&tag=` | `Calendar` (with `tag`, only the jobs carrying it) |
 
 `Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
 "jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
@@ -251,6 +388,8 @@ seconds per check, or past the run limits.
 | PUT | `/api/channels/{id}` | `Channel` | `Channel` |
 | DELETE | `/api/channels/{id}` | | `204` |
 | POST | `/api/channels/{id}/test` | | `204`, or `502` `{"error"}` with a generic message |
+| POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
+| POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
@@ -274,13 +413,21 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
-`config` by type: email `{"to"}` (comma separated; SMTP comes from the server
-configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
+"tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
+jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
+those carrying one of them; both are validated like [tags](#tags), a tag
+cannot be in both lists, and left out they are empty.
+`digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
+opt in to (it ignores `tags` and `exclude_tags`). `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
+(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
-pushover `{"token","user_key"}`. Secrets (`secret`, `token`, `user_key`)
+pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
+by commas, at most 100: only their devices get the messages; empty or left out:
+every subscribed device). Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -290,15 +437,85 @@ returned keeps the stored one; any other URL containing `••••` is refuse
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
 mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
 masked value is kept when the channel's type changes.
-Channels also return `created_at`, `last_sent_at` and `last_error`.
+Channels also return `created_at`, `last_sent_at` and `last_error`. A config
+value is 2048 characters at most (a `template` 16 KB, `headers` 8 KB), and
+a channel's body 48 KB; longer values are refused (`400`).
 
-Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
-with a `secret`, the body is signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
+Generic webhooks receive
+`{"event","title","message","host","job","url","time"}`, plus, when the alert
+is about a job or a run, `"job_id"`, `"job_type"`, `"schedule"`, `"status"` (of
+the run), `"exit_code"`, `"started_at"`, `"ended_at"` and `"duration_ms"`
+(`job` is the job's label; absent fields do not apply). The weekly digest has
+`"event": "digest"` and a `"digest"` object:
+
+```json
+{
+  "from": "2026-12-07T08:00:00Z", "to": "2026-12-14T08:00:00Z",
+  "runs": 1204, "failures": 4, "missed": 1, "silenced": 2,
+  "top_failing": [{"job_id": 12, "job_label": "backup", "host": "db-1", "failures": 3}],
+  "slowest": [{"job_id": 7, "job_label": "vacuum", "host": "db-1", "longest_ms": 3720000, "median_ms": 2400000}],
+  "offline_hosts": [{"host_id": 3, "host": "web-2", "times": 2}]
+}
+```
+
+`runs` counts the runs started in the period (failed ones included, missed
+ones not); `host` is empty for a push check. With a `secret`, the body is
+signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 `m.room.message`, `/1/messages.json`); those requests go through the same
-address checks.
+address checks. Web push channels send to the [subscribed browsers](#web-push)
+(see below).
+
+### Web push
+
+| Method | Path | Access | Body | Response |
+|---|---|---|---|---|
+| GET | `/api/push/key` | any user | | `{"public_key","subject_set"}` |
+| GET | `/api/push/subscriptions` | any user | | `[PushDevice]`, the caller's |
+| POST | `/api/push/subscriptions` | any user | `{"endpoint","keys":{"p256dh","auth"},"label"?}` | `201` `PushDevice` |
+| DELETE | `/api/push/subscriptions/{id}` | any user, own devices | | `204`, `404` for another account's |
+| GET | `/api/push/all-subscriptions` | admin | | `[PushDevice]`, every account's |
+| DELETE | `/api/push/all-subscriptions/{id}` | admin | | `204` |
+
+`public_key` is the server's VAPID public key ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)),
+an uncompressed P-256 point in base64url, to pass as `applicationServerKey` to
+`PushManager.subscribe()`. The key pair is made on the first call and kept in
+the database; the private key is never returned nor logged. `subject_set` is
+`false` while neither `CRONCROW_WEBPUSH_SUBJECT` nor an `https://` public URL
+gives push services a contact (Safari refuses messages then).
+
+The `POST` body is what `PushSubscription.toJSON()` returns, plus an optional
+`label` (at most 100 characters, control characters dropped; by default the
+browser and system read from the `User-Agent`, like *Chrome on Android*). The
+request is limited to 8 KB. `endpoint` must be an `https://` URL of at most
+2048 characters, without user info, whose host is not `localhost` nor a
+loopback, private, CGNAT, link-local or metadata address; `keys.p256dh` must be
+a P-256 public key (65 bytes) and `keys.auth` 16 bytes, both base64url. Sending
+an endpoint that is already known updates it and gives it to the caller (a
+browser belongs to whoever subscribed it last). At most 20 devices per account
+and 1000 per server (`409` beyond).
+
+`PushDevice`: `{"id","label","service","user_id","created_at","last_success_at"|null,"failures"}`,
+plus `endpoint` in the caller's own list (so a browser can find itself) and
+`user_email` in the admins' list (which never returns endpoints). `service` is
+the push service's host; `failures` counts the deliveries that failed since the
+last success.
+
+Each message is encrypted for its device ([RFC 8291](https://www.rfc-editor.org/rfc/rfc8291),
+`Content-Encoding: aes128gcm`) and signed with an ES256 VAPID token for the
+push service's origin, valid 12 hours, with `TTL: 86400` and `Urgency: high`
+for failures and offline hosts (`normal` otherwise). It decrypts to
+`{"title","body","url","tag","event"}`: the alert's title (120 characters at
+most), the first line of its text (240), the page to open (`/jobs/<id>`,
+`/hosts/<id>` or `/alerts`), a tag that groups notifications about the same job
+or host, and the alert kind (`test` for the test button). A `404` or `410` from
+the push service deletes the subscription. Push endpoints are reached through
+the same connect-time checks as other channels, with private, loopback and
+CGNAT addresses always refused whatever `CRONCROW_NOTIFY_*` say, since any
+user, viewers included, can register one. The test of a web push channel
+fails with `502` when no device is covered, or names how many failed.
 
 Outbound requests check the resolved address at connect time. Always refused:
 unspecified, multicast, link-local (169.254.0.0/16, fe80::/10, where cloud
@@ -309,6 +526,41 @@ fd00:ec2::254. Loopback is refused unless `CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`
 their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
 Redirects are not followed. Alert texts never contain the job's command (it may
 hold secrets): they carry the label, host, schedule and a link to the job.
+
+#### Custom webhook bodies
+
+A generic webhook with a `template` sends it rendered instead of the JSON
+above (see [Alerts](./alerts.md#custom-webhook-bodies) for the fields and
+functions). `content_type` defaults to `application/json`; when it is JSON
+(`application/json` or `+json`) the rendered body must be valid JSON. A
+`content_type` without a `template` is refused. `headers` holds one
+`Name: value` per line: at most 20, names made of token characters, values of
+1 to 1024 characters without control characters, no name twice, and not
+`Host`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect`, `Proxy-*` or
+`X-Croncrow-Signature`. Header values are returned masked
+(`"Authorization: ••••"`); a header sent back with `••••` as its value keeps
+the stored one (`400` when there is none, or when the URL's host changed).
+Error messages name a header, never its value.
+
+Saving checks the template's rules (fields, `if`/`else`, the functions
+`json`, `upper`, `lower`, `default`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
+`and`, `or`, `not`, `len` and `index` only, parentheses 4 levels deep and 200
+actions and calls at most; no `with`, variables, `define`, `block` or
+`template`; one `range` level, only over `.digest.top_failing`,
+`.digest.slowest` or `.digest.offline_hosts`), renders it with sample data of `test` and of every event
+of the channel, and answers `400` with the error. Templates are 16 KB at
+most; each digest list holds 10 items at most; rendering is given up past
+64 KB of output, 64 KB built by the functions, or one second. A template that fails
+when sending is reported like a delivery error:
+`delivery failed (body template: …)` in `last_error` and from the test route.
+`POST /api/channels/preview` renders a template with sample data of `event`
+(`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
+`digest`, `test`).
+
+`POST /api/digest/send` sends the digest of the past 7 days at once to every
+enabled channel subscribed to it, and returns how many got it and which
+failed (with a generic message). It does not count as the week's digest.
 
 ### Anonymous statistics
 
@@ -331,16 +583,17 @@ sends, `last` the one last sent. Session only.
 | DELETE | `/api/silences/{id}` | | `204`, ends it now |
 
 A silence mutes notifications (alerts are still recorded, with
-`silenced: true`). Body: `{"scope":"all"|"host"|"job","host_id"?,"job_id"?,"reason"?}`
+`silenced: true`). Body: `{"scope":"all"|"host"|"job"|"tag","host_id"?,"job_id"?,"tag"?,"reason"?}`
 and either a one-off window, `"duration_minutes"` (1 to 527040) or
 `"ends_at"` (at most a year ahead), with an optional future `"starts_at"`; or
 a weekly one, `"weekly":{"days":[0…6],"start":"HH:MM","duration_minutes",
 "timezone"}` (days from 0 = Sunday, duration 1 to 10080 minutes, an IANA time
 zone, UTC by default). A host silence covers the host's own alerts and those
-of its jobs. `reason` is at most 200 characters; a server holds at most 200
+of its jobs. A tag silence covers every job carrying the tag (its own or its
+host's) and the hosts tagged with it. `reason` is at most 200 characters; a server holds at most 200
 silences (`409`).
 
-`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"reason",
+`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"tag"?,"reason",
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
 "created_at"}`: `window_start` and `window_end` are the window open now, or the
 next one (`null` once `ended`).
@@ -369,11 +622,15 @@ public URL setting, or the request's origin.
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
-`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0}`.
+`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0,
+"digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC"}`.
 `slow_factor` is the default factor of unusually slow runs (`0`: off, the
-default; or 1.5 to 100).
-Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`
-(read only). Defaults come from the environment (see Configuration);
+default; or 1.5 to 100). The weekly digest is sent on `digest_weekday` (`0`
+Sunday to `6` Saturday; Monday by default) at `digest_hour` (0 to 23; 8 by
+default) in `digest_timezone` (an IANA zone; UTC by default).
+Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`,
+`digest_next_at` and `digest_last_sent_at` (`null` before the first one), read
+only. Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
 request's own address is used.
 
@@ -396,12 +653,20 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
-"full_tracking","trackable"}`. The inventory is the full list: jobs missing
+"full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
+three (0.3.0) are left out when empty: an agent without the Kubernetes or
+Docker sources sends exactly what earlier agents sent. `container` is cut to
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`.
+`type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
+`ofelia`; jobs of another type are left out of the inventory. A 0.2 server
+leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
+(unknown job keys), so a 0.3 agent with these sources on still reports its
+host's crontabs and timers to it. The inventory is the full list: jobs missing
 from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -448,6 +713,13 @@ A host is offline after three heartbeat intervals without a heartbeat.
 
 - **systemd timers**: unit start, exit status, duration and output from the
   journal (`journalctl -o json`, cursor kept in `/var/lib/croncrow`).
+- **Kubernetes CronJobs** (`kubernetes`): each Job a CronJob starts, from the
+  Kubernetes API: start and end times, success or failure, the exit code of
+  its last pod's container (1 when the Job failed and no container says how)
+  and that pod's logs. Run ids are `k8s-<Job uid>`.
+- **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
+  log, read through the Docker API; the output is what Ofelia logs of the run
+  (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
 - **cron**: start lines of the cron daemon (`CRON[pid]: (user) CMD (...)`,
   cronie `CROND`, `CMDEND`, run-parts and anacron lines, busybox `crond`) from
   the journal. Only entries whose journald-set fields prove their origin are
@@ -511,7 +783,20 @@ The server is configured with environment variables.
 | `CRONCROW_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, port 465) or `none`. |
 | `CRONCROW_NOTIFY_ALLOW_LOOPBACK` | `false` | Let webhook channels reach loopback addresses. Off because loopback is Croncrow's own host or container. |
 | `CRONCROW_METRICS_TOKEN` | | Turns on Prometheus metrics at `/metrics`, for requests with `Authorization: Bearer <token>` (16 characters or more). Off when unset. See [Prometheus metrics](./metrics.md). |
+| `CRONCROW_OIDC_ISSUER` | | Turns [single sign-on](./sso.md) on: the provider's issuer URL, as its discovery document gives it (`https://`, or `http://` on localhost). The other `CRONCROW_OIDC_*` variables need it. |
+| `CRONCROW_OIDC_CLIENT_ID` | | Client ID; required with the issuer. |
+| `CRONCROW_OIDC_CLIENT_SECRET` | | Client secret (1024 bytes at most); never logged nor returned. Empty for a public client. |
+| `CRONCROW_OIDC_NAME` | `SSO` | The sign-in button's label, 40 characters at most. |
+| `CRONCROW_OIDC_SCOPES` | `openid email profile` | Space or comma separated; `openid` is always added; `groups` is added when groups are set and this is not. |
+| `CRONCROW_OIDC_ALLOWED_EMAILS` | | Comma-separated emails allowed to sign in through single sign-on. |
+| `CRONCROW_OIDC_ALLOWED_DOMAINS` | | Comma-separated email domains allowed to sign in. |
+| `CRONCROW_OIDC_GROUPS_CLAIM` | `groups` | The claim with the user's groups. |
+| `CRONCROW_OIDC_ADMIN_GROUPS` | | Comma-separated groups whose members are admins; with viewer groups, only members of one of them may sign in, and the role follows the groups at every sign-in (not the owner's, nor on the sign-in that links an account). |
+| `CRONCROW_OIDC_VIEWER_GROUPS` | | Comma-separated groups whose members are viewers. |
+| `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration
 

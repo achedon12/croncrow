@@ -28,6 +28,7 @@ What Croncrow defends against, and how:
 | Who | Could try to | What stops it |
 |---|---|---|
 | Anyone who reaches a fresh server | claim it by creating the admin account | the one-time setup token, printed in the log and written to the data folder only |
+| Someone with an account at your identity provider | take a Croncrow account by holding its email there, replay or inject a sign-in, forge an ID token | an identity links to an account only with its owner's password or an admin's say-so, by subject afterwards; PKCE, single-use state and nonce bound to the browser, ID tokens verified against the provider's keys; verified emails only; see [single sign-on](./sso.md#security) |
 | Anyone on the network | guess the admin password | per-address limits and a per-account exponential backoff; the admin's own browser is never locked out |
 | Anyone on the network | read keys or job output in transit | HTTPS through the reverse proxy; agents refuse `http://` unless told otherwise, and never follow redirects |
 | A client behind your proxy | spoof its address to dodge limits | `X-Forwarded-*` only read from `CRONCROW_TRUSTED_PROXIES` |
@@ -37,8 +38,12 @@ What Croncrow defends against, and how:
 | A local user on a monitored host | forge runs of root's jobs, starve the monitoring, make the root agent delete or overwrite files | per-user inbox directories checked with `fstat` and handled through directory descriptors, results only for that user's own tracked jobs, per-user shares and caps, separate limits for unauthenticated syslog lines |
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
+| A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
+| An admin writing a webhook body template, or whoever takes over that account | read server data or the jobs' commands through the template, or make it loop or grow without end | templates only see a flat set of documented fields and use a short list of functions (no `print`, `printf`, `call`, `with`, variables, `define` or `template`); one `range` level, only over the digest's lists (10 items); 200 actions and 4 levels of parentheses at most; what functions build and the output capped at 64 KB each; rendering given up after 1 second, the functions failing at once after that; header values masked like the other secrets |
 | A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
+| A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
+| A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -90,7 +95,7 @@ can read in the process list. `croncrow-agent register` also takes
 `--token-file PATH` (`-` for standard input); `--token TOKEN` still works but
 exposes the token that way.
 
-## The admin account
+## Accounts
 
 Logins are limited to 10 attempts per 15 minutes per client address (an IPv6
 address counts with its whole /64), and per client address and email, so one
@@ -119,9 +124,51 @@ working and its file is deleted. With `CRONCROW_SETUP_TOKEN` set, that token is
 used instead and is never logged nor written anywhere. Whoever reaches a fresh
 server before you cannot claim it without the token.
 
-There is one admin account. Its password is hashed with argon2id, and the
-session is an HttpOnly cookie. Use a long, unique password: whoever signs in
-can see every job's command and output on every host, and turn full tracking on.
+The account created at setup is the **owner**, an admin that cannot be
+demoted or removed. Admins can add more accounts in **Settings → Users**, each
+an `admin` (everything) or a `viewer`. A viewer sees jobs, runs, their output
+and alerts, and changes nothing but their own password: the server refuses any
+other change from them (`403`), whatever the interface shows, and never gives
+them ping URLs, enrollment or API tokens, the list of accounts or the
+statistics settings. Every route of the server declares who may call it, and a
+test walks the whole route table as an anonymous client, a viewer and an
+admin.
+
+Passwords are hashed with argon2id, and the session is an HttpOnly cookie.
+Use long, unique passwords: whoever signs in can see every job's command and
+output on every host, and an admin can turn full tracking on. A password
+reset by an admin, and removing an account, sign that account out everywhere.
+
+### Single sign-on
+
+With [single sign-on](./sso.md) on, an account is reached through an identity
+at the provider (its issuer and subject), never through an email alone:
+
+- An identity links to an **account with a password** only when its owner
+  links it, signed in, from **Settings → Account** (the current password,
+  then signing in at the provider in the same browser), or when an admin
+  allows it from **Settings → Users** (the next sign-in with that verified
+  email links it).
+- An account an admin **created without a password** links at the first
+  sign-in with its email, as long as that email is unchanged and nobody gave
+  it a password since.
+- Matching or creating an account by email, and the allowed emails and
+  domains, need `email_verified: true`. The email and `email_verified` are
+  taken together: the userinfo answer's `email_verified` only counts for the
+  ID token's email.
+- Roles from groups never change the owner, nor an account on the sign-in
+  that links it.
+- An identity already linked elsewhere is refused, and a linked account
+  stays with its subject even when the email moves at the provider.
+
+The flow is the authorization code flow with PKCE (S256), a state and a
+nonce, single-use, 10 minutes long and bound to the browser by a cookie; the
+ID token's signature, issuer, audience, authorized party, expiry, issue time
+and nonce are checked. The server keeps the issuer and subject of linked
+accounts and no provider token. An account without a password fails a
+password sign-in like a wrong password, in the same time.
+`CRONCROW_PASSWORD_LOGIN=false` turns passwords off; setting it back to
+`true` is the way back in when the provider is down.
 
 ## TLS
 
@@ -138,7 +185,8 @@ Publish the server's port on the loopback interface only
 
 The agent runs as root, because it reads every crontab and the system journal
 and, for full tracking, edits crontabs. The systemd unit the install script
-writes confines it to that:
+writes, the same as the one the [packages](./agent.md#install-from-a-package)
+ship (only the binary's path differs), confines it to that:
 
 - the whole file system is read-only (`ProtectSystem=strict`, `ProtectHome=read-only`),
   except its state directory `/var/lib/croncrow` and the crontab files and
@@ -155,6 +203,20 @@ writes confines it to that:
 `systemd-analyze security croncrow-agent` rates it 2.8 ("OK") out of 10. Since
 `/etc` itself is read-only, the agent rewrites `/etc/crontab` in place rather
 than through a temporary file.
+
+### Docker and Kubernetes
+
+Both are off by default. The `docker:` section lets the agent read the
+Docker socket, which is root-equivalent on the host (see
+[Docker containers](./agent.md#docker-containers-ofelia)); the agent's client
+for it only sends `GET` requests (containers, Ofelia's container, its logs),
+so it can never start, stop or change a container. In
+[cluster mode](./kubernetes.md) the agent runs in a pod as an unprivileged
+user with a read-only root filesystem and a ServiceAccount that can only
+`get`, `list` and `watch` CronJobs, Jobs, pods and pod logs; it too only sends
+`GET` requests, never follows redirects, and reads the token again before
+each request. Pod logs can hold secrets: they reach Croncrow like any job
+output, capped and kept for the retention period.
 
 ## What full tracking changes
 
@@ -185,7 +247,8 @@ Things to know:
   or make it quieter first.
 - **The wrapper is the agent binary.** If you uninstall the agent, turn full
   tracking off on the host's jobs first; otherwise the wrapped lines fail with
-  "command not found".
+  "command not found". Removing the package lists the crontabs that still
+  have wrapped lines.
 - **Edits made by hand are respected.** If you edit or remove the line, the
   agent sees it on its next discovery. Just before writing, the agent reads the
   crontab again: if anyone changed it since it was read, nothing is written and
@@ -222,7 +285,8 @@ file in `/etc/cron.d`) and turn the wrapped line back into the original:
 30 2 * * * /usr/local/bin/backup.sh --all
 ```
 
-Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` (or the
+Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` (or
+`/usr/bin/croncrow-agent` for a line wrapped by the packaged agent, and the
 crontab's shell instead of `/bin/sh`) and the
 single quotes around the command (a `'\''` inside it stands for one `'`).
 Nothing else was changed. The agent also keeps a copy of each crontab as it was
@@ -239,6 +303,9 @@ hashed keys, every job definition (including its full command line), the run
 history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
+With web push, it also holds the VAPID private key (in the settings table) and
+each subscribed browser's endpoint and encryption keys: together, they let
+whoever has them send notifications to those browsers.
 
 ## Anonymous statistics
 
@@ -295,10 +362,13 @@ Every limit that protects the server and the agents, and how to change it:
 | Accepted run start times | from the retention period ago to 1 day ahead; an end never before its start, never in the future | fixed |
 | Problem notifications per job | one per 15 minutes, then a "flapping" summary | `CRONCROW_ALERT_THROTTLE_MINUTES` (`0`: every change) |
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
+| Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
+| Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
+| Web push devices | 20 per account, 1000 per server; endpoint 2048 characters, label 100, request 8 KB; message 3 KB before encryption, kept 24 hours by the push service | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
 | Instructions per heartbeat | 20 | fixed |
@@ -315,7 +385,8 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
 `CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
-`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on). On the
+`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), the single sign-on
+variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
 agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
 is in the [reference](./api.md#configuration).
 
@@ -326,8 +397,8 @@ as described in the [security policy](../SECURITY.md).
 
 ## Verifying a release
 
-Every agent binary and the `checksums.txt` of a release carry a build
-provenance attestation, signed without a long-lived key through GitHub's OIDC
+Every agent binary, every agent package (`.deb`, `.rpm`) and the
+`checksums.txt` of a release carry a build provenance attestation, signed without a long-lived key through GitHub's OIDC
 token and Sigstore: it proves the file was built by this repository's release
 workflow for that tag. The install script checks the binary against
 `checksums.txt` (and stops if it cannot), but does not check the attestation,
@@ -343,5 +414,17 @@ sha256sum -c --ignore-missing checksums.txt
 ```
 
 then install that binary with `sudo sh install.sh --binary ./croncrow-agent-linux-amd64 …`.
+A package is checked the same way before `apt install` or `dnf install`:
+
+```bash
+gh release download v0.3.0 --repo achedon12/croncrow \
+  --pattern checksums.txt --pattern 'croncrow-agent_0.3.0-1_amd64.deb'
+gh attestation verify croncrow-agent_0.3.0-1_amd64.deb --repo achedon12/croncrow
+sha256sum -c --ignore-missing checksums.txt
+```
+
+The packages are not signed with a GPG key, and there is no APT or YUM
+repository: they are checked like the binaries, through `checksums.txt` and
+the attestations.
 The server image, on Docker Hub and on GHCR, carries its own provenance and SBOM
 attestations (`docker buildx imagetools inspect achedon12/croncrow:0.1.0`).

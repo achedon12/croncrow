@@ -1,0 +1,28 @@
+{
+  "kind": "PodList",
+  "apiVersion": "v1",
+  "metadata": {},
+  "items": [
+    {
+      "metadata": {"name": "nightly-report-29420002-b9q4m", "namespace": "batch", "uid": "pod-3",
+        "ownerReferences": [{"kind": "Job", "name": "nightly-report-29420002", "uid": "job-2", "controller": true}]},
+      "spec": {"containers": [{"name": "report", "image": "registry.example.com/report:1.4"}]},
+      "status": {"phase": "Failed", "startTime": "2026-12-18T01:30:40Z",
+        "containerStatuses": [{"name": "report", "state": {"terminated": {"exitCode": 3, "reason": "Error"}}}]}
+    },
+    {
+      "metadata": {"name": "nightly-report-29420002-a1b2c", "namespace": "batch", "uid": "pod-2",
+        "ownerReferences": [{"kind": "Job", "name": "nightly-report-29420002", "uid": "job-2", "controller": true}]},
+      "spec": {"containers": [{"name": "report", "image": "registry.example.com/report:1.4"}]},
+      "status": {"phase": "Failed", "startTime": "2026-12-18T01:30:01Z",
+        "containerStatuses": [{"name": "report", "state": {"terminated": {"exitCode": 1, "reason": "Error"}}}]}
+    },
+    {
+      "metadata": {"name": "unrelated-pod", "namespace": "batch", "uid": "pod-9",
+        "ownerReferences": [{"kind": "Job", "name": "nightly-report-29420002", "uid": "job-other", "controller": true}]},
+      "spec": {"containers": [{"name": "x", "image": "x"}]},
+      "status": {"phase": "Failed", "startTime": "2026-12-18T05:00:00Z",
+        "containerStatuses": [{"name": "x", "state": {"terminated": {"exitCode": 9}}}]}
+    }
+  ]
+}

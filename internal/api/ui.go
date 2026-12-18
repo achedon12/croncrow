@@ -42,9 +42,11 @@ type hostDTO struct {
 	HeartbeatInterval int        `json:"heartbeat_interval"`
 	// AgentOutdated: the agent is older than the server; UpgradeCommand
 	// (set then) reruns the installer, which upgrades it in place.
-	AgentOutdated  bool     `json:"agent_outdated"`
-	UpgradeCommand string   `json:"upgrade_command,omitempty"`
-	Jobs           []jobDTO `json:"jobs,omitempty"`
+	AgentOutdated  bool   `json:"agent_outdated"`
+	UpgradeCommand string `json:"upgrade_command,omitempty"`
+	// Tags apply to the host's own alerts and to all its jobs.
+	Tags []string `json:"tags"`
+	Jobs []jobDTO `json:"jobs,omitempty"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -110,7 +112,7 @@ func toHost(h *store.Host) hostDTO {
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
-		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags,
 	}
 }
 
@@ -186,6 +188,15 @@ type jobDTO struct {
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
 	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
+	// ScheduleWarnings: possible mistakes in a cron schedule (hints only).
+	ScheduleWarnings []cronexpr.Warning `json:"schedule_warnings"`
+	// Tags: the job's own; EffectiveTags: those and its host's.
+	Tags          []string `json:"tags"`
+	EffectiveTags []string `json:"effective_tags"`
+	// Kubernetes CronJobs and Ofelia jobs.
+	Suspended bool    `json:"suspended"`
+	Container *string `json:"container"`
+	Image     *string `json:"image"`
 }
 
 func strPtr(s string) *string {
@@ -197,13 +208,17 @@ func strPtr(s string) *string {
 
 // nextRuns returns upcoming activations: computed for cron expressions,
 // as reported by systemd for timers, one period apart from the last ping
-// for push checks with a period.
+// for push checks with a period (and from the last run for "@every"
+// schedules). None while a CronJob is suspended.
 func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
-	if j.IsPush() && j.PeriodSeconds != nil {
-		if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+	if j.Suspended {
+		return nil
+	}
+	if (j.IsPush() && j.PeriodSeconds != nil) || j.Period() > 0 {
+		p := j.Period()
+		if j.LastRunAt == nil || p <= 0 {
 			return nil
 		}
-		p := time.Duration(*j.PeriodSeconds) * time.Second
 		next := j.LastRunAt.Add(p)
 		if next.Before(now) {
 			next = next.Add((now.Sub(next)/p + 1) * p)
@@ -220,7 +235,7 @@ func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
 		}
 		return nil
 	}
-	sched, err := cronexpr.Parse(j.Schedule)
+	sched, err := j.ParseSchedule()
 	if err != nil {
 		return nil
 	}
@@ -249,6 +264,8 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		Trackable: j.Trackable, Muted: j.Muted, FirstSeenAt: j.FirstSeenAt, Removed: j.RemovedAt != nil,
 		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
 		GraceIsDefault: j.GraceSeconds == nil,
+		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
+		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
 	}
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
@@ -270,16 +287,21 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if len(next) > 0 {
 		d.NextRunAt = &next[0]
 	}
+	var median time.Duration
 	if withNext {
 		if next == nil {
 			next = []time.Time{}
 		}
 		d.NextRuns = &next
-		if median, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
-			ms := median.Milliseconds()
+		if m, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
+			ms := m.Milliseconds()
 			d.MedianDurationMs = &ms
+			if n >= overlapMinRuns {
+				median = m
+			}
 		}
 	}
+	d.ScheduleWarnings = scheduleWarnings(j, median)
 	if j.IsPush() {
 		d.Check = s.checkInfo(r, j)
 	}
@@ -287,6 +309,21 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.BadgeURL = s.badgeURL(r, j)
 	}
 	return d
+}
+
+// overlapMinRuns is how many finished runs the overlap hint needs before
+// it trusts the job's median duration.
+const overlapMinRuns = 5
+
+// scheduleWarnings lints the cron schedule of a cron job or a push check
+// (systemd timers, anacron and run-parts have none of their own). median is
+// the job's usual duration, 0 when unknown.
+func scheduleWarnings(j *store.Job, median time.Duration) []cronexpr.Warning {
+	out := []cronexpr.Warning{}
+	if j.Type != protocol.JobCron && !(j.IsPush() && j.PeriodSeconds == nil) {
+		return out
+	}
+	return append(out, cronexpr.Lint(j.Schedule, cronexpr.LintOptions{Location: j.Zone(), Median: median})...)
 }
 
 type alertDTO struct {
@@ -310,10 +347,33 @@ type alertDTO struct {
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
 	hosts, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	if tag != "" {
+		// The hosts carrying the tag, or one of the jobs that do.
+		tagged, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		keep := map[int64]bool{}
+		for i := range tagged {
+			keep[tagged[i].HostID] = true
+		}
+		kept := hosts[:0]
+		for _, h := range hosts {
+			if keep[h.ID] || store.HasAnyTag(h.Tags, []string{tag}) {
+				kept = append(kept, h)
+			}
+		}
+		hosts = kept
 	}
 	type counts struct {
 		Total   int `json:"total"`
@@ -330,7 +390,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			hc.Online++
 		}
 	}
-	sc, err := s.Store.StatusCounts(ctx)
+	sc, err := s.Store.StatusCounts(ctx, tag)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -339,7 +399,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for _, n := range sc {
 		total += n
 	}
-	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10)
+	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10, tag)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -352,7 +412,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, f.JobDesc)}
 		recent = append(recent, d)
 	}
-	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Limit: 50})
+	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Tag: tag, Limit: 50})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -433,14 +493,84 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.Store.HostByID(r.Context(), id); errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	} else if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	var body map[string]json.RawMessage
+	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	if raw, ok := body["tags"]; ok {
+		tags, err := readTags(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.Store.SetHostTags(r.Context(), id, tags); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	h, err := s.Store.HostByID(r.Context(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.toHost(r, h))
+}
+
+// --- tags -------------------------------------------------------------------------
+
+// readTags reads a JSON list of tags (null clears them).
+func readTags(raw json.RawMessage) ([]string, error) {
+	var list []string
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return nil, errors.New("tags must be a list of strings")
+	}
+	return store.NormalizeTags(list)
+}
+
+// queryTag reads the ?tag= filter: empty, or a valid tag.
+func queryTag(w http.ResponseWriter, r *http.Request) (string, bool) {
+	tag := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("tag")))
+	if tag != "" && !store.ValidTag(tag) {
+		writeError(w, http.StatusBadRequest, "tag must be 1 to 32 lowercase letters, digits, - or _")
+		return "", false
+	}
+	return tag, true
+}
+
+func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.Store.Tags(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tags)
+}
+
 // --- jobs -------------------------------------------------------------------------
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
-var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true, store.JobPush: true}
+var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f := store.JobFilter{Type: q.Get("type"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q"))}
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
+	f := store.JobFilter{Type: q.Get("type"), Status: q.Get("status"), Query: strings.TrimSpace(q.Get("q")), Tag: tag}
 	if f.Type != "" && !jobTypes[f.Type] {
 		writeError(w, http.StatusBadRequest, "unknown type")
 		return
@@ -550,6 +680,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			f = &v
 		}
 		if err := s.Store.SetJobSlowFactor(r.Context(), j.ID, f); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["tags"]; ok {
+		tags, err := readTags(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.Store.SetJobTags(r.Context(), j.ID, tags); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -688,23 +829,34 @@ func maskChannel(c store.Channel) store.Channel {
 	if cfg["url"] != "" {
 		cfg["url"] = maskURL(cfg["url"], c.Type)
 	}
+	if cfg[notify.KeyHeaders] != "" {
+		cfg[notify.KeyHeaders] = notify.MaskHeaders(cfg[notify.KeyHeaders], secretMask)
+	}
 	c.Config = cfg
 	return c
 }
 
+// maxChannelBody bounds a channel's JSON body: a webhook's template and
+// headers make most of it.
+const maxChannelBody = 48 * 1024
+
 type channelBody struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type"`
-	Config  map[string]string `json:"config"`
-	Events  []string          `json:"events"`
-	Enabled *bool             `json:"enabled"`
+	Name        string            `json:"name"`
+	Type        string            `json:"type"`
+	Config      map[string]string `json:"config"`
+	Events      []string          `json:"events"`
+	Tags        []string          `json:"tags"`
+	ExcludeTags []string          `json:"exclude_tags"`
+	Enabled     *bool             `json:"enabled"`
 }
 
 // apply copies the body into c. Values sent back masked, as the API
-// returned them, keep the stored ones: a secret field sent as the mask, or
-// the URL sent exactly as masked. A kept ntfy token is dropped when the
-// URL now points to another host, so it is never sent where it was not
-// meant to go, and nothing kept is carried over when the type changes.
+// returned them, keep the stored ones: a secret field sent as the mask, a
+// webhook header whose value is the mask, or the URL sent exactly as
+// masked. A kept ntfy token is dropped when the URL now points to another
+// host, so it is never sent where it was not meant to go, kept header
+// values are refused then, and nothing kept is carried over when the type
+// changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
 	if old != nil && b.Type != oldType {
@@ -714,9 +866,23 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
 	c.Config = map[string]string{}
-	keptToken := false
+	keptToken, keptHeaders := false, false
 	for k, v := range b.Config {
 		v = strings.TrimSpace(v)
+		if len(k) > 64 {
+			continue
+		}
+		if len(v) > notify.ConfigLimit(k) {
+			return fmt.Errorf("%s is too long (%d characters at most)", k, notify.ConfigLimit(k))
+		}
+		if k == notify.KeyHeaders {
+			var err error
+			if v, keptHeaders, err = notify.RestoreHeaders(v, old[k], secretMask); err != nil {
+				return err
+			}
+			c.Config[k] = v
+			continue
+		}
 		if old != nil {
 			switch {
 			case v == secretMask:
@@ -729,16 +895,27 @@ func (b *channelBody) apply(c *store.Channel) error {
 		if k == "url" && strings.Contains(v, secretMask) {
 			return errors.New("the URL contains a masked part: enter the full URL")
 		}
-		if len(k) <= 64 && len(v) <= 2048 {
-			c.Config[k] = v
-		}
+		c.Config[k] = v
 	}
 	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
 		delete(c.Config, "token")
 	}
+	if keptHeaders && urlHost(c.Config["url"]) != urlHost(old["url"]) {
+		return errors.New("the URL points to another host: enter the header values again")
+	}
 	c.Events = b.Events
 	if c.Events == nil {
 		c.Events = []string{}
+	}
+	var err error
+	if c.Tags, err = store.NormalizeTags(b.Tags); err != nil {
+		return fmt.Errorf("tags: %w", err)
+	}
+	if c.ExcludeTags, err = store.NormalizeTags(b.ExcludeTags); err != nil {
+		return fmt.Errorf("exclude_tags: %w", err)
+	}
+	if store.HasAnyTag(c.Tags, c.ExcludeTags) {
+		return errors.New("a tag cannot be both in tags and exclude_tags")
 	}
 	c.Enabled = b.Enabled == nil || *b.Enabled
 	return nil
@@ -759,7 +936,7 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 	var b channelBody
-	if !readJSON(w, r, 16*1024, &b) {
+	if !readJSON(w, r, maxChannelBody, &b) {
 		return
 	}
 	c := &store.Channel{}
@@ -801,7 +978,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b channelBody
-	if !readJSON(w, r, 16*1024, &b) {
+	if !readJSON(w, r, maxChannelBody, &b) {
 		return
 	}
 	if err := b.apply(c); err != nil {
@@ -836,8 +1013,9 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC()}
-	if base := s.Monitor.Settings(r.Context()).PublicURL; base != "" {
+	base := s.Monitor.Settings(r.Context()).PublicURL
+	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC(), ServerURL: base, Link: "/alerts"}
+	if base != "" {
 		msg.URL = base + "/alerts"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -845,17 +1023,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	err := s.Monitor.Sender.Send(ctx, c, msg)
 	_ = s.Store.ChannelDelivered(r.Context(), c.ID, err)
 	if err != nil {
-		var de *notify.DeliveryError
-		public := "delivery failed"
-		switch {
-		case errors.As(err, &de):
-			public = de.Public
-		case errors.Is(err, notify.ErrSMTPNotConfigured):
-			public = err.Error()
-		default:
-			s.Log.Warn("test notification failed", "channel", c.Name, "err", err)
-		}
-		writeError(w, http.StatusBadGateway, public)
+		writeError(w, http.StatusBadGateway, s.publicDeliveryError(c.Name, err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -983,12 +1151,25 @@ type settingsDTO struct {
 	SlowFactor          float64 `json:"slow_factor"`
 	SMTPConfigured      bool    `json:"smtp_configured"`
 	Version             string  `json:"version,omitempty"`
+	// Weekly digest: when it is sent (read-write), when it will be next
+	// and when it last was (read only).
+	DigestWeekday    int        `json:"digest_weekday"`
+	DigestHour       int        `json:"digest_hour"`
+	DigestTimezone   string     `json:"digest_timezone"`
+	DigestNextAt     time.Time  `json:"digest_next_at"`
+	DigestLastSentAt *time.Time `json:"digest_last_sent_at"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
 	st := s.Monitor.Settings(ctx)
-	return settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
-		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled()}
+	d := settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
+		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled(),
+		DigestWeekday: st.DigestWeekday, DigestHour: st.DigestHour, DigestTimezone: st.DigestZone().String(),
+		DigestNextAt: st.NextDigest(time.Now()).UTC()}
+	if last := s.Monitor.LastDigest(ctx); !last.IsZero() {
+		d.DigestLastSentAt = &last
+	}
+	return d
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -1001,6 +1182,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		DefaultGraceMinutes *int     `json:"default_grace_minutes"`
 		PublicURL           *string  `json:"public_url"`
 		SlowFactor          *float64 `json:"slow_factor"`
+		DigestWeekday       *int     `json:"digest_weekday"`
+		DigestHour          *int     `json:"digest_hour"`
+		DigestTimezone      *string  `json:"digest_timezone"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
@@ -1033,6 +1217,25 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100")
 		return
 	}
+	if b.DigestWeekday != nil && (*b.DigestWeekday < 0 || *b.DigestWeekday > 6) {
+		writeError(w, http.StatusBadRequest, "digest_weekday must be between 0 (Sunday) and 6 (Saturday)")
+		return
+	}
+	if b.DigestHour != nil && (*b.DigestHour < 0 || *b.DigestHour > 23) {
+		writeError(w, http.StatusBadRequest, "digest_hour must be between 0 and 23")
+		return
+	}
+	if b.DigestTimezone != nil {
+		v := strings.TrimSpace(*b.DigestTimezone)
+		if v == "" || v == "Local" {
+			v = "UTC"
+		}
+		if _, err := time.LoadLocation(v); err != nil || len(v) > 64 {
+			writeError(w, http.StatusBadRequest, "digest_timezone must be an IANA time zone, like Europe/Paris")
+			return
+		}
+		*b.DigestTimezone = v
+	}
 	set := func(k, v string) bool {
 		if err := s.Store.SetSetting(ctx, k, v); err != nil {
 			s.internalError(w, r, err)
@@ -1050,6 +1253,15 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.SlowFactor != nil && !set(monitor.KeySlowFactor, strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64)) {
+		return
+	}
+	if b.DigestWeekday != nil && !set(monitor.KeyDigestWeekday, strconv.Itoa(*b.DigestWeekday)) {
+		return
+	}
+	if b.DigestHour != nil && !set(monitor.KeyDigestHour, strconv.Itoa(*b.DigestHour)) {
+		return
+	}
+	if b.DigestTimezone != nil && !set(monitor.KeyDigestZone, *b.DigestTimezone) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))

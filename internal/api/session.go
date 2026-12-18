@@ -98,12 +98,27 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 }
 
 // authed requires a session, and a valid X-CSRF-Token header plus a
-// same-origin request for state-changing methods.
+// same-origin request for state-changing methods. Any role passes: it
+// guards reads, and the routes that only touch the caller's own account.
 func (s *Server) authed(h http.HandlerFunc) http.Handler {
+	return s.session(false, h)
+}
+
+// adminOnly is authed for admins only: a viewer gets 403, whatever the
+// method.
+func (s *Server) adminOnly(h http.HandlerFunc) http.Handler {
+	return s.session(true, h)
+}
+
+func (s *Server) session(admin bool, h http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sess := s.loadSession(r)
 		if sess == nil {
 			writeError(w, http.StatusUnauthorized, "not logged in")
+			return
+		}
+		if admin && !sess.user.IsAdmin() {
+			writeError(w, http.StatusForbidden, "this account can only read")
 			return
 		}
 		if isStateChanging(r.Method) {
@@ -362,6 +377,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "cross-site request refused")
 		return
 	}
+	if !s.Config.PasswordLogin {
+		writeError(w, http.StatusForbidden, "password sign-in is turned off: use single sign-on")
+		return
+	}
 	var c credentials
 	if !readJSON(w, r, 4096, &c) {
 		return
@@ -386,7 +405,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		reserved = true
 	}
-	if u == nil {
+	// An account without a password signs in through single sign-on
+	// only: it fails like a wrong password, in the same time.
+	if u == nil || u.PasswordHash == "" {
 		auth.SpendHashTime(c.Password)
 		s.loginGuard.fail(email, now, reserved)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
@@ -402,6 +423,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	s.loginLimiter.Reset(ipKey)
 	s.loginLimiter.Reset(ipEmailKey)
 	s.loginGuard.reset(email)
+	_ = s.Store.TouchUserLogin(r.Context(), u.ID, now)
 	s.setDeviceCookie(w, r, u)
 	if _, err := s.startSession(w, r, u); err != nil {
 		s.internalError(w, r, err)
@@ -431,7 +453,13 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "not logged in")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"email": sess.user.Email, "csrf_token": sess.csrf})
+	link, err := s.Store.UserOIDC(r.Context(), sess.user.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf,
+		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked()})
 }
 
 func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
@@ -472,6 +500,10 @@ func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.UpdateUser(r.Context(), sess.user.ID, email, hash); err != nil {
+		if errors.Is(err, store.ErrEmailTaken) {
+			writeError(w, http.StatusConflict, "an account with this email already exists")
+			return
+		}
 		s.internalError(w, r, err)
 		return
 	}

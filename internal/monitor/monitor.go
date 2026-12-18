@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -26,6 +25,11 @@ type Settings struct {
 	// its job's recent runs is alerted (0: off), unless the job says
 	// otherwise.
 	SlowFactor float64
+	// The weekly digest is sent on DigestWeekday (0: Sunday) at
+	// DigestHour, in DigestTimezone (an IANA zone, UTC when empty).
+	DigestWeekday  int
+	DigestHour     int
+	DigestTimezone string
 }
 
 // Setting keys in the store.
@@ -34,6 +38,17 @@ const (
 	KeyDefaultGrace  = "default_grace_minutes"
 	KeyPublicURL     = "public_url"
 	KeySlowFactor    = "slow_factor"
+	KeyDigestWeekday = "digest_weekday"
+	KeyDigestHour    = "digest_hour"
+	KeyDigestZone    = "digest_timezone"
+	// KeyDigestLastSent holds the slot (Unix time) of the last digest sent.
+	KeyDigestLastSent = "digest_last_sent"
+)
+
+// Default digest slot: Monday at 08:00.
+const (
+	DefaultDigestWeekday = 1
+	DefaultDigestHour    = 8
 )
 
 // Defaults holds the values used when a setting was never saved (from the
@@ -54,10 +69,13 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		return n
 	}
 	return Settings{
-		RetentionDays: atoi(KeyRetentionDays, d.RetentionDays),
-		DefaultGrace:  time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
-		PublicURL:     strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
-		SlowFactor:    slowFactor(s.Setting(ctx, KeySlowFactor, "0")),
+		RetentionDays:  atoi(KeyRetentionDays, d.RetentionDays),
+		DefaultGrace:   time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
+		PublicURL:      strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
+		SlowFactor:     slowFactor(s.Setting(ctx, KeySlowFactor, "0")),
+		DigestWeekday:  atoi(KeyDigestWeekday, DefaultDigestWeekday),
+		DigestHour:     atoi(KeyDigestHour, DefaultDigestHour),
+		DigestTimezone: s.Setting(ctx, KeyDigestZone, ""),
 	}
 }
 
@@ -146,6 +164,7 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.CheckMissed(ctx)
 		m.CheckDurations(ctx)
 		m.FlushThrottled(ctx)
+		m.CheckDigest(ctx)
 		if time.Since(lastPrune) > time.Hour {
 			m.Prune(ctx)
 			lastPrune = time.Now()
@@ -180,8 +199,9 @@ func (m *Monitor) Prune(ctx context.Context) {
 
 func ptr(v int64) *int64 { return &v }
 
-// raise records an alert and notifies the subscribed channels, unless a
-// silence covers it: then it is only recorded, marked silenced.
+// raise records an alert and notifies the subscribed channels whose tag
+// filter takes it, unless a silence covers it: then it is only recorded,
+// marked silenced.
 func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
 	if notifyChannels {
 		silenced, err := m.Store.Silenced(ctx, a.HostID, a.JobID, m.now())
@@ -200,19 +220,43 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if !notifyChannels {
 		return
 	}
-	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt}
-	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
+	base := m.Settings(ctx).PublicURL
+	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
+	if base != "" && link != "" {
 		msg.URL = base + link
 	}
-	m.dispatch(ctx, msg, a.HostID)
+	m.describe(ctx, &msg, a)
+	// The tags of the job (its own and its host's), or of the host.
+	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
+	if err != nil {
+		m.log().Error("tags", "err", err)
+	}
+	m.dispatch(ctx, msg, a.HostID, tags)
 }
 
-// Dispatch sends a message to every enabled channel subscribed to its type.
+// describe adds the job and the run an alert is about to its message,
+// for webhooks and body templates.
+func (m *Monitor) describe(ctx context.Context, msg *notify.Message, a *store.Alert) {
+	if a.JobID != nil {
+		if j, err := m.Store.JobByID(ctx, *a.JobID); err == nil {
+			msg.Job, msg.JobID, msg.JobType, msg.Schedule = j.Label(), j.ID, j.Type, j.Schedule
+		}
+	}
+	if a.RunID != nil {
+		if r, err := m.Store.RunByID(ctx, *a.RunID, false); err == nil {
+			started := r.StartedAt
+			msg.Status, msg.ExitCode, msg.StartedAt, msg.EndedAt, msg.DurationMs = r.Status, r.ExitCode, &started, r.EndedAt, r.DurationMs
+		}
+	}
+}
+
+// Dispatch sends a message about nothing tagged to every enabled channel
+// subscribed to its type and not limited to tags.
 func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
-	m.dispatch(ctx, msg, nil)
+	m.dispatch(ctx, msg, nil, nil)
 }
 
-func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64) {
+func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64, tags []string) {
 	channels, err := m.Store.Channels(ctx)
 	if err != nil {
 		m.log().Error("channels", "err", err)
@@ -220,7 +264,9 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 	}
 	for i := range channels {
 		c := channels[i]
-		if !c.Enabled || !c.Wants(msg.Type) {
+		// The weekly digest is about the whole fleet: a channel that asked
+		// for it gets it, whatever its tags.
+		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
 			continue
 		}
 		d := delivery{channel: c, msg: msg, hostID: hostID}
@@ -462,8 +508,9 @@ const maxMissedPerSweep = 3
 
 // CheckMissed records runs that should have started and did not.
 //
-// Cron schedules are evaluated in the job's time zone (CRON_TZ, else the
-// host's). Systemd timers use the next elapse time reported by the agent.
+// Cron schedules are evaluated in the job's time zone (CRON_TZ or the
+// CronJob's spec.timeZone, else the host's). Systemd timers use the next
+// elapse time reported by the agent. Suspended CronJobs are skipped.
 // Detection only starts once a job has been seen running at least once
 // (or is fully tracked): if the cron daemon does not log its starts, a
 // job would otherwise look missed forever. The window never goes past the
@@ -491,7 +538,7 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 			// Pings come straight to the server: nothing can sit in a spool.
 			grace := m.Grace(ctx, j)
 			if j.PeriodSeconds != nil {
-				m.checkPeriod(ctx, j, now, grace)
+				m.checkPeriod(ctx, j, j.Period(), now, grace)
 			} else {
 				m.checkCron(ctx, j, now, now, grace)
 			}
@@ -505,27 +552,39 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
+		case protocol.JobK8sCronJob, protocol.JobOfelia:
+			switch {
+			case j.Suspended:
+				// Nothing is expected while a CronJob is suspended, nor
+				// for the time it was: the check resumes from now.
+				until := minTime(now, seen).Add(-grace)
+				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
+			case j.Period() > 0:
+				m.checkPeriod(ctx, j, j.Period(), minTime(now, seen), grace)
+			default:
+				m.checkCron(ctx, j, now, seen, grace)
+			}
 		case protocol.JobTimer:
 			m.checkTimer(ctx, j, now, seen, grace)
 		}
 	}
 }
 
-// checkPeriod records the runs missed by a push check expected every
-// period: a slot is due one period after the latest ping (and every period
-// after it) and missed once its grace period is over. Detection starts
-// with the first ping.
-func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, now time.Time, grace time.Duration) {
-	if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+// checkPeriod records the runs missed by a job expected every period (a
+// push check with a period, an "@every" schedule): a slot is due one
+// period after the latest run (and every period after it) and missed once
+// its grace period is over, up to end. Detection starts with the first
+// run.
+func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, period time.Duration, end time.Time, grace time.Duration) {
+	if j.LastRunAt == nil || period <= 0 {
 		return
 	}
-	period := time.Duration(*j.PeriodSeconds) * time.Second
 	anchor := *j.LastRunAt
 	from := anchor
 	if j.CheckedUntil != nil && j.CheckedUntil.After(from) {
 		from = *j.CheckedUntil
 	}
-	until := now.Add(-grace)
+	until := end.Add(-grace)
 	if !until.After(from) {
 		return
 	}
@@ -554,7 +613,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Time, grace time.Duration) {
-	sched, err := cronexpr.Parse(j.Schedule)
+	sched, err := j.ParseSchedule()
 	if err != nil || sched.IsReboot() {
 		return
 	}

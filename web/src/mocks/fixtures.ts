@@ -1,5 +1,6 @@
-// Demo data for the mock API: four hosts, about 25 jobs of every type, failures, a
-// missed run, an offline host and outputs with ANSI colours. Times are relative to
+// Demo data for the mock API: four servers, a Kubernetes cluster and a Docker host,
+// about 30 jobs of every type, failures, a missed run, an offline host and outputs
+// with ANSI colours. Times are relative to
 // `now` so the demo always looks current.
 import type { Alert, Channel, EnrollmentToken, Host, Job, JobStatus, JobType, Run, RunSource, RunStatus, Settings } from '../lib/types'
 
@@ -80,6 +81,34 @@ export const HOSTS: HostSeed[] = [
     status: 'offline',
     last_seen_ago: 3 * HOUR + 12 * MIN,
   },
+  {
+    // An agent in cluster mode: the host is the cluster.
+    id: 5,
+    hostname: 'k8s-prod',
+    os: 'Kubernetes v1.31.2',
+    kernel: '',
+    arch: 'amd64',
+    timezone: 'UTC',
+    agent_version: '0.3.0',
+    log_source: 'kubernetes',
+    allow_crontab_edits: false,
+    status: 'online',
+    last_seen_ago: 15_000,
+  },
+  {
+    // Reads the Ofelia labels of its containers.
+    id: 6,
+    hostname: 'docker-1',
+    os: 'Debian GNU/Linux 12 (bookworm)',
+    kernel: '6.1.0-28-amd64',
+    arch: 'x86_64',
+    timezone: 'Europe/Paris',
+    agent_version: '0.3.0',
+    log_source: 'journald',
+    allow_crontab_edits: true,
+    status: 'online',
+    last_seen_ago: 25_000,
+  },
 ]
 
 type OutputKind =
@@ -96,6 +125,11 @@ type OutputKind =
   | 'dnf'
   | 'sensors'
   | 'purge'
+  | 'k8s-report'
+  | 'k8s-backup-fail'
+  | 'k8s-cleanup'
+  | 'nginx-reload'
+  | 'restic'
   | 'none'
 
 export interface JobSeed {
@@ -126,6 +160,11 @@ export interface JobSeed {
   failures?: number
   muted?: boolean
   grace?: number
+  /** The schedule's own zone, when not the host's (a CronJob's spec.timeZone). */
+  timezone?: string
+  suspended?: boolean
+  container?: string
+  image?: string
 }
 
 export const JOBS: JobSeed[] = [
@@ -158,6 +197,14 @@ export const JOBS: JobSeed[] = [
   { id: 23, host_id: 4, label: 'read.py', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 4, user: 'pi', schedule: '*/10 * * * *', command: 'python3 /home/pi/sensors/read.py --push http://10.0.0.12:8086', every: 10, offset: 0, status: 'ok', runSource: 'wrapper', output: 'sensors', full_tracking: true },
   { id: 24, host_id: 4, label: 'garage-door-check.timer', type: 'timer', source: '/etc/systemd/system/garage-door-check.timer', line: null, user: 'pi', schedule: 'Mon..Fri *-*-* 07:00:00', command: '/home/pi/bin/garage-door-check', unit: 'garage-door-check.timer', service: 'garage-door-check.service', every: DAY / MIN, at: { h: 7, m: 0 }, status: 'missed', runSource: 'journal', output: 'none', trackable: false },
   { id: 25, host_id: 4, label: 'rotate-photos.sh', type: 'cron', source: '/var/spool/cron/crontabs/pi', line: 6, user: 'pi', schedule: '0 0 * * *', command: '/home/pi/bin/rotate-photos.sh /srv/camera', every: DAY / MIN, at: { h: 0, m: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
+  // k8s-prod (a Kubernetes cluster)
+  { id: 26, host_id: 5, label: 'nightly-report', type: 'k8s-cronjob', source: 'reporting/nightly-report', line: null, user: '', schedule: '30 2 * * *', timezone: 'Europe/Paris', command: '/app/report --all --format=pdf', image: 'registry.example.com/acme/report:1.4.2', description: 'nightly-report', every: DAY / MIN, at: { h: 2, m: 30 }, status: 'ok', runSource: 'kubernetes', output: 'k8s-report', trackable: false },
+  { id: 27, host_id: 5, label: 'db-snapshot', type: 'k8s-cronjob', source: 'shop/db-snapshot', line: null, user: '', schedule: '0 */6 * * *', command: 'pg_dump --format=custom --file=/snapshots/shop.dump shop', image: 'postgres:17.2', description: 'db-snapshot', every: 6 * 60, offset: 0, status: 'failing', runSource: 'kubernetes', output: 'k8s-backup-fail', trackable: false, failures: 1 },
+  { id: 28, host_id: 5, label: 'cleanup-uploads', type: 'k8s-cronjob', source: 'shop/cleanup-uploads', line: null, user: '', schedule: '*/15 * * * *', command: 'alpine:3.20', image: 'alpine:3.20', description: 'cleanup-uploads', every: 15, offset: 0, status: 'ok', runSource: 'kubernetes', output: 'k8s-cleanup', trackable: false, suspended: true },
+  // docker-1 (Ofelia labels)
+  { id: 29, host_id: 6, label: 'reload', type: 'ofelia', source: 'web-nginx-1:ofelia.job-exec.reload', line: null, user: 'root', schedule: '0 0 4 * * *', timezone: 'Europe/Paris', command: 'nginx -s reload', container: 'web-nginx-1', description: 'reload', every: DAY / MIN, at: { h: 4, m: 0 }, status: 'ok', runSource: 'ofelia', output: 'nginx-reload', trackable: false },
+  { id: 30, host_id: 6, label: 'backup', type: 'ofelia', source: 'ofelia:ofelia.job-run.backup', line: null, user: '', schedule: '@every 6h', timezone: 'Europe/Paris', command: 'backup /data --tag ofelia', image: 'restic/restic:0.17.3', description: 'backup', every: 6 * 60, status: 'ok', runSource: 'ofelia', output: 'restic', trackable: false },
+  { id: 31, host_id: 6, label: 'docker system prune', type: 'cron', source: '/etc/cron.d/docker-prune', line: 2, user: 'root', schedule: '0 3 * * 0', command: 'docker system prune --force --filter until=168h', every: 7 * DAY / MIN, at: { h: 3, m: 0, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
 ]
 
 /** Small deterministic PRNG so the demo looks the same on every load. */
@@ -278,6 +325,33 @@ export function outputFor(kind: OutputKind, failed: boolean, at: Date, random: (
       return 'Metadata cache created.\n'
     case 'sensors':
       return `${c.grey}[${ts}]${c.reset} temp=${(random() * 6 + 4).toFixed(1)}°C humidity=${Math.floor(random() * 20 + 60)}% door=${c.green}closed${c.reset} → pushed\n`
+    case 'k8s-report':
+      return [
+        `${c.grey}${ts}${c.reset} ${c.cyan}INFO${c.reset} loading orders for ${at.toISOString().slice(0, 10)}`,
+        `${c.grey}${ts}${c.reset} ${c.cyan}INFO${c.reset} ${Math.floor(random() * 3000) + 900} orders, ${Math.floor(random() * 40) + 12} refunds`,
+        `${c.grey}${ts}${c.reset} ${c.cyan}INFO${c.reset} report written to s3://acme-reports/daily/${at.toISOString().slice(0, 10)}.pdf`,
+        '',
+      ].join('\n')
+    case 'k8s-backup-fail':
+      return failed
+        ? [
+            'pg_dump: error: connection to server at "shop-db.shop.svc.cluster.local" (10.43.12.8), port 5432 failed: FATAL:  remaining connection slots are reserved for roles with the SUPERUSER attribute',
+            '[croncrow: Job failed: BackoffLimitExceeded: Job has reached the specified backoff limit]',
+            '',
+          ].join('\n')
+        : `pg_dump: dumped ${(random() * 2 + 3).toFixed(1)} GB to /snapshots/shop.dump\n`
+    case 'k8s-cleanup':
+      return `removed ${Math.floor(random() * 60)} expired uploads from /data/tmp\n`
+    case 'nginx-reload':
+      return 'signal process started\n'
+    case 'restic':
+      return [
+        'using parent snapshot 4f2a9c1e',
+        `Files:          ${Math.floor(random() * 40) + 3} new, ${Math.floor(random() * 90) + 10} changed, 18 412 unmodified`,
+        `Added to the repository: ${(random() * 300 + 20).toFixed(1)} MiB`,
+        `snapshot ${Math.floor(random() * 0xffffffff).toString(16).padStart(8, '0')} saved`,
+        '',
+      ].join('\n')
     case 'none':
       return ''
   }
@@ -297,6 +371,11 @@ const DURATIONS: Partial<Record<OutputKind, [number, number]>> = {
   tmpfiles: [40, 120],
   dnf: [3_000, 11_000],
   sensors: [800, 1_900],
+  'k8s-report': [95_000, 160_000],
+  'k8s-backup-fail': [40_000, 70_000],
+  'k8s-cleanup': [2_000, 6_000],
+  'nginx-reload': [300, 700],
+  restic: [30_000, 90_000],
   none: [200, 900],
 }
 
@@ -404,7 +483,7 @@ export function buildRuns(now: Date, jobs: JobSeed[] = JOBS): Map<number, RunRec
 
 /** Next start times for a job: its schedule slots when it has a fixed clock, else its interval. */
 export function nextRuns(job: JobSeed, runs: RunRecord[], now: Date, count = 5): string[] {
-  if (job.every <= 0) return []
+  if (job.every <= 0 || job.suspended) return []
   const host = HOSTS.find((h) => h.id === job.host_id)
   if (host?.status === 'offline') return []
   const last = runs.find((r) => r.status !== 'missed')
@@ -435,7 +514,7 @@ export function toJob(job: JobSeed, runs: RunRecord[], now: Date): Job {
     line: job.line,
     user: job.user,
     schedule: job.schedule,
-    timezone: host.timezone,
+    timezone: job.timezone ?? host.timezone,
     command: job.command,
     unit: job.unit ?? null,
     service: job.service ?? null,
@@ -448,6 +527,9 @@ export function toJob(job: JobSeed, runs: RunRecord[], now: Date): Job {
     trackable,
     grace_minutes: job.grace ?? 5,
     muted: job.muted ?? false,
+    suspended: job.suspended ?? false,
+    container: job.container ?? null,
+    image: job.image ?? null,
   }
 }
 
@@ -497,10 +579,30 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
 }
 
 export const INITIAL_CHANNELS: Channel[] = [
-  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline'], enabled: true },
-  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true },
-  { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false },
+  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline', 'digest'], enabled: true, tags: ['backups', 'db'], exclude_tags: [] },
+  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true, tags: [], exclude_tags: ['backups', 'home'] },
+  { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false, tags: [], exclude_tags: [] },
 ]
+
+/** Tags of the demo: a host's apply to all its jobs. */
+export const INITIAL_HOST_TAGS: Record<number, string[]> = {
+  1: ['prod', 'web'],
+  2: ['db', 'prod'],
+  3: ['backups', 'prod'],
+  4: ['home'],
+}
+
+export const INITIAL_JOB_TAGS: Record<number, string[]> = {
+  1: ['billing', 'shop'],
+  2: ['seo', 'shop'],
+  3: ['shop'],
+  10: ['backups'],
+  13: ['backups'],
+  19: ['offsite'],
+  23: ['sensors'],
+  24: ['sensors'],
+  902: ['billing'],
+}
 
 export function initialTokens(now: Date): EnrollmentToken[] {
   return [
@@ -510,7 +612,7 @@ export function initialTokens(now: Date): EnrollmentToken[] {
   ]
 }
 
-export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0 }
+export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0, digest_weekday: 1, digest_hour: 8, digest_timezone: 'UTC', digest_last_sent_at: null }
 
 /** The setup token of the demo; a real server prints its own in the log at first start. */
 export const DEMO_SETUP_TOKEN = 'cc-setup-demo-4f7a9c'

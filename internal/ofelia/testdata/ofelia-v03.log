@@ -1,0 +1,12 @@
+2026-12-18T02:00:00.000000000Z 2026-12-18T03:00:00.000+01:00  common.go:125 ▶ NOTICE [Job "backup" (77aa01)] Started - backup /data
+2026-12-18T02:00:05.000000000Z 2026-12-18T03:00:05.000+01:00  common.go:121 ▶ ERROR [Job "backup" (77aa01)] StdErr: Fatal: unable to open repository
+2026-12-18T02:00:05.000000100Z at s3:s3.example.com/backups: no such bucket
+2026-12-18T02:00:05.100000000Z 2026-12-18T03:00:05.100+01:00  common.go:121 ▶ ERROR [Job "backup" (77aa01)] Finished in "5.1s", failed: true, skipped: false, error: error non-zero exit code: 12
+2026-12-18T05:00:00.000000000Z 2026-12-18T06:00:00.000+01:00  common.go:125 ▶ NOTICE [Job "ini-job" (1b2c3d)] Started - echo from the config file
+2026-12-18T06:00:00.000000000Z 2026-12-18T07:00:00.000+01:00  common.go:125 ▶ NOTICE [Job "prune" (aa11bb)] Started - find /tmp -mtime +7 -delete
+2026-12-18T06:00:00.200000000Z 2026-12-18T07:00:00.200+01:00  common.go:125 ▶ WARNING [Job "prune" (aa11bb)] Finished in "200ms", failed: false, skipped: true, error: skipped execution
+2026-12-18T09:00:00.000000000Z 2026-12-18T10:00:00.000+01:00  common.go:125 ▶ NOTICE [Job "reload" (5a8f3c)] Started - nginx -s reload
+2026-12-18T09:00:00.400000000Z 2026-12-18T10:00:00.400+01:00  common.go:125 ▶ NOTICE [Job "reload" (5a8f3c)] StdOut: signal process started
+2026-12-18T09:00:00.512300000Z 2026-12-18T10:00:00.512+01:00  common.go:125 ▶ NOTICE [Job "reload" (5a8f3c)] Finished in "512.3ms", failed: false, skipped: false, error: none
+2026-12-18T10:00:00.000000000Z 2026-12-18T11:00:00.000+01:00  common.go:125 ▶ NOTICE [Job "vacuum" (feed42)] Started - vacuumdb --all
+2026-12-18T10:00:01.000000000Z this line is cut by the size lim

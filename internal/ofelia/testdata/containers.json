@@ -1,0 +1,61 @@
+[
+  {
+    "Id": "0fe1a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e",
+    "Names": ["/ofelia"],
+    "Image": "mcuadros/ofelia:v0.3.23",
+    "ImageID": "sha256:4f2a",
+    "Command": "/usr/bin/ofelia daemon --docker",
+    "Created": 1766000000,
+    "State": "running",
+    "Status": "Up 3 days",
+    "Labels": {
+      "com.docker.compose.project": "infra",
+      "ofelia.enabled": "true",
+      "ofelia.service": "true",
+      "ofelia.slack-webhook": "https://hooks.example.com/x",
+      "ofelia.job-local.prune.schedule": "@every 6h",
+      "ofelia.job-local.prune.command": "find /tmp -mtime +7 -delete",
+      "ofelia.job-run.backup.schedule": "0 0 3 * * *",
+      "ofelia.job-run.backup.image": "restic/restic:0.17",
+      "ofelia.job-run.backup.command": "backup /data",
+      "ofelia.job-service-run.report.schedule": "@daily",
+      "ofelia.job-service-run.report.image": "alpine:3.20",
+      "ofelia.job-exec.vacuum.schedule": "CRON_TZ=America/New_York 0 30 1 * * sun",
+      "ofelia.job-exec.vacuum.container": "db",
+      "ofelia.job-exec.vacuum.command": "vacuumdb --all",
+      "ofelia.job-exec.vacuum.user": "postgres"
+    }
+  },
+  {
+    "Id": "a9c0ffee00112233445566778899aabbccddeeff00112233445566778899aabb",
+    "Names": ["/web-nginx-1"],
+    "Image": "nginx:1.27",
+    "State": "running",
+    "Labels": {
+      "ofelia.enabled": "true",
+      "ofelia.job-exec.reload.schedule": "0 0 4 * * *",
+      "ofelia.job-exec.reload.command": "nginx -s reload",
+      "ofelia.job-exec.reload.user": "root",
+      "ofelia.job-exec.noschedule.command": "true",
+      "ofelia.job-run.sneaky.schedule": "@hourly",
+      "ofelia.job-run.sneaky.image": "alpine"
+    }
+  },
+  {
+    "Id": "db00000000000000000000000000000000000000000000000000000000000001",
+    "Names": ["/db"],
+    "Image": "postgres:17",
+    "State": "running",
+    "Labels": {
+      "ofelia.job-exec.not-enabled.schedule": "@daily",
+      "ofelia.job-exec.not-enabled.command": "true"
+    }
+  },
+  {
+    "Id": "re0000000000000000000000000000000000000000000000000000000000000002",
+    "Names": ["/redis"],
+    "Image": "redis:7",
+    "State": "running",
+    "Labels": null
+  }
+]

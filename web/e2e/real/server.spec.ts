@@ -182,3 +182,36 @@ test('silences, the calendar and a status badge', async () => {
   expect(svg.status()).toBe(200)
   expect(svg.headers()['content-type']).toContain('image/svg+xml')
 })
+
+test('a viewer reads the jobs and the server refuses their changes', async ({ browser, baseURL }) => {
+  await page.goto('/settings?tab=users')
+  await page.getByRole('button', { name: 'Add a user' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add a user' })
+  await dialog.getByLabel('Email').fill('viewer@example.com')
+  await dialog.getByLabel('Password', { exact: true }).fill('viewer password 1')
+  await dialog.getByLabel('Confirm the password').fill('viewer password 1')
+  await dialog.getByRole('button', { name: 'Add a user' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('listitem').filter({ hasText: 'viewer@example.com' })).toContainText('Viewer')
+
+  const context = await browser.newContext({ baseURL })
+  const viewer = await context.newPage()
+  await viewer.goto('/login')
+  await viewer.getByLabel('Email').fill('viewer@example.com')
+  await viewer.getByLabel('Password').fill('viewer password 1')
+  await viewer.getByRole('button', { name: 'Sign In' }).click()
+  await expect(viewer.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+  await viewer.goto('/jobs')
+  await expect(viewer.getByRole('main').getByRole('link', { name: /certbot/ }).first()).toBeVisible()
+
+  // Even with a valid session and CSRF token, the server refuses a change.
+  const session = (await (await viewer.request.get('/api/session')).json()) as { role: string; csrf_token: string }
+  expect(session.role).toBe('viewer')
+  const denied = await viewer.request.post('/api/enrollment-tokens', {
+    data: { name: 'nope' },
+    headers: { 'X-CSRF-Token': session.csrf_token, Origin: baseURL! },
+  })
+  expect(denied.status()).toBe(403)
+  expect((await viewer.request.get('/api/users')).status()).toBe(403)
+  await context.close()
+})

@@ -1,9 +1,12 @@
 import type {
   Alert,
   ApiToken,
+  AuthMethods,
   Calendar,
   JobSettingsInput,
   PushCheckInput,
+  PushDevice,
+  PushKey,
   Silence,
   SilenceInput,
   StatsState,
@@ -21,8 +24,15 @@ import type {
   Paginated,
   Run,
   RunWithOutput,
+  ScheduleWarning,
+  TagCount,
   Session,
   Settings,
+  TemplatePreview,
+  TemplatePreviewInput,
+  DigestSendResult,
+  User,
+  UserInput,
   SettingsInput,
 } from './types'
 
@@ -133,6 +143,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
   setupStatus: () => request<{ needed: boolean }>('GET', '/api/setup'),
+  authMethods: () => request<AuthMethods>('GET', '/api/auth/methods'),
   setup: (setupToken: string, email: string, password: string) =>
     request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
   login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
@@ -141,17 +152,27 @@ export const api = {
   updateAccount: (body: { current_password: string; email?: string; new_password?: string }) =>
     request<undefined>('PUT', '/api/account', body),
 
-  overview: () => request<Overview>('GET', '/api/overview'),
+  users: () => request<User[]>('GET', '/api/users'),
+  createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
+  linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
+  unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean }) => request<User>('PATCH', `/api/users/${id}`, body),
+  deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
+
+  overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
+  updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  tags: () => request<TagCount[]>('GET', '/api/tags'),
 
   jobs: (filters: JobFilters, perPage: number) =>
     request<Paginated<Job>>('GET', '/api/jobs', undefined, {
       host: filters.host,
       type: filters.type,
       status: filters.status,
+      tag: filters.tag,
       q: filters.q,
       page: filters.page,
       per_page: perPage,
@@ -175,6 +196,8 @@ export const api = {
   updateChannel: (channel: Channel) => request<Channel>('PUT', `/api/channels/${channel.id}`, channel),
   deleteChannel: (id: number) => request<undefined>('DELETE', `/api/channels/${id}`),
   testChannel: (id: number) => request<undefined>('POST', `/api/channels/${id}/test`),
+  previewTemplate: (body: TemplatePreviewInput) => request<TemplatePreview>('POST', '/api/channels/preview', body),
+  sendDigest: () => request<DigestSendResult>('POST', '/api/digest/send'),
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
   createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>
@@ -186,13 +209,22 @@ export const api = {
   updateCheck: (id: number, body: PushCheckInput) => request<JobDetail>('PATCH', `/api/checks/${id}`, body),
   rotateCheck: (id: number) => request<JobDetail>('POST', `/api/checks/${id}/rotate`),
   deleteCheck: (id: number) => request<undefined>('DELETE', `/api/checks/${id}`),
+  scheduleWarnings: (schedule: string, timezone: string) =>
+    request<{ schedule_warnings: ScheduleWarning[] }>('GET', '/api/schedule-warnings', undefined, { schedule, timezone }),
 
   silences: () => request<Silence[]>('GET', '/api/silences'),
   createSilence: (body: SilenceInput) => request<Silence>('POST', '/api/silences', body),
   deleteSilence: (id: number) => request<undefined>('DELETE', `/api/silences/${id}`),
 
-  calendar: (hours: 24 | 168) => request<Calendar>('GET', '/api/calendar', undefined, { hours }),
+  calendar: (hours: 24 | 168, tag?: string) => request<Calendar>('GET', '/api/calendar', undefined, { hours, tag }),
 
+  pushKey: () => request<PushKey>('GET', '/api/push/key'),
+  pushDevices: () => request<PushDevice[]>('GET', '/api/push/subscriptions'),
+  addPushDevice: (body: { endpoint: string; keys: { p256dh: string; auth: string }; label?: string }) =>
+    request<PushDevice>('POST', '/api/push/subscriptions', body),
+  removePushDevice: (id: number) => request<undefined>('DELETE', `/api/push/subscriptions/${id}`),
+  allPushDevices: () => request<PushDevice[]>('GET', '/api/push/all-subscriptions'),
+  removeAnyPushDevice: (id: number) => request<undefined>('DELETE', `/api/push/all-subscriptions/${id}`),
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
   createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),

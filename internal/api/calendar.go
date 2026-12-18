@@ -5,7 +5,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -60,7 +59,7 @@ type calendarDTO struct {
 // upcoming returns a job's starts in (from, to], at most max, and whether
 // only the next one is known.
 func upcoming(j *store.Job, from, to time.Time, max int) ([]time.Time, bool) {
-	if j.Type == protocol.JobTimer || (j.IsPush() && j.PeriodSeconds != nil) {
+	if j.Type == protocol.JobTimer || (j.IsPush() && j.PeriodSeconds != nil) || j.Period() > 0 || j.Suspended {
 		var out []time.Time
 		for _, t := range nextRuns(j, max, from) {
 			if !t.After(to) {
@@ -69,7 +68,7 @@ func upcoming(j *store.Job, from, to time.Time, max int) ([]time.Time, bool) {
 		}
 		return out, j.Type == protocol.JobTimer
 	}
-	sched, err := cronexpr.Parse(j.Schedule)
+	sched, err := j.ParseSchedule()
 	if err != nil || sched.IsReboot() {
 		return nil, false
 	}
@@ -93,13 +92,17 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "hours must be 24 or 168")
 		return
 	}
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
 	ctx := r.Context()
 	hosts, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	jobs, err := s.Store.Jobs(ctx, store.JobFilter{})
+	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -135,7 +138,7 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		cj := calendarJobDTO{ID: j.ID, Label: j.Label(), Type: j.Type, Schedule: j.Schedule, Status: j.Status, NextOnly: nextOnly, Count: len(runs)}
 		if len(runs) > frequentCount {
 			cj.Frequent, cj.Runs = true, []time.Time{}
-			if sched, err := cronexpr.Parse(j.Schedule); err == nil && !j.IsPush() && j.Type != protocol.JobTimer {
+			if sched, err := j.ParseSchedule(); err == nil && !j.IsPush() && j.Type != protocol.JobTimer && sched.Every() == 0 {
 				cj.Count = len(sched.Between(from.In(j.Zone()), to, 60*hours+1))
 			}
 		} else {

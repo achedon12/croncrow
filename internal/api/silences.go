@@ -19,6 +19,7 @@ const (
 	silenceScopeAll      = "all"
 	silenceScopeHost     = "host"
 	silenceScopeJob      = "job"
+	silenceScopeTag      = "tag"
 	silenceTimeLayoutMin = "15:04"
 )
 
@@ -36,6 +37,7 @@ type silenceDTO struct {
 	Hostname  string     `json:"hostname,omitempty"`
 	JobID     *int64     `json:"job_id"`
 	JobLabel  string     `json:"job_label,omitempty"`
+	Tag       string     `json:"tag,omitempty"`
 	Reason    string     `json:"reason"`
 	StartsAt  time.Time  `json:"starts_at"`
 	EndsAt    *time.Time `json:"ends_at"`
@@ -52,6 +54,8 @@ func toSilence(si *store.Silence, now time.Time) silenceDTO {
 	d := silenceDTO{ID: si.ID, Scope: silenceScopeAll, HostID: si.HostID, JobID: si.JobID, Reason: si.Reason, StartsAt: si.StartsAt,
 		EndsAt: si.EndsAt, CreatedAt: si.CreatedAt, Active: si.ActiveAt(now), Hostname: si.Hostname}
 	switch {
+	case si.Tag != "":
+		d.Scope, d.Tag = silenceScopeTag, si.Tag
 	case si.JobID != nil:
 		d.Scope = silenceScopeJob
 		d.JobLabel = store.LabelFor(si.JobType, si.JobCommand, si.JobUnit, si.JobDesc)
@@ -96,6 +100,7 @@ type silenceBody struct {
 	Scope           string     `json:"scope"`
 	HostID          *int64     `json:"host_id"`
 	JobID           *int64     `json:"job_id"`
+	Tag             string     `json:"tag"`
 	Reason          string     `json:"reason"`
 	StartsAt        *time.Time `json:"starts_at"`
 	EndsAt          *time.Time `json:"ends_at"`
@@ -142,8 +147,14 @@ func (s *Server) silenceFrom(r *http.Request, b *silenceBody, now time.Time) (*s
 			return nil, errors.New("unknown job")
 		}
 		si.JobID, si.HostID = &j.ID, &j.HostID
+	case silenceScopeTag:
+		tag := strings.ToLower(strings.TrimSpace(b.Tag))
+		if !store.ValidTag(tag) {
+			return nil, errors.New("tag must be 1 to 32 lowercase letters, digits, - or _")
+		}
+		si.Tag = tag
 	default:
-		return nil, errors.New("scope must be all, host or job")
+		return nil, errors.New("scope must be all, host, job or tag")
 	}
 	if b.Weekly != nil {
 		if b.EndsAt != nil || b.DurationMinutes != nil {

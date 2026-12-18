@@ -3,6 +3,7 @@
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type {
   Alert,
+  AuthMethods,
   Channel,
   EnrollmentToken,
   Host,
@@ -10,13 +11,19 @@ import type {
   Job,
   JobDetail,
   Overview,
+  PushDevice,
+  Role,
   Settings,
+  TagCount,
+  User,
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
   DEMO_SETUP_TOKEN,
   HOSTS,
   INITIAL_CHANNELS,
+  INITIAL_HOST_TAGS,
+  INITIAL_JOB_TAGS,
   INITIAL_SETTINGS,
   JOBS,
   buildAlerts,
@@ -39,9 +46,22 @@ import {
   type MockCheck,
   type MockSilence,
 } from './extras'
+import { lintSchedule } from './lint'
+import { TAGS_MAX, isValidTag } from '../lib/filters'
+
+/** Validates and normalizes a list of tags like the server; a string is the error. */
+export function normalizeTags(list: unknown): string[] | string {
+  if (list === null || list === undefined) return []
+  if (!Array.isArray(list) || list.some((tag) => typeof tag !== 'string')) return 'tags must be a list of strings'
+  const tags = [...new Set((list as string[]).map((tag) => tag.trim().toLowerCase()).filter(Boolean))].sort()
+  const bad = tags.find((tag) => !isValidTag(tag))
+  if (bad) return `tag ${JSON.stringify(bad)}: 1 to 32 lowercase letters, digits, - or _`
+  if (tags.length > TAGS_MAX) return `at most ${TAGS_MAX} tags`
+  return tags
+}
 
 const STORAGE_KEY = 'croncrow.mock'
-/** Set this key to "ready" (e.g. from a test) to start signed in with the demo account. */
+/** Set this key to "ready" (e.g. from a test) to start signed in with the demo account, or "viewer" to sign in as a viewer. */
 export const PRESET_KEY = 'croncrow.mock.preset'
 const APPLY_DELAY = 8_000
 
@@ -77,6 +97,18 @@ export interface MockState {
   silences: MockSilence[]
   apiTokens: MockApiToken[]
   stats: MockStats
+  /** The signed-in user's role. */
+  role: Role
+  /** Accounts, the first one being the signed-in demo account. */
+  users: (Omit<User, 'self'> & { password: string })[]
+  /** How one may sign in: the server's configuration. */
+  auth: AuthMethods
+  /** The signed-in account is linked to its single sign-on identity. */
+  ssoLinked: boolean
+  jobTags: Record<number, string[]>
+  hostTags: Record<number, string[]>
+  /** Browsers with web push on, every account's. */
+  pushDevices: (Omit<PushDevice, 'user_email' | 'endpoint'> & { endpoint: string })[]
 }
 
 function randomToken(length: number) {
@@ -104,7 +136,33 @@ export function freshState(now: Date, ready = false): MockState {
     silences: initialSilences(now),
     apiTokens: [],
     stats: { enabled: true, notice: true },
+    role: 'admin',
+    users: initialUsers(now),
+    auth: { password: true, sso: false },
+    ssoLinked: false,
+    jobTags: structuredClone(INITIAL_JOB_TAGS),
+    hostTags: structuredClone(INITIAL_HOST_TAGS),
+    pushDevices: initialPushDevices(now),
   }
+}
+
+/** Two colleagues' phones, so the admins' list of devices is not empty. */
+function initialPushDevices(now: Date): MockState['pushDevices'] {
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+  return [
+    { id: 801, user_id: 2, label: 'Chrome on Android', endpoint: 'https://fcm.googleapis.com/fcm/send/demo-oncall', service: 'fcm.googleapis.com', created_at: ago(12), last_success_at: ago(0.2), failures: 0 },
+    { id: 802, user_id: 3, label: 'Safari on iPhone', endpoint: 'https://web.push.apple.com/demo-dev-team', service: 'web.push.apple.com', created_at: ago(5), last_success_at: ago(1.5), failures: 0 },
+  ]
+}
+
+function initialUsers(now: Date): MockState['users'] {
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+  return [
+    { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, password: DEMO_ACCOUNT.password },
+    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password' },
+    { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, password: 'viewer-password' },
+    { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, password: '' },
+  ]
 }
 
 const storage = typeof window !== 'undefined' && typeof localStorage !== 'undefined' ? localStorage : null
@@ -190,7 +248,41 @@ export class MockDb {
       slow_factor_is_default: slowDefault,
       overrunning: false,
       badge_url: patch.badge_id ? `${origin}/badge/${patch.badge_id}.svg` : undefined,
+      schedule_warnings: this.warnings(job),
+      ...this.tagsOf(job),
     }
+  }
+
+  /** A job's own tags and, with its host's, the ones that count. */
+  private tagsOf(job: Job): Pick<Job, 'tags' | 'effective_tags'> {
+    const own = this.state.jobTags[job.id] ?? []
+    const host = this.state.hostTags[job.host_id] ?? []
+    return { tags: [...own], effective_tags: [...new Set([...own, ...host])].sort() }
+  }
+
+  /** The tags in use with how many jobs (own or through the host) and hosts carry them. */
+  tagCounts(): TagCount[] {
+    const counts = new Map<string, TagCount>()
+    const entry = (tag: string) => counts.get(tag) ?? counts.set(tag, { tag, jobs: 0, hosts: 0 }).get(tag)!
+    for (const job of this.jobs()) for (const tag of job.effective_tags ?? []) entry(tag).jobs++
+    for (const host of this.hosts()) for (const tag of host.tags ?? []) entry(tag).hosts++
+    return [...counts.values()].sort((a, b) => a.tag.localeCompare(b.tag))
+  }
+
+  setJobTags(id: number, tags: string[]) {
+    this.state.jobTags[id] = tags
+    this.save()
+  }
+
+  setHostTags(id: number, tags: string[]) {
+    this.state.hostTags[id] = tags
+    this.save()
+  }
+
+  /** Schedule hints of cron jobs and push checks with a schedule; with the median, overlaps too. */
+  private warnings(job: Job, medianMs?: number) {
+    const linted = job.type === 'cron' || (job.type === 'push' && !job.check?.period_seconds)
+    return linted ? lintSchedule(job.schedule, job.timezone, this.now(), medianMs) : []
   }
 
   /** Median duration of the last 20 finished runs. */
@@ -211,7 +303,7 @@ export class MockDb {
         const preset = storage.getItem(PRESET_KEY)
         if (preset) {
           storage.removeItem(PRESET_KEY)
-          return freshState(at, preset === 'ready')
+          return { ...freshState(at, preset === 'ready' || preset === 'viewer'), ...(preset === 'viewer' ? { role: 'viewer' as const } : {}) }
         }
         const saved = storage.getItem(STORAGE_KEY)
         if (saved) return { ...freshState(at), ...(JSON.parse(saved) as MockState) }
@@ -296,7 +388,9 @@ export class MockDb {
     if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
     const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
-    return { ...job, next_runs: next, median_duration_ms: this.median(id) }
+    const median = this.median(id)
+    const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
+    return { ...job, next_runs: next, median_duration_ms: median, schedule_warnings: this.warnings(job, finished >= 5 ? median : undefined) }
   }
 
   patchJob(id: number, patch: JobPatch) {
@@ -318,6 +412,7 @@ export class MockDb {
         created_at: new Date(at - 40 * 24 * 3600_000).toISOString(),
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
+        tags: [...(this.state.hostTags[seed.id] ?? [])],
         ...(olderVersion(seed.agent_version, MOCK_VERSION)
           ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }
           : {}),
@@ -336,9 +431,9 @@ export class MockDb {
     this.save()
   }
 
-  overview(): Overview {
-    const hosts = this.hosts()
-    const jobs = this.jobs()
+  overview(tag?: string): Overview {
+    const jobs = this.jobs().filter((j) => !tag || j.effective_tags?.includes(tag))
+    const hosts = this.hosts().filter((h) => !tag || h.tags?.includes(tag) || jobs.some((j) => j.host_id === h.id))
     const count = (status: Job['status']) => jobs.filter((j) => j.status === status).length
     const weekAgo = this.now().getTime() - 7 * 24 * 3600_000
     const failures = jobs

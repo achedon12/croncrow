@@ -329,10 +329,14 @@ func (s *Store) LastRun(ctx context.Context, jobID int64) (*Run, error) {
 }
 
 // RecentRuns lists the latest runs with the given statuses, across hosts.
-func (s *Store) RecentRuns(ctx context.Context, statuses []string, since time.Time, limit int) ([]Run, error) {
+func (s *Store) RecentRuns(ctx context.Context, statuses []string, since time.Time, limit int, tag string) ([]Run, error) {
 	q := `SELECT ` + runCols + `, h.hostname, j.command, j.type, j.unit, j.description FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = r.host_id
 		WHERE r.started_at >= ? AND j.removed_at IS NULL`
 	args := []any{since.Unix()}
+	if tag != "" {
+		q += taggedJob
+		args = append(args, tag, tag)
+	}
 	if len(statuses) > 0 {
 		q += ` AND r.status IN (?` + repeatComma(len(statuses)-1) + `)`
 		for _, st := range statuses {

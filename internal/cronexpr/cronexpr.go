@@ -1,10 +1,13 @@
 // Package cronexpr parses classic 5-field cron expressions (Vixie cron,
-// cronie, busybox flavours) and computes their next activation times.
+// cronie, busybox flavours) and computes their next activation times. It
+// also reads the go-cron syntax of Kubernetes CronJobs and Ofelia (an
+// optional seconds field and "@every <duration>") with ParseExtended.
 package cronexpr
 
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +16,7 @@ import (
 // Schedule is a parsed cron expression.
 type Schedule struct {
 	expr    string
+	second  uint64 // bits 0-59 (only bit 0 without a seconds field)
 	minute  uint64 // bits 0-59
 	hour    uint64 // bits 0-23
 	dom     uint64 // bits 1-31
@@ -21,6 +25,7 @@ type Schedule struct {
 	domStar bool
 	dowStar bool
 	reboot  bool
+	every   time.Duration // @every: a fixed interval, not a calendar
 }
 
 // ErrReboot is returned by Next for @reboot schedules, which have no
@@ -55,11 +60,39 @@ func IsMacro(s string) bool {
 
 // Parse parses a 5-field expression or an @-macro.
 func Parse(expr string) (*Schedule, error) {
+	return parse(expr, false)
+}
+
+// ParseExtended parses the go-cron syntax that Kubernetes CronJobs and
+// Ofelia use: everything Parse accepts, plus an optional leading seconds
+// field (6 fields), "?" for an unrestricted day of month or week,
+// "@every <duration>" (at least one second, rounded down to the second)
+// and a leading "CRON_TZ=<zone>" or "TZ=<zone>", which is skipped (the
+// caller handles the zone). A 5-field expression means exactly what it
+// means for Parse.
+func ParseExtended(expr string) (*Schedule, error) {
+	return parse(expr, true)
+}
+
+func parse(expr string, extended bool) (*Schedule, error) {
 	expr = strings.TrimSpace(expr)
-	s := &Schedule{expr: expr}
+	s := &Schedule{expr: expr, second: 1}
+	if extended {
+		if f := strings.Fields(expr); len(f) > 0 && (strings.HasPrefix(f[0], "CRON_TZ=") || strings.HasPrefix(f[0], "TZ=")) {
+			expr = strings.TrimSpace(strings.TrimPrefix(expr, f[0]))
+		}
+	}
 	lower := strings.ToLower(expr)
 	if lower == "@reboot" {
 		s.reboot = true
+		return s, nil
+	}
+	if rest, ok := strings.CutPrefix(lower, "@every "); ok && extended {
+		d, err := time.ParseDuration(strings.TrimSpace(rest))
+		if err != nil || d <= 0 {
+			return nil, fmt.Errorf("cronexpr: bad duration in %q", expr)
+		}
+		s.every = max(d.Truncate(time.Second), time.Second)
 		return s, nil
 	}
 	if m, ok := macros[lower]; ok {
@@ -68,8 +101,26 @@ func Parse(expr string) (*Schedule, error) {
 		return nil, fmt.Errorf("cronexpr: unknown macro %q", expr)
 	}
 	fields := strings.Fields(expr)
+	if extended && len(fields) == 6 {
+		var err error
+		if s.second, _, err = parseField(fields[0], 0, 59, nil); err != nil {
+			return nil, fmt.Errorf("cronexpr: second: %w", err)
+		}
+		fields = fields[1:]
+	}
 	if len(fields) != 5 {
+		if extended {
+			return nil, fmt.Errorf("cronexpr: expected 5 or 6 fields, got %d in %q", len(fields), expr)
+		}
 		return nil, fmt.Errorf("cronexpr: expected 5 fields, got %d in %q", len(fields), expr)
+	}
+	if extended {
+		// go-cron: "?" is "*" in the day fields.
+		for _, i := range []int{2, 4} {
+			if fields[i] == "?" {
+				fields[i] = "*"
+			}
+		}
 	}
 	var err error
 	if s.minute, _, err = parseField(fields[0], 0, 59, nil); err != nil {
@@ -108,6 +159,11 @@ func (s *Schedule) String() string { return s.expr }
 
 // IsReboot reports whether the schedule is @reboot.
 func (s *Schedule) IsReboot() bool { return s.reboot }
+
+// Every returns the interval of an "@every" schedule, 0 for the others.
+// Such a schedule has no calendar: its activations depend on when the
+// scheduler started, so callers anchor them on a known run.
+func (s *Schedule) Every() time.Duration { return s.every }
 
 func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, error) {
 	var bits uint64
@@ -180,8 +236,12 @@ func value(s string, names map[string]int) (int, error) {
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {
-	domOK := s.dom&(1<<uint(t.Day())) != 0
-	dowOK := s.dow&(1<<uint(t.Weekday())) != 0
+	return s.matchDay(t.Day(), t.Weekday())
+}
+
+func (s *Schedule) matchDay(day int, wd time.Weekday) bool {
+	domOK := s.dom&(1<<uint(day)) != 0
+	dowOK := s.dow&(1<<uint(wd)) != 0
 	// Vixie cron: when both fields are restricted, either may match.
 	if !s.domStar && !s.dowStar {
 		return domOK || dowOK
@@ -191,13 +251,17 @@ func (s *Schedule) dayMatches(t time.Time) bool {
 
 // Next returns the first activation strictly after t, in t's location.
 // It returns the zero time for @reboot or when nothing matches within
-// five years (e.g. "0 0 30 2 *").
+// five years (e.g. "0 0 30 2 *"). For "@every", it is t plus the
+// interval, on a whole second.
 func (s *Schedule) Next(t time.Time) time.Time {
 	if s.reboot {
 		return time.Time{}
 	}
+	if s.every > 0 {
+		return t.Truncate(time.Second).Add(s.every)
+	}
 	loc := t.Location()
-	t = t.Truncate(time.Minute).Add(time.Minute)
+	t = t.Truncate(time.Second).Add(time.Second)
 	limit := t.AddDate(5, 0, 0)
 	for t.Before(limit) {
 		if s.month&(1<<uint(t.Month())) == 0 {
@@ -217,10 +281,16 @@ func (s *Schedule) Next(t time.Time) time.Time {
 			continue
 		}
 		if s.minute&(1<<uint(t.Minute())) == 0 {
-			t = t.Add(time.Minute)
+			t = t.Truncate(time.Minute).Add(time.Minute)
 			continue
 		}
-		return t
+		// The first allowed second from this one on, else the next minute.
+		left := s.second >> uint(t.Second()) << uint(t.Second())
+		if left == 0 {
+			t = t.Truncate(time.Minute).Add(time.Minute)
+			continue
+		}
+		return t.Truncate(time.Minute).Add(time.Duration(bits.TrailingZeros64(left)) * time.Second)
 	}
 	return time.Time{}
 }

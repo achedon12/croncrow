@@ -7,6 +7,7 @@ import { errorMessage } from '../../lib/errors'
 import { keys, useStats } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import { Button } from '../ui/Button'
+import { useIsAdmin } from '../../lib/session'
 
 /**
  * The one-time notice that anonymous statistics are on: what is sent, a link
@@ -16,7 +17,8 @@ import { Button } from '../ui/Button'
 export function StatsNotice() {
   const { t } = useI18n()
   const queryClient = useQueryClient()
-  const stats = useStats()
+  const isAdmin = useIsAdmin()
+  const stats = useStats(isAdmin)
   const [off, setOff] = useState(false)
   const answer = useMutation({
     mutationFn: (turnOff: boolean) => (turnOff ? api.setStats(false).then(() => undefined) : api.dismissStats()),
@@ -25,7 +27,7 @@ export function StatsNotice() {
       void queryClient.invalidateQueries({ queryKey: keys.stats })
     },
   })
-  if (!off && !stats.data?.notice) return null
+  if (!isAdmin || (!off && !stats.data?.notice)) return null
   return (
     <aside aria-labelledby="stats-notice-title" className="flex gap-4 rounded-xl border border-border bg-surface p-4 shadow-xs sm:p-5">
       <span aria-hidden="true" className="hidden size-10 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-3 sm:grid">

@@ -140,8 +140,9 @@ func (m *Monitor) summarize(due []*dropped) {
 			m.log().Error("alert not recorded", "err", err)
 		}
 		cancel()
-		msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: dr.hostname, Time: a.CreatedAt}
-		if base := m.Settings(context.Background()).PublicURL; base != "" {
+		base := m.Settings(context.Background()).PublicURL
+		msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: dr.hostname, Time: a.CreatedAt, ServerURL: base, Link: "/alerts"}
+		if base != "" {
 			msg.URL = base + "/alerts"
 		}
 		m.queue.mu.Lock()

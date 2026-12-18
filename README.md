@@ -54,8 +54,11 @@ to touch a single job:
   line to capture its output, exit code and duration. The crontab is backed up
   first, output passes through unchanged (`MAILTO` and redirections keep
   working), and one click reverts it.
-- 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP) and
-  webhooks (generic JSON, Discord, Slack, ntfy).
+- 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
+  webhooks (generic JSON or a body template of your own, Discord, Slack,
+  ntfy), or as notifications on your phone through the installable app, with
+  an opt-in weekly digest. Works with
+  [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.
@@ -150,7 +153,8 @@ server and expires after an hour (both can be changed when you create it).
 It downloads the agent for the machine (linux amd64, arm64 or armv7) from the
 [releases](https://github.com/achedon12/croncrow/releases), checks it, enrolls
 it and starts its systemd service. A minute later, the server lists every job
-of that host.
+of that host. Rather use apt or dnf? The releases also have `.deb` and `.rpm`
+packages of the agent: [install from a package](docs/agent.md#install-from-a-package).
 
 Full walkthrough: [Getting started](docs/getting-started.md). Every setting:
 [configuration reference](docs/api.md).

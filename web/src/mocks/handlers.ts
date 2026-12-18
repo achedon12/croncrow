@@ -1,12 +1,20 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, SilenceInput, StatsState } from '../lib/types'
-import { MockDb } from './db'
+import type { Channel, ChannelEvent, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
+import { MockDb, normalizeTags, type MockState } from './db'
+import { isValidTag } from '../lib/filters'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
+import { lintSchedule } from './lint'
+import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
+
+const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout', '/api/push/subscriptions'])
+/** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
+export const MOCK_VAPID_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
+const PUSH_PER_USER = 20
 
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
@@ -33,7 +41,24 @@ function maskChannel(channel: Channel): Channel {
   const config = { ...channel.config }
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
   if (config.url) config.url = maskUrl(config.url)
-  return { ...channel, config }
+  return maskChannelHeaders({ ...channel, config })
+}
+
+/** The ?tag= filter: undefined when absent, null when invalid. */
+function tagParam(request: Request): string | undefined | null {
+  const tag = new URL(request.url).searchParams.get('tag')?.trim().toLowerCase()
+  if (!tag) return undefined
+  return isValidTag(tag) ? tag : null
+}
+
+/** A channel's routing tags, validated; a string is the error. */
+function channelTags(body: Partial<Channel>): Pick<Channel, 'tags' | 'exclude_tags'> | string {
+  const tags = normalizeTags(body.tags)
+  if (typeof tags === 'string') return `tags: ${tags}`
+  const exclude = normalizeTags(body.exclude_tags)
+  if (typeof exclude === 'string') return `exclude_tags: ${exclude}`
+  if (tags.some((tag) => exclude.includes(tag))) return 'a tag cannot be both in tags and exclude_tags'
+  return { tags, exclude_tags: exclude }
 }
 
 /** Builds the handlers around one database; tests create a fresh one per test. */
@@ -49,10 +74,28 @@ export function createHandlers(db: MockDb) {
       if (method !== 'GET' && info.request.headers.get('X-CSRF-Token') !== db.state.csrf) {
         return error(403, 'invalid CSRF token')
       }
+      // Viewers only read, and change their own account.
+      const path = new URL(info.request.url).pathname
+      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/')) {
+        return error(403, 'this account can only read')
+      }
       return resolver(info)
     }
 
+  /** Admins only, whatever the method. */
+  const adminOnly =
+    (resolver: Resolver): Resolver =>
+    (info) =>
+      db.state.signedIn && db.state.role === 'viewer' ? error(403, 'this account can only read') : authed(resolver)(info)
+
+  const userView = (u: MockState['users'][number]): User => {
+    const { password, ...rest } = u
+    return { ...rest, has_password: password !== '', self: u.id === db.state.users[0]?.id }
+  }
+
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
+  /** The signed-in account. */
+  const me = () => db.state.users[0]?.id ?? 1
 
   /** What the statistics ping would send, as the settings page shows it. */
   const statsState = (): StatsState => {
@@ -119,7 +162,11 @@ export function createHandlers(db: MockDb) {
       db.save()
       return HttpResponse.json({ email: body.email, csrf_token: csrf }, { status: 201 })
     }),
+    http.get('/api/auth/methods', () =>
+      HttpResponse.json(db.state.auth.sso ? db.state.auth : { password: true, sso: false }),
+    ),
     http.post('/api/login', async ({ request }) => {
+      if (!db.state.auth.password && db.state.auth.sso) return error(403, 'password sign-in is turned off: use single sign-on')
       const body = (await request.json()) as { email?: string; password?: string }
       if (body.email?.toLowerCase() !== db.state.email.toLowerCase() || body.password !== db.state.password) {
         return error(401, 'invalid email or password')
@@ -138,7 +185,16 @@ export function createHandlers(db: MockDb) {
       }),
     ),
     http.get('/api/session', () =>
-      db.state.signedIn ? HttpResponse.json({ email: db.state.email, csrf_token: db.state.csrf }) : error(401, 'not signed in'),
+      db.state.signedIn
+        ? HttpResponse.json({
+            id: db.state.users[0]?.id ?? 1,
+            email: db.state.email,
+            role: db.state.role,
+            csrf_token: db.state.csrf,
+            has_password: true,
+            sso_linked: db.state.ssoLinked,
+          })
+        : error(401, 'not signed in'),
     ),
     http.put(
       '/api/account',
@@ -153,7 +209,108 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/overview', authed(() => HttpResponse.json(db.overview()))),
+    http.post(
+      '/api/account/sso',
+      authed(async ({ request }) => {
+        if (!db.state.auth.sso) return error(404, 'single sign-on is not configured')
+        const body = (await request.json()) as { current_password?: string }
+        if (body.current_password !== db.state.password) return error(403, 'the current password is wrong')
+        // The demo has no identity provider: the address comes straight back, linked.
+        db.state.ssoLinked = true
+        db.save()
+        return HttpResponse.json({ url: '/settings?tab=account&sso=linked' })
+      }),
+    ),
+    http.delete(
+      '/api/account/sso',
+      authed(() => {
+        db.state.ssoLinked = false
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get('/api/users', adminOnly(() => HttpResponse.json(db.state.users.map(userView)))),
+    http.post(
+      '/api/users',
+      adminOnly(async ({ request }) => {
+        const body = (await request.json()) as { email?: string; role?: Role; password?: string }
+        const email = body.email?.trim() ?? ''
+        if (!/^[^\s@]+@[^\s@]+$/.test(email)) return error(400, 'a valid email is required')
+        if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+        // With single sign-on, an account may have no password.
+        const password = body.password ?? ''
+        if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
+        if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, password, sso_link_allowed: password === '' }
+        db.state.users.push(user)
+        db.save()
+        return HttpResponse.json(userView(user), { status: 201 })
+      }),
+    ),
+    http.patch(
+      '/api/users/:id',
+      adminOnly(async ({ params, request }) => {
+        const user = db.state.users.find((u) => u.id === id(params))
+        if (!user) return error(404, 'not found')
+        if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean }
+        if (body.sso_link !== undefined) {
+          if (!db.state.auth.sso) return error(400, 'single sign-on is not configured')
+          if (!body.sso_link && user.password === '' && body.password === undefined) {
+            return error(409, 'an account without a password needs single sign-on: set a password first')
+          }
+          user.sso_linked = false
+          user.sso_link_allowed = body.sso_link
+        }
+        if (body.role !== undefined) {
+          if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+          if (user.owner && body.role !== 'admin') return error(409, 'the account created at setup stays an admin')
+          user.role = body.role
+        }
+        if (body.password !== undefined) {
+          if (body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
+          user.password = body.password
+        }
+        db.save()
+        return HttpResponse.json(userView(user))
+      }),
+    ),
+    http.delete(
+      '/api/users/:id',
+      adminOnly(({ params }) => {
+        const user = db.state.users.find((u) => u.id === id(params))
+        if (!user) return error(404, 'not found')
+        if (user.owner || user.id === db.state.users[0]?.id) return error(409, 'the account created at setup cannot be removed')
+        db.state.users = db.state.users.filter((u) => u !== user)
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get(
+      '/api/overview',
+      authed(({ request }) => {
+        const tag = tagParam(request)
+        return tag === null ? error(400, 'invalid tag') : HttpResponse.json(db.overview(tag))
+      }),
+    ),
+    http.get('/api/tags', authed(() => HttpResponse.json(db.tagCounts()))),
+    http.patch(
+      '/api/hosts/:id',
+      authed(async ({ params, request }) => {
+        const hostId = id(params)
+        if (!db.host(hostId)) return error(404, 'host not found')
+        const body = (await request.json()) as { tags?: unknown }
+        if ('tags' in body) {
+          const tags = normalizeTags(body.tags)
+          if (typeof tags === 'string') return error(400, tags)
+          db.setHostTags(hostId, tags)
+        }
+        const { jobs: _jobs, ...host } = db.host(hostId)!
+        return HttpResponse.json(host)
+      }),
+    ),
 
     http.get('/api/hosts', authed(() => HttpResponse.json(db.hosts()))),
     http.get(
@@ -180,8 +337,11 @@ export function createHandlers(db: MockDb) {
         const type = url.searchParams.get('type') as JobType | null
         const status = url.searchParams.get('status') as JobStatus | null
         const q = url.searchParams.get('q')?.toLowerCase().trim()
+        const tag = tagParam(request)
+        if (tag === null) return error(400, 'invalid tag')
         const jobs = db
           .jobs()
+          .filter((job) => !tag || job.effective_tags?.includes(tag))
           .filter((job) => !host || job.host_id === host)
           .filter((job) => !type || job.type === type)
           .filter((job) => !status || job.status === status)
@@ -207,6 +367,12 @@ export function createHandlers(db: MockDb) {
         const jobId = id(params)
         if (!db.job(jobId)) return error(404, 'job not found')
         const body = (await request.json()) as JobSettingsInput
+        if ('tags' in body) {
+          const tags = normalizeTags(body.tags)
+          if (typeof tags === 'string') return error(400, tags)
+          db.setJobTags(jobId, tags)
+          delete body.tags
+        }
         if (body.grace_minutes !== undefined && body.grace_minutes !== null && (body.grace_minutes < 1 || body.grace_minutes > 1440)) {
           return error(400, 'grace_minutes must be between 1 and 1440')
         }
@@ -321,6 +487,18 @@ export function createHandlers(db: MockDb) {
         return HttpResponse.json(db.job(check.id))
       }),
     ),
+    http.get(
+      '/api/schedule-warnings',
+      authed(({ request }) => {
+        const url = new URL(request.url)
+        const schedule = (url.searchParams.get('schedule') ?? '').trim()
+        const timezone = (url.searchParams.get('timezone') ?? '').trim() || 'UTC'
+        if (!schedule || schedule.toLowerCase() === '@reboot' || (!schedule.startsWith('@') && schedule.split(/\s+/).length !== 5)) {
+          return error(400, 'schedule must be a cron expression (five fields or a @daily-style shortcut)')
+        }
+        return HttpResponse.json({ schedule_warnings: lintSchedule(schedule, timezone, db.now()) })
+      }),
+    ),
     http.post(
       '/api/checks/:id/rotate',
       authed(({ params }) => {
@@ -347,9 +525,15 @@ export function createHandlers(db: MockDb) {
       authed(({ request }) => {
         const hours = Number(new URL(request.url).searchParams.get('hours')) || 24
         if (hours !== 24 && hours !== 168) return error(400, 'hours must be 24 or 168')
+        const tag = tagParam(request)
+        if (tag === null) return error(400, 'invalid tag')
         const now = db.now()
-        const hosts = db.hosts().map((h) => ({ id: h.id, hostname: h.hostname, timezone: h.timezone, offline: h.status === 'offline' }))
-        const jobs = db.jobs().map((job) => ({
+        const tagged = db.jobs().filter((job) => !tag || job.effective_tags?.includes(tag))
+        const hosts = db
+          .hosts()
+          .filter((h) => !tag || tagged.some((j) => j.host_id === h.id))
+          .map((h) => ({ id: h.id, hostname: h.hostname, timezone: h.timezone, offline: h.status === 'offline' }))
+        const jobs = tagged.map((job) => ({
           job,
           next: (count: number) => {
             if (job.host_id === PUSH_HOST_ID) {
@@ -390,7 +574,71 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/api-tokens', authed(() => HttpResponse.json(db.state.apiTokens))),
+    http.get('/api/push/key', authed(() => HttpResponse.json({ public_key: MOCK_VAPID_KEY, subject_set: db.state.settings.public_url.startsWith('https://') }))),
+    http.get('/api/push/subscriptions', authed(() => HttpResponse.json(db.state.pushDevices.filter((d) => d.user_id === me()).map((d) => ({ ...d }))))),
+    http.post(
+      '/api/push/subscriptions',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as { endpoint?: string; keys?: { p256dh?: string; auth?: string }; label?: string }
+        const endpoint = body.endpoint ?? ''
+        if (!endpoint.startsWith('https://') || endpoint.length > 2048) return error(400, 'endpoint must be an https URL')
+        if ((body.keys?.p256dh ?? '').replace(/=+$/, '').length !== 87) return error(400, 'keys.p256dh must be a P-256 public key (65 bytes, base64url)')
+        if ((body.keys?.auth ?? '').replace(/=+$/, '').length !== 22) return error(400, 'keys.auth must be 16 bytes, base64url')
+        const label = (body.label ?? '').trim().slice(0, 100) || 'This browser'
+        const existing = db.state.pushDevices.find((d) => d.endpoint === endpoint)
+        if (existing) {
+          Object.assign(existing, { user_id: me(), label, failures: 0 })
+          db.save()
+          return HttpResponse.json(existing, { status: 201 })
+        }
+        if (db.state.pushDevices.filter((d) => d.user_id === me()).length >= PUSH_PER_USER) {
+          return error(409, 'too many devices: remove one first (at most 20 per account, 1000 per server)')
+        }
+        const device = {
+          id: db.nextId(),
+          user_id: me(),
+          label,
+          endpoint,
+          service: new URL(endpoint).host,
+          created_at: db.now().toISOString(),
+          last_success_at: null,
+          failures: 0,
+        }
+        db.state.pushDevices.push(device)
+        db.save()
+        return HttpResponse.json(device, { status: 201 })
+      }),
+    ),
+    http.delete(
+      '/api/push/subscriptions/:id',
+      authed(({ params }) => {
+        const before = db.state.pushDevices.length
+        db.state.pushDevices = db.state.pushDevices.filter((d) => !(d.id === id(params) && d.user_id === me()))
+        if (db.state.pushDevices.length === before) return error(404, 'device not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+    http.get(
+      '/api/push/all-subscriptions',
+      adminOnly(() =>
+        HttpResponse.json(
+          db.state.pushDevices.map(({ endpoint: _endpoint, ...d }) => ({ ...d, user_email: db.state.users.find((u) => u.id === d.user_id)?.email ?? '' })),
+        ),
+      ),
+    ),
+    http.delete(
+      '/api/push/all-subscriptions/:id',
+      adminOnly(({ params }) => {
+        const before = db.state.pushDevices.length
+        db.state.pushDevices = db.state.pushDevices.filter((d) => d.id !== id(params))
+        if (db.state.pushDevices.length === before) return error(404, 'device not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get('/api/api-tokens', adminOnly(() => HttpResponse.json(db.state.apiTokens))),
     http.post(
       '/api/api-tokens',
       authed(async ({ request }) => {
@@ -415,7 +663,7 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/stats', authed(() => HttpResponse.json(statsState()))),
+    http.get('/api/stats', adminOnly(() => HttpResponse.json(statsState()))),
     http.put(
       '/api/stats',
       authed(async ({ request }) => {
@@ -451,19 +699,23 @@ export function createHandlers(db: MockDb) {
       authed(({ request }) => HttpResponse.json(paginate(db.alertList(), new URL(request.url)))),
     ),
 
+    ...notifyHandlers(db, authed),
     http.get('/api/channels', authed(() => HttpResponse.json(db.state.channels.map(maskChannel)))),
     http.post(
       '/api/channels',
       authed(async ({ request }) => {
         const body = (await request.json()) as Omit<Channel, 'id'>
         if (!body.name?.trim()) return error(400, 'name is required')
+        const routing = channelTags(body)
+        if (typeof routing === 'string') return error(400, routing)
         const channel: Channel = {
           id: db.nextId(),
           type: body.type as ChannelType,
           name: body.name,
           config: body.config ?? {},
-          events: (body.events ?? []) as AlertEvent[],
+          events: (body.events ?? []) as ChannelEvent[],
           enabled: body.enabled ?? true,
+          ...routing,
           created_at: db.now().toISOString(),
           last_sent_at: null,
           last_error: null,
@@ -479,12 +731,15 @@ export function createHandlers(db: MockDb) {
         const index = db.state.channels.findIndex((c) => c.id === id(params))
         if (index === -1) return error(404, 'channel not found')
         const body = (await request.json()) as Channel
+        const routing = channelTags(body)
+        if (typeof routing === 'string') return error(400, routing)
         const previous = db.state.channels[index]!
         const config = { ...body.config }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
-        const channel = { ...previous, ...body, id: previous.id, type: previous.type, config }
+        if (config.headers) config.headers = restoreHeaders(config.headers, previous.config.headers ?? '')
+        const channel = { ...previous, ...body, ...routing, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel
         db.save()
         return HttpResponse.json(maskChannel(channel))
@@ -506,13 +761,19 @@ export function createHandlers(db: MockDb) {
         if (channel.type === 'email' && !db.state.settings.smtp_configured) {
           return error(502, 'the notification could not be delivered')
         }
+        if (channel.type === 'webpush') {
+          const chosen = (channel.config.users ?? '').split(',').filter(Boolean).map(Number)
+          if (!db.state.pushDevices.some((d) => !chosen.length || chosen.includes(d.user_id))) {
+            return error(502, 'no device has turned notifications on for this channel')
+          }
+        }
         return new HttpResponse(null, { status: 204 })
       }),
     ),
 
     http.get(
       '/api/enrollment-tokens',
-      authed(() => {
+      adminOnly(() => {
         const now = db.now().getTime()
         return HttpResponse.json(
           db.state.tokens.map((token) => ({
@@ -560,15 +821,15 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/settings', authed(() => HttpResponse.json(db.state.settings))),
+    http.get('/api/settings', authed(() => HttpResponse.json(settingsView(db.state.settings, db.now())))),
     http.put(
       '/api/settings',
       authed(async ({ request }) => {
         const body = (await request.json()) as Partial<typeof db.state.settings>
-        const { smtp_configured: _readOnly, ...changes } = body
+        const { smtp_configured: _readOnly, digest_next_at: _next, digest_last_sent_at: _last, ...changes } = body
         db.state.settings = { ...db.state.settings, ...changes }
         db.save()
-        return HttpResponse.json(db.state.settings)
+        return HttpResponse.json(settingsView(db.state.settings, db.now()))
       }),
     ),
   ]

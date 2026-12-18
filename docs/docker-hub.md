@@ -29,7 +29,9 @@ On its first start the server prints a one-time setup address in its log
 (`docker logs croncrow`, a `/setup?token=…` link): open it to create the admin
 account. Without that token, nobody else can claim a fresh server. Then, in
 **Settings → Agents**, create an enrollment token and run the install command it
-shows on each Linux server to watch.
+shows on each Linux server to watch. The image also carries the agent
+(`croncrow-agent`), to watch the CronJobs of a Kubernetes cluster from inside
+it: see the [Kubernetes guide](https://achedon12.github.io/croncrow/kubernetes).
 
 > **Put it behind HTTPS.** Agents refuse to send their key and your jobs' output
 > over plain HTTP. Ready-made Caddy, nginx and Traefik setups are in the

@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix and Pushover.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, web push to the installed app, and a weekly digest.
 ---
 
 # Alerts
@@ -12,6 +12,7 @@ Croncrow alerts you when something needs a look:
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
 | **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
+| **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
 **Settings → Notifications**.
@@ -35,7 +36,9 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 | **Slack** | A Slack incoming webhook URL. |
 | **ntfy** | A topic on [ntfy.sh](https://ntfy.sh) or on your own ntfy server, for push notifications on a phone. |
 
-The generic JSON payload is described in the [API reference](./api.md).
+The generic JSON payload is described in the [API reference](./api.md). A
+generic webhook can send a body of your own instead: see
+[Custom webhook bodies](#custom-webhook-bodies).
 
 ### Push services
 
@@ -46,8 +49,179 @@ The generic JSON payload is described in the [API reference](./api.md).
 | **Matrix** | The homeserver's address (`https://matrix.example.org`), the access token of the account that posts (a dedicated bot account is best) and the room id (`!abcdef:example.org`, in the room's advanced settings); invite the account to the room first. |
 | **Pushover** | An application token (*Create an Application/API Token*) and your user key, or a group key. Failures and offline hosts are sent with high priority. |
 
+### Web push
+
+Native notifications on phones and computers, straight from Croncrow: no
+account with a third-party service. Add a **Web push** channel for everyone
+who turned notifications on, or for chosen people; each person turns them on,
+per device, in **Settings → Push notifications**. Tapping a notification opens
+the job's page. See [App and push notifications](./pwa.md).
+
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.
+
+## Routing by tag
+
+Admins put **tags** on jobs and hosts, on their pages: short lowercase words
+such as `backups`, `db` or `billing`. A host's tags apply to all its jobs. A
+channel sends everything by default; under **Which jobs** in its settings, it
+can be limited:
+
+- **Only tagged**: the channel sends the alerts of jobs and hosts carrying at
+  least one of these tags, and nothing else;
+- **Except tagged**: the channel never sends the alerts of jobs and hosts
+  carrying one of these tags, even when they match the first list.
+
+A job's alerts carry its own tags and its host's; a host's offline and
+recovery alerts carry the host's tags. A channel limited to some tags never
+gets the alerts that carry none, nor the summaries that are about no job in
+particular ("N notifications suppressed for …"). The events checked on the
+channel still apply on top. The weekly digest is about the whole fleet: a
+channel that opts in to it gets it whatever its tags.
+
+For example, to send backups by email and the rest to Discord:
+
+| Channel | Only tagged | Except tagged |
+|---|---|---|
+| Email to the storage team | `backups` | |
+| Discord `#ops` | | `backups` |
+
+Tag the backup jobs (or the backup server, so all its jobs follow) with
+`backups`: their alerts go by email only, everything else to Discord. Tags
+also filter the jobs list, the overview and the calendar, and a silence can
+cover a tag: every job carrying it and the hosts tagged with it.
+
+## Custom webhook bodies
+
+Some receivers want their own JSON shape: Home Assistant, n8n, Node-RED, an
+internal API, an older chat tool. A **generic webhook** can send a body built
+from a template instead of Croncrow's JSON, with extra headers. Open
+**Custom body and headers** in the channel's form:
+
+- **Body template**: a [Go template](https://pkg.go.dev/text/template) over
+  the fields below. Leave it empty to send the usual JSON.
+- **Content type**: `application/json` by default. When it is JSON (or a
+  `+json` type), the rendered body must be valid JSON, or nothing is sent.
+- **Headers**: one `Name: value` per line, an `Authorization` or API key
+  header for example (20 at most). Their values are treated as secrets: once
+  saved, they are shown as `••••` and never returned by the API. Leaving a
+  `••••` as it is keeps the saved value; when the URL moves to another host,
+  the values must be typed again. `Host`, `Content-Length`, `Content-Type`
+  (use the field above), hop-by-hop headers (`Connection`, `Transfer-Encoding`,
+  `Proxy-*`…) and `X-Croncrow-Signature` cannot be set.
+
+**Preview** renders the template with sample data of the event of your
+choice. When saving, the server renders it with sample data of every event
+the channel receives, and refuses it (with the reason) if it fails or does
+not give valid JSON. A template that fails later, when an alert is sent,
+shows its error on the channel, and **Send a test** shows it too.
+
+::: v-pre
+
+A template for a chat tool that takes `{"text": "…", "link": "…"}`:
+
+```
+{"text": {{json .title}}, "link": {{json .url}}}
+```
+
+Always insert values with `json` in a JSON body: it adds the quotes and
+escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
+
+### Fields
+
+| Field | Value |
+|---|---|
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `digest`, or `test` for the test button |
+| `.title` | One line, like `backup failed on db-1` |
+| `.message` | The text of the alert, several lines |
+| `.host` | The host's name (empty for a push check or the digest) |
+| `.url` | A link to the job, host or alerts page (empty when no public URL is set) |
+| `.server_url` | The server's public URL (empty when not set) |
+| `.time` | When it happened, RFC 3339 in UTC (`2026-12-14T08:00:00Z`) |
+| `.job_id` | The job's id, or null when the alert is not about a job |
+| `.job_label` | The job's short name (empty when there is none) |
+| `.job_type` | `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`, `ofelia` or `push` |
+| `.schedule` | The cron expression or timer schedule |
+| `.status` | The run's status: `success`, `failed`, `missed`, `running`, `unknown` (empty without a run) |
+| `.exit_code` | The run's exit code, or null |
+| `.started_at`, `.ended_at` | RFC 3339 in UTC, or empty |
+| `.duration_ms` | The run's duration in milliseconds, or null |
+| `.duration` | The same, readable: `1m35s` (empty without one) |
+| `.digest` | The [weekly digest](#weekly-digest)'s figures, null for other events |
+
+`.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
+`silenced`, and three lists: `top_failing` (`job_id`, `job_label`, `host`,
+`failures`), `slowest` (`job_id`, `job_label`, `host`, `longest_ms`,
+`longest`, `median_ms`, `median`) and `offline_hosts` (`host_id`, `host`,
+`times`). A channel that receives both alerts and the digest guards it:
+`{{if .digest}}{{.digest.runs}}{{else}}0{{end}}`.
+
+Numbers and null print as they are, so `"code": {{json .exit_code}}` gives
+`"code": 1` or `"code": null`.
+
+### Functions
+
+| Function | Does |
+|---|---|
+| `json` | Encodes a value as JSON: `{{json .title}}` gives `"backup failed on db-1"` |
+| `upper`, `lower` | Changes the case of a string: `{{upper .event}}` |
+| `default` | A value, or a fallback when it is empty, 0 or null: `{{default "none" .job_label}}` |
+
+Besides these, a template may use:
+
+- fields, like `.title` or `.digest.runs`, and `$` for the whole data
+  (`{{$.server_url}}`);
+- `if`, `else if`, `else` and `end`;
+- the comparisons and tests `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`,
+  `not`, `len` and `index`, and parentheses, 4 levels deep at most:
+  `{{if and (eq .event "failure") (gt .exit_code 1)}}`;
+- `range` over one of the digest's three lists (10 items each at most),
+  where `.` is the item; a `range` cannot contain another `range`:
+
+```
+{{range .digest.top_failing}}{{.job_label}}: {{.failures}}
+{{end}}
+```
+
+:::
+
+Nothing else: no `with`, no variables (`$x := …`), no `print`, `printf`,
+`println`, `call`, `slice`, `html`, `js` or `urlquery`, no `define`,
+`template` or `block`, and at most 200 actions and function calls in all.
+A template only sees the fields above: nothing of the server, the database
+or the job's command (which may hold secrets) is reachable. Templates are
+16 KB at most; what the functions build and the result are 64 KB at most
+each, and a rendering that takes more than a second is given up (and
+nothing is sent).
+
+With a signing `secret`, the rendered body is what is signed.
+
+## Weekly digest
+
+A channel can also receive a **weekly digest**: tick **Weekly digest** in its
+events (off by default, for new channels and existing ones). It sums up the
+past 7 days:
+
+- the number of runs, failed runs and missed runs;
+- the jobs that failed most (5 at most);
+- the slowest jobs, by their longest run of the week, with their median
+  (5 at most);
+- the hosts that went offline, and how many times (10 at most);
+- the alerts raised during a silence, and so not sent.
+
+A week where nothing went wrong says so in one line. Email gets the text,
+Discord and Slack the same with bold headings, the other push services plain
+text (Pushover's is cut at 1024 characters), the generic webhook its usual
+JSON with a `digest` object (see the [API reference](./api.md)) or your
+[template](#custom-webhook-bodies) with the `.digest` fields.
+
+**Settings → Server → Weekly digest** chooses the day and hour (Monday at
+08:00 by default) and the time zone (UTC by default). The digest is sent at
+most once per week, even across restarts: if the server was stopped at that
+time, it is sent when it comes back, within a day; later than that, that
+week's digest is skipped. **Send now** sends the digest of the past 7 days to
+the subscribed channels at once, as a test, and says which ones failed; it
+does not count as the week's digest.
 
 ## Avoiding noise
 
@@ -61,6 +235,30 @@ alert needs them. Tokens and keys are never shown again once saved.
 - **Missed runs need the start lines.** If a host's cron daemon doesn't log job
   starts, every run of its cron jobs would look missed: check the job's run
   history after installing the agent, and use full tracking on such a host.
+
+## Schedule hints
+
+Cron has a few traps, and a schedule that looks right can run at other times
+than you think. The page of a cron job (and of a push check with a cron
+schedule) points them out under its schedule, one sentence each:
+
+- a day of the month **and** a day of the week (`0 0 13 * fri`): cron runs the
+  job on either, every 13th and every Friday;
+- a step that does not fit its range: `*/7` minutes runs at :56 and again at
+  :00, `*/25` hours only at midnight;
+- `* 3 * * *`, which runs every minute from 03:00 to 03:59, not once;
+- dates that never or rarely come: 30 February, 29 February (leap years only),
+  the 31st (seven months a year);
+- `@reboot`: it runs when the machine starts, so Croncrow can't know a run was
+  missed;
+- a time inside the daylight-saving change of the job's time zone (02:30 in
+  Europe/Paris): once a year that hour is skipped, and once it happens twice;
+- runs that usually last longer than the interval between two starts (from
+  the median of the last 20 runs, once there are 5): cron starts the next one
+  anyway, and they overlap unless the job takes a lock (`flock`).
+
+They are hints only: nothing is blocked or changed. The push check form shows
+them while you type the expression.
 
 ## Durations
 
@@ -91,7 +289,8 @@ notification, a new one is recorded in the alerts list but not sent.
 Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
 a database migrated overnight makes its backups fail. A **silence** (a
 maintenance window) mutes the notifications of one job, one host (its own
-alerts and its jobs'), or everything:
+alerts and its jobs'), everything carrying a [tag](#routing-by-tag), or
+everything:
 
 - **for a while**, from now: 1 hour, 4 hours, 24 hours, or until a date and
   time of your choice (a start later than now plans it ahead);

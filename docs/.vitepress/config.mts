@@ -94,8 +94,8 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|push-checks|alerts|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|metrics|security|upgrading)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|kubernetes|push-checks|alerts|home-assistant|pwa|faq|comparison)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|sso|metrics|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -117,8 +117,11 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
+          { text: 'Kubernetes CronJobs', link: '/kubernetes' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
+          { text: 'App and push notifications', link: '/pwa' },
+          { text: 'Home Assistant', link: '/home-assistant' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },
         ],
@@ -128,6 +131,7 @@ export default defineConfig({
         items: [
           { text: 'Server configuration', link: '/configuration' },
           { text: 'Reverse proxy', link: '/reverse-proxy' },
+          { text: 'Single sign-on', link: '/sso' },
           { text: 'Prometheus metrics', link: '/metrics' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },

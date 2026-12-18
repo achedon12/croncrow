@@ -1,0 +1,205 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Roles a user can have.
+const (
+	// RoleAdmin can do everything.
+	RoleAdmin = "admin"
+	// RoleViewer reads everything a dashboard shows and changes nothing
+	// but their own account.
+	RoleViewer = "viewer"
+)
+
+// ValidRole reports whether r is a known role.
+func ValidRole(r string) bool { return r == RoleAdmin || r == RoleViewer }
+
+// User is an account of the interface.
+type User struct {
+	ID    int64  `json:"id"`
+	Email string `json:"email"`
+	// PasswordHash is empty for an account that only signs in through
+	// single sign-on.
+	PasswordHash string     `json:"-"`
+	Role         string     `json:"role"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastLoginAt  *time.Time `json:"last_login_at"`
+}
+
+// IsAdmin reports whether the user may change things.
+func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin }
+
+const userCols = `id, email, password_hash, role, created_at, last_login_at`
+
+func scanUserRow(row interface{ Scan(...any) error }) (*User, error) {
+	var u User
+	var created int64
+	var last sql.NullInt64
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &created, &last); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	u.CreatedAt = time.Unix(created, 0).UTC()
+	u.LastLoginAt = timePtr(last)
+	return &u, nil
+}
+
+// UserCount returns the number of accounts (0 means setup is needed).
+func (s *Store) UserCount(ctx context.Context) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// ErrSetupDone is returned when creating the first admin twice.
+var ErrSetupDone = errors.New("setup already done")
+
+// ErrEmailTaken is returned when another account has the email.
+var ErrEmailTaken = errors.New("email already used by another account")
+
+// CreateFirstUser creates the admin account if none exists, atomically.
+func (s *Store) CreateFirstUser(ctx context.Context, email, hash string) (*User, error) {
+	now := time.Now().UTC()
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email, password_hash, role, created_at)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`, email, hash, RoleAdmin, unix(now))
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return nil, ErrSetupDone
+	}
+	id, _ := res.LastInsertId()
+	return &User{ID: id, Email: email, PasswordHash: hash, Role: RoleAdmin, CreatedAt: now}, nil
+}
+
+// CreateUser adds an account. The email is unique, whatever its case.
+func (s *Store) CreateUser(ctx context.Context, email, hash, role string) (*User, error) {
+	if !ValidRole(role) {
+		return nil, errors.New("unknown role")
+	}
+	now := time.Now().UTC()
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email, password_hash, role, created_at)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?))`, email, hash, role, unix(now), email)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, ErrEmailTaken
+		}
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, ErrEmailTaken
+	}
+	id, _ := res.LastInsertId()
+	return &User{ID: id, Email: email, PasswordHash: hash, Role: role, CreatedAt: now}, nil
+}
+
+// Users lists every account, oldest first.
+func (s *Store) Users(ctx context.Context) ([]User, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+userCols+` FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		u, err := scanUserRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *u)
+	}
+	return out, rows.Err()
+}
+
+// OwnerID is the id of the account created at setup (the oldest one): it
+// stays an admin and cannot be removed.
+func (s *Store) OwnerID(ctx context.Context) (int64, error) {
+	var id sql.NullInt64
+	err := s.DB.QueryRowContext(ctx, `SELECT MIN(id) FROM users`).Scan(&id)
+	return id.Int64, err
+}
+
+// UserByEmail looks a user up by email (case-insensitive).
+func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
+	return scanUserRow(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE lower(email) = lower(?)`, email))
+}
+
+// UserByID looks a user up by id.
+func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
+	return scanUserRow(s.DB.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
+// UpdateUser changes email and password hash.
+func (s *Store) UpdateUser(ctx context.Context, id int64, email, hash string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET email = ?, password_hash = ? WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower(?) AND id != ?)`, email, hash, id, email, id)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return ErrEmailTaken
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		if _, err := s.UserByID(ctx, id); err != nil {
+			return err
+		}
+		return ErrEmailTaken
+	}
+	return nil
+}
+
+// SetUserRole changes a user's role.
+func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
+	if !ValidRole(role) {
+		return errors.New("unknown role")
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, role, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetUserPassword replaces a user's password hash and signs every one of
+// their sessions out.
+func (s *Store) SetUserPassword(ctx context.Context, id int64, hash string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id)
+	return err
+}
+
+// TouchUserLogin records a successful sign-in.
+func (s *Store) TouchUserLogin(ctx context.Context, id int64, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE users SET last_login_at = ? WHERE id = ?`, at.Unix(), id)
+	return err
+}
+
+// DeleteUser removes an account and its sessions.
+func (s *Store) DeleteUser(ctx context.Context, id int64) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

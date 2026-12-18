@@ -10,6 +10,102 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
+  Keycloak, Pocket ID or any OIDC provider, set with `CRONCROW_OIDC_ISSUER`,
+  `CRONCROW_OIDC_CLIENT_ID` and `CRONCROW_OIDC_CLIENT_SECRET`. Accounts link
+  to their identity with consent: from **Settings → Account** with the
+  password, by an admin in **Settings → Users**, or at the first sign-in of an
+  account created without a password. Optionally restrict it to emails,
+  domains or groups, give roles from groups, create accounts at first sign-in,
+  and turn passwords off with `CRONCROW_PASSWORD_LOGIN=false`. Authorization
+  code flow with PKCE, state and nonce bound to the browser, ID tokens fully
+  verified; the documentation has a Single sign-on page.
+- **Custom webhook bodies**: a generic webhook can send a body of your own,
+  written as a template over documented fields (job, host, status, exit code,
+  times, duration, links…), with its content type and extra headers such as
+  `Authorization`. Templates are checked when saving and can be previewed with
+  sample data; header values are kept secret like the other credentials. The
+  default JSON body now also carries the job and run the alert is about
+  (`job_id`, `status`, `exit_code`, `started_at`, `duration_ms`…).
+- **Weekly digest**, for the channels that opt in: runs, failures and missed
+  runs of the past 7 days, the jobs that failed most, the slowest ones, the
+  hosts that went offline and the silenced alerts, in one message. Choose the
+  day, hour and time zone in **Settings → Server**, or send it at once.
+- A **Home Assistant** guide: sensors for failing jobs, missed runs and
+  offline hosts from the read-only API, and automations triggered by a
+  Croncrow webhook.
+- **Kubernetes CronJobs.** Run the agent inside a cluster
+  (`croncrow-agent kubernetes`, shipped in the server image) and it reports
+  the cluster's CronJobs as one host: schedule and time zone
+  (`spec.timeZone`), image and command, and every Job they start as a run,
+  with its exit code and its pod's logs. Missed runs follow the CronJob's
+  schedule in its zone; a suspended CronJob is marked as such and expects no
+  run. It only needs a read-only ServiceAccount (`get`, `list`, `watch` on
+  CronJobs, Jobs, pods and pod logs); the Kubernetes guide has the manifest.
+- **Ofelia jobs** of Docker containers. With the new `docker:` section of
+  `agent.yml` (off by default), the agent reads the Ofelia labels of the
+  running containers through the Docker socket (`job-exec`, `job-run`,
+  `job-local`, `job-service-run`), and their runs from Ofelia's log. The agent
+  only sends read requests to the socket; the docs explain why giving it
+  access is still a trade-off.
+- Schedules in the go-cron syntax of these jobs: a leading seconds field,
+  `@every 1h30m`, `?`. Next and missed runs follow them; the meaning of
+  5-field cron lines is unchanged.
+- **Several users**, each an admin or a read-only **viewer**. Admins add,
+  promote, reset and remove accounts in **Settings → Users**; viewers see jobs,
+  runs, logs and alerts and change nothing but their own password. The server
+  enforces the role on every route; the interface hides what a viewer can't
+  use. The account created at setup stays an admin; a 0.2 database keeps its
+  admin as is.
+- **Schedule hints**: the page of a cron job or a push check points out the
+  traps of its cron expression, calmly and without blocking anything: a day of
+  the month and a day of the week both set (cron runs on either), steps that
+  do not fit their range (`*/7` minutes, `*/25` hours), `* 3 * * *` running 60
+  times, dates that never or rarely come (30 February, the 31st), `@reboot`, a
+  time inside the daylight-saving change of the job's time zone, and runs that
+  usually last longer than the interval between two starts. The push check
+  form checks the expression as you type it. The API returns them as
+  `schedule_warnings`.
+- **Tags** on jobs and hosts (`backups`, `db`, `billing`…), set by admins on
+  their pages; a host's tags apply to all its jobs. They show on the job and
+  host lists, filter the jobs list, the overview and the calendar, and scope
+  silences ("everything tagged `backups`"). A notification channel can be
+  limited to the alerts of some tags, or leave some out: backups by email,
+  the rest on Discord. A channel without tags still gets everything. In the
+  API: `tags` and `effective_tags` on jobs, `tags` on hosts and channels,
+  `PATCH /api/hosts/{id}`, `GET /api/tags` and `?tag=` filters.
+- **Installable app and push notifications.** The interface installs as an
+  app on Android, iPhone and iPad (iOS 16.4 or later, from Safari's **Add to
+  Home Screen**) and desktop browsers, and a new **Web push** channel sends
+  alerts as native notifications to the devices where people turned them on,
+  in **Settings → Push notifications**: everyone's or chosen people's, viewers
+  included. Tapping one opens the job's page. No third-party account: the
+  server makes its own VAPID key pair and encrypts each message for its
+  device; a message holds the alert's title and first line and a link, never
+  output or commands. Set `CRONCROW_WEBPUSH_SUBJECT` (a `mailto:` address)
+  unless the public URL is `https://`: Safari needs a contact. The app's
+  service worker caches static files only, never API data. See
+  [App and push notifications](https://achedon12.github.io/croncrow/pwa).
+- **`.deb` and `.rpm` packages of the agent** for amd64, arm64 and armv7,
+  attached to every release, listed in `checksums.txt` and attested like the
+  binaries, for hosts managed with apt, dnf or configuration management. They
+  install the agent in `/usr/bin` (with a link in `/usr/local/bin`, so lines
+  already wrapped for full tracking keep working) and the same hardened
+  systemd unit as the install script, and start the service only once the
+  agent is registered. An upgrade restarts it if it was running; removing the
+  package stops it and lists the crontabs that still have wrapped lines.
+  Tested in Debian 12, Ubuntu 24.04 and Rocky Linux 9. The install script
+  stops on a host where the agent comes from a package.
+
+### Upgrading
+
+- Upgrade the server before turning on the Kubernetes or Docker sources of an
+  agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
+  still come through). Agents without them send exactly what they sent
+  before.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

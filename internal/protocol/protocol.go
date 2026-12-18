@@ -13,6 +13,10 @@ const (
 	JobAnacron  = "anacron"   // an /etc/anacrontab entry
 	JobRunParts = "run-parts" // a script in /etc/cron.{hourly,daily,weekly,monthly}
 	JobTimer    = "timer"     // a systemd timer and the service it activates
+	// Since 0.3.0. An older server leaves jobs of these types out of the
+	// inventory and ignores their runs.
+	JobK8sCronJob = "k8s-cronjob" // a Kubernetes CronJob (agent in cluster mode)
+	JobOfelia     = "ofelia"      // a job defined by Ofelia labels on a Docker container
 )
 
 // Run sources.
@@ -20,6 +24,9 @@ const (
 	SourceWrapper = "wrapper"  // croncrow-agent run (full tracking)
 	SourceJournal = "journal"  // systemd unit lifecycle from journald
 	SourceCronLog = "cron-log" // cron daemon start lines (journal or syslog)
+	// Since 0.3.0.
+	SourceKubernetes = "kubernetes" // Jobs of a CronJob, from the Kubernetes API
+	SourceOfelia     = "ofelia"     // Ofelia's log lines, from the Docker API
 )
 
 // Instruction types.
@@ -119,6 +126,17 @@ type Job struct {
 	FullTracking bool `json:"full_tracking"`
 	// Trackable is true when full tracking can be switched on (cron lines).
 	Trackable bool `json:"trackable"`
+	// Since 0.3.0, all optional (left out when empty, so an agent that
+	// finds no such job sends what older agents sent).
+	// Suspended: a Kubernetes CronJob with spec.suspend; no run is
+	// expected while it is set.
+	Suspended bool `json:"suspended,omitempty"`
+	// Container: for an Ofelia job, the container it runs in (job-exec),
+	// or that it starts (job-run with a container).
+	Container string `json:"container,omitempty"`
+	// Image: the container image (Kubernetes CronJobs, Ofelia job-run and
+	// job-service-run).
+	Image string `json:"image,omitempty"`
 }
 
 // EventsRequest carries a batch of run updates.

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
+import { CalendarRange, CircleAlert, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useChannels, useSettings } from '../../lib/queries'
@@ -17,22 +17,29 @@ import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
 import { ALERT_KIND } from '../../components/ui/status'
 import { ChannelFormDialog } from './ChannelForm'
-import { CHANNEL_ICON, channelTarget } from '../../lib/channels'
+import { CHANNEL_ICON, channelTarget, parseUserIds } from '../../lib/channels'
+import { useIsAdmin } from '../../lib/session'
+import { TagChips } from '../../components/tags/TagChips'
 
 function ChannelCard({
   channel,
   smtpMissing,
+  canEdit,
   onEdit,
   onDelete,
 }: {
   channel: Channel
   smtpMissing: boolean
+  canEdit: boolean
   onEdit: () => void
   onDelete: () => void
 }) {
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const toast = useToast()
   const Icon = CHANNEL_ICON[channel.type]
+  const pushUsers = parseUserIds(channel.config.users).length
+  const target =
+    channel.type !== 'webpush' ? channelTarget(channel) : pushUsers ? tn('channels.webpushTargetSome', pushUsers) : t('channels.webpushTargetAll')
   const test = useMutation({
     mutationFn: () => api.testChannel(channel.id),
     onSuccess: () => toast.show(t('channels.testSent', { name: channel.name }), 'success'),
@@ -54,6 +61,7 @@ function ChannelCard({
           </p>
           <p className="mt-0.5 text-xs text-fg-3">{t(`channels.type.${channel.type}`)}</p>
         </div>
+        {canEdit ? (
         <div className="-mr-1.5 -mt-1 flex items-center" role="group" aria-label={t('channels.actions', { name: channel.name })}>
           <IconButton label={`${t('common.edit')} ${channel.name}`} size="sm" onClick={onEdit}>
             <Pencil className="size-4" aria-hidden="true" />
@@ -62,11 +70,12 @@ function ChannelCard({
             <Trash2 className="size-4" aria-hidden="true" />
           </IconButton>
         </div>
+        ) : null}
       </div>
 
       <div className="flex-1 space-y-3 px-4 pb-4 sm:px-5">
-        <p className="truncate rounded-md border border-border bg-surface-2/60 px-2.5 py-1.5 font-mono text-xs text-fg-2" translate="no" title={channelTarget(channel)}>
-          {channelTarget(channel)}
+        <p className="truncate rounded-md border border-border bg-surface-2/60 px-2.5 py-1.5 font-mono text-xs text-fg-2" translate="no" title={target}>
+          {target}
         </p>
         {channel.last_error ? (
           <p className="flex items-start gap-1.5 text-13 text-danger">
@@ -83,7 +92,7 @@ function ChannelCard({
           <p className="text-xs text-fg-3">{t('channels.events')}</p>
           <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={t('channels.events')}>
             {channel.events.map((event) => {
-              const { icon: EventIcon } = ALERT_KIND[event]
+              const EventIcon = event === 'digest' ? CalendarRange : ALERT_KIND[event].icon
               return (
                 <li key={event} className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs text-fg-2">
                   <EventIcon className="size-3 text-fg-3" aria-hidden="true" />
@@ -93,8 +102,25 @@ function ChannelCard({
             })}
           </ul>
         </div>
+        {channel.tags?.length || channel.exclude_tags?.length ? (
+          <div className="space-y-1.5 text-xs text-fg-3">
+            {channel.tags?.length ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {t('channels.onlyTagged')}
+                <TagChips tags={channel.tags} />
+              </div>
+            ) : null}
+            {channel.exclude_tags?.length ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {t('channels.exceptTagged')}
+                <TagChips tags={channel.exclude_tags} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
+      {canEdit ? (
       <div className="flex items-center justify-end border-t border-border px-4 py-2.5 sm:px-5">
         <Button
           size="sm"
@@ -107,6 +133,7 @@ function ChannelCard({
           {test.isPending ? t('channels.testing') : t('channels.test')}
         </Button>
       </div>
+      ) : null}
     </li>
   )
 }
@@ -130,8 +157,9 @@ export function ChannelsPage() {
     },
   })
 
+  const isAdmin = useIsAdmin()
   const openNew = () => setEditing({ channel: null, key: Date.now() })
-  const add = (
+  const add = !isAdmin ? null : (
     <Button variant="primary" onClick={openNew} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('channels.add')}
     </Button>
@@ -161,6 +189,7 @@ export function ChannelsPage() {
               key={channel.id}
               channel={channel}
               smtpMissing={settings.data?.smtp_configured === false}
+              canEdit={isAdmin}
               onEdit={() => setEditing({ channel, key: Date.now() })}
               onDelete={() => {
                 remove.reset()

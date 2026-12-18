@@ -3,9 +3,10 @@ import { NavLink, useLocation } from 'react-router'
 import { Ellipsis, LogOut, X } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
-import { BOTTOM_ITEMS, MORE_ITEMS } from './nav'
+import { BOTTOM_ITEMS, MORE_ITEMS, visibleItems } from './nav'
 import { useAttention } from './useAttention'
 import { ModePicker } from './Appearance'
+import { useIsAdmin } from '../../lib/session'
 import { IconButton } from '../ui/Button'
 
 /** The phone and tablet navigation: four destinations and "More" at the bottom of the screen. */
@@ -69,6 +70,7 @@ export function MoreSheet({
   email?: string
   onLogout: () => void
 }) {
+  const isAdmin = useIsAdmin()
   const ref = useRef<HTMLDialogElement>(null)
   const { t } = useI18n()
 
@@ -109,7 +111,7 @@ export function MoreSheet({
           </div>
           <nav aria-label={t('nav.configuration')}>
             <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-              {MORE_ITEMS.map((item) => {
+              {visibleItems(MORE_ITEMS, isAdmin).map((item) => {
                 const Icon = item.icon
                 return (
                   <li key={item.to}>

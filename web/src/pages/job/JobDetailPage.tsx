@@ -1,7 +1,9 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { Archive, BellOff, CalendarClock, ChartColumn, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
-import { CHART_RUNS, useHosts, useJob, useRecentRuns } from '../../lib/queries'
+import { useQueryClient } from '@tanstack/react-query'
+import { Archive, BellOff, CalendarClock, ChartColumn, CirclePause, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
+import { CHART_RUNS, keys, useHosts, useJob, useRecentRuns } from '../../lib/queries'
+import { api } from '../../lib/api'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { isNotFound } from '../../lib/errors'
@@ -13,7 +15,7 @@ import { useScheduleText } from '../../lib/useScheduleText'
 import type { JobDetail } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card, Detail, Panel } from '../../components/ui/Card'
-import { Badge, JobStatusBadge, MutedTag, TypeTag } from '../../components/ui/Badge'
+import { Badge, JobStatusBadge, MutedTag, SuspendedTag, TypeTag } from '../../components/ui/Badge'
 import { Callout, EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { CopyButton } from '../../components/ui/CopyButton'
@@ -21,12 +23,16 @@ import { Button, ButtonLink } from '../../components/ui/Button'
 import { Countdown } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
 import { RunChart } from '../../components/runs/RunChart'
+import { ScheduleHints } from '../../components/jobs/ScheduleHints'
+import { TagsPanel } from '../../components/tags/TagsPanel'
+import { hostTagsOf } from '../../lib/tags'
 import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
+import { useIsAdmin } from '../../lib/session'
 import { isPush } from '../../lib/checks'
 
 function sourceLocation(job: JobDetail) {
@@ -127,12 +133,28 @@ function CommandPanel({ job }: { job: JobDetail }) {
             {job.hostname}
           </Link>
         </Detail>
-        <Detail label={t('job.user')} mono>
-          {job.user || '—'}
-        </Detail>
-        <Detail label={t('job.source')} mono wrap className="col-span-2">
+        {job.type === 'k8s-cronjob' ? (
+          <Detail label={t('job.namespace')} mono>
+            {job.source.split('/')[0] || '—'}
+          </Detail>
+        ) : (
+          <Detail label={t('job.user')} mono>
+            {job.user || '—'}
+          </Detail>
+        )}
+        <Detail label={job.type === 'k8s-cronjob' ? t('job.cronJob') : job.type === 'ofelia' ? t('job.labels') : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
+        {job.container ? (
+          <Detail label={t('job.container')} mono wrap className="col-span-2">
+            {job.container}
+          </Detail>
+        ) : null}
+        {job.image ? (
+          <Detail label={t('job.image')} mono wrap className="col-span-2">
+            {job.image}
+          </Detail>
+        ) : null}
         {job.unit ? (
           <Detail label={t('job.unit')} mono wrap className="col-span-2">
             {job.unit}
@@ -167,9 +189,12 @@ function SchedulePanel({ job }: { job: JobDetail }) {
           {job.timezone ? <span className="text-xs text-fg-3">{job.timezone}</span> : null}
         </div>
       )}
+      <ScheduleHints warnings={job.schedule_warnings} className="mt-3" />
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
-      {job.next_runs.length ? (
+      {job.suspended ? (
+        <p className="mt-2 text-sm text-fg-3">{t('job.suspendedNextRuns')}</p>
+      ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
             <li key={time} className={cn('flex items-center justify-between gap-3 px-3 py-2 text-sm', index === 0 ? 'bg-accent-soft' : 'bg-surface-2/50')}>
@@ -185,6 +210,21 @@ function SchedulePanel({ job }: { job: JobDetail }) {
       )}
     </Panel>
   )
+}
+
+/** The job's tags; admins edit its own, those of its host are shown apart. */
+function JobTagsPanel({ job, editable }: { job: JobDetail; editable: boolean }) {
+  const queryClient = useQueryClient()
+  const save = async (tags: string[]) => {
+    const updated = await api.updateJob(job.id, { tags })
+    queryClient.setQueryData<JobDetail>(keys.job(job.id), (old) =>
+      old && updated ? { ...old, tags: updated.tags, effective_tags: updated.effective_tags } : old,
+    )
+    void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    void queryClient.invalidateQueries({ queryKey: keys.tags })
+    void queryClient.invalidateQueries({ queryKey: keys.overview })
+  }
+  return <TagsPanel kind="job" tags={job.tags ?? []} inherited={hostTagsOf(job)} onSave={editable ? save : undefined} />
 }
 
 function JobSkeleton() {
@@ -207,6 +247,7 @@ function JobSkeleton() {
 }
 
 export function JobDetailPage() {
+  const isAdmin = useIsAdmin()
   const { t } = useI18n()
   const id = Number(useParams().id)
   const job = useJob(id)
@@ -243,9 +284,11 @@ export function JobDetailPage() {
         title={<span translate="no">{data.label}</span>}
         back={push ? { to: '/checks', label: t('checks.title') } : back}
         actions={
-          <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
-            {t('silences.silence')}
-          </Button>
+          isAdmin ? (
+            <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
+              {t('silences.silence')}
+            </Button>
+          ) : undefined
         }
         leading={
           <span className={cn('mt-0.5 hidden size-10 shrink-0 place-items-center rounded-xl sm:grid', toneSoft[tone])}>
@@ -256,6 +299,7 @@ export function JobDetailPage() {
           <>
             <JobStatusBadge status={data.status} />
             <TypeTag type={data.type} />
+            {data.suspended ? <SuspendedTag /> : null}
             {data.muted ? <MutedTag /> : null}
             {data.host_status === 'offline' ? (
               <Badge tone="danger" icon={ServerOff}>
@@ -288,6 +332,7 @@ export function JobDetailPage() {
         {data.removed ? (
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
+        {data.suspended ? <Callout icon={CirclePause}>{t('job.suspendedNote')}</Callout> : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
             {t('job.overrunning', { duration: f.duration(data.max_runtime_minutes * 60_000) })}
@@ -296,19 +341,22 @@ export function JobDetailPage() {
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            {push ? <PingPanel job={data} /> : <CommandPanel job={data} />}
+            {push ? isAdmin ? <PingPanel job={data} /> : null : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
             <SchedulePanel job={data} />
+            {push && !isAdmin && !data.tags?.length ? null : <JobTagsPanel job={data} editable={isAdmin} />}
           </div>
         </div>
         <RunsPanel job={data} />
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-          {push ? null : <TrackingCard job={data} host={host} />}
-          <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
-          <BadgePanel job={data} />
-        </div>
+        {isAdmin ? (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+            {push ? null : <TrackingCard job={data} host={host} />}
+            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
+            <BadgePanel job={data} />
+          </div>
+        ) : null}
       </div>
       {silencing ? <SilenceDialog key={silencing} open onClose={() => setSilencing(0)} target={{ scope: 'job', jobId: data.id, hostId: data.host_id, name: data.label }} /> : null}
     </>

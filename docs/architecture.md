@@ -10,7 +10,10 @@ runs were missed, and their logs. It does not schedule anything itself.
 
 - **Discovery without changes.** An agent reads what already exists: system and
   user crontabs, `/etc/cron.d`, anacron and `cron.{hourly,daily,weekly,monthly}`,
-  and systemd timers. Nothing is modified on the server by default.
+  and systemd timers. Nothing is modified on the server by default. Opt-in:
+  the jobs of Ofelia labels on Docker containers (read-only access to the
+  Docker socket) and, with the agent running in a cluster, Kubernetes
+  CronJobs and the Jobs they start (read-only ServiceAccount).
 - **One screen for the whole fleet.** Every host, every job, its schedule in plain
   words, last run, next run, status.
 - **Run history and logs.** Systemd timers: output, exit status and duration from
@@ -29,10 +32,11 @@ runs were missed, and their logs. It does not schedule anything itself.
 ## Non-goals (v1)
 
 - Scheduling or running new jobs (Croncrow is not a scheduler).
-- Discovering Kubernetes CronJobs, Windows tasks or macOS launchd jobs (they
-  can report themselves through [push checks](./push-checks.md)).
+- Discovering Windows tasks or macOS launchd jobs (they can report themselves
+  through [push checks](./push-checks.md)). Kubernetes CronJobs, a non-goal of
+  0.1, are discovered since 0.3 by the agent in
+  [cluster mode](./kubernetes.md).
 - Agentless SSH mode (kept possible for later).
-- Multiple users and roles (one admin account in v1).
 
 ## Anti-goals
 
@@ -92,11 +96,19 @@ runs were missed, and their logs. It does not schedule anything itself.
 - Runs: systemd services via journald (`journalctl -o json`, cursor kept on disk);
   cron start lines (`CRON[pid]: (user) CMD (...)`, cronie variants) from the journal,
   falling back to `/var/log/syslog` or `/var/log/cron`.
+- Optional sources, off by default: Ofelia's labels and logs through the
+  Docker Engine API (GET requests on its unix socket, no Docker SDK), and
+  cluster mode (`croncrow-agent kubernetes`, in a pod): CronJobs, Jobs, pods
+  and logs through the Kubernetes API with plain GET requests and the
+  ServiceAccount token, no client library. In cluster mode the host is the
+  cluster and host discovery is off.
 - `croncrow-agent run --job <id> -- <cmd>`: full tracking wrapper; passes the exit
   code through, tees output, spools the result locally if the server is down.
 - Sends batched events; keeps an on-disk spool when offline.
 - Applies crontab edits only when the server asks (full tracking on/off) and only
   if `allow_crontab_edits` is true in its config (default true, documented).
+- Also shipped in the server image (`/usr/local/bin/croncrow-agent`), which
+  runs it in Kubernetes.
 - Distributed as release binaries (linux amd64, arm64, armv7); `install.sh` downloads
   the matching one from GitHub Releases, writes the config and the unit file.
 

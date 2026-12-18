@@ -37,7 +37,11 @@ type Server struct {
 
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
-	loginGuard      loginGuard
+	// ssoLimiter counts single sign-on starts and returns per address.
+	ssoLimiter *auth.Limiter
+	// oidc is the single sign-on client; nil when it is off.
+	oidc       *oidcClient
+	loginGuard loginGuard
 	// Public endpoints: per client address, and per push check.
 	pingIPLimiter    *bucketLimiter
 	pingCheckLimiter *bucketLimiter
@@ -60,6 +64,9 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
+		// A sign-in is two requests: 15 sign-ins per window.
+		ssoLimiter: auth.NewLimiter(30, loginWindow),
+		oidc:       newOIDCClient(cfg.OIDC),
 		// 60 requests at once then 1 per second per address (IPv6: /64),
 		// 20 at once then 1 every 2 seconds per check.
 		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
@@ -69,76 +76,145 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 	}
 }
 
+// access says who may call a route.
+type access int
+
+const (
+	// accessPublic: anyone; the handler checks what it needs itself
+	// (setup token, credentials, a ping's UUID, the metrics token…).
+	accessPublic access = iota
+	// accessAgent: an agent with its host's API key.
+	accessAgent
+	// accessRead: a GET for any signed-in user, or a read-only API token.
+	accessRead
+	// accessUser: any signed-in user. Only for reads, and for the few
+	// routes that change nothing but the caller's own account.
+	accessUser
+	// accessAdmin: an admin. Every route that changes the server's
+	// configuration or data, and reads of credentials and accounts.
+	accessAdmin
+)
+
+// route is one entry of the route table.
+type route struct {
+	pattern string
+	access  access
+	handler http.HandlerFunc
+}
+
+// routes is the route table. Every route says who may call it; the
+// authorization tests walk this table, so a route cannot be added without
+// deciding that.
+func (s *Server) routes() []route {
+	return []route{
+		{"GET /api/health", accessPublic, s.health},
+		{"GET /api/setup", accessPublic, s.getSetup},
+		{"POST /api/setup", accessPublic, s.postSetup},
+		{"POST /api/login", accessPublic, s.login},
+		{"GET /api/auth/methods", accessPublic, s.authMethods},
+		{"GET /api/oidc/login", accessPublic, s.oidcLogin},
+		{"GET /api/oidc/callback", accessPublic, s.oidcCallback},
+		{"POST /api/logout", accessPublic, s.logout},
+		{"GET /api/session", accessPublic, s.getSession},
+		{"PUT /api/account", accessUser, s.putAccount},
+		{"POST /api/account/sso", accessUser, s.linkOIDC},
+		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+
+		{"GET /api/users", accessAdmin, s.listUsers},
+		{"POST /api/users", accessAdmin, s.createUser},
+		{"PATCH /api/users/{id}", accessAdmin, s.updateUser},
+		{"DELETE /api/users/{id}", accessAdmin, s.deleteUser},
+
+		{"GET /api/overview", accessRead, s.overview},
+		{"GET /api/hosts", accessRead, s.listHosts},
+		{"GET /api/hosts/{id}", accessRead, s.getHost},
+		{"PATCH /api/hosts/{id}", accessAdmin, s.patchHost},
+		{"DELETE /api/hosts/{id}", accessAdmin, s.deleteHost},
+		{"GET /api/tags", accessRead, s.listTags},
+		{"GET /api/jobs", accessRead, s.listJobs},
+		{"GET /api/jobs/{id}", accessRead, s.getJob},
+		{"PATCH /api/jobs/{id}", accessAdmin, s.patchJob},
+		{"POST /api/jobs/{id}/full-tracking", accessAdmin, s.fullTracking},
+		{"GET /api/jobs/{id}/runs", accessRead, s.listRuns},
+		{"GET /api/jobs/{id}/runs.csv", accessRead, s.runsCSV},
+		{"GET /api/runs/{id}", accessUser, s.getRun},
+		{"GET /api/alerts", accessRead, s.listAlerts},
+		{"GET /api/channels", accessUser, s.listChannels},
+		{"POST /api/channels", accessAdmin, s.createChannel},
+		{"PUT /api/channels/{id}", accessAdmin, s.updateChannel},
+		{"DELETE /api/channels/{id}", accessAdmin, s.deleteChannel},
+		{"POST /api/channels/{id}/test", accessAdmin, s.testChannel},
+		{"POST /api/channels/preview", accessAdmin, s.previewTemplate},
+		{"POST /api/digest/send", accessAdmin, s.sendDigest},
+		{"GET /api/enrollment-tokens", accessAdmin, s.listTokens},
+		{"POST /api/enrollment-tokens", accessAdmin, s.createToken},
+		{"DELETE /api/enrollment-tokens/{id}", accessAdmin, s.revokeToken},
+		{"GET /api/checks", accessRead, s.listChecks},
+		{"POST /api/checks", accessAdmin, s.createCheck},
+		{"PATCH /api/checks/{id}", accessAdmin, s.updateCheck},
+		{"DELETE /api/checks/{id}", accessAdmin, s.deleteCheck},
+		{"POST /api/checks/{id}/rotate", accessAdmin, s.rotateCheck},
+		{"GET /api/schedule-warnings", accessUser, s.lintSchedule},
+		{"GET /api/calendar", accessRead, s.calendar},
+		{"GET /api/silences", accessRead, s.listSilences},
+		{"POST /api/silences", accessAdmin, s.createSilence},
+		{"DELETE /api/silences/{id}", accessAdmin, s.deleteSilence},
+		{"GET /api/stats", accessAdmin, s.getStats},
+		{"PUT /api/stats", accessAdmin, s.putStats},
+		{"POST /api/stats/dismiss", accessAdmin, s.dismissStats},
+		{"GET /api/api-tokens", accessAdmin, s.listAPITokens},
+		{"POST /api/api-tokens", accessAdmin, s.createAPIToken},
+		{"DELETE /api/api-tokens/{id}", accessAdmin, s.deleteAPIToken},
+		{"GET /api/settings", accessUser, s.getSettings},
+		{"PUT /api/settings", accessAdmin, s.putSettings},
+		{"GET /api/push/key", accessUser, s.pushKey},
+		{"GET /api/push/subscriptions", accessUser, s.myPushSubscriptions},
+		{"POST /api/push/subscriptions", accessUser, s.createPushSubscription},
+		{"DELETE /api/push/subscriptions/{id}", accessUser, s.deleteMyPushSubscription},
+		{"GET /api/push/all-subscriptions", accessAdmin, s.allPushSubscriptions},
+		{"DELETE /api/push/all-subscriptions/{id}", accessAdmin, s.deleteAnyPushSubscription},
+		{"POST /api/jobs/{id}/badge", accessAdmin, s.enableBadge},
+		{"DELETE /api/jobs/{id}/badge", accessAdmin, s.disableBadge},
+
+		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
+		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
+		{"POST /api/agent/v1/inventory", accessAgent, s.agentInventory},
+		{"POST /api/agent/v1/events", accessAgent, s.agentEvents},
+		{"POST /api/agent/v1/instructions/{id}/result", accessAgent, s.agentInstructionResult},
+
+		{"GET /ping/{uuid}", accessPublic, s.ping},
+		{"POST /ping/{uuid}", accessPublic, s.ping},
+		{"GET /ping/{uuid}/{action}", accessPublic, s.ping},
+		{"POST /ping/{uuid}/{action}", accessPublic, s.ping},
+		{"GET /badge/{file}", accessPublic, s.badge},
+		{"GET /metrics", accessPublic, s.metrics},
+		{"GET /install.sh", accessPublic, s.installScript},
+		{"GET /", accessPublic, s.static},
+	}
+}
+
+// guard wraps a handler with the checks its access level needs.
+func (s *Server) guard(rt route) http.Handler {
+	switch rt.access {
+	case accessAgent:
+		return s.agentAuthed(rt.handler)
+	case accessRead:
+		return s.readable(rt.handler)
+	case accessUser:
+		return s.authed(rt.handler)
+	case accessAdmin:
+		return s.adminOnly(rt.handler)
+	default:
+		return rt.handler
+	}
+}
+
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /api/health", s.health)
-	mux.HandleFunc("GET /api/setup", s.getSetup)
-	mux.HandleFunc("POST /api/setup", s.postSetup)
-	mux.HandleFunc("POST /api/login", s.login)
-	mux.HandleFunc("POST /api/logout", s.logout)
-	mux.HandleFunc("GET /api/session", s.getSession)
-	mux.Handle("PUT /api/account", s.authed(s.putAccount))
-
-	mux.Handle("GET /api/overview", s.readable(s.overview))
-	mux.Handle("GET /api/hosts", s.readable(s.listHosts))
-	mux.Handle("GET /api/hosts/{id}", s.readable(s.getHost))
-	mux.Handle("DELETE /api/hosts/{id}", s.authed(s.deleteHost))
-	mux.Handle("GET /api/jobs", s.readable(s.listJobs))
-	mux.Handle("GET /api/jobs/{id}", s.readable(s.getJob))
-	mux.Handle("PATCH /api/jobs/{id}", s.authed(s.patchJob))
-	mux.Handle("POST /api/jobs/{id}/full-tracking", s.authed(s.fullTracking))
-	mux.Handle("GET /api/jobs/{id}/runs", s.readable(s.listRuns))
-	mux.Handle("GET /api/jobs/{id}/runs.csv", s.readable(s.runsCSV))
-	mux.Handle("GET /api/runs/{id}", s.authed(s.getRun))
-	mux.Handle("GET /api/alerts", s.readable(s.listAlerts))
-	mux.Handle("GET /api/channels", s.authed(s.listChannels))
-	mux.Handle("POST /api/channels", s.authed(s.createChannel))
-	mux.Handle("PUT /api/channels/{id}", s.authed(s.updateChannel))
-	mux.Handle("DELETE /api/channels/{id}", s.authed(s.deleteChannel))
-	mux.Handle("POST /api/channels/{id}/test", s.authed(s.testChannel))
-	mux.Handle("GET /api/enrollment-tokens", s.authed(s.listTokens))
-	mux.Handle("POST /api/enrollment-tokens", s.authed(s.createToken))
-	mux.Handle("DELETE /api/enrollment-tokens/{id}", s.authed(s.revokeToken))
-	mux.Handle("GET /api/checks", s.readable(s.listChecks))
-	mux.Handle("POST /api/checks", s.authed(s.createCheck))
-	mux.Handle("PATCH /api/checks/{id}", s.authed(s.updateCheck))
-	mux.Handle("DELETE /api/checks/{id}", s.authed(s.deleteCheck))
-	mux.Handle("POST /api/checks/{id}/rotate", s.authed(s.rotateCheck))
-	mux.Handle("GET /api/calendar", s.readable(s.calendar))
-	mux.Handle("GET /api/silences", s.readable(s.listSilences))
-	mux.Handle("POST /api/silences", s.authed(s.createSilence))
-	mux.Handle("DELETE /api/silences/{id}", s.authed(s.deleteSilence))
-	mux.Handle("GET /api/stats", s.authed(s.getStats))
-	mux.Handle("PUT /api/stats", s.authed(s.putStats))
-	mux.Handle("POST /api/stats/dismiss", s.authed(s.dismissStats))
-	mux.Handle("GET /api/api-tokens", s.authed(s.listAPITokens))
-	mux.Handle("POST /api/api-tokens", s.authed(s.createAPIToken))
-	mux.Handle("DELETE /api/api-tokens/{id}", s.authed(s.deleteAPIToken))
-	mux.Handle("GET /api/settings", s.authed(s.getSettings))
-	mux.Handle("PUT /api/settings", s.authed(s.putSettings))
-
-	mux.HandleFunc("POST /api/agent/v1/register", s.agentRegister)
-	mux.Handle("POST /api/agent/v1/heartbeat", s.agentAuthed(s.agentHeartbeat))
-	mux.Handle("POST /api/agent/v1/inventory", s.agentAuthed(s.agentInventory))
-	mux.Handle("POST /api/agent/v1/events", s.agentAuthed(s.agentEvents))
-	mux.Handle("POST /api/agent/v1/instructions/{id}/result", s.agentAuthed(s.agentInstructionResult))
-
-	mux.HandleFunc("GET /ping/{uuid}", s.ping)
-	mux.HandleFunc("POST /ping/{uuid}", s.ping)
-	mux.HandleFunc("GET /ping/{uuid}/{action}", s.ping)
-	mux.HandleFunc("POST /ping/{uuid}/{action}", s.ping)
-
-	mux.HandleFunc("GET /badge/{file}", s.badge)
-	mux.Handle("POST /api/jobs/{id}/badge", s.authed(s.enableBadge))
-	mux.Handle("DELETE /api/jobs/{id}/badge", s.authed(s.disableBadge))
-
-	mux.HandleFunc("GET /metrics", s.metrics)
-
-	mux.HandleFunc("GET /install.sh", s.installScript)
-	mux.HandleFunc("GET /", s.static)
-
+	for _, rt := range s.routes() {
+		mux.Handle(rt.pattern, s.guard(rt))
+	}
 	return s.recoverer(s.securityHeaders(mux))
 }
 
@@ -167,7 +243,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			h.Set("Cache-Control", "no-store")
 			h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		} else {
-			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		}
 		if s.isHTTPS(r) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")

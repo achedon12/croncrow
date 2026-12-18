@@ -120,6 +120,22 @@ const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise
   { name: 'settings', path: '/settings' },
   { name: 'settings-server', path: '/settings?tab=server' },
   { name: 'settings-tokens', path: '/settings?tab=tokens' },
+  { name: 'settings-users', path: '/settings?tab=users' },
+  { name: 'settings-push', path: '/settings?tab=notifications' },
+  { name: 'jobs-tag', path: '/jobs?tag=backups' },
+  { name: 'job-k8s', path: '/jobs/27' },
+  { name: 'job-ofelia', path: '/jobs/30' },
+  { name: 'host-cluster', path: '/hosts/5' },
+  {
+    name: 'notification-webhook',
+    path: '/notifications',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Add Channel' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('Type').selectOption('webhook')
+      await dialog.getByText('Custom body and headers').click()
+    },
+  },
   { name: 'not-found', path: '/missing' },
   {
     name: 'palette',

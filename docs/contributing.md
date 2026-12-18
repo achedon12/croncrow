@@ -28,6 +28,8 @@ make build   # the server and the agent
 make test    # Go tests
 make lint    # linters
 make e2e     # Playwright end-to-end tests
+make packages       # the agent's .deb and .rpm (nfpm, through Docker)
+make test-packages  # installs, upgrades and removes them in containers
 ```
 
 The interface, alone:

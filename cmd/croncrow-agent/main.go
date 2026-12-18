@@ -19,6 +19,8 @@ import (
 
 	"github.com/achedon12/croncrow/internal/agent"
 	"github.com/achedon12/croncrow/internal/discovery"
+	"github.com/achedon12/croncrow/internal/kube"
+	"github.com/achedon12/croncrow/internal/ofelia"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/version"
 )
@@ -29,6 +31,9 @@ const usage = `Usage:
                        (token from CRONCROW_TOKEN, --token-file, or --token TOKEN, which
                        other local users can see in the process list)
   croncrow-agent run --job KEY [--config PATH] -- COMMAND [ARGS...]
+  croncrow-agent kubernetes [--config PATH] [--server URL] [--cluster-name NAME] [--namespaces A,B] [--insecure]
+                       cluster mode, in a pod: report the cluster's CronJobs; registers at
+                       first start with CRONCROW_TOKEN (or --token-file) and writes the config
   croncrow-agent discover                       print discovered jobs as JSON
   croncrow-agent version
 `
@@ -47,6 +52,8 @@ func main() {
 		code = register(args)
 	case "run":
 		code = run(args)
+	case "kubernetes":
+		code = kubernetes(args)
 	case "discover":
 		code = discover()
 	case "version", "--version":
@@ -81,46 +88,74 @@ func newDiscoverer() *discovery.Discoverer {
 	return d
 }
 
+func newLogger(debug bool) *slog.Logger {
+	level := slog.LevelInfo
+	if debug {
+		level = slog.LevelDebug
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
+
 func daemon(args []string) int {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
 	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file")
 	debug := fs.Bool("debug", false, "verbose logging")
 	_ = fs.Parse(args)
 
-	level := slog.LevelInfo
-	if *debug {
-		level = slog.LevelDebug
-	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-
+	log := newLogger(*debug)
 	cfg, err := agent.LoadConfig(*cfgPath)
 	if err != nil {
 		log.Error("cannot load config", "err", err)
 		return 1
 	}
+	return runDaemon(cfg, log)
+}
+
+func runDaemon(cfg *agent.Config, log *slog.Logger) int {
 	if err := agent.PrepareStateDir(cfg.StateDir); err != nil {
 		log.Error("cannot prepare state directory", "err", err)
 		return 1
-	}
-	bin, err := os.Executable()
-	if err == nil {
-		bin, _ = filepath.EvalSymlinks(bin)
 	}
 	outbox, inbox := agent.NewSpools(cfg.StateDir)
 	outbox.OnDrop = func(n int) {
 		log.Warn("offline spool full: dropped the oldest batches (the server has been unreachable for long)", "batches", n)
 	}
 	a := &agent.Agent{
-		Config:     cfg,
-		Client:     agent.NewClient(cfg.ServerURL, cfg.APIKey),
-		Discoverer: newDiscoverer(),
-		Editor:     &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}},
-		Outbox:     outbox,
-		Inbox:      inbox,
-		Log:        log,
+		Config: cfg,
+		Client: agent.NewClient(cfg.ServerURL, cfg.APIKey),
+		Outbox: outbox,
+		Inbox:  inbox,
+		Log:    log,
 	}
-	a.Logs = agent.DetectLogSource(cfg.StateDir, a.Units)
-	log.Info("croncrow-agent started", "version", version.Version, "server", cfg.ServerURL, "logs", a.Logs.Name(), "crontab_edits", cfg.AllowCrontabEdits)
+	if cfg.Kubernetes.Enabled {
+		// Cluster mode: the host is the cluster, nothing of the pod's own
+		// machine is read, and nothing can be edited.
+		kc, err := kube.InCluster()
+		if err != nil {
+			log.Error("cluster mode", "err", err)
+			return 1
+		}
+		cfg.AllowCrontabEdits = false
+		a.Host = agent.ClusterHostInfo(cfg, kc.Version)
+		a.Sources = append(a.Sources, &kube.Source{Client: kc, Namespaces: cfg.Kubernetes.Namespaces, StateDir: cfg.StateDir})
+	} else {
+		bin, err := os.Executable()
+		if err == nil {
+			bin, _ = filepath.EvalSymlinks(bin)
+		}
+		a.Discoverer = newDiscoverer()
+		a.Editor = &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}}
+		a.Logs = agent.DetectLogSource(cfg.StateDir, a.Units)
+	}
+	if cfg.Docker.Enabled {
+		a.Sources = append(a.Sources, &ofelia.Source{Docker: ofelia.NewDocker(cfg.Docker.Socket), StateDir: cfg.StateDir})
+	}
+	logs := agent.ClusterLogSource
+	if a.Logs != nil {
+		logs = a.Logs.Name()
+	}
+	log.Info("croncrow-agent started", "version", version.Version, "server", cfg.ServerURL, "logs", logs,
+		"crontab_edits", cfg.AllowCrontabEdits, "kubernetes", cfg.Kubernetes.Enabled, "docker", cfg.Docker.Enabled)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -129,6 +164,95 @@ func daemon(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// Cluster mode defaults: everything on one writable volume.
+const (
+	clusterConfigPath = "/var/lib/croncrow/agent.yml"
+	clusterStateDir   = "/var/lib/croncrow/state"
+)
+
+// kubernetes runs the agent in cluster mode. At first start (no config
+// file yet) it registers with the enrollment token and writes the config
+// next to its state, on the pod's volume.
+func kubernetes(args []string) int {
+	fs := flag.NewFlagSet("kubernetes", flag.ExitOnError)
+	cfgPath := fs.String("config", clusterConfigPath, "config file (written at first start)")
+	server := fs.String("server", os.Getenv("CRONCROW_SERVER"), "server URL (or CRONCROW_SERVER), for the first start")
+	tokenFile := fs.String("token-file", "", "file holding the enrollment token, instead of CRONCROW_TOKEN")
+	name := fs.String("cluster-name", os.Getenv("CRONCROW_CLUSTER_NAME"), "name the cluster is shown under (or CRONCROW_CLUSTER_NAME)")
+	namespaces := fs.String("namespaces", os.Getenv("CRONCROW_NAMESPACES"), "comma-separated namespaces to read, all when empty (or CRONCROW_NAMESPACES)")
+	timezone := fs.String("timezone", agent.DefaultKubernetesZone, "time zone of the CronJobs without spec.timeZone")
+	insecure := fs.Bool("insecure", false, "allow a plain http:// server URL")
+	debug := fs.Bool("debug", false, "verbose logging")
+	_ = fs.Parse(args)
+	log := newLogger(*debug)
+
+	cfg, err := agent.LoadConfig(*cfgPath)
+	switch {
+	case err == nil:
+	case errors.Is(err, os.ErrNotExist):
+		if cfg, err = registerCluster(*cfgPath, *server, *tokenFile, *name, *namespaces, *timezone, *insecure); err != nil {
+			log.Error("registration failed", "err", err)
+			return 1
+		}
+		log.Info("registered the cluster", "name", cfg.Hostname, "config", *cfgPath)
+	default:
+		log.Error("cannot load config", "err", err)
+		return 1
+	}
+	cfg.Kubernetes.Enabled = true
+	return runDaemon(cfg, log)
+}
+
+func registerCluster(path, server, tokenFile, name, namespaces, timezone string, insecure bool) (*agent.Config, error) {
+	if server == "" {
+		return nil, errors.New("no config yet: --server (or CRONCROW_SERVER) is needed to register")
+	}
+	tok, err := agent.EnrollmentToken("", tokenFile, os.Getenv, os.Stdin)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Unsetenv(agent.TokenEnv)
+	cfg := agent.DefaultConfig()
+	cfg.ServerURL = strings.TrimRight(server, "/")
+	cfg.Insecure = insecure
+	cfg.AllowCrontabEdits = false
+	cfg.StateDir = clusterStateDir
+	cfg.Hostname = name
+	if cfg.Hostname == "" {
+		cfg.Hostname = agent.DefaultClusterName
+	}
+	cfg.Kubernetes = agent.KubernetesConfig{Enabled: true, Timezone: timezone}
+	if namespaces != "" {
+		for _, ns := range strings.Split(namespaces, ",") {
+			if ns = strings.TrimSpace(ns); ns != "" {
+				cfg.Kubernetes.Namespaces = append(cfg.Kubernetes.Namespaces, ns)
+			}
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	var version func(context.Context) (string, error)
+	if kc, err := kube.InCluster(); err == nil {
+		version = kc.Version
+	}
+	host := agent.ClusterHostInfo(cfg, version)()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	resp, err := agent.NewClient(cfg.ServerURL, "").Register(ctx, protocol.RegisterRequest{Token: tok, Hostname: host.Hostname, Host: host})
+	if err != nil {
+		return nil, err
+	}
+	cfg.APIKey = resp.APIKey
+	if resp.HeartbeatInterval >= 10 {
+		cfg.Interval = time.Duration(resp.HeartbeatInterval) * time.Second
+	}
+	if err := cfg.Save(path); err != nil {
+		return nil, fmt.Errorf("cannot write config: %w", err)
+	}
+	return cfg, nil
 }
 
 func register(args []string) int {

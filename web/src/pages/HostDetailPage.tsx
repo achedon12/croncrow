@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, BellOff, Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
 import { api } from '../lib/api'
 import { errorMessage, isNotFound } from '../lib/errors'
-import { useHost } from '../lib/queries'
+import { keys, useHost } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
@@ -20,7 +20,9 @@ import { SilenceDialog } from './silences/SilenceDialog'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
+import { useIsAdmin } from '../lib/session'
 import { JobTable } from '../components/jobs/JobTable'
+import { TagsPanel } from '../components/tags/TagsPanel'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
@@ -69,6 +71,7 @@ function HostInfo({ host }: { host: HostDetail }) {
 }
 
 export function HostDetailPage() {
+  const isAdmin = useIsAdmin()
   const { t, tn } = useI18n()
   const id = Number(useParams().id)
   const host = useHost(id)
@@ -90,6 +93,16 @@ export function HostDetailPage() {
       navigate('/hosts', { replace: true })
     },
   })
+
+  const saveTags = async (tags: string[]) => {
+    const updated = await api.updateHost(id, { tags })
+    queryClient.setQueryData<HostDetail>(keys.host(id), (old) => (old ? { ...old, tags: updated.tags } : old))
+    // Its jobs carry the host's tags: lists, filters and counts change.
+    void queryClient.invalidateQueries({ queryKey: keys.hosts })
+    void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    void queryClient.invalidateQueries({ queryKey: keys.tags })
+    void queryClient.invalidateQueries({ queryKey: keys.overview })
+  }
 
   if (host.isPending)
     return (
@@ -144,6 +157,7 @@ export function HostDetailPage() {
           </>
         }
         actions={
+          isAdmin ? (
           <>
             <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
               {t('silences.silence')}
@@ -159,6 +173,7 @@ export function HostDetailPage() {
               {t('host.delete')}
             </Button>
           </>
+          ) : undefined
         }
       />
       <div className="space-y-5">
@@ -173,6 +188,7 @@ export function HostDetailPage() {
           </Callout>
         ) : null}
         <HostInfo host={data} />
+        <TagsPanel kind="host" tags={data.tags ?? []} onSave={isAdmin ? saveTags : undefined} />
         <Panel
           id="host-jobs"
           title={t('host.jobs')}

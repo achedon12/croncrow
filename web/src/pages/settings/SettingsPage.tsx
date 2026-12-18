@@ -1,12 +1,12 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
-import { KeyRound, Palette, Server, UserRound } from 'lucide-react'
+import { BellRing, KeyRound, Palette, Server, UserRound, Users } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useHealth, useSettings } from '../../lib/queries'
-import { useSession, fetchSession } from '../../lib/session'
+import { useSession, fetchSession, useIsAdmin } from '../../lib/session'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useI18n } from '../../i18n/useI18n'
 import type { Settings } from '../../lib/types'
@@ -21,7 +21,11 @@ import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout
 import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
+import { SsoPanel } from './SsoPanel'
+import { NotificationsPanel } from './NotificationsPanel'
+import { DigestPanel } from './DigestPanel'
 import { StatsPanel } from './StatsPanel'
+import { UsersPanel } from './UsersPanel'
 
 /** Factors offered for unusually slow runs; 0 is off. */
 const SLOW_FACTORS = [0, 2, 3, 5, 10] as const
@@ -245,19 +249,23 @@ function AppearancePanel() {
   )
 }
 
-const TABS = [
-  { id: 'appearance', icon: Palette, label: 'settings.appearance' },
-  { id: 'server', icon: Server, label: 'settings.server' },
-  { id: 'tokens', icon: KeyRound, label: 'apiTokens.title' },
-  { id: 'account', icon: UserRound, label: 'settings.account' },
+const ALL_TABS = [
+  { id: 'appearance', icon: Palette, label: 'settings.appearance', adminOnly: false },
+  { id: 'notifications', icon: BellRing, label: 'push.tab', adminOnly: false },
+  { id: 'server', icon: Server, label: 'settings.server', adminOnly: true },
+  { id: 'users', icon: Users, label: 'users.title', adminOnly: true },
+  { id: 'tokens', icon: KeyRound, label: 'apiTokens.title', adminOnly: true },
+  { id: 'account', icon: UserRound, label: 'settings.account', adminOnly: false },
 ] as const
 
-type TabId = (typeof TABS)[number]['id']
+type TabId = (typeof ALL_TABS)[number]['id']
 
 export function SettingsPage() {
   const { t } = useI18n()
   useDocumentTitle(t('settings.title'))
   const settings = useSettings()
+  const isAdmin = useIsAdmin()
+  const TABS = ALL_TABS.filter((tab) => isAdmin || !tab.adminOnly)
   const [params, setParams] = useSearchParams()
   const tabs = useRef<HTMLDivElement>(null)
   const current: TabId = TABS.some((tab) => tab.id === params.get('tab')) ? (params.get('tab') as TabId) : 'appearance'
@@ -328,13 +336,21 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-5">
                 <ServerForm settings={settings.data} />
+                <DigestPanel settings={settings.data} />
                 <StatsPanel />
               </div>
             )
+          ) : current === 'notifications' ? (
+            <NotificationsPanel />
+          ) : current === 'users' ? (
+            <UsersPanel />
           ) : current === 'tokens' ? (
             <ApiTokensPanel />
           ) : (
-            <AccountForm />
+            <div className="space-y-5">
+              <AccountForm />
+              <SsoPanel />
+            </div>
           )}
         </div>
       </div>

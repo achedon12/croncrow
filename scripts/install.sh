@@ -77,6 +77,10 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run as root (the agent reads every crontab and the system journal)"
 [ "$(uname -s)" = "Linux" ] || die "only Linux is supported"
+# The .deb and .rpm packages put the agent in /usr/bin and link it here.
+if [ -L "$BIN_PATH" ] && [ "$(readlink "$BIN_PATH")" = "/usr/bin/croncrow-agent" ]; then
+	die "the agent is installed from a package on this host: upgrade it with apt or dnf"
+fi
 
 case "$(uname -m)" in
 	x86_64|amd64) ARCH="amd64" ;;
