@@ -220,6 +220,8 @@ func (s *Server) routes() []route {
 		{"PUT /api/status-pages/{id}", accessAdmin, s.updateStatusPage},
 		{"DELETE /api/status-pages/{id}", accessAdmin, s.deleteStatusPage},
 		{"POST /api/status-pages/{id}/rotate", accessAdmin, s.rotateStatusPage},
+		{"GET /api/config/export", accessAdmin, s.exportConfig},
+		{"POST /api/config/import", accessAdmin, s.importConfig},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
@@ -241,8 +243,16 @@ func (s *Server) routes() []route {
 	}
 }
 
-// guard wraps a handler with the checks its access level needs.
+// guard wraps a handler with the checks its access level needs, and lets
+// API tokens with the right scope call the routes of tokenScopes.
 func (s *Server) guard(rt route) http.Handler {
+	if scope, ok := tokenScopes[rt.pattern]; ok {
+		return s.scoped(scope, s.sessionGuard(rt), rt.handler)
+	}
+	return s.sessionGuard(rt)
+}
+
+func (s *Server) sessionGuard(rt route) http.Handler {
 	switch rt.access {
 	case accessAgent:
 		return s.agentAuthed(rt.handler)

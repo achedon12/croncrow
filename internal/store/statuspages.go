@@ -116,6 +116,13 @@ func (s *Store) SaveStatusPage(ctx context.Context, p *StatusPage) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := saveStatusPage(ctx, tx, p); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveStatusPage(ctx context.Context, tx querier, p *StatusPage) error {
 	now := time.Now().UTC()
 	p.UpdatedAt = now
 	if p.ID == 0 {
@@ -155,7 +162,7 @@ func (s *Store) SaveStatusPage(ctx context.Context, p *StatusPage) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // RotateStatusPage gives a page a new public id: the old address stops

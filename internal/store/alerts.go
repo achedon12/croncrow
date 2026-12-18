@@ -227,7 +227,9 @@ func (s *Store) ChannelByID(ctx context.Context, id int64) (*Channel, error) {
 }
 
 // SaveChannel inserts (ID 0) or updates a channel.
-func (s *Store) SaveChannel(ctx context.Context, c *Channel) error {
+func (s *Store) SaveChannel(ctx context.Context, c *Channel) error { return saveChannel(ctx, s.DB, c) }
+
+func saveChannel(ctx context.Context, db querier, c *Channel) error {
 	cfg, err := json.Marshal(c.Config)
 	if err != nil {
 		return err
@@ -236,7 +238,7 @@ func (s *Store) SaveChannel(ctx context.Context, c *Channel) error {
 	tags, exclude := strings.Join(c.Tags, ","), strings.Join(c.ExcludeTags, ",")
 	if c.ID == 0 {
 		c.CreatedAt = time.Now().UTC()
-		res, err := s.DB.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at, tags, exclude_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		res, err := db.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at, tags, exclude_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.CreatedAt.Unix(), tags, exclude)
 		if err != nil {
 			return err
@@ -244,7 +246,7 @@ func (s *Store) SaveChannel(ctx context.Context, c *Channel) error {
 		c.ID, _ = res.LastInsertId()
 		return nil
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ?, tags = ?, exclude_tags = ? WHERE id = ?`,
+	res, err := db.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ?, tags = ?, exclude_tags = ? WHERE id = ?`,
 		c.Name, c.Type, string(cfg), events, b2i(c.Enabled), tags, exclude, c.ID)
 	if err != nil {
 		return err

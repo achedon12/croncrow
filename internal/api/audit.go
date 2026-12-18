@@ -65,6 +65,7 @@ var auditActions = map[string]string{
 	"PUT /api/status-pages/{id}":              "status_page.update",
 	"DELETE /api/status-pages/{id}":           "status_page.delete",
 	"POST /api/status-pages/{id}/rotate":      "status_page.rotate",
+	"POST /api/config/import":                 "config.import",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit
@@ -74,6 +75,8 @@ type auditNote struct {
 	targetID   int64
 	target     string
 	details    []string
+	// skip: the request changed nothing after all (a dry run).
+	skip bool
 }
 
 type auditKey struct{}
@@ -87,6 +90,13 @@ func noteFrom(r *http.Request) *auditNote {
 func auditTarget(r *http.Request, typ string, id int64, name string) {
 	if n := noteFrom(r); n != nil {
 		n.targetType, n.targetID, n.target = typ, id, name
+	}
+}
+
+// auditSkip says the request changed nothing: no entry is recorded.
+func auditSkip(r *http.Request) {
+	if n := noteFrom(r); n != nil {
+		n.skip = true
 	}
 }
 
@@ -135,7 +145,7 @@ func (s *Server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 		note := &auditNote{}
 		rec := &statusRecorder{ResponseWriter: w}
 		h(rec, r.WithContext(context.WithValue(r.Context(), auditKey{}, note)))
-		if rec.status >= 400 {
+		if rec.status >= 400 || note.skip {
 			return
 		}
 		if note.targetID == 0 && note.targetType == "" {
@@ -159,6 +169,9 @@ func (s *Server) recordAudit(r *http.Request, action string, note *auditNote) {
 	if sess := sessionFrom(r.Context()); sess != nil {
 		uid := sess.user.ID
 		e.UserID, e.Actor = &uid, sess.user.Email
+	} else if t := apiTokenFrom(r.Context()); t != nil {
+		// Done with an API token: on behalf of its owner, named.
+		e.UserID, e.Actor, e.APIToken = t.UserID, t.Owner, t.Name
 	}
 	// The request is over: record with a context of our own.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
