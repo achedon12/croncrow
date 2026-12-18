@@ -119,8 +119,8 @@ func (s *Spool) Files() ([]SpoolFile, error) {
 			continue
 		}
 		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime(), Size: info.Size()}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			f.UID = st.Uid
+		if st, ok := statOf(info); ok {
+			f.UID = st.UID
 		}
 		out = append(out, f)
 	}
@@ -144,7 +144,7 @@ func (s *Spool) Len() int {
 // from the open descriptor, so it cannot be swapped between the checks and
 // the read.
 func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
-	fd, err := os.OpenFile(f.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	fd, err := os.OpenFile(f.Path, os.O_RDONLY|oNoFollow|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
 			return protocol.EventsRequest{}, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
@@ -166,7 +166,7 @@ func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, err
 	if !info.Mode().IsRegular() {
 		return req, 0, fmt.Errorf("%w: not a regular file", ErrBadSpoolFile)
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
+	st, ok := statOf(info)
 	if !ok {
 		return req, 0, fmt.Errorf("%w: no owner information", ErrBadSpoolFile)
 	}
@@ -177,21 +177,21 @@ func readBatch(fd *os.File, maxBytes int64) (protocol.EventsRequest, uint32, err
 	var r io.Reader = fd
 	if maxBytes > 0 {
 		if info.Size() > maxBytes {
-			return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
+			return req, st.UID, fmt.Errorf("%w: too large", ErrBadSpoolFile)
 		}
 		r = io.LimitReader(fd, maxBytes+1)
 	}
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return req, st.Uid, err
+		return req, st.UID, err
 	}
 	if maxBytes > 0 && int64(len(data)) > maxBytes {
-		return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
+		return req, st.UID, fmt.Errorf("%w: too large", ErrBadSpoolFile)
 	}
 	if err := json.Unmarshal(data, &req); err != nil {
-		return req, st.Uid, fmt.Errorf("%w: %v", ErrBadSpoolFile, err)
+		return req, st.UID, fmt.Errorf("%w: %v", ErrBadSpoolFile, err)
 	}
-	return req, st.Uid, nil
+	return req, st.UID, nil
 }
 
 // Remove deletes a batch (a symlink itself, never its target).

@@ -146,7 +146,7 @@ func findKey(content string, src crontabSource, key string) (discovery.Entry, bo
 // readNoFollow reads a regular file without following a link, at most max
 // bytes.
 func readNoFollow(path string, max int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -294,8 +294,8 @@ func replaceFile(path string, data []byte) error {
 		}
 		return writeInPlace(path, data)
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
-		_ = os.Chown(path, int(st.Uid), int(st.Gid))
+	if st, ok := statOf(info); ok && os.Geteuid() == 0 {
+		_ = os.Chown(path, int(st.UID), int(st.GID))
 	}
 	return nil
 }
@@ -303,7 +303,7 @@ func replaceFile(path string, data []byte) error {
 // writeInPlace overwrites an existing regular file without following a
 // link, keeping its inode, mode and owner.
 func writeInPlace(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(path, os.O_WRONLY|oNoFollow, 0)
 	if err != nil {
 		return err
 	}
