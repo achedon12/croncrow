@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest'
+import { humanizeSchedule } from './schedule'
+
+describe('humanizeSchedule', () => {
+  it.each([
+    ['30 3 * * *', 'Every day at 03:30', 'Tous les jours à 03:30'],
+    ['*/5 * * * *', 'Every 5 minutes', 'Toutes les 5 minutes'],
+    ['0 4 * * 0', 'At 04:00, only on Sunday', 'À 04:00, uniquement le dimanche'],
+    ['@daily', 'Every day at 00:00', 'Tous les jours à 00:00'],
+    ['@reboot', 'At system startup', 'Au démarrage du système'],
+  ])('describes the cron expression %s', (expression, en, fr) => {
+    expect(humanizeSchedule(expression, 'cron', 'en')).toBe(en)
+    expect(humanizeSchedule(expression, 'cron', 'fr')).toBe(fr)
+  })
+
+  it('treats run-parts like cron', () => {
+    expect(humanizeSchedule('25 6 * * *', 'run-parts', 'en')).toBe('Every day at 06:25')
+    expect(humanizeSchedule('@daily', 'run-parts', 'fr')).toBe('Tous les jours à 00:00')
+  })
+
+  it('returns null for what it cannot describe', () => {
+    expect(humanizeSchedule('not a schedule', 'cron', 'en')).toBeNull()
+    expect(humanizeSchedule('61 * * * *', 'cron', 'en')).toBeNull()
+    expect(humanizeSchedule('', 'cron', 'en')).toBeNull()
+    expect(humanizeSchedule('*-*-* 03:30 extra', 'timer', 'en')).toBeNull()
+  })
+
+  it('describes anacron periods', () => {
+    expect(humanizeSchedule('1', 'anacron', 'en')).toBe('Once a day')
+    expect(humanizeSchedule('7', 'anacron', 'en')).toBe('Once every 7 days')
+    expect(humanizeSchedule('@monthly', 'anacron', 'fr')).toBe('Une fois par mois')
+  })
+
+  it.each([
+    ['daily', 'Every day at 00:00'],
+    ['weekly', 'Once a week, on Sunday at 00:00'],
+    ['*-*-* 06:00:00', 'Every day at 06:00'],
+    ['*-*-* 6:00', 'Every day at 06:00'],
+    ['OnCalendar=*-*-* 00,12:00:00', 'Every day at 00:00 and 12:00'],
+    ['Mon..Fri *-*-* 07:00:00', 'Every Monday to Friday at 07:00'],
+    ['Sat,Sun 10:00', 'Every Saturday and Sunday at 10:00'],
+    ['*-*-01 04:00:00', 'On day 1 of every month at 04:00'],
+    ['*:0/15', 'Every 15 minutes'],
+    ['OnUnitActiveSec=1d', '1 day after the previous run'],
+    ['OnBootSec=15min', '15 minutes after boot'],
+  ])('describes the systemd timer %s', (spec, words) => {
+    expect(humanizeSchedule(spec, 'timer', 'en')).toBe(words)
+  })
+
+  it('describes timers in French and joins several triggers', () => {
+    expect(humanizeSchedule('Mon *-*-* 04:00:00', 'timer', 'fr')).toBe('Chaque lundi à 04:00')
+    expect(humanizeSchedule('daily; OnBootSec=5min', 'timer', 'fr')).toBe('Tous les jours à 00:00 ; 5 minutes après le démarrage')
+  })
+})
