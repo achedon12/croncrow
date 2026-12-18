@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix and Pushover.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix and Pushover, and a weekly digest.
 ---
 
 # Alerts
@@ -12,6 +12,7 @@ Croncrow alerts you when something needs a look:
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
 | **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
+| **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
 **Settings → Notifications**.
@@ -35,7 +36,9 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 | **Slack** | A Slack incoming webhook URL. |
 | **ntfy** | A topic on [ntfy.sh](https://ntfy.sh) or on your own ntfy server, for push notifications on a phone. |
 
-The generic JSON payload is described in the [API reference](./api.md).
+The generic JSON payload is described in the [API reference](./api.md). A
+generic webhook can send a body of your own instead: see
+[Custom webhook bodies](#custom-webhook-bodies).
 
 ### Push services
 
@@ -48,6 +51,133 @@ The generic JSON payload is described in the [API reference](./api.md).
 
 Every channel has a **Send a test** button, to check its settings before an
 alert needs them. Tokens and keys are never shown again once saved.
+
+## Custom webhook bodies
+
+Some receivers want their own JSON shape: Home Assistant, n8n, Node-RED, an
+internal API, an older chat tool. A **generic webhook** can send a body built
+from a template instead of Croncrow's JSON, with extra headers. Open
+**Custom body and headers** in the channel's form:
+
+- **Body template**: a [Go template](https://pkg.go.dev/text/template) over
+  the fields below. Leave it empty to send the usual JSON.
+- **Content type**: `application/json` by default. When it is JSON (or a
+  `+json` type), the rendered body must be valid JSON, or nothing is sent.
+- **Headers**: one `Name: value` per line, an `Authorization` or API key
+  header for example (20 at most). Their values are treated as secrets: once
+  saved, they are shown as `••••` and never returned by the API. Leaving a
+  `••••` as it is keeps the saved value; when the URL moves to another host,
+  the values must be typed again. `Host`, `Content-Length`, `Content-Type`
+  (use the field above), hop-by-hop headers (`Connection`, `Transfer-Encoding`,
+  `Proxy-*`…) and `X-Croncrow-Signature` cannot be set.
+
+**Preview** renders the template with sample data of the event of your
+choice. When saving, the server renders it with sample data of every event
+the channel receives, and refuses it (with the reason) if it fails or does
+not give valid JSON. A template that fails later, when an alert is sent,
+shows its error on the channel, and **Send a test** shows it too.
+
+::: v-pre
+
+A template for a chat tool that takes `{"text": "…"}`:
+
+```
+{"text": {{json (print .title "\n" .url)}}}
+```
+
+Always insert values with `json` in a JSON body: it adds the quotes and
+escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
+
+### Fields
+
+| Field | Value |
+|---|---|
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `digest`, or `test` for the test button |
+| `.title` | One line, like `backup failed on db-1` |
+| `.message` | The text of the alert, several lines |
+| `.host` | The host's name (empty for a push check or the digest) |
+| `.url` | A link to the job, host or alerts page (empty when no public URL is set) |
+| `.server_url` | The server's public URL (empty when not set) |
+| `.time` | When it happened, RFC 3339 in UTC (`2026-12-14T08:00:00Z`) |
+| `.job_id` | The job's id, or null when the alert is not about a job |
+| `.job_label` | The job's short name (empty when there is none) |
+| `.job_type` | `cron`, `anacron`, `run-parts`, `timer` or `push` |
+| `.schedule` | The cron expression or timer schedule |
+| `.status` | The run's status: `success`, `failed`, `missed`, `running`, `unknown` (empty without a run) |
+| `.exit_code` | The run's exit code, or null |
+| `.started_at`, `.ended_at` | RFC 3339 in UTC, or empty |
+| `.duration_ms` | The run's duration in milliseconds, or null |
+| `.duration` | The same, readable: `1m35s` (empty without one) |
+| `.digest` | The [weekly digest](#weekly-digest)'s figures, null for other events |
+
+`.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
+`silenced`, and three lists: `top_failing` (`job_id`, `job_label`, `host`,
+`failures`), `slowest` (`job_id`, `job_label`, `host`, `longest_ms`,
+`longest`, `median_ms`, `median`) and `offline_hosts` (`host_id`, `host`,
+`times`). A channel that receives both alerts and the digest guards it:
+`{{with .digest}}{{.runs}}{{else}}0{{end}}`.
+
+Numbers and null print as they are, so `"code": {{json .exit_code}}` gives
+`"code": 1` or `"code": null`.
+
+### Functions
+
+| Function | Does |
+|---|---|
+| `json` | Encodes a value as JSON: `{{json .title}}` gives `"backup failed on db-1"` |
+| `upper`, `lower` | Changes the case of a string: `{{upper .event}}` |
+| `default` | A value, or a fallback when it is empty, 0 or null: `{{default "none" .job_label}}` |
+
+The usual template actions work: `if`, `else`, `with`, variables
+(`{{$host := .host}}`), `eq`, `ne`, `lt`, `gt`, `and`, `or`, `not`, `len`,
+`index`, `print`, `urlquery`, and `range` over the digest's three lists
+(10 items each at most):
+
+```
+{{range .digest.top_failing}}{{.job_label}}: {{.failures}}
+{{end}}
+```
+
+Inside a `range` (and its `else`), `.` is the item and `$` the whole data:
+`{{$.server_url}}`. A `range` cannot contain another `range`, a `with` or a
+variable, and does not take variables itself (`{{range $i, $x := …}}`).
+
+:::
+
+A template only sees these fields: nothing of the server, the database or
+the job's command (which may hold secrets) is reachable. `define`,
+`template`, `block`, `call` and `printf` are refused, and so is a `range`
+over anything else. Templates are 16 KB at most, their result 64 KB, and a
+rendering that takes more than a second is given up (and nothing is sent).
+
+With a signing `secret`, the rendered body is what is signed.
+
+## Weekly digest
+
+A channel can also receive a **weekly digest**: tick **Weekly digest** in its
+events (off by default, for new channels and existing ones). It sums up the
+past 7 days:
+
+- the number of runs, failed runs and missed runs;
+- the jobs that failed most (5 at most);
+- the slowest jobs, by their longest run of the week, with their median
+  (5 at most);
+- the hosts that went offline, and how many times (10 at most);
+- the alerts raised during a silence, and so not sent.
+
+A week where nothing went wrong says so in one line. Email gets the text,
+Discord and Slack the same with bold headings, the other push services plain
+text (Pushover's is cut at 1024 characters), the generic webhook its usual
+JSON with a `digest` object (see the [API reference](./api.md)) or your
+[template](#custom-webhook-bodies) with the `.digest` fields.
+
+**Settings → Server → Weekly digest** chooses the day and hour (Monday at
+08:00 by default) and the time zone (UTC by default). The digest is sent at
+most once per week, even across restarts: if the server was stopped at that
+time, it is sent when it comes back, within a day; later than that, that
+week's digest is skipped. **Send now** sends the digest of the past 7 days to
+the subscribed channels at once, as a test, and says which ones failed; it
+does not count as the week's digest.
 
 ## Avoiding noise
 

@@ -43,6 +43,17 @@ func TestRenderTemplate(t *testing.T) {
 		`{"text": {{json (print .title "\n" .url)}}}`,
 		`{"runs": {{with .digest}}{{.runs}}{{else}}0{{end}}}`,
 		`{"job": {{json (default "none" .job_label)}}, "event": {{json (upper .event)}}, "code": {{json .exit_code}}}`,
+		// docs/home-assistant.md
+		`{
+  "event": {{json .event}},
+  "critical": {{if or (eq .event "failure") (eq .event "host_offline")}}true{{else}}false{{end}},
+  "title": {{json .title}},
+  "message": {{json .message}},
+  "job": {{json .job_label}},
+  "host": {{json .host}},
+  "exit_code": {{json .exit_code}},
+  "link": {{json .url}}
+}`,
 	} {
 		if _, err := RenderTemplate(src, "", m); err != nil {
 			t.Errorf("%s: %v", src, err)

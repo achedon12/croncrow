@@ -282,6 +282,8 @@ seconds per check, or past the run limits.
 | PUT | `/api/channels/{id}` | `Channel` | `Channel` |
 | DELETE | `/api/channels/{id}` | | `204` |
 | POST | `/api/channels/{id}/test` | | `204`, or `502` `{"error"}` with a generic message |
+| POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
+| POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
@@ -306,9 +308,11 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
-`config` by type: email `{"to"}` (comma separated; SMTP comes from the server
-configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled"}`.
+`digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
+opt in to. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
+(see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; ntfy
 `{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
 pushover `{"token","user_key"}`. Secrets (`secret`, `token`, `user_key`)
@@ -321,10 +325,30 @@ returned keeps the stored one; any other URL containing `••••` is refuse
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
 mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
 masked value is kept when the channel's type changes.
-Channels also return `created_at`, `last_sent_at` and `last_error`.
+Channels also return `created_at`, `last_sent_at` and `last_error`. A config
+value is 2048 characters at most (a `template` 16 KB, `headers` 8 KB), and
+a channel's body 48 KB; longer values are refused (`400`).
 
-Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
-with a `secret`, the body is signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
+Generic webhooks receive
+`{"event","title","message","host","job","url","time"}`, plus, when the alert
+is about a job or a run, `"job_id"`, `"job_type"`, `"schedule"`, `"status"` (of
+the run), `"exit_code"`, `"started_at"`, `"ended_at"` and `"duration_ms"`
+(`job` is the job's label; absent fields do not apply). The weekly digest has
+`"event": "digest"` and a `"digest"` object:
+
+```json
+{
+  "from": "2026-12-07T08:00:00Z", "to": "2026-12-14T08:00:00Z",
+  "runs": 1204, "failures": 4, "missed": 1, "silenced": 2,
+  "top_failing": [{"job_id": 12, "job_label": "backup", "host": "db-1", "failures": 3}],
+  "slowest": [{"job_id": 7, "job_label": "vacuum", "host": "db-1", "longest_ms": 3720000, "median_ms": 2400000}],
+  "offline_hosts": [{"host_id": 3, "host": "web-2", "times": 2}]
+}
+```
+
+`runs` counts the runs started in the period (failed ones included, missed
+ones not); `host` is empty for a push check. With a `secret`, the body is
+signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
@@ -340,6 +364,39 @@ fd00:ec2::254. Loopback is refused unless `CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`
 their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
 Redirects are not followed. Alert texts never contain the job's command (it may
 hold secrets): they carry the label, host, schedule and a link to the job.
+
+#### Custom webhook bodies
+
+A generic webhook with a `template` sends it rendered instead of the JSON
+above (see [Alerts](./alerts.md#custom-webhook-bodies) for the fields and
+functions). `content_type` defaults to `application/json`; when it is JSON
+(`application/json` or `+json`) the rendered body must be valid JSON. A
+`content_type` without a `template` is refused. `headers` holds one
+`Name: value` per line: at most 20, names made of token characters, values of
+1 to 1024 characters without control characters, no name twice, and not
+`Host`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`,
+`Keep-Alive`, `TE`, `Trailer`, `Upgrade`, `Expect`, `Proxy-*` or
+`X-Croncrow-Signature`. Header values are returned masked
+(`"Authorization: ••••"`); a header sent back with `••••` as its value keeps
+the stored one (`400` when there is none, or when the URL's host changed).
+Error messages name a header, never its value.
+
+Saving checks the template's rules (no `define`, `block`, `template`, `call`
+or `printf`; one `range` level, only over `.digest.top_failing`,
+`.digest.slowest` or `.digest.offline_hosts`, with no `range`, `with` or
+variable inside it), renders it with sample data of `test` and of every event
+of the channel, and answers `400` with the error. Templates are 16 KB at
+most; each digest list holds 10 items at most; rendering is given up past
+64 KB of output or one second. A template that fails
+when sending is reported like a delivery error:
+`delivery failed (body template: …)` in `last_error` and from the test route.
+`POST /api/channels/preview` renders a template with sample data of `event`
+(`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
+`digest`, `test`).
+
+`POST /api/digest/send` sends the digest of the past 7 days at once to every
+enabled channel subscribed to it, and returns how many got it and which
+failed (with a generic message). It does not count as the week's digest.
 
 ### Anonymous statistics
 
@@ -400,11 +457,15 @@ public URL setting, or the request's origin.
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
-`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0}`.
+`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0,
+"digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC"}`.
 `slow_factor` is the default factor of unusually slow runs (`0`: off, the
-default; or 1.5 to 100).
-Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`
-(read only). Defaults come from the environment (see Configuration);
+default; or 1.5 to 100). The weekly digest is sent on `digest_weekday` (`0`
+Sunday to `6` Saturday; Monday by default) at `digest_hour` (0 to 23; 8 by
+default) in `digest_timezone` (an IANA zone; UTC by default).
+Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`,
+`digest_next_at` and `digest_last_sent_at` (`null` before the first one), read
+only. Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
 request's own address is used.
 

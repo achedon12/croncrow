@@ -38,6 +38,7 @@ What Croncrow defends against, and how:
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
 | A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
+| An admin writing a webhook body template, or whoever takes over that account | read server data or the jobs' commands through the template, or make it loop or grow without end | templates only see a flat set of documented fields; no `call`, `printf`, `define` or `template`; one `range` level, only over the digest's lists (10 items), with no `range`, `with` or variable inside; output capped at 64 KB, rendering given up after 1 second whether it writes or not; header values masked like the other secrets |
 | A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
@@ -307,6 +308,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Accepted run start times | from the retention period ago to 1 day ahead; an end never before its start, never in the future | fixed |
 | Problem notifications per job | one per 15 minutes, then a "flapping" summary | `CRONCROW_ALERT_THROTTLE_MINUTES` (`0`: every change) |
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
+| Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
