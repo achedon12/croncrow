@@ -18,8 +18,8 @@ import (
 type Entry struct {
 	ID         string // journal cursor, or a hash of the syslog line
 	Time       time.Time
-	Identifier string // SYSLOG_IDENTIFIER / syslog tag
-	PID        string
+	Identifier string // SYSLOG_IDENTIFIER / syslog tag (client supplied)
+	PID        string // _PID for journal entries (trusted), syslog tag pid otherwise
 	Message    string
 	// Journal-only fields.
 	Unit        string // UNIT / USER_UNIT: unit a PID 1 message is about
@@ -29,6 +29,15 @@ type Entry struct {
 	ExitStatus  string // EXIT_STATUS
 	UnitResult  string // UNIT_RESULT
 	JobResult   string // JOB_RESULT
+
+	// Trusted is true for journal entries, whose underscore fields are
+	// set by journald itself and cannot be forged by the logging process.
+	// Plain syslog lines are never trusted: any local user can write one
+	// with logger(1).
+	Trusted   bool
+	UID       string // _UID
+	Comm      string // _COMM
+	Transport string // _TRANSPORT
 }
 
 // Well-known systemd catalog message ids.
@@ -60,12 +69,13 @@ func ParseJournalJSON(line []byte) (Entry, error) {
 		ExitStatus:  get("EXIT_STATUS"),
 		UnitResult:  get("UNIT_RESULT"),
 		JobResult:   get("JOB_RESULT"),
+		Trusted:     true,
+		UID:         get("_UID"),
+		Comm:        get("_COMM"),
+		Transport:   get("_TRANSPORT"),
 	}
 	if e.Unit == "" {
 		e.Unit = get("USER_UNIT")
-	}
-	if e.PID == "" {
-		e.PID = get("SYSLOG_PID")
 	}
 	us, err := strconv.ParseInt(get("__REALTIME_TIMESTAMP"), 10, 64)
 	if err != nil {
@@ -118,6 +128,11 @@ func ReadJournal(r io.Reader, fn func(Entry)) error {
 
 var syslogRe = regexp.MustCompile(`^(?:([A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2})|(\d{4}-\d{2}-\d{2}T\S+))\s+(\S+)\s+([^\s\[:]+)(?:\[(\d+)\])?:\s?(.*)$`)
 
+// ParseSyslogLine parses a syslog line into an untrusted Entry. Syslog
+// input cannot be authenticated: the tag and pid are chosen by whoever
+// wrote the line, so runs read from syslog files are best effort and can be
+// forged by local users. The journal is preferred whenever it exists.
+//
 // ParseSyslogLine parses a traditional (RFC 3164) or high precision
 // (RFC 3339) syslog line. Traditional timestamps have no year: the one
 // that puts the line closest before now is chosen.

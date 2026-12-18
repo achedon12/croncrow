@@ -139,15 +139,15 @@ func TestTrackerJournal(t *testing.T) {
 func TestTrackerStreamsOutputAndCaps(t *testing.T) {
 	tr := NewTracker(NewIndex(jobsFixture()))
 	tr.MaxOutput = 20
-	start := Entry{ID: "1", Time: time.Unix(100, 0), Identifier: "systemd", PID: "1", Unit: "certbot.service", MessageID: msgUnitStarting}
+	start := Entry{ID: "1", Time: time.Unix(100, 0), Trusted: true, UID: "0", Comm: "systemd", Identifier: "systemd", PID: "1", Unit: "certbot.service", MessageID: msgUnitStarting}
 	tr.Feed(start)
-	tr.Feed(Entry{ID: "2", Time: time.Unix(101, 0), Identifier: "certbot", SystemdUnit: "certbot.service", Message: "0123456789"})
+	tr.Feed(Entry{ID: "2", Time: time.Unix(101, 0), Trusted: true, PID: "99", Identifier: "certbot", SystemdUnit: "certbot.service", Message: "0123456789"})
 	first := tr.Drain()
 	if len(first) != 2 || first[1].Output != "0123456789\n" {
 		t.Fatalf("first drain = %+v", first)
 	}
-	tr.Feed(Entry{ID: "3", Time: time.Unix(102, 0), Identifier: "certbot", SystemdUnit: "certbot.service", Message: "abcdefghijklmnop"})
-	tr.Feed(Entry{ID: "4", Time: time.Unix(103, 0), Identifier: "systemd", PID: "1", Unit: "certbot.service", Message: "certbot.service: Deactivated successfully."})
+	tr.Feed(Entry{ID: "3", Time: time.Unix(102, 0), Trusted: true, PID: "99", Identifier: "certbot", SystemdUnit: "certbot.service", Message: "abcdefghijklmnop"})
+	tr.Feed(Entry{ID: "4", Time: time.Unix(103, 0), Trusted: true, Identifier: "systemd", PID: "1", Unit: "certbot.service", Message: "certbot.service: Deactivated successfully."})
 	second := tr.Drain()
 	if len(second) != 1 {
 		t.Fatalf("second drain = %+v", second)
@@ -270,5 +270,51 @@ func TestCronKeyTruncatedAndAmbiguous(t *testing.T) {
 	}
 	if len(ix.Units()) != 0 {
 		t.Error("no units expected")
+	}
+}
+
+func TestForgedJournalEntriesIgnored(t *testing.T) {
+	f, err := os.Open("testdata/journal-forged.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var entries []Entry
+	if err := ReadJournal(f, func(e Entry) { entries = append(entries, e) }); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 6 {
+		t.Fatalf("got %d entries", len(entries))
+	}
+	for _, e := range entries {
+		if !e.Trusted {
+			t.Fatal("journal entries must be marked trusted")
+		}
+		if e.PID == "1" {
+			t.Errorf("SYSLOG_PID must not replace _PID: %+v", e)
+		}
+		if k := Classify(e).Kind; k != KindNone && k != KindUnitOutput {
+			t.Errorf("forged entry %q classified as %d", e.Message, k)
+		}
+	}
+	tr := NewTracker(NewIndex(jobsFixture()))
+	// A real certbot run is in progress: forged lifecycle lines must not end it.
+	tr.Feed(Entry{ID: "real", Time: time.Unix(1797599990, 0), Trusted: true, PID: "1", UID: "0", Comm: "systemd", Unit: "certbot.service", MessageID: msgUnitStarting})
+	for _, e := range entries {
+		tr.Feed(e)
+	}
+	runs := tr.Drain()
+	if len(runs) != 1 || runs[0].EndedAt != nil {
+		t.Fatalf("forged entries produced runs: %+v", runs)
+	}
+}
+
+func TestSyslogEntriesAreUntrusted(t *testing.T) {
+	e, ok := ParseSyslogLine("Dec 18 10:17:01 h CRON[1]: (root) CMD (x)", time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC), time.UTC)
+	if !ok || e.Trusted {
+		t.Fatalf("syslog entry = %+v", e)
+	}
+	if Classify(e).Kind != KindCronStart {
+		t.Fatal("syslog cron line must still be classified (best effort)")
 	}
 }

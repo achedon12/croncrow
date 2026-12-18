@@ -54,8 +54,30 @@ func isCronIdent(id string) bool {
 	return false
 }
 
+func isCronComm(comm string) bool {
+	switch comm {
+	case "cron", "crond", "CROND":
+		return true
+	}
+	return false
+}
+
+// For journal entries, only the fields journald sets itself are believed:
+// unit lifecycle messages must come from PID 1, cron lines from a root
+// cron process, run-parts and anacron lines from root.
+func trustedCron(e Entry) bool {
+	return !e.Trusted || (e.UID == "0" && isCronComm(e.Comm))
+}
+
+func trustedRoot(e Entry) bool {
+	return !e.Trusted || e.UID == "0"
+}
+
 func isSystemdIdent(e Entry) bool {
-	return e.Identifier == "systemd" || (e.PID == "1" && e.Unit != "")
+	if e.Trusted {
+		return e.PID == "1" && e.Unit != ""
+	}
+	return e.Identifier == "systemd"
 }
 
 // Classify recognises the entries Croncrow cares about.
@@ -63,7 +85,7 @@ func Classify(e Entry) Event {
 	ev := Event{Entry: e}
 	msg := strings.TrimRight(e.Message, "\r\n")
 	switch {
-	case isCronIdent(e.Identifier):
+	case isCronIdent(e.Identifier) && trustedCron(e):
 		if m := cronCmdRe.FindStringSubmatch(msg); m != nil {
 			ev.User, ev.Command = m[1], m[3]
 			if m[2] == "CMD" {
@@ -75,7 +97,7 @@ func Classify(e Entry) Event {
 			ev.Kind, ev.User, ev.Command = KindCronStart, m[1], m[2]
 		}
 		return ev
-	case e.Identifier == "run-parts":
+	case e.Identifier == "run-parts" && trustedRoot(e):
 		if m := runPartsRe.FindStringSubmatch(msg); m != nil {
 			ev.Dir, ev.Command = m[1], m[3]
 			if m[2] == "starting" {
@@ -85,7 +107,7 @@ func Classify(e Entry) Event {
 			}
 		}
 		return ev
-	case e.Identifier == "anacron":
+	case e.Identifier == "anacron" && trustedRoot(e):
 		if m := anacronRe.FindStringSubmatch(msg); m != nil {
 			ev.Command = m[1]
 			if m[2] == "started" {
@@ -102,7 +124,7 @@ func Classify(e Entry) Event {
 		return ev
 	case isSystemdIdent(e):
 		return classifyUnit(ev, msg)
-	case e.SystemdUnit != "":
+	case e.Trusted && e.SystemdUnit != "" && e.PID != "1":
 		ev.Kind = KindUnitOutput
 		ev.Unit = e.SystemdUnit
 		return ev
