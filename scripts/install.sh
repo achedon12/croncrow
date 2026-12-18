@@ -31,6 +31,7 @@ TOKEN_FILE=""
 INSECURE=""
 INSECURE_HTTP=""
 NO_EDITS=""
+SELF_UPDATE=""
 HOSTNAME_OVERRIDE=""
 LOCAL_BINARY=""
 FORCE_REGISTER=""
@@ -52,6 +53,9 @@ Options:
                         (testing only: the checksums still have to match)
   --no-crontab-edits    never let the server change crontabs (no full tracking)
   --hostname NAME       name to report instead of the system hostname
+  --self-update         let admins update the agent from Croncrow
+                        (self_update: true; the binary is then writable
+                        by the service)
   --version X.Y.Z       agent version to install (default: the server's)
   --binary PATH         install this local binary instead of downloading
   --force-register      register again even if a configuration exists
@@ -67,6 +71,7 @@ while [ $# -gt 0 ]; do
 		--insecure-http) INSECURE=1; INSECURE_HTTP=1; shift ;;
 		--no-crontab-edits) NO_EDITS=1; shift ;;
 		--hostname) HOSTNAME_OVERRIDE="${2:-}"; shift 2 ;;
+		--self-update) SELF_UPDATE=1; shift ;;
 		--version) VERSION="${2:-}"; shift 2 ;;
 		--binary) LOCAL_BINARY="${2:-}"; shift 2 ;;
 		--force-register) FORCE_REGISTER=1; shift ;;
@@ -177,6 +182,7 @@ if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
 	[ -n "$INSECURE" ] && set -- "$@" --insecure
 	[ -n "$NO_EDITS" ] && set -- "$@" --no-crontab-edits
 	[ -n "$HOSTNAME_OVERRIDE" ] && set -- "$@" --hostname "$HOSTNAME_OVERRIDE"
+	[ -n "$SELF_UPDATE" ] && set -- "$@" --self-update
 	# The token goes through the environment of this one command only.
 	CRONCROW_TOKEN="$TOKEN" "$BIN_PATH" "$@"
 else
@@ -240,6 +246,16 @@ CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER 
 [Install]
 WantedBy=multi-user.target
 UNIT
+	# Self-update writes the new binary next to the current one: the only
+	# change to the sandbox above, and only when the configuration asks.
+	DROPIN_DIR="/etc/systemd/system/croncrow-agent.service.d"
+	if grep -Eq '^self_update:[[:space:]]*true[[:space:]]*$' "$CONFIG_PATH" 2>/dev/null; then
+		install -d -m 0755 "$DROPIN_DIR"
+		printf '%s\n' '[Service]' '# Written by install.sh: self_update is on in /etc/croncrow/agent.yml.' \
+			'ReadWritePaths=/usr/local/bin' > "$DROPIN_DIR/self-update.conf"
+	else
+		rm -f "$DROPIN_DIR/self-update.conf"
+	fi
 	systemctl daemon-reload
 	systemctl enable croncrow-agent >/dev/null 2>&1
 	systemctl restart croncrow-agent
