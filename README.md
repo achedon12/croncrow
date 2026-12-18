@@ -56,9 +56,15 @@ to touch a single job:
   working), and one click reverts it.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
-  ntfy), or as notifications on your phone through the installable app, with
+  Microsoft Teams, Mattermost, ntfy), or as notifications on your phone through the installable app, with
   an opt-in weekly digest. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
+- ⌨️ **Command line and configuration as code.** `croncrow jobs`,
+  `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API
+  token, and the whole alerting configuration in a YAML file you keep in git:
+  `croncrow config diff` and `croncrow config apply`. See the
+  [command-line client](docs/cli.md) and
+  [configuration as code](docs/config-as-code.md).
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.
@@ -175,7 +181,8 @@ Details, and Cronboard too, in [how it compares](docs/comparison.md).
 The [documentation website](https://achedon12.github.io/croncrow/) covers
 [getting started](docs/getting-started.md), [the agent](docs/agent.md) (what it
 reads, its permissions, and exactly what each cron daemon logs),
-[alerts](docs/alerts.md), the [security model](docs/security.md),
+[alerts](docs/alerts.md), the [command-line client](docs/cli.md),
+[configuration as code](docs/config-as-code.md), the [security model](docs/security.md),
 [reverse proxies](docs/reverse-proxy.md), [upgrading](docs/upgrading.md) and
 the [FAQ](docs/faq.md). The design is in [docs/architecture.md](docs/architecture.md).
 

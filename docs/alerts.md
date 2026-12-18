@@ -34,7 +34,22 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 | **Generic JSON** | Your own scripts, an automation tool, anything that accepts JSON. |
 | **Discord** | A Discord channel's webhook URL (*Channel settings → Integrations → Webhooks*). |
 | **Slack** | A Slack incoming webhook URL. |
+| **Microsoft Teams** | A Teams **Workflows** webhook: in the channel, *Workflows → Post to a channel when a webhook request is received*, then copy the URL. Croncrow posts an Adaptive Card. |
+| **Mattermost** | A Mattermost incoming webhook URL (*Integrations → Incoming Webhooks*). Optionally a channel to post to instead of the webhook's own, and the name the posts show. |
 | **ntfy** | A topic on [ntfy.sh](https://ntfy.sh) or on your own ntfy server, for push notifications on a phone. |
+
+Microsoft has retired the old **Office 365 connectors** of Teams (incoming
+webhook URLs on `webhook.office.com`): Croncrow refuses them. Create a
+Workflows webhook instead, as above; its URL is on `logic.azure.com` or
+`environment.api.powerplatform.com`.
+
+Teams and Mattermost messages carry the title, the details, and buttons or
+links to the job, the incident and its acknowledgement link, like the other
+chat channels. Their text can be your own: a **message template** written with
+the same fields and functions as [custom webhook bodies](#custom-webhook-bodies),
+rendered as plain text, with a preview. Their webhook URL is the credential:
+it is never shown again once saved (only its host), never logged, and is kept
+when you edit the channel without retyping it.
 
 The generic JSON payload is described in the [API reference](./api.md). A
 generic webhook can send a body of your own instead: see
