@@ -2,7 +2,7 @@ import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { Job, JobFilters, Run } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, ReportFilters, Run, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Runs shown as ticks on a job row. */
@@ -10,6 +10,8 @@ export const STRIP_RUNS = 20
 /** Runs plotted on a job's page. */
 export const CHART_RUNS = 40
 export const ALERTS_PER_PAGE = 25
+export const INCIDENTS_PER_PAGE = 20
+export const AUDIT_PER_PAGE = 50
 
 export const keys = {
   setup: ['setup'] as const,
@@ -41,6 +43,16 @@ export const keys = {
   pushKey: ['push', 'key'] as const,
   pushDevices: ['push', 'devices'] as const,
   allPushDevices: ['push', 'all-devices'] as const,
+  incidents: ['incidents'] as const,
+  incidentList: (filters: IncidentFilters) => ['incidents', 'list', filters] as const,
+  incident: (id: number) => ['incidents', id] as const,
+  escalations: ['escalations'] as const,
+  report: (filters: ReportFilters) => ['reports', filters] as const,
+  audit: (filters: AuditFilters) => ['audit', filters] as const,
+  search: (q: string, scope: SearchScope) => ['search', scope, q] as const,
+  storage: ['storage'] as const,
+  backups: ['backups'] as const,
+  statusPages: ['status-pages'] as const,
 }
 
 const LIVE = 30_000
@@ -68,8 +80,12 @@ export const useJob = (id: number) =>
   useQuery({
     queryKey: keys.job(id),
     queryFn: () => api.job(id),
-    // While the agent applies a full-tracking change, check more often.
-    refetchInterval: (query) => (query.state.data?.full_tracking_pending ? 5_000 : LIVE),
+    // While the agent applies a full-tracking change or picks up a run-now request, check more often.
+    refetchInterval: (query) => {
+      const runNow = query.state.data?.run_now
+      if (runNow && (runNow.state === 'pending' || (runNow.state === 'started' && !runNow.done_at))) return 3_000
+      return query.state.data?.full_tracking_pending ? 5_000 : LIVE
+    },
   })
 export const useJobRuns = (id: number, page: number) =>
   useQuery({
@@ -121,6 +137,32 @@ export const useScheduleWarnings = (schedule: string, timezone: string) =>
 export const usePushKey = (enabled = true) => useQuery({ queryKey: keys.pushKey, queryFn: api.pushKey, staleTime: Infinity, enabled })
 export const usePushDevices = () => useQuery({ queryKey: keys.pushDevices, queryFn: api.pushDevices })
 export const useAllPushDevices = (enabled = true) => useQuery({ queryKey: keys.allPushDevices, queryFn: api.allPushDevices, enabled })
+export const useIncidents = (filters: IncidentFilters) =>
+  useQuery({
+    queryKey: keys.incidentList(filters),
+    queryFn: () => api.incidents(filters, INCIDENTS_PER_PAGE),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  })
+export const useIncident = (id: number) => useQuery({ queryKey: keys.incident(id), queryFn: () => api.incident(id), refetchInterval: LIVE })
+export const useEscalations = () => useQuery({ queryKey: keys.escalations, queryFn: api.escalations })
+export const useReport = (filters: ReportFilters) =>
+  useQuery({ queryKey: keys.report(filters), queryFn: () => api.report(filters), placeholderData: keepPreviousData, staleTime: 60_000 })
+export const useAudit = (filters: AuditFilters, enabled = true) =>
+  useQuery({ queryKey: keys.audit(filters), queryFn: () => api.audit(filters, AUDIT_PER_PAGE), placeholderData: keepPreviousData, enabled })
+/** A search; nothing is asked for an empty query. */
+export const useSearch = (q: string, scope: SearchScope) =>
+  useQuery({
+    queryKey: keys.search(q, scope),
+    queryFn: () => api.search(q, scope, scope === 'output' || scope === 'all' ? 50 : undefined),
+    enabled: q !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  })
+export const useStorage = () => useQuery({ queryKey: keys.storage, queryFn: api.storage })
+export const useBackups = (enabled = true) => useQuery({ queryKey: keys.backups, queryFn: api.backups, enabled })
+export const useStatusPages = () => useQuery({ queryKey: keys.statusPages, queryFn: api.statusPages })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

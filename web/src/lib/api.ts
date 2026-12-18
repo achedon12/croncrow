@@ -1,4 +1,24 @@
 import type {
+  AuditEntry,
+  AuditFilters,
+  Backup,
+  CleanResult,
+  EscalationInput,
+  EscalationRule,
+  Incident,
+  IncidentEvent,
+  IncidentFilters,
+  Report,
+  ReportFilters,
+  ReportGroup,
+  RetentionRule,
+  RetentionRuleInput,
+  RunNowState,
+  SearchResult,
+  SearchScope,
+  StatusPage,
+  StatusPageInput,
+  Storage,
   Alert,
   ApiToken,
   AuthMethods,
@@ -39,11 +59,14 @@ import type {
 /** An error answered by the server (`{"error": "message"}` with a 4xx/5xx status). */
 export class ApiError extends Error {
   readonly status: number
+  /** Seconds to wait before trying again, from Retry-After (429 answers). */
+  readonly retryAfter: number | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -132,7 +155,8 @@ export async function request<T>(method: string, path: string, body?: unknown, q
       csrfToken = null
       unauthorizedHandler?.()
     }
-    throw new ApiError(response.status, message)
+    const retry = Number(response.headers.get('Retry-After'))
+    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null)
   }
 
   if (response.status === 204 || response.headers.get('Content-Length') === '0') return undefined as T
@@ -232,6 +256,63 @@ export const api = {
   stats: () => request<StatsState>('GET', '/api/stats'),
   setStats: (enabled: boolean) => request<StatsState>('PUT', '/api/stats', { enabled }),
   dismissStats: () => request<undefined>('POST', '/api/stats/dismiss'),
+
+  runNow: (id: number) => request<{ state: RunNowState; instruction_id: number }>('POST', `/api/jobs/${id}/run`),
+
+  incidents: (filters: IncidentFilters, perPage: number) =>
+    request<Paginated<Incident>>('GET', '/api/incidents', undefined, {
+      status: filters.status,
+      q: filters.q,
+      tag: filters.tag,
+      page: filters.page,
+      per_page: perPage,
+    }),
+  incident: (id: number) => request<Incident>('GET', `/api/incidents/${id}`),
+  ackIncident: (id: number) => request<Incident>('POST', `/api/incidents/${id}/ack`),
+  resolveIncident: (id: number, note?: string) => request<Incident>('POST', `/api/incidents/${id}/resolve`, note ? { note } : {}),
+  addIncidentNote: (id: number, text: string) => request<IncidentEvent>('POST', `/api/incidents/${id}/notes`, { text }),
+
+  escalations: () => request<EscalationRule[]>('GET', '/api/escalations'),
+  createEscalation: (body: EscalationInput) => request<EscalationRule>('POST', '/api/escalations', body),
+  updateEscalation: (id: number, body: EscalationInput) => request<EscalationRule>('PUT', `/api/escalations/${id}`, { ...body, id }),
+  deleteEscalation: (id: number) => request<undefined>('DELETE', `/api/escalations/${id}`),
+
+  report: (filters: ReportFilters) => request<Report>('GET', '/api/reports', undefined, { days: filters.days, tag: filters.tag, host: filters.host }),
+  reportCsvUrl: (filters: ReportFilters, group: ReportGroup) => {
+    const params = new URLSearchParams({ days: String(filters.days) })
+    if (filters.tag) params.set('tag', filters.tag)
+    if (filters.host) params.set('host', String(filters.host))
+    params.set('group', group)
+    return `/api/reports.csv?${params.toString()}`
+  },
+
+  audit: (filters: AuditFilters, perPage: number) =>
+    request<Paginated<AuditEntry>>('GET', '/api/audit', undefined, {
+      q: filters.q,
+      action: filters.action,
+      from: filters.from,
+      to: filters.to,
+      page: filters.page,
+      per_page: perPage,
+    }),
+
+  search: (q: string, scope: SearchScope = 'all', limit?: number) => request<SearchResult>('GET', '/api/search', undefined, { q, scope, limit }),
+
+  storage: () => request<Storage>('GET', '/api/storage'),
+  cleanStorage: (vacuum: boolean) => request<CleanResult>('POST', '/api/storage/clean', { vacuum }),
+  createRetentionRule: (body: RetentionRuleInput) => request<RetentionRule>('POST', '/api/retention-rules', body),
+  deleteRetentionRule: (id: number) => request<undefined>('DELETE', `/api/retention-rules/${id}`),
+
+  backups: () => request<Backup[]>('GET', '/api/backups'),
+  createBackup: () => request<Backup>('POST', '/api/backups'),
+  deleteBackup: (name: string) => request<undefined>('DELETE', `/api/backups/${encodeURIComponent(name)}`),
+  backupUrl: (name: string) => `/api/backups/${encodeURIComponent(name)}`,
+
+  statusPages: () => request<StatusPage[]>('GET', '/api/status-pages'),
+  createStatusPage: (body: StatusPageInput) => request<StatusPage>('POST', '/api/status-pages', body),
+  updateStatusPage: (id: number, body: StatusPageInput) => request<StatusPage>('PUT', `/api/status-pages/${id}`, body),
+  rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
+  deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
 
   settings: () => request<Settings>('GET', '/api/settings'),
   updateSettings: (body: SettingsInput) => request<Settings>('PUT', '/api/settings', body),
