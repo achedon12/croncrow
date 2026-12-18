@@ -27,6 +27,10 @@ always run on their own at startup; back up the data folder first all the same.
   taking more than N times the median of the last 20, off by default, set in
   Settings and per job). The job's page shows the median duration and warns
   while a run overruns.
+- **Silences** (maintenance windows): mute the notifications of a job, a host
+  or everything for an hour, four hours, a day, until a chosen time, or every
+  week at set days and times. Alerts are still recorded, tagged silenced; a
+  banner shows while a silence is active.
 
 ### Upgrading
 

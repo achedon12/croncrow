@@ -198,7 +198,8 @@ seconds per check, or past the run limits.
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
-plus `title` and `run_id`. Failure and missed alerts are raised when a job
+plus `title`, `run_id` and `silenced` (true when it was raised during a
+[silence](#silences) and not sent). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -245,6 +246,29 @@ fd00:ec2::254. Loopback is refused unless `CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`
 their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
 Redirects are not followed. Alert texts never contain the job's command (it may
 hold secrets): they carry the label, host, schedule and a link to the job.
+
+### Silences
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/silences` | | `[Silence]` (not paginated) |
+| POST | `/api/silences` | see below | `201` `Silence` |
+| DELETE | `/api/silences/{id}` | | `204`, ends it now |
+
+A silence mutes notifications (alerts are still recorded, with
+`silenced: true`). Body: `{"scope":"all"|"host"|"job","host_id"?,"job_id"?,"reason"?}`
+and either a one-off window, `"duration_minutes"` (1 to 527040) or
+`"ends_at"` (at most a year ahead), with an optional future `"starts_at"`; or
+a weekly one, `"weekly":{"days":[0…6],"start":"HH:MM","duration_minutes",
+"timezone"}` (days from 0 = Sunday, duration 1 to 10080 minutes, an IANA time
+zone, UTC by default). A host silence covers the host's own alerts and those
+of its jobs. `reason` is at most 200 characters; a server holds at most 200
+silences (`409`).
+
+`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"reason",
+"starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
+"created_at"}`: `window_start` and `window_end` are the window open now, or the
+next one (`null` once `ended`).
 
 ### Agents and enrollment
 

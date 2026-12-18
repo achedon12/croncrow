@@ -73,3 +73,23 @@ subscribed to **Slow or overrunning runs**; channels that sent failures
 before 0.2.0 were subscribed to them when upgrading. Within the throttle
 window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
 notification, a new one is recorded in the alerts list but not sent.
+
+## Silences
+
+Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
+a database migrated overnight makes its backups fail. A **silence** (a
+maintenance window) mutes the notifications of one job, one host (its own
+alerts and its jobs'), or everything:
+
+- **for a while**, from now: 1 hour, 4 hours, 24 hours, or until a date and
+  time of your choice (a start later than now plans it ahead);
+- **every week**: on the days you choose, from a time of day, for a number
+  of minutes or hours, in a time zone (for example every Sunday from 02:00
+  to 04:00, Europe/Paris, for the weekly maintenance of a database).
+
+Alerts raised during a silence are still recorded in the **Alerts** list,
+tagged *silenced*, but are not sent. While a silence is active, every page
+shows a banner, and the pages of a silenced job or host say so. Create one
+under **Alerts → Silences**, or from a job's or host's page; delete it to end
+it early. A one-off silence is removed a day after it ends; a server holds at
+most 200 silences.
