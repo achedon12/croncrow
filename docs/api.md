@@ -78,7 +78,10 @@ human name (timer unit, script name, or the first words of the command).
 `Host`:
 `{"id","hostname","os","kernel","arch","timezone","agent_version","log_source",
 "allow_crontab_edits","status":"online"|"offline","last_seen_at","job_count","failing_count"}`,
-plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
+plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
+`agent_outdated` (the agent's version is older than the server's; never for a
+development build) with, then, `upgrade_command`: the one-line command that
+reruns the installer on the host to upgrade it.
 
 ### Jobs
 
