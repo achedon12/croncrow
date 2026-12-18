@@ -401,3 +401,221 @@ func TestNotificationQueueIsFairAndNeverSilent(t *testing.T) {
 		t.Fatalf("alerts = %+v", alerts)
 	}
 }
+
+func TestMissedPushChecks(t *testing.T) {
+	e := setup(t)
+	every, err := e.s.CreatePushCheck(ctx, store.PushCheck{Name: "k8s backup", PeriodSeconds: 3600, GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daily, err := e.s.CreatePushCheck(ctx, store.PushCheck{Name: "ci nightly", Schedule: "0 * * * *", GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := e.now.Add(-5 * time.Hour)
+	e.exec(t, `UPDATE jobs SET first_seen_at = ?, checked_until = ?`, start.Unix(), start.Unix())
+	// Never pinged: nothing is expected yet.
+	e.m.CheckMissed(ctx)
+	if r := e.runs(t, every); len(r) != 0 {
+		t.Fatalf("a new check got runs: %+v", r)
+	}
+	ping := func(j *store.Job, at time.Time) {
+		code := 0
+		up, err := e.s.ApplyRunEvent(ctx, j.HostID, j.ID, protocol.RunEvent{RunID: "p-" + at.String(), Source: store.SourcePush, StartedAt: at, EndedAt: &at, ExitCode: &code}, store.RunOptions{MaxOutput: 100, Grace: 5 * time.Minute, Now: e.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	ping(every, e.now.Add(-3*time.Hour-10*time.Minute))
+	ping(daily, start.Truncate(time.Hour).Add(time.Hour))
+	// (The sweep above moved the cron check's window past the slots it
+	// could not judge before its first ping: look at them again.)
+	e.exec(t, `UPDATE jobs SET checked_until = ? WHERE id = ?`, start.Unix(), daily.ID)
+	e.m.CheckMissed(ctx)
+	count := func(j *store.Job) (missed int) {
+		for _, r := range e.runs(t, j) {
+			if r.Status == store.StatusMissed {
+				missed++
+			}
+		}
+		return missed
+	}
+	// Due at -2h10, -1h10 and -10m: all past their grace.
+	if n := count(every); n != 3 {
+		t.Fatalf("period check missed = %d", n)
+	}
+	if n := count(daily); n != maxMissedPerSweep {
+		t.Fatalf("cron check missed = %d", n)
+	}
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 3 {
+		t.Fatalf("second sweep: %d", n)
+	}
+	e.hook.mu.Lock()
+	titles := []string{}
+	for _, m := range e.hook.msgs {
+		titles = append(titles, m.Title)
+	}
+	e.hook.mu.Unlock()
+	if len(titles) != 2 || titles[0] != "k8s backup missed a run (push check)" || !strings.Contains(e.hook.msgs[0].Text, "Expected every 1h0m0s") {
+		t.Fatalf("alerts = %v %q", titles, e.hook.msgs[0].Text)
+	}
+	// A ping recovers it; the next slot is one period later.
+	ping(every, e.now)
+	if j, _ := e.s.JobByID(ctx, every.ID); j.Status != store.JobOK {
+		t.Fatalf("status = %s", j.Status)
+	}
+	e.now = e.now.Add(time.Hour + 4*time.Minute)
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 3 {
+		t.Fatalf("missed within the grace period: %d", n)
+	}
+	e.now = e.now.Add(2 * time.Minute)
+	e.m.CheckMissed(ctx)
+	if n := count(every); n != 4 {
+		t.Fatalf("missed after the grace period: %d", n)
+	}
+}
+
+func TestDurationAlerts(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		{Key: "backup", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/backup.sh"},
+		{Key: "report", Type: protocol.JobCron, Schedule: "0 * * * *", Command: "/usr/local/bin/report.sh"},
+	})
+	backup, report := e.job(t, "backup"), e.job(t, "report")
+	hour := 3600
+	if err := e.s.SetJobMaxRuntime(ctx, backup.ID, &hour); err != nil {
+		t.Fatal(err)
+	}
+	run := func(j *store.Job, id string, start time.Time, took time.Duration) *store.RunUpdate {
+		t.Helper()
+		ev := protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: start}
+		if took > 0 {
+			end, code := start.Add(took), 0
+			ev.EndedAt, ev.ExitCode = &end, &code
+		}
+		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, ev, store.RunOptions{MaxOutput: 100, Now: e.now.Add(time.Hour)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+		return up
+	}
+	// Still running past its maximum: alerted once, resolved at its end.
+	start := e.now.Add(-61 * time.Minute)
+	run(backup, "b1", start, 0)
+	e.m.CheckDurations(ctx)
+	e.m.CheckDurations(ctx)
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertDuration || e.hook.msgs[0].Title != "backup is still running on db-1" {
+		t.Fatalf("notifications = %v %+v", k, e.hook.msgs)
+	}
+	run(backup, "b1", start, 70*time.Minute)
+	if k := e.hook.kinds(); len(k) != 1 {
+		t.Fatalf("the end of an alerted run was alerted again: %v", k)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if alerts[0].ResolvedAt == nil {
+		t.Fatal("overrun alert not resolved at the end of the run")
+	}
+	// A run only seen at its end, past the maximum.
+	run(backup, "b2", e.now.Add(-3*time.Hour), 2*time.Hour)
+	if k := e.hook.kinds(); len(k) != 2 || e.hook.msgs[1].Title != "backup ran too long on db-1" {
+		t.Fatalf("notifications = %v", k)
+	}
+
+	// Slow runs: off by default, then 3 times the median.
+	for i := 0; i < 6; i++ {
+		run(report, "r"+strconv.Itoa(i), e.now.Add(-time.Duration(10-i)*time.Hour), 2*time.Minute)
+	}
+	run(report, "slow1", e.now.Add(-3*time.Hour), 10*time.Minute)
+	if k := e.hook.kinds(); len(k) != 2 {
+		t.Fatalf("slow run alerted while off: %v", k)
+	}
+	if err := e.s.SetSetting(ctx, KeySlowFactor, "3"); err != nil {
+		t.Fatal(err)
+	}
+	run(report, "fine", e.now.Add(-2*time.Hour), 5*time.Minute)
+	if k := e.hook.kinds(); len(k) != 2 {
+		t.Fatalf("a run under 3 times the median was alerted: %v", k)
+	}
+	run(report, "slow2", e.now.Add(-time.Hour), 20*time.Minute)
+	if k := e.hook.kinds(); len(k) != 3 || !strings.Contains(e.hook.msgs[2].Text, "the median of its last") || e.hook.msgs[2].Title != "report was unusually slow on db-1" {
+		t.Fatalf("notifications = %v %+v", k, e.hook.msgs)
+	}
+	// Turned off for this job.
+	off := 0.0
+	_ = e.s.SetJobSlowFactor(ctx, report.ID, &off)
+	run(report, "slow3", e.now.Add(-30*time.Minute), 30*time.Minute)
+	if k := e.hook.kinds(); len(k) != 3 {
+		t.Fatalf("slow run alerted with the job's factor at 0: %v", k)
+	}
+	// A short job is never "slow" by a few seconds.
+	_ = e.s.SetJobSlowFactor(ctx, report.ID, nil)
+	median, n, _ := e.s.MedianDuration(ctx, report.ID, 0, 20)
+	if n != 10 || median != 2*time.Minute {
+		t.Fatalf("median = %s of %d", median, n)
+	}
+}
+
+func TestDurationNotificationsAreThrottled(t *testing.T) {
+	e := setup(t)
+	e.m.Throttle = 15 * time.Minute
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "j", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/bin/j"}})
+	j := e.job(t, "j")
+	minute := 60
+	_ = e.s.SetJobMaxRuntime(ctx, j.ID, &minute)
+	for i := 0; i < 3; i++ {
+		start := e.now.Add(-time.Duration(10-i) * time.Minute)
+		end, code := start.Add(2*time.Minute), 0
+		up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "x" + strconv.Itoa(i), Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 10})
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	if k := e.hook.kinds(); len(k) != 1 {
+		t.Fatalf("notifications = %v", k)
+	}
+	if _, total, _ := e.s.Alerts(ctx, 10, 0); total != 3 {
+		t.Fatalf("alerts recorded = %d", total)
+	}
+}
+
+func TestSilencedAlertsAreRecordedNotSent(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "j", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/bin/j"}})
+	j := e.job(t, "j")
+	end := e.now.Add(time.Hour)
+	if err := e.s.CreateSilence(ctx, &store.Silence{HostID: &e.host.ID, StartsAt: e.now.Add(-time.Minute), EndsAt: &end}); err != nil {
+		t.Fatal(err)
+	}
+	fail := func(id string) {
+		start := e.now.Add(-time.Minute)
+		stop, code := e.now, 1
+		up, _ := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: id, Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &stop, ExitCode: &code}, store.RunOptions{MaxOutput: 10})
+		fresh, _ := e.s.JobByID(ctx, j.ID)
+		e.m.OnRun(ctx, fresh, up)
+	}
+	fail("a")
+	if k := e.hook.kinds(); len(k) != 0 {
+		t.Fatalf("sent during a silence: %v", k)
+	}
+	alerts, _, _ := e.s.Alerts(ctx, 10, 0)
+	if len(alerts) != 1 || !alerts[0].Silenced {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	// Offline alerts of that host too; the silence over, alerts are sent.
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Add(-time.Hour).Unix())
+	e.m.CheckOffline(ctx)
+	if k := e.hook.kinds(); len(k) != 0 {
+		t.Fatalf("offline sent during a silence: %v", k)
+	}
+	e.now = end.Add(time.Minute)
+	e.exec(t, `UPDATE jobs SET alert_state = 'ok'`)
+	fail("b")
+	if k := e.hook.kinds(); len(k) != 1 || k[0] != store.AlertFailure {
+		t.Fatalf("after the silence: %v", k)
+	}
+}

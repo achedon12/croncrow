@@ -20,7 +20,7 @@ import { Field, Input, Segmented, Select } from '../../components/ui/Form'
 import { Callout, EmptyState, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
-import { CopyButton } from '../../components/ui/CopyButton'
+import { CodeBox } from '../../components/ui/CodeBox'
 import { useToast } from '../../components/ui/toast-context'
 import { DEFAULT_EXPIRY, EXPIRY_CHOICES, MAX_USES, tokenState, type Expiry, type TokenState } from '../../lib/tokens'
 
@@ -165,24 +165,6 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
   )
 }
 
-function CommandBox({ text, testId, prompt = true }: { text: string; testId: string; prompt?: boolean }) {
-  return (
-    <div className="relative overflow-hidden rounded-lg border border-code-border bg-code">
-      <pre
-        className="scroll-code overflow-x-auto px-3.5 py-3 pr-12 font-mono text-[0.8125rem] leading-relaxed whitespace-pre-wrap break-all text-code-fg"
-        translate="no"
-        data-testid={testId}
-      >
-        {prompt ? <span className="select-none text-code-muted">$ </span> : null}
-        {text}
-      </pre>
-      <div className="absolute top-2 right-2">
-        <CopyButton text={text} iconOnly size="xs" variant="ghost" className="text-code-muted hover:bg-white/10 hover:text-code-fg" />
-      </div>
-    </div>
-  )
-}
-
 function CreatedDialog({ token, onClose }: { token: CreatedEnrollmentToken | null; onClose: () => void }) {
   const { t } = useI18n()
   return (
@@ -203,12 +185,12 @@ function CreatedDialog({ token, onClose }: { token: CreatedEnrollmentToken | nul
         <div className="space-y-5">
           <div>
             <h3 className="mb-1.5 text-13 font-medium text-fg">{t('agents.installCommand')}</h3>
-            <CommandBox text={token.install_command} testId="install-command" />
+            <CodeBox text={token.install_command} testId="install-command" />
             <p className="mt-2 text-13 text-fg-3">{t('agents.installHelp')}</p>
           </div>
           <div>
             <h3 className="mb-1.5 text-13 font-medium text-fg">{t('agents.token')}</h3>
-            <CommandBox text={token.token} testId="enrollment-token" prompt={false} />
+            <CodeBox text={token.token} testId="enrollment-token" prompt={false} />
           </div>
           <Callout tone="warning">{t('agents.shownOnce')}</Callout>
         </div>

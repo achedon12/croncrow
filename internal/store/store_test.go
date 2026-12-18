@@ -537,3 +537,177 @@ func TestPendingInstructionsAreBatched(t *testing.T) {
 		t.Fatalf("batches = %d, %d", len(first), len(second))
 	}
 }
+
+func TestPushChecks(t *testing.T) {
+	s := newStore(t)
+	c, err := s.CreatePushCheck(ctx, PushCheck{Name: "k8s backup", PeriodSeconds: 3600, GraceSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.IsPush() || c.Label() != "k8s backup" || c.PeriodSeconds == nil || *c.PeriodSeconds != 3600 || *c.GraceSeconds != 300 {
+		t.Fatalf("check = %+v", c)
+	}
+	if !pingUUIDForm(c.PushUUID) {
+		t.Fatalf("uuid = %q", c.PushUUID)
+	}
+	if hosts, _ := s.Hosts(ctx); len(hosts) != 0 {
+		t.Fatalf("the push host is listed: %+v", hosts)
+	}
+	if _, err := s.HostByID(ctx, c.HostID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("push host by id: %v", err)
+	}
+	if err := s.DeleteHost(ctx, c.HostID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("push host deleted: %v", err)
+	}
+	got, err := s.PushCheckByUUID(ctx, c.PushUUID)
+	if err != nil || got.ID != c.ID {
+		t.Fatalf("by uuid = %+v %v", got, err)
+	}
+	if _, err := s.PushCheckByUUID(ctx, NewUUID()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown uuid: %v", err)
+	}
+
+	// A start ping opens a run that the next ping closes.
+	now := time.Now().UTC()
+	if _, err := s.ApplyRunEvent(ctx, c.HostID, c.ID, protocol.RunEvent{RunID: "p-1", Source: SourcePush, StartedAt: now.Add(-time.Minute)}, RunOptions{MaxOutput: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.OpenPushRun(ctx, c.ID, now.Add(-time.Hour)); err != nil || id != "p-1" {
+		t.Fatalf("open run = %q %v", id, err)
+	}
+	if id, _ := s.OpenPushRun(ctx, c.ID, now); id != "" {
+		t.Fatalf("a run older than since was paired: %q", id)
+	}
+
+	// Changing the period checks the new one from now on.
+	if _, err := s.DB.Exec(`UPDATE jobs SET checked_until = 0 WHERE id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdatePushCheck(ctx, c.ID, PushCheck{Name: "nightly", Schedule: "0 3 * * *", Timezone: "Europe/Paris", GraceSeconds: 600}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ = s.JobByID(ctx, c.ID)
+	if c.Label() != "nightly" || c.PeriodSeconds != nil || c.Schedule != "0 3 * * *" || c.Timezone != "Europe/Paris" || c.CheckedUntil.Unix() < now.Unix()-5 {
+		t.Fatalf("updated = %+v", c)
+	}
+	old := c.PushUUID
+	if err := s.RotatePushUUID(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PushCheckByUUID(ctx, old); !errors.Is(err, ErrNotFound) {
+		t.Fatal("the old ping URL still works")
+	}
+	if err := s.DeletePushCheck(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JobByID(ctx, c.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("check not deleted")
+	}
+	h := newHost(t, s)
+	_ = s.SyncInventory(ctx, h.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "true"}})
+	j, _ := s.JobByKey(ctx, h.ID, "a")
+	if err := s.DeletePushCheck(ctx, j.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a discovered job was deleted as a push check")
+	}
+}
+
+func pingUUIDForm(u string) bool {
+	if len(u) != 36 || u[14] != '4' || !strings.ContainsRune("89ab", rune(u[19])) {
+		return false
+	}
+	for i, c := range u {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if c != '-' {
+				return false
+			}
+		} else if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestSilenceWindows(t *testing.T) {
+	paris, _ := time.LoadLocation("Europe/Paris")
+	created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	// Every Saturday and Sunday, 22:00 to 02:00 Paris time.
+	weekly := Silence{StartsAt: created, Weekdays: 1<<0 | 1<<6, StartMinute: 22 * 60, DurationMinutes: 240, Timezone: "Europe/Paris"}
+	at := func(day, hour, min int) time.Time { return time.Date(2026, 12, day, hour, min, 0, 0, paris) }
+	for _, c := range []struct {
+		t      time.Time
+		active bool
+	}{
+		{at(19, 21, 59), false}, // Saturday before
+		{at(19, 22, 0), true},
+		{at(20, 1, 59), true}, // Sunday night, the window of Saturday
+		{at(20, 2, 0), false},
+		{at(20, 23, 0), true}, // Sunday's own window
+		{at(21, 1, 0), true},  // into Monday
+		{at(21, 22, 30), false},
+	} {
+		if got := weekly.ActiveAt(c.t); got != c.active {
+			t.Errorf("weekly at %s = %v", c.t, got)
+		}
+	}
+	start, end, ok := weekly.Window(at(21, 12, 0))
+	if !ok || !start.Equal(at(26, 22, 0)) || !end.Equal(at(27, 2, 0)) {
+		t.Errorf("next window = %s %s %v", start, end, ok)
+	}
+	// Not before it was created.
+	late := weekly
+	late.StartsAt = at(19, 23, 0)
+	if late.ActiveAt(at(19, 22, 30)) || !late.ActiveAt(at(19, 23, 30)) {
+		t.Error("weekly window before the silence started")
+	}
+	end2 := created.Add(time.Hour)
+	once := Silence{StartsAt: created, EndsAt: &end2}
+	if !once.ActiveAt(created) || once.ActiveAt(end2) || once.ActiveAt(created.Add(-time.Second)) {
+		t.Error("one-off window")
+	}
+	if _, _, ok := once.Window(end2); ok {
+		t.Error("an ended silence has a window")
+	}
+	host, job := int64(1), int64(2)
+	other := int64(3)
+	if !(&Silence{}).Covers(nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job) || (&Silence{HostID: &host}).Covers(&other, nil) ||
+		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil) {
+		t.Error("scopes")
+	}
+}
+
+func TestSilencesStoredAndPruned(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	now := time.Now().UTC().Truncate(time.Second)
+	end := now.Add(time.Hour)
+	past := now.Add(-48 * time.Hour)
+	for _, si := range []*Silence{
+		{HostID: &h.ID, Reason: "maintenance", StartsAt: now, EndsAt: &end},
+		{StartsAt: past.Add(-time.Hour), EndsAt: &past},
+		{StartsAt: now, Weekdays: 0x7f, StartMinute: 0, DurationMinutes: 60, Timezone: "UTC"},
+	} {
+		if err := s.CreateSilence(ctx, si); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, _ := s.Silenced(ctx, &h.ID, nil, now.Add(time.Minute)); !ok {
+		t.Error("host not silenced")
+	}
+	other := h.ID + 100
+	if ok, _ := s.Silenced(ctx, &other, nil, now.Add(2*time.Hour)); ok && now.Add(2*time.Hour).Hour() != 0 {
+		t.Error("silenced outside every window")
+	}
+	if _, err := s.Prune(ctx, now.AddDate(0, 0, -30)); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.Silences(ctx)
+	if len(list) != 2 || list[1].Hostname != "web-1" || list[1].Reason != "maintenance" {
+		t.Fatalf("silences = %+v", list)
+	}
+	if err := s.DeleteSilence(ctx, list[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSilence(ctx, list[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}

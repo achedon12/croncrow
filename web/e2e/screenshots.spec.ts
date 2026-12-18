@@ -2,6 +2,7 @@
 // theme in light and dark, each other theme in one mode, and the overview in French
 // and German. Skipped unless SCREENSHOTS=1 (`npm run screenshots`).
 // SHOTS=crow-light,fjord-dark limits the variants; SHOT_SIZES=desktop the sizes.
+// SHOT_PAGES=overview,checks the pages.
 import { test, type Page } from '@playwright/test'
 
 test.skip(!process.env.SCREENSHOTS, 'set SCREENSHOTS=1 to capture screenshots')
@@ -26,7 +27,7 @@ const VARIANTS = [
 
 const desktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024
 
-const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<void> }[] = [
+const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<void> }[] = [
   { name: 'overview', path: '/' },
   { name: 'hosts', path: '/hosts' },
   { name: 'host', path: '/hosts/2' },
@@ -78,8 +79,47 @@ const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<voi
       await page.getByRole('dialog', { name: 'Token created' }).waitFor()
     },
   },
+  { name: 'checks', path: '/checks' },
+  {
+    name: 'check-form',
+    path: '/checks',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'New Check' }).click()
+      await page.getByRole('dialog').getByLabel('Name').fill('Laptop backup')
+    },
+  },
+  { name: 'check', path: '/jobs/902' },
+  { name: 'calendar', path: '/calendar' },
+  {
+    name: 'calendar-week',
+    path: '/calendar',
+    prepare: async (page) => {
+      await page.getByRole('radio', { name: 'Next 7 days' }).click()
+      await page.waitForLoadState('networkidle')
+    },
+  },
+  { name: 'silences', path: '/silences' },
+  {
+    name: 'silence-form',
+    path: '/silences',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'New Silence' }).click()
+      await page.getByRole('dialog').getByRole('radio', { name: 'Every week' }).click()
+    },
+  },
+  { name: 'host-outdated', path: '/hosts/3' },
+  {
+    name: 'job-badge',
+    path: '/jobs/10',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Turn On' }).click()
+      await page.getByTestId('badge-code').waitFor()
+      await page.getByRole('region', { name: 'Status badge' }).scrollIntoViewIfNeeded()
+    },
+  },
   { name: 'settings', path: '/settings' },
   { name: 'settings-server', path: '/settings?tab=server' },
+  { name: 'settings-tokens', path: '/settings?tab=tokens' },
   { name: 'not-found', path: '/missing' },
   {
     name: 'palette',
@@ -99,6 +139,8 @@ const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<voi
     },
   },
 ]
+// SHOT_PAGES=checks,calendar limits the pages.
+const PAGES = ALL_PAGES.filter(({ name }) => !process.env.SHOT_PAGES || process.env.SHOT_PAGES.split(',').includes(name))
 
 /**
  * A full-page capture with the viewport stretched to the whole page, so fixed

@@ -28,6 +28,12 @@ const (
 	JobUnknown = "unknown" // never ran, or outcome unknown
 )
 
+// Push checks are jobs that report themselves through a ping URL.
+const (
+	JobPush    = "push" // job type of a push check
+	SourcePush = "push" // run source of a ping
+)
+
 // Job is a scheduled job on a host.
 type Job struct {
 	ID              int64      `json:"id"`
@@ -64,7 +70,21 @@ type Job struct {
 	ExpectedAt      *time.Time `json:"-"`
 	RemovedAt       *time.Time `json:"removed_at"`
 	RunCount        int        `json:"run_count"`
+	// BadgeID makes the public status badge's URL; empty: no badge.
+	BadgeID string `json:"-"`
+	// Push checks only: the period (nil for a cron schedule) and the
+	// secret part of the ping URL.
+	PeriodSeconds *int   `json:"-"`
+	PushUUID      string `json:"-"`
+	// Duration alerts: the longest a run may take (nil: no limit), and
+	// how many times its median a run may take (nil: the server's
+	// setting, 0: off).
+	MaxRuntimeSeconds *int     `json:"-"`
+	SlowFactor        *float64 `json:"-"`
 }
+
+// IsPush reports whether the job is a push check.
+func (j *Job) IsPush() bool { return j.Type == JobPush }
 
 // Zone returns the job's schedule time zone (CRON_TZ, else the host's).
 func (j *Job) Zone() *time.Location {
@@ -85,17 +105,21 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	j.checked_until, j.expected_at, j.removed_at,
 	(SELECT r.exit_code FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
 	(SELECT r.duration_ms FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
-	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id)`
+	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
+	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
+	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, '')`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
 	var hostOff, full, trackable, muted int
-	var next, trig, pending, grace, last, checked, expected, removed, exit, dur sql.NullInt64
+	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime sql.NullInt64
+	var slow sql.NullFloat64
 	var first int64
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
-		&exit, &dur, &j.RunCount); err != nil {
+		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -104,6 +128,10 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
 	j.CheckedUntil, j.ExpectedAt, j.RemovedAt = timePtr(checked), timePtr(expected), timePtr(removed)
 	j.LastExitCode, j.LastDurationMs = intPtr(exit), int64Ptr(dur)
+	j.PeriodSeconds, j.MaxRuntimeSeconds = intPtr(period), intPtr(maxRuntime)
+	if slow.Valid {
+		j.SlowFactor = &slow.Float64
+	}
 	return &j, nil
 }
 
@@ -252,6 +280,27 @@ func (s *Store) SetJobGrace(ctx context.Context, id int64, seconds *int) error {
 // SetJobMuted mutes or unmutes alerts for a job.
 func (s *Store) SetJobMuted(ctx context.Context, id int64, muted bool) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET muted = ? WHERE id = ?`, b2i(muted), id)
+	return err
+}
+
+// SetJobMaxRuntime sets (or clears with nil) a job's maximum runtime.
+func (s *Store) SetJobMaxRuntime(ctx context.Context, id int64, seconds *int) error {
+	var v any
+	if seconds != nil {
+		v = *seconds
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET max_runtime_seconds = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// SetJobSlowFactor sets a job's slow-run factor: nil follows the server's
+// setting, 0 turns slow-run alerts off for the job.
+func (s *Store) SetJobSlowFactor(ctx context.Context, id int64, factor *float64) error {
+	var v any
+	if factor != nil {
+		v = *factor
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET slow_factor = ? WHERE id = ?`, v, id)
 	return err
 }
 

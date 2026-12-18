@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP) or webhooks in generic JSON, Discord, Slack and ntfy formats.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix and Pushover.
 ---
 
 # Alerts
@@ -11,6 +11,7 @@ Croncrow alerts you when something needs a look:
 | **Failed run** | A run ended with a non-zero exit status. Known for systemd timers and for cron jobs with [full tracking](./agent.md#full-tracking). |
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
+| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
 
 Alerts are set up in the interface, under **Alerts** and
 **Settings → Notifications**.
@@ -36,6 +37,18 @@ A webhook sends an HTTP `POST` to a URL of your choice, in one of these formats:
 
 The generic JSON payload is described in the [API reference](./api.md).
 
+### Push services
+
+| Service | What it needs |
+|---|---|
+| **Telegram** | A bot token from [@BotFather](https://t.me/BotFather) (`123456:ABC…`) and the chat to write to: a numeric chat id (negative for groups; send a message to the bot, then read it from `https://api.telegram.org/bot<token>/getUpdates`) or a public `@channel` name where the bot is an administrator. |
+| **Gotify** | Your Gotify server's address and an application token (*Apps → Create application*). Failures and offline hosts are sent with priority 8, the rest with 5. |
+| **Matrix** | The homeserver's address (`https://matrix.example.org`), the access token of the account that posts (a dedicated bot account is best) and the room id (`!abcdef:example.org`, in the room's advanced settings); invite the account to the room first. |
+| **Pushover** | An application token (*Create an Application/API Token*) and your user key, or a group key. Failures and offline hosts are sent with high priority. |
+
+Every channel has a **Send a test** button, to check its settings before an
+alert needs them. Tokens and keys are never shown again once saved.
+
 ## Avoiding noise
 
 - **Grace period.** A job that sometimes starts late (it waits on a lock, or on
@@ -48,3 +61,62 @@ The generic JSON payload is described in the [API reference](./api.md).
 - **Missed runs need the start lines.** If a host's cron daemon doesn't log job
   starts, every run of its cron jobs would look missed: check the job's run
   history after installing the agent, and use full tracking on such a host.
+
+## Durations
+
+A job that hangs, or slowly takes longer and longer, has not failed yet.
+Two settings on the job's page, under **Alerting**, catch it early:
+
+- **Maximum runtime.** When a run is still going past it, Croncrow sends a
+  duration alert at once, without waiting for the end (and resolves it when
+  the run ends). A run that was not seen starting (a cron job without full
+  tracking only reports its end through the journal, for example) is alerted
+  when it ends, if it took longer. It needs runs whose start is known:
+  systemd timers, fully tracked cron jobs, and push checks that send `/start`.
+- **Unusually slow runs.** A run that took more than *N* times the median of
+  the job's last 20 runs, and at least one minute more, is alerted when it
+  ends. It needs 5 earlier runs to compare with. The factor comes from
+  **Settings → Server** (off by default) and each job can use its own, or
+  turn it off.
+
+The job's page shows the median duration of its last runs, and warns while a
+run is going past its maximum. Duration alerts are sent to the channels
+subscribed to **Slow or overrunning runs**; channels that sent failures
+before 0.2.0 were subscribed to them when upgrading. Within the throttle
+window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
+notification, a new one is recorded in the alerts list but not sent.
+
+## Silences
+
+Planned work makes noise: a host rebooted for a kernel upgrade goes offline,
+a database migrated overnight makes its backups fail. A **silence** (a
+maintenance window) mutes the notifications of one job, one host (its own
+alerts and its jobs'), or everything:
+
+- **for a while**, from now: 1 hour, 4 hours, 24 hours, or until a date and
+  time of your choice (a start later than now plans it ahead);
+- **every week**: on the days you choose, from a time of day, for a number
+  of minutes or hours, in a time zone (for example every Sunday from 02:00
+  to 04:00, Europe/Paris, for the weekly maintenance of a database).
+
+Alerts raised during a silence are still recorded in the **Alerts** list,
+tagged *silenced*, but are not sent. While a silence is active, every page
+shows a banner, and the pages of a silenced job or host say so. Create one
+under **Alerts → Silences**, or from a job's or host's page; delete it to end
+it early. A one-off silence is removed a day after it ends; a server holds at
+most 200 silences.
+
+## Status badges
+
+A job can have a public **status badge**, an SVG image to put in a README, a
+wiki or a status page: turn it on in the **Badge** panel of the job's page,
+then copy its Markdown or HTML.
+
+![backup: passing](/badge-example.svg)
+
+The badge shows the job's name and its status (`passing`, `failing`,
+`missed`, `running` or `unknown`), and nothing else: no host, command or time.
+Its address holds a random identifier (128 bits) that tells nothing about the
+job; **New address** replaces it (the old one stops working at once) and
+**Turn off** removes it. Badges are served without a session, with
+`Cache-Control: no-cache` so they stay current, and a limit per address.

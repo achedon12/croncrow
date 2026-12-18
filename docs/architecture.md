@@ -22,13 +22,15 @@ runs were missed, and their logs. It does not schedule anything itself.
   are captured. A backup of the crontab is kept and the change is reversible in one
   click. Output is re-emitted unchanged, so `MAILTO` and redirections keep working.
 - **Alerts.** Failure, missed run, host offline: email (SMTP) and webhooks
-  (generic JSON, Discord, Slack, ntfy formats).
+  (generic JSON, Discord, Slack, ntfy formats) and push services (Telegram,
+  Gotify, Matrix, Pushover).
 - **Light.** Server under ~50 MB RAM, agent under ~20 MB, one static binary each.
 
 ## Non-goals (v1)
 
 - Scheduling or running new jobs (Croncrow is not a scheduler).
-- Kubernetes CronJobs, Windows, macOS launchd.
+- Discovering Kubernetes CronJobs, Windows tasks or macOS launchd jobs (they
+  can report themselves through [push checks](./push-checks.md)).
 - Agentless SSH mode (kept possible for later).
 - Multiple users and roles (one admin account in v1).
 

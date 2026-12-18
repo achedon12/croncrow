@@ -63,7 +63,17 @@ notes.
 To upgrade an agent, run the install command again on the host (**Settings →
 Agents** shows it). It downloads the latest release's binary, checks it against
 the release's checksums, replaces the binary and restarts the service; the
-configuration file and the host's key are kept.
+configuration file and the host's key are kept. No enrollment token is needed
+for that: on a host that already has `/etc/croncrow/agent.yml`, this is enough:
+
+```bash
+curl -fsSL 'https://croncrow.example.com/install.sh' | sudo sh
+```
+
+Hosts whose agent is older than the server show an **Agent outdated** badge in
+**Hosts** and on their page, with that command ready to copy. Older agents keep
+working with a newer server: upgrading them brings their own fixes and
+features, not compatibility.
 
 Agent binaries are attached to every
 [GitHub release](https://github.com/achedon12/croncrow/releases):

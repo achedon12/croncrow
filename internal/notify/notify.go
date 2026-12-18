@@ -1,11 +1,13 @@
-// Package notify delivers alerts by email (SMTP) and webhooks (generic
-// JSON, Discord, Slack, ntfy).
+// Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
+// Discord, Slack, ntfy) and push services (Telegram, Gotify, Matrix,
+// Pushover).
 package notify
 
 import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -19,6 +21,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,18 +43,28 @@ type Message struct {
 
 // Channel types.
 const (
-	TypeEmail   = "email"
-	TypeWebhook = "webhook" // generic JSON, optionally signed
-	TypeDiscord = "discord"
-	TypeSlack   = "slack"
-	TypeNtfy    = "ntfy"
+	TypeEmail    = "email"
+	TypeWebhook  = "webhook" // generic JSON, optionally signed
+	TypeDiscord  = "discord"
+	TypeSlack    = "slack"
+	TypeNtfy     = "ntfy"
+	TypeTelegram = "telegram"
+	TypeGotify   = "gotify"
+	TypeMatrix   = "matrix"
+	TypePushover = "pushover"
 )
 
 // Types lists every channel type.
-var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy}
+var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover}
 
 // SecretKeys are config keys returned masked by the API.
-var SecretKeys = []string{"secret", "token"}
+var SecretKeys = []string{"secret", "token", "user_key"}
+
+// Default API addresses of the hosted services.
+const (
+	TelegramAPI = "https://api.telegram.org"
+	PushoverAPI = "https://api.pushover.net"
+)
 
 // SMTPConfig is the server-wide mail configuration (CRONCROW_SMTP_*).
 type SMTPConfig struct {
@@ -73,6 +86,9 @@ type Sender struct {
 	Log  *slog.Logger
 	// Dial opens SMTP connections; tests replace it.
 	Dial func(ctx context.Context, addr string) (net.Conn, error)
+	// TelegramAPI and PushoverAPI replace the services' addresses (tests).
+	TelegramAPI string
+	PushoverAPI string
 }
 
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
@@ -209,7 +225,7 @@ func Validate(c *store.Channel) error {
 				return fmt.Errorf("invalid address %q", addr)
 			}
 		}
-	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy:
+	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix:
 		u, err := url.Parse(c.Config["url"])
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("url must be an http(s) URL")
@@ -217,11 +233,45 @@ func Validate(c *store.Channel) error {
 		if c.Type == TypeNtfy && strings.TrimSpace(c.Config["topic"]) == "" && strings.Trim(u.Path, "/") == "" {
 			return errors.New("topic is required")
 		}
+		if c.Type == TypeGotify && !gotifyToken.MatchString(c.Config["token"]) {
+			return errors.New("token must be a Gotify application token")
+		}
+		if c.Type == TypeMatrix {
+			if !matrixToken.MatchString(c.Config["token"]) {
+				return errors.New("token must be a Matrix access token")
+			}
+			if !matrixRoom.MatchString(c.Config["room_id"]) {
+				return errors.New("room_id must be a Matrix room id, like !abcdef:example.org")
+			}
+		}
+	case TypeTelegram:
+		if !telegramToken.MatchString(c.Config["token"]) {
+			return errors.New("token must be a Telegram bot token, like 123456:ABC-DEF")
+		}
+		if !telegramChat.MatchString(c.Config["chat_id"]) {
+			return errors.New("chat_id must be a chat id (a number) or a @channel name")
+		}
+	case TypePushover:
+		if !pushoverKey.MatchString(c.Config["token"]) {
+			return errors.New("token must be a Pushover application token (30 letters and digits)")
+		}
+		if !pushoverKey.MatchString(c.Config["user_key"]) {
+			return errors.New("user_key must be a Pushover user or group key (30 letters and digits)")
+		}
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover")
 	}
 	return nil
 }
+
+var (
+	telegramToken = regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{20,100}$`)
+	telegramChat  = regexp.MustCompile(`^(-?[0-9]{1,20}|@[A-Za-z0-9_]{4,64})$`)
+	gotifyToken   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,200}$`)
+	matrixToken   = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{1,512}$`)
+	matrixRoom    = regexp.MustCompile(`^![^:\s/]{1,200}:[A-Za-z0-9.:\[\]-]{1,255}$`)
+	pushoverKey   = regexp.MustCompile(`^[A-Za-z0-9]{30}$`)
+)
 
 func splitList(s string) []string {
 	var out []string
@@ -240,6 +290,12 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.sendEmail(ctx, splitList(c.Config["to"]), m)
 	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy:
 		return s.sendWebhook(ctx, c.Type, c.Config, m)
+	case TypeTelegram, TypeGotify, TypeMatrix, TypePushover:
+		req, err := s.PushRequest(ctx, c.Type, c.Config, m)
+		if err != nil {
+			return &DeliveryError{Public: "delivery failed (invalid configuration)", Detail: err}
+		}
+		return s.do(req, c.Type)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }
@@ -254,6 +310,8 @@ func emoji(t string) string {
 		return "🔌"
 	case store.AlertRecovered:
 		return "✅"
+	case store.AlertDuration:
+		return "⏱️"
 	}
 	return "ℹ️"
 }
@@ -267,7 +325,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706}[m.Type]
 		b, err := json.Marshal(map[string]any{
 			"username": "Croncrow",
 			"embeds": []map[string]any{{
@@ -319,7 +377,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}
@@ -333,6 +391,13 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	if secret := cfg["secret"]; secret != "" && format == TypeWebhook {
 		req.Header.Set("X-Croncrow-Signature", Signature(secret, body))
 	}
+	return s.do(req, format)
+}
+
+// do sends a request through the guarded client. Errors keep the details
+// for the log and say little to API clients; the URL is never logged
+// beyond its scheme and host (tokens live in paths and queries).
+func (s *Sender) do(req *http.Request, format string) error {
 	client := s.HTTP
 	if client == nil {
 		client = http.DefaultClient
@@ -443,4 +508,89 @@ func (s *Sender) sendEmail(ctx context.Context, to []string, m Message) error {
 		return err
 	}
 	return c.Quit()
+}
+
+// pushText is the plain text of a message for the push services.
+func pushText(m Message) string {
+	text := m.Text
+	if m.URL != "" {
+		text += "\n" + m.URL
+	}
+	return text
+}
+
+func pushPriority(m Message, high, normal int) int {
+	if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
+		return high
+	}
+	return normal
+}
+
+// PushRequest builds the request that sends m to Telegram, Gotify, Matrix
+// or Pushover.
+func (s *Sender) PushRequest(ctx context.Context, typ string, cfg map[string]string, m Message) (*http.Request, error) {
+	var (
+		method = http.MethodPost
+		target string
+		body   []byte
+		ctype  = "application/json"
+		err    error
+	)
+	headers := map[string]string{}
+	switch typ {
+	case TypeTelegram:
+		base := s.TelegramAPI
+		if base == "" {
+			base = TelegramAPI
+		}
+		target = base + "/bot" + cfg["token"] + "/sendMessage"
+		body, err = json.Marshal(map[string]any{
+			"chat_id": cfg["chat_id"], "text": emoji(m.Type) + " " + m.Title + "\n\n" + pushText(m), "disable_web_page_preview": true,
+		})
+	case TypeGotify:
+		target = strings.TrimRight(cfg["url"], "/") + "/message"
+		headers["X-Gotify-Key"] = cfg["token"]
+		msg := map[string]any{"title": m.Title, "message": pushText(m), "priority": pushPriority(m, 8, 5)}
+		if m.URL != "" {
+			msg["extras"] = map[string]any{"client::notification": map[string]any{"click": map[string]string{"url": m.URL}}}
+		}
+		body, err = json.Marshal(msg)
+	case TypeMatrix:
+		method = http.MethodPut
+		txn := make([]byte, 12)
+		if _, err := rand.Read(txn); err != nil {
+			return nil, err
+		}
+		target = strings.TrimRight(cfg["url"], "/") + "/_matrix/client/v3/rooms/" + url.PathEscape(cfg["room_id"]) +
+			"/send/m.room.message/croncrow-" + hex.EncodeToString(txn)
+		headers["Authorization"] = "Bearer " + cfg["token"]
+		body, err = json.Marshal(map[string]string{"msgtype": "m.text", "body": emoji(m.Type) + " " + m.Title + "\n" + pushText(m)})
+	case TypePushover:
+		base := s.PushoverAPI
+		if base == "" {
+			base = PushoverAPI
+		}
+		target = base + "/1/messages.json"
+		form := url.Values{"token": {cfg["token"]}, "user": {cfg["user_key"]}, "title": {m.Title}, "message": {m.Text},
+			"priority": {strconv.Itoa(pushPriority(m, 1, 0))}}
+		if m.URL != "" {
+			form.Set("url", m.URL)
+		}
+		body, ctype = []byte(form.Encode()), "application/x-www-form-urlencoded"
+	default:
+		return nil, fmt.Errorf("not a push service: %q", typ)
+	}
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", ctype)
+	req.Header.Set("User-Agent", "Croncrow")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	return req, nil
 }

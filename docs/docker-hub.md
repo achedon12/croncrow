@@ -61,7 +61,8 @@ reports to this server, outbound only. You get:
 - run history: output, exit status and duration for systemd timers, start
   times for cron jobs, everything for cron jobs with opt-in full tracking;
 - missed runs, flagged when a run that was due didn't start;
-- alerts by email and webhooks (JSON, Discord, Slack, ntfy) on failures,
+- alerts by email, webhooks (JSON, Discord, Slack, ntfy), Telegram, Gotify,
+  Matrix and Pushover on failures,
   missed runs and hosts offline.
 
 Croncrow changes nothing on your servers unless you turn on full tracking for a

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, BellOff, Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
 import { api } from '../lib/api'
 import { errorMessage, isNotFound } from '../lib/errors'
 import { useHost } from '../lib/queries'
@@ -14,7 +14,9 @@ import { Card, Panel } from '../components/ui/Card'
 import { HostStatusBadge } from '../components/ui/Badge'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
-import { EmptyState, ErrorState } from '../components/ui/States'
+import { Callout, EmptyState, ErrorState } from '../components/ui/States'
+import { CodeBox } from '../components/ui/CodeBox'
+import { SilenceDialog } from './silences/SilenceDialog'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
@@ -74,6 +76,7 @@ export function HostDetailPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [confirm, setConfirm] = useState(false)
+  const [silencing, setSilencing] = useState(0)
   useDocumentTitle(host.data?.hostname ?? t('host.title'))
   const back = { to: '/hosts', label: t('hosts.title') }
 
@@ -141,19 +144,34 @@ export function HostDetailPage() {
           </>
         }
         actions={
-          <Button
-            variant="danger-ghost"
-            onClick={() => {
-              remove.reset()
-              setConfirm(true)
-            }}
-            icon={<Trash2 className="size-4" aria-hidden="true" />}
-          >
-            {t('host.delete')}
-          </Button>
+          <>
+            <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
+              {t('silences.silence')}
+            </Button>
+            <Button
+              variant="danger-ghost"
+              onClick={() => {
+                remove.reset()
+                setConfirm(true)
+              }}
+              icon={<Trash2 className="size-4" aria-hidden="true" />}
+            >
+              {t('host.delete')}
+            </Button>
+          </>
         }
       />
       <div className="space-y-5">
+        {data.agent_outdated ? (
+          <Callout tone="warning" icon={ArrowUpCircle}>
+            <p>{t('host.outdated', { version: data.agent_version || '—' })}</p>
+            {data.upgrade_command ? (
+              <div className="mt-2.5">
+                <CodeBox text={data.upgrade_command} testId="upgrade-command" />
+              </div>
+            ) : null}
+          </Callout>
+        ) : null}
         <HostInfo host={data} />
         <Panel
           id="host-jobs"
@@ -171,6 +189,7 @@ export function HostDetailPage() {
           )}
         </Panel>
       </div>
+      {silencing ? <SilenceDialog key={silencing} open onClose={() => setSilencing(0)} target={{ scope: 'host', hostId: data.id, name: data.hostname }} /> : null}
       <ConfirmDialog
         open={confirm}
         title={t('host.deleteTitle', { hostname: data.hostname })}

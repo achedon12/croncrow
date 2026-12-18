@@ -19,7 +19,7 @@ December 2026: if one is out of date,
 | Changes to each job | None by default; opt-in wrapper per job | A ping (`curl`) added to each job | Its CLI rewrites the crontab lines it monitors | Jobs move into Cronicle | It edits crontabs when you ask it to |
 | Exit status and output | systemd timers: yes. Cron: with full tracking | If the job sends them in its ping | Yes, through its wrapper | Yes, it runs the jobs | Shows job logs |
 | Missed runs | Yes | Yes, its core feature | Yes | Can catch up on missed runs, as the scheduler | Not documented |
-| Alerts | Email, webhooks (JSON, Discord, Slack, ntfy) | Email and 25+ integrations | Email, Slack and more | Email, web hooks | Telegram, on failure |
+| Alerts | Email, webhooks (JSON, Discord, Slack, ntfy), Telegram, Gotify, Matrix, Pushover | Email and 25+ integrations | Email, Slack and more | Email, web hooks | Telegram, on failure |
 | Self-hosted | Yes, only | Yes, or hosted | No, hosted | Yes | Runs on your machine |
 | License | MIT | BSD 3-Clause | Proprietary service; CLI under FSL-1.1-MIT | MIT (v1); successor xyOps: BSD 3-Clause | Apache 2.0 |
 

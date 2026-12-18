@@ -399,6 +399,7 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
   switch (type) {
     case 'cron':
     case 'run-parts':
+    case 'push':
       return cron(schedule.trim(), locale)
     case 'anacron':
       return anacron(schedule, locale)

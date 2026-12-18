@@ -1,0 +1,115 @@
+package store
+
+import (
+	"database/sql"
+	"io/fs"
+	"path/filepath"
+	"testing"
+)
+
+// openV010 creates a database the way the 0.1.0 release left it: its three
+// migrations applied, with some data in every table that matters.
+func openV010(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"001_init.sql", "002_runs_scoped_by_job.sql", "003_enrollment_token_max_uses.sql"} {
+		body, err := migrations.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := old.Exec(`INSERT INTO schema_migrations VALUES (?, 0)`, i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO settings (key, value) VALUES ('retention_days', '45')`,
+		`INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'admin@example.com', 'hash', 0)`,
+		`INSERT INTO enrollment_tokens (id, name, token_hash, prefix, created_at, max_uses) VALUES (1, 'fleet', 'th', 'ccen_x', 0, 5)`,
+		`INSERT INTO hosts (id, hostname, api_key_hash, created_at, last_seen_at, agent_version) VALUES (1, 'db-1', 'kh', 0, 100, '0.1.0')`,
+		`INSERT INTO jobs (id, host_id, key, type, schedule, command, first_seen_at, grace_seconds, muted)
+			VALUES (1, 1, 'a', 'cron', '30 3 * * *', '/usr/local/bin/vacuum.sh', 0, 600, 1)`,
+		`INSERT INTO runs (id, job_id, host_id, agent_run_id, source, status, started_at, ended_at, exit_code, duration_ms, output)
+			VALUES (7, 1, 1, 'r1', 'wrapper', 'failed', 100, 160, 2, 60000, 'out')`,
+		`INSERT INTO channels (id, name, type, config, events, created_at) VALUES (1, 'ops', 'webhook', '{"url":"https://example.com/h"}', 'failure,missed', 0)`,
+		`INSERT INTO channels (id, name, type, config, events, created_at) VALUES (2, 'pager', 'ntfy', '{"url":"https://ntfy.sh","topic":"t"}', 'host_offline', 0)`,
+		`INSERT INTO alerts (id, type, host_id, job_id, run_id, title, created_at) VALUES (1, 'failure', 1, 1, 7, 'vacuum failed on db-1', 100)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return dir
+}
+
+func TestUpgradeFrom010(t *testing.T) {
+	dir := openV010(t)
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.Close() }()
+
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(files) {
+		t.Fatalf("migrations applied = %d, want %d (%v)", n, len(files), err)
+	}
+	if v := s.Setting(ctx, "retention_days", ""); v != "45" {
+		t.Errorf("setting lost: %q", v)
+	}
+	if u, err := s.UserByEmail(ctx, "admin@example.com"); err != nil || u.ID != 1 {
+		t.Errorf("user lost: %v", err)
+	}
+	hosts, err := s.Hosts(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0].Hostname != "db-1" || hosts[0].JobCount != 1 {
+		t.Fatalf("hosts = %+v %v", hosts, err)
+	}
+	j, err := s.JobByID(ctx, 1)
+	if err != nil || j.Label() != "vacuum" || j.GraceSeconds == nil || *j.GraceSeconds != 600 || !j.Muted || j.IsPush() {
+		t.Fatalf("job = %+v %v", j, err)
+	}
+	r, err := s.RunByID(ctx, 7, true)
+	if err != nil || r.Status != StatusFailed || *r.Output != "out" || *r.ExitCode != 2 {
+		t.Fatalf("run = %+v %v", r, err)
+	}
+	alerts, total, err := s.Alerts(ctx, 10, 0)
+	if err != nil || total != 1 || *alerts[0].RunID != 7 {
+		t.Fatalf("alerts = %+v %v", alerts, err)
+	}
+	chs, err := s.Channels(ctx)
+	if err != nil || len(chs) != 2 || !chs[0].Wants(AlertDuration) || chs[1].Wants(AlertDuration) || !chs[0].Wants(AlertMissed) {
+		t.Fatalf("channels = %+v %v", chs, err)
+	}
+	if j.MaxRuntimeSeconds != nil || j.SlowFactor != nil {
+		t.Fatalf("duration settings on an old job: %+v", j)
+	}
+	if _, err := s.PushHostID(ctx); err != nil {
+		t.Fatalf("no host for push checks: %v", err)
+	}
+	// The host's agent key still authenticates; the push host takes none.
+	if id, err := s.HostIDByAPIKey(ctx, "kh"); err != nil || id != 1 {
+		t.Fatalf("agent key = %d %v", id, err)
+	}
+	if _, err := s.HostIDByAPIKey(ctx, "push-checks:no-key"); err == nil {
+		t.Fatal("the push host must not authenticate")
+	}
+	// Opening it again changes nothing.
+	s.Close()
+	if s, err = Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	if hosts, _ := s.Hosts(ctx); len(hosts) != 1 {
+		t.Fatalf("hosts after reopening = %+v", hosts)
+	}
+}

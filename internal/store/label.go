@@ -109,6 +109,8 @@ func (j *Job) Label() string {
 		if j.Description != "" {
 			return j.Description
 		}
+	case JobPush:
+		return j.Description
 	}
 	return CommandLabel(j.Command)
 }

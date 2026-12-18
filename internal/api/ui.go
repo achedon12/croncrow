@@ -17,6 +17,7 @@ import (
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
+	"github.com/achedon12/croncrow/internal/version"
 )
 
 // --- DTOs (see docs/api.md) ---------------------------------------------------
@@ -39,7 +40,65 @@ type hostDTO struct {
 	MissedCount       int        `json:"missed_count"`
 	SpoolSize         int        `json:"spool_size"`
 	HeartbeatInterval int        `json:"heartbeat_interval"`
-	Jobs              []jobDTO   `json:"jobs,omitempty"`
+	// AgentOutdated: the agent is older than the server; UpgradeCommand
+	// (set then) reruns the installer, which upgrades it in place.
+	AgentOutdated  bool     `json:"agent_outdated"`
+	UpgradeCommand string   `json:"upgrade_command,omitempty"`
+	Jobs           []jobDTO `json:"jobs,omitempty"`
+}
+
+// semver reads major.minor.patch, ignoring a leading v and a pre-release
+// or build suffix.
+func semver(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || len(p) > 6 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// agentOutdated reports whether an agent's version is older than the
+// server's. Unknown when either is not a release (a development build).
+func agentOutdated(agent, server string) bool {
+	a, ok1 := semver(agent)
+	s, ok2 := semver(server)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range a {
+		if a[i] != s[i] {
+			return a[i] < s[i]
+		}
+	}
+	return false
+}
+
+// UpgradeCommand reruns the installer: with a configuration in place, it
+// only replaces the binary and restarts the service.
+func UpgradeCommand(base string) string {
+	return fmt.Sprintf("curl -fsSL %s | sudo sh", shellQuote(base+"/install.sh"))
+}
+
+// toHost converts a host, with the upgrade command when its agent is older
+// than the server.
+func (s *Server) toHost(r *http.Request, h *store.Host) hostDTO {
+	d := toHost(h)
+	if d.AgentOutdated = agentOutdated(h.AgentVersion, version.Version); d.AgentOutdated {
+		d.UpgradeCommand = UpgradeCommand(s.baseURL(r))
+	}
+	return d
 }
 
 func toHost(h *store.Host) hostDTO {
@@ -88,35 +147,45 @@ type jobRef struct {
 }
 
 type jobDTO struct {
-	ID                  int64       `json:"id"`
-	HostID              int64       `json:"host_id"`
-	Hostname            string      `json:"hostname"`
-	HostStatus          string      `json:"host_status"`
-	Key                 string      `json:"key"`
-	Label               string      `json:"label"`
-	Type                string      `json:"type"`
-	Source              string      `json:"source"`
-	Line                int         `json:"line"`
-	User                string      `json:"user"`
-	Schedule            string      `json:"schedule"`
-	Timezone            string      `json:"timezone"`
-	Command             string      `json:"command"`
-	Unit                *string     `json:"unit"`
-	Service             *string     `json:"service"`
-	Description         *string     `json:"description"`
-	Status              string      `json:"status"`
-	LastRun             *runDTO     `json:"last_run"`
-	NextRunAt           *time.Time  `json:"next_run_at"`
-	NextRuns            []time.Time `json:"next_runs,omitempty"`
-	FullTracking        bool        `json:"full_tracking"`
-	FullTrackingPending bool        `json:"full_tracking_pending"`
-	TrackingError       string      `json:"tracking_error"`
-	Trackable           bool        `json:"trackable"`
-	GraceMinutes        int         `json:"grace_minutes"`
-	GraceIsDefault      bool        `json:"grace_is_default"`
-	Muted               bool        `json:"muted"`
-	FirstSeenAt         time.Time   `json:"first_seen_at"`
-	Removed             bool        `json:"removed"`
+	ID                  int64        `json:"id"`
+	HostID              int64        `json:"host_id"`
+	Hostname            string       `json:"hostname"`
+	HostStatus          string       `json:"host_status"`
+	Key                 string       `json:"key"`
+	Label               string       `json:"label"`
+	Type                string       `json:"type"`
+	Source              string       `json:"source"`
+	Line                int          `json:"line"`
+	User                string       `json:"user"`
+	Schedule            string       `json:"schedule"`
+	Timezone            string       `json:"timezone"`
+	Command             string       `json:"command"`
+	Unit                *string      `json:"unit"`
+	Service             *string      `json:"service"`
+	Description         *string      `json:"description"`
+	Status              string       `json:"status"`
+	LastRun             *runDTO      `json:"last_run"`
+	NextRunAt           *time.Time   `json:"next_run_at"`
+	NextRuns            *[]time.Time `json:"next_runs,omitempty"` // job detail only, [] when none
+	FullTracking        bool         `json:"full_tracking"`
+	FullTrackingPending bool         `json:"full_tracking_pending"`
+	TrackingError       string       `json:"tracking_error"`
+	Trackable           bool         `json:"trackable"`
+	GraceMinutes        int          `json:"grace_minutes"`
+	GraceIsDefault      bool         `json:"grace_is_default"`
+	Muted               bool         `json:"muted"`
+	FirstSeenAt         time.Time    `json:"first_seen_at"`
+	Removed             bool         `json:"removed"`
+	Check               *checkDTO    `json:"check,omitempty"`
+	// BadgeURL: the public status badge, when it is on (sessions only).
+	BadgeURL            string  `json:"badge_url,omitempty"`
+	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
+	SlowFactor          float64 `json:"slow_factor"`
+	SlowFactorIsDefault bool    `json:"slow_factor_is_default"`
+	// Overrunning: the latest run is still going past the maximum runtime.
+	Overrunning bool `json:"overrunning"`
+	// MedianDurationMs: of the last 20 finished runs (job detail only).
+	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
 }
 
 func strPtr(s string) *string {
@@ -127,8 +196,24 @@ func strPtr(s string) *string {
 }
 
 // nextRuns returns upcoming activations: computed for cron expressions,
-// as reported by systemd for timers.
+// as reported by systemd for timers, one period apart from the last ping
+// for push checks with a period.
 func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
+	if j.IsPush() && j.PeriodSeconds != nil {
+		if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+			return nil
+		}
+		p := time.Duration(*j.PeriodSeconds) * time.Second
+		next := j.LastRunAt.Add(p)
+		if next.Before(now) {
+			next = next.Add((now.Sub(next)/p + 1) * p)
+		}
+		out := make([]time.Time, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, next.Add(time.Duration(i)*p).UTC())
+		}
+		return out
+	}
 	if j.Type == protocol.JobTimer {
 		if j.NextRunAt != nil {
 			return []time.Time{*j.NextRunAt}
@@ -146,7 +231,8 @@ func nextRuns(j *store.Job, n int, now time.Time) []time.Time {
 	return out
 }
 
-func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO {
+func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
+	ctx := r.Context()
 	tz := j.Timezone
 	if tz == "" {
 		tz = j.HostTimezone
@@ -167,7 +253,15 @@ func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO 
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
 		d.LastRun = &r
+		if j.MaxRuntimeSeconds != nil && last.Status == store.StatusRunning {
+			d.Overrunning = time.Since(last.StartedAt) > time.Duration(*j.MaxRuntimeSeconds)*time.Second
+		}
 	}
+	if j.MaxRuntimeSeconds != nil {
+		m := *j.MaxRuntimeSeconds / 60
+		d.MaxRuntimeMinutes = &m
+	}
+	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
 	n := 1
 	if withNext {
 		n = 5
@@ -177,10 +271,20 @@ func (s *Server) toJob(ctx context.Context, j *store.Job, withNext bool) jobDTO 
 		d.NextRunAt = &next[0]
 	}
 	if withNext {
-		d.NextRuns = next
-		if d.NextRuns == nil {
-			d.NextRuns = []time.Time{}
+		if next == nil {
+			next = []time.Time{}
 		}
+		d.NextRuns = &next
+		if median, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
+			ms := median.Milliseconds()
+			d.MedianDurationMs = &ms
+		}
+	}
+	if j.IsPush() {
+		d.Check = s.checkInfo(r, j)
+	}
+	if sessionFrom(ctx) != nil {
+		d.BadgeURL = s.badgeURL(r, j)
 	}
 	return d
 }
@@ -197,6 +301,9 @@ type alertDTO struct {
 	Message    string     `json:"message"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ResolvedAt *time.Time `json:"resolved_at"`
+	Silenced   bool       `json:"silenced"`
+	// Push: the alert is about a push check (its host is not a server).
+	Push bool `json:"push"`
 }
 
 // --- overview -------------------------------------------------------------------
@@ -218,7 +325,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for i := range hosts {
 		if hosts[i].Offline {
 			hc.Offline++
-			offline = append(offline, toHost(&hosts[i]))
+			offline = append(offline, s.toHost(r, &hosts[i]))
 		} else {
 			hc.Online++
 		}
@@ -242,7 +349,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		f := &failures[i]
 		d := toRun(f)
 		d.Job = &jobRef{ID: f.JobID, HostID: f.HostID, Hostname: f.Hostname, Type: f.JobType,
-			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, "")}
+			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, f.JobDesc)}
 		recent = append(recent, d)
 	}
 	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Limit: 50})
@@ -277,7 +384,7 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]hostDTO, 0, len(hosts))
 	for i := range hosts {
-		out = append(out, toHost(&hosts[i]))
+		out = append(out, s.toHost(r, &hosts[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -301,10 +408,10 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	d := toHost(h)
+	d := s.toHost(r, h)
 	d.Jobs = make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
-		d.Jobs = append(d.Jobs, s.toJob(r.Context(), &jobs[i], false))
+		d.Jobs = append(d.Jobs, s.toJob(r, &jobs[i], false))
 	}
 	writeJSON(w, http.StatusOK, d)
 }
@@ -329,7 +436,7 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 // --- jobs -------------------------------------------------------------------------
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
-var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true}
+var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -358,7 +465,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
-		items = append(items, s.toJob(r.Context(), &jobs[i], false))
+		items = append(items, s.toJob(r, &jobs[i], false))
 	}
 	writeJSON(w, http.StatusOK, paged[jobDTO]{Items: items, Total: total})
 }
@@ -385,7 +492,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
 }
 
 func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
@@ -416,6 +523,37 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if raw, ok := body["max_runtime_minutes"]; ok {
+		var secs *int
+		if string(raw) != "null" {
+			var m int
+			if err := json.Unmarshal(raw, &m); err != nil || m < 1 || m > maxRuntimeMinutes {
+				writeError(w, http.StatusBadRequest, "max_runtime_minutes must be between 1 and 10080, or null for none")
+				return
+			}
+			v := m * 60
+			secs = &v
+		}
+		if err := s.Store.SetJobMaxRuntime(r.Context(), j.ID, secs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["slow_factor"]; ok {
+		var f *float64
+		if string(raw) != "null" {
+			var v float64
+			if err := json.Unmarshal(raw, &v); err != nil || !validSlowFactor(v) {
+				writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100, or null for the default")
+				return
+			}
+			f = &v
+		}
+		if err := s.Store.SetJobSlowFactor(r.Context(), j.ID, f); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	if raw, ok := body["muted"]; ok {
 		var m bool
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -432,8 +570,14 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toJob(r.Context(), j, true))
+	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
 }
+
+// maxRuntimeMinutes is the longest maximum runtime a job can be given (7
+// days).
+const maxRuntimeMinutes = 7 * 24 * 60
+
+func validSlowFactor(f float64) bool { return f == 0 || (f >= 1.5 && f <= 100) }
 
 func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 	j := s.loadJob(w, r)
@@ -517,9 +661,9 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt}
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush}
 		if a.JobID != nil && a.JobType != "" {
-			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, "")
+			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l
 		}
 		items = append(items, d)
@@ -560,9 +704,13 @@ type channelBody struct {
 // returned them, keep the stored ones: a secret field sent as the mask, or
 // the URL sent exactly as masked. A kept ntfy token is dropped when the
 // URL now points to another host, so it is never sent where it was not
-// meant to go.
+// meant to go, and nothing kept is carried over when the type changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
+	if old != nil && b.Type != oldType {
+		// A secret is never carried over to another kind of service.
+		old = nil
+	}
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
 	c.Config = map[string]string{}
@@ -829,17 +977,18 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 // --- settings ---------------------------------------------------------------------
 
 type settingsDTO struct {
-	RetentionDays       int    `json:"retention_days"`
-	DefaultGraceMinutes int    `json:"default_grace_minutes"`
-	PublicURL           string `json:"public_url"`
-	SMTPConfigured      bool   `json:"smtp_configured"`
-	Version             string `json:"version,omitempty"`
+	RetentionDays       int     `json:"retention_days"`
+	DefaultGraceMinutes int     `json:"default_grace_minutes"`
+	PublicURL           string  `json:"public_url"`
+	SlowFactor          float64 `json:"slow_factor"`
+	SMTPConfigured      bool    `json:"smtp_configured"`
+	Version             string  `json:"version,omitempty"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
 	st := s.Monitor.Settings(ctx)
 	return settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
-		PublicURL: st.PublicURL, SMTPConfigured: s.Config.SMTP.Enabled()}
+		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled()}
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -848,9 +997,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		RetentionDays       *int    `json:"retention_days"`
-		DefaultGraceMinutes *int    `json:"default_grace_minutes"`
-		PublicURL           *string `json:"public_url"`
+		RetentionDays       *int     `json:"retention_days"`
+		DefaultGraceMinutes *int     `json:"default_grace_minutes"`
+		PublicURL           *string  `json:"public_url"`
+		SlowFactor          *float64 `json:"slow_factor"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
@@ -879,6 +1029,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		*b.PublicURL = v
 	}
+	if b.SlowFactor != nil && !validSlowFactor(*b.SlowFactor) {
+		writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100")
+		return
+	}
 	set := func(k, v string) bool {
 		if err := s.Store.SetSetting(ctx, k, v); err != nil {
 			s.internalError(w, r, err)
@@ -893,6 +1047,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.PublicURL != nil && !set(monitor.KeyPublicURL, *b.PublicURL) {
+		return
+	}
+	if b.SlowFactor != nil && !set(monitor.KeySlowFactor, strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64)) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))

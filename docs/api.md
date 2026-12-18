@@ -11,6 +11,33 @@ The UI is authenticated with an HttpOnly session cookie. Every state-changing
 request (`POST`, `PUT`, `PATCH`, `DELETE`) must send the `X-CSRF-Token` header with
 the token returned by `GET /api/session`.
 
+### API tokens
+
+Scripts and dashboards read the API with a **read-only API token** instead of a
+session: create one in **Settings → API tokens** (it is shown once; the server
+keeps only its SHA-256 hash) and send it as a bearer token:
+
+```bash
+curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?status=failing
+```
+
+A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
+`/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
+`/api/checks` (without their ping URLs), `/api/calendar` and `/api/silences`,
+and nothing else: never a route that changes something, nor run output,
+settings, channels, enrollment or API tokens, statistics, or the agent API.
+Any other method with a token answers `405`; a wrong or revoked token, `401`.
+A server holds at most 50 tokens; revoking one takes effect at once.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at"}]` |
+| POST | `/api/api-tokens` | `{"name"}` (1 to 100 characters) | `201`, the same plus `token`, returned only this once |
+| DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
+
+These three routes need a session. `last_used_at` is updated at most once a
+minute.
+
 ### Setup and session
 
 | Method | Path | Body | Response |
@@ -78,7 +105,10 @@ human name (timer unit, script name, or the first words of the command).
 `Host`:
 `{"id","hostname","os","kernel","arch","timezone","agent_version","log_source",
 "allow_crontab_edits","status":"online"|"offline","last_seen_at","job_count","failing_count"}`,
-plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
+plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
+`agent_outdated` (the agent's version is older than the server's; never for a
+development build) with, then, `upgrade_command`: the one-line command that
+reruns the installer on the host to upgrade it.
 
 ### Jobs
 
@@ -86,12 +116,13 @@ plus `created_at`, `missed_count`, `spool_size` and `heartbeat_interval`.
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?}` | `Job`; `grace_minutes: null` goes back to the default |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?}` | `Job`; `grace_minutes: null` goes back to the default |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
-`type` filter: `cron`, `anacron`, `run-parts`, `timer`. `status` filter: `ok`,
+`type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `q` searches the command, unit, user and
 host name.
 
@@ -111,7 +142,13 @@ host name.
 
 Also returned: `host_status` (`online`/`offline`), `tracking_error` (last
 failure reported by the agent when switching full tracking, empty otherwise),
-`grace_is_default`, `first_seen_at` and `removed`. `next_run_at` is computed
+`grace_is_default`, `first_seen_at` and `removed`, and for duration alerts
+`max_runtime_minutes` (`null`: none; 1 to 10080), `slow_factor` (the factor in
+effect, `0` when off), `slow_factor_is_default` (true when it comes from the
+server setting; send `slow_factor: null` to go back to it, `0` to turn it off
+for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
+the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+(of the last 20 finished runs). `next_run_at` is computed
 from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
 host's zone); for timers it is the next elapse reported by systemd. Only
 `GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
@@ -134,6 +171,76 @@ A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
 
+### Badges
+
+| Method | Path | Response |
+|---|---|---|
+| POST | `/api/jobs/{id}/badge` | `Job` with `badge_url`; a new random id each time (the previous URL stops working) |
+| DELETE | `/api/jobs/{id}/badge` | `Job`, the badge turned off |
+| GET | `/badge/{id}.svg` | public: the SVG badge (label and status only), `404` for an unknown or revoked id; limited per address |
+
+`badge_url` is on `Job` (session only) while the badge is on.
+
+### Calendar
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/calendar?hours=24\|168` | `Calendar` |
+
+`Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
+"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
+"collisions":[{"at","jobs":[id]}]}]}`: the upcoming starts of every job over the
+next 24 hours (default) or 7 days, by host (push checks in a last group with
+`push: true`). A job starting more often than every 10 minutes is `frequent`:
+its `runs` are left out, `count` says how many. systemd timers have only their
+next start (`next_only`). `collisions` are the minutes where 3 or more jobs of
+a host start together. At most 50000 starts in all (`truncated`).
+
+### Push checks
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/checks` | | `[Job]` of type `push` (not paginated) |
+| POST | `/api/checks` | `{"name","period_seconds"}` or `{"name","schedule","timezone"?}`, plus `"grace_minutes"?` | `201` `Job` |
+| PATCH | `/api/checks/{id}` | the same fields, each optional | `Job` |
+| POST | `/api/checks/{id}/rotate` | | `Job` with a new ping URL; the old one stops working |
+| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts |
+
+A push check is a `Job` of type `push`, whose `label` is its name, `schedule`
+its cron expression (empty with a period), and whose runs have the source
+`push`. It also carries
+`"check": {"ping_url","period_seconds","next_expected_at","late"}`:
+`period_seconds` is `null` for a cron schedule, `next_expected_at` is when the
+next ping is due (`null` before the first one), `late` is true while that time
+has passed and the grace period runs. `ping_url` is only returned to a browser
+session, never to an [API token](#api-tokens).
+
+Validation: `name` 1 to 100 characters; `period_seconds` 60 to 31622400
+(366 days); `schedule` a cron expression of five fields or a `@daily`-style
+shortcut (not `@reboot`), in `timezone` (an IANA name, UTC by default);
+`grace_minutes` 1 to 10080, the default grace period by default. A server holds
+at most 1000 checks (`409` past that).
+
+### Pings
+
+Unauthenticated, `GET`, `HEAD` or `POST`:
+
+| Path | Reports |
+|---|---|
+| `/ping/{uuid}` | a success (exit code 0) |
+| `/ping/{uuid}/start` | a start: the run stays `running` until the next ping |
+| `/ping/{uuid}/fail` | a failure (exit code 1) |
+| `/ping/{uuid}/{code}` | the exit code, `0` to `255` |
+
+`?rid=` (1 to 64 letters, digits, `-`, `_`) pairs a start with its end when
+runs overlap; without it, an end closes the latest run a start opened in the
+last 24 hours, or records a run that starts and ends at once. A `POST` body is
+appended to the run's output, up to the output limit (1 MB at most). Answers:
+`200` `OK`, `400` for a bad `rid`, `404` for an unknown or malformed UUID or
+action, `429` (with `Retry-After`) past 60 requests at once then one per
+second per client address (IPv6: per /64), past 20 at once then one every two
+seconds per check, or past the run limits.
+
 ### Alerts and notification channels
 
 | Method | Path | Body | Response |
@@ -145,9 +252,11 @@ not start within the grace period.
 | DELETE | `/api/channels/{id}` | | `204` |
 | POST | `/api/channels/{id}/test` | | `204`, or `502` `{"error"}` with a generic message |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
-plus `title` and `run_id`. Failure and missed alerts are raised when a job
+plus `title`, `run_id`, `silenced` (true when it was raised during a
+[silence](#silences) and not sent) and `push` (the alert is about a push
+check, whose `host_id` is not a server). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -165,11 +274,13 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
-"config":{…},"events":["failure","missed","host_offline","recovered"],"enabled"}`.
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover","name",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration"],"enabled"}`.
 `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?}`; discord/slack `{"url"}`; ntfy
-`{"url","topic","token"?}` (or the topic in the URL). Secrets (`secret`, `token`)
+`{"url","topic","token"?}` (or the topic in the URL); telegram `{"token","chat_id"}`;
+gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
+pushover `{"token","user_key"}`. Secrets (`secret`, `token`, `user_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -177,13 +288,17 @@ last path segment of Discord and Slack webhooks (their token), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
 (`400`): the full URL must be entered to change it. An ntfy `token` sent as the
-mask is dropped when the URL's host changes.
+mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
+masked value is kept when the channel's type changes.
 Channels also return `created_at`, `last_sent_at` and `last_error`.
 
 Generic webhooks receive `{"event","title","message","host","job","url","time"}`;
 with a `secret`, the body is signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
-`Title`, `Tags`, `Priority` and `Click` headers.
+`Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
+Pushover get a text message through their own APIs (`sendMessage`, `/message`,
+`m.room.message`, `/1/messages.json`); those requests go through the same
+address checks.
 
 Outbound requests check the resolved address at connect time. Always refused:
 unspecified, multicast, link-local (169.254.0.0/16, fe80::/10, where cloud
@@ -194,6 +309,41 @@ fd00:ec2::254. Loopback is refused unless `CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`
 their LAN or tailnet; set `CRONCROW_NOTIFY_BLOCK_PRIVATE=true` to refuse them.
 Redirects are not followed. Alert texts never contain the job's command (it may
 hold secrets): they carry the label, host, schedule and a link to the job.
+
+### Anonymous statistics
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/stats` | | `Stats` |
+| PUT | `/api/stats` | `{"enabled":bool}` | `Stats`; `409` when `CRONCROW_ANONYMOUS_STATS` is set |
+| POST | `/api/stats/dismiss` | | `204`, answers the one-time notice |
+
+`Stats`: `{"source":"env"|"owner"|"default","enabled","notice","url","user_agent",
+"body"|null,"last":{"at","ok","body"}|null}`: `body` is what the next ping
+sends, `last` the one last sent. Session only.
+
+### Silences
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/silences` | | `[Silence]` (not paginated) |
+| POST | `/api/silences` | see below | `201` `Silence` |
+| DELETE | `/api/silences/{id}` | | `204`, ends it now |
+
+A silence mutes notifications (alerts are still recorded, with
+`silenced: true`). Body: `{"scope":"all"|"host"|"job","host_id"?,"job_id"?,"reason"?}`
+and either a one-off window, `"duration_minutes"` (1 to 527040) or
+`"ends_at"` (at most a year ahead), with an optional future `"starts_at"`; or
+a weekly one, `"weekly":{"days":[0…6],"start":"HH:MM","duration_minutes",
+"timezone"}` (days from 0 = Sunday, duration 1 to 10080 minutes, an IANA time
+zone, UTC by default). A host silence covers the host's own alerts and those
+of its jobs. `reason` is at most 200 characters; a server holds at most 200
+silences (`409`).
+
+`Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"reason",
+"starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
+"created_at"}`: `window_start` and `window_end` are the window open now, or the
+next one (`null` once `ended`).
 
 ### Agents and enrollment
 
@@ -219,7 +369,9 @@ public URL setting, or the request's origin.
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
-`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com"}`.
+`{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0}`.
+`slow_factor` is the default factor of unusually slow runs (`0`: off, the
+default; or 1.5 to 100).
 Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`
 (read only). Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
@@ -334,6 +486,8 @@ The server is configured with environment variables.
 |---|---|---|
 | `CRONCROW_ADDR` | `:8080` | Listen address. |
 | `CRONCROW_DATA_DIR` | `/data` | Directory of the SQLite database (`croncrow.db`). |
+| `CRONCROW_ANONYMOUS_STATS` | on | `false` turns the [anonymous statistics](./configuration.md#anonymous-statistics) off and deletes their identifier, `true` keeps them on; when set, the switch in Settings is read-only. |
+| `CRONCROW_STATS_URL` | `https://stats.leoderoin.fr` | Where the anonymous statistics go (`https://` only, no user name, query or fragment). |
 | `CRONCROW_SETUP_TOKEN` | random | Token required by the first-run setup (16 characters or more). Without it, a random token is drawn at every start while no admin exists, printed with the setup address and written to `<data dir>/setup-token`. |
 | `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). Letters, digits and `. - _ ~ : / %` only (also for the setting). |
 | `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
@@ -356,6 +510,7 @@ The server is configured with environment variables.
 | `CRONCROW_SMTP_FROM` | | Sender address. |
 | `CRONCROW_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, port 465) or `none`. |
 | `CRONCROW_NOTIFY_ALLOW_LOOPBACK` | `false` | Let webhook channels reach loopback addresses. Off because loopback is Croncrow's own host or container. |
+| `CRONCROW_METRICS_TOKEN` | | Turns on Prometheus metrics at `/metrics`, for requests with `Authorization: Bearer <token>` (16 characters or more). Off when unset. See [Prometheus metrics](./metrics.md). |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 
 ### Agent configuration

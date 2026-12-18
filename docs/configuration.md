@@ -65,3 +65,40 @@ hour, a host may create 20000 runs and store 512 MB of output per day, and a
 job sends at most one problem notification per 15 minutes. See
 [Security model](./security.md#limits) for every limit and the variables that
 change them.
+
+## Anonymous statistics
+
+On by default, with an off switch. The server tells the project's maintainer
+that it exists, which version it runs and on which system, and a few coarse
+usage indications, so they know how many instances there are and how they are
+used: once a day, a random identifier, the version, `amd64`, `arm64` or
+`other`, `linux` or `other`, the deployment (`docker` or `other`), the number
+of hosts and of jobs (in all and by type) as ranges (`0`, `1`, `2-5`, `6-20`,
+`21-100` or `101+`), whether push checks are used, and which kinds of
+notification channels are configured (yes or no for each), and nothing else:
+never a host name, a command, an address, an email or a URL (the exact request
+and every field are in [Security](./security.md#anonymous-statistics)). The
+first ping goes out at a random moment within the first day after the server
+starts with sharing on, then about once a day, at a random time of the day.
+The startup log says when statistics are on.
+
+**Settings → Server → Anonymous statistics** turns them off or on and shows
+the exact request last sent; the interface tells the admin once, with
+**Turn off** and **OK**. The admin's "off" is remembered across restarts and
+upgrades. When `CRONCROW_ANONYMOUS_STATS` is set (`true` included), the
+environment wins and the switch is read-only. Development builds (version
+`dev`) send nothing unless `CRONCROW_ANONYMOUS_STATS=true`.
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_ANONYMOUS_STATS` | `true` *(unset: on, until the admin turns it off)* | `false` never shares and deletes the identifier, `true` always shares (also `1`/`0`, `yes`/`no`, `on`/`off`). |
+| `CRONCROW_STATS_URL` | `https://stats.leoderoin.fr` | Only where the statistics go (`CRONCROW_ANONYMOUS_STATS` decides whether they do), `https://` only: no user name, password, query string or fragment. The request is a `POST` to `<CRONCROW_STATS_URL>/v1/ping`. |
+
+An invalid value stops the server at startup, naming the variable.
+To send nothing at all, not even a first ping, set
+`CRONCROW_ANONYMOUS_STATS=false` before starting a new or upgraded server.
+
+## Metrics
+
+Set `CRONCROW_METRICS_TOKEN` to serve Prometheus metrics at `/metrics` to
+requests that bear it: see [Prometheus metrics](./metrics.md).

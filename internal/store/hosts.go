@@ -167,7 +167,7 @@ func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 
 // HostByID returns one host.
 func (s *Store) HostByID(ctx context.Context, id int64) (*Host, error) {
-	h, err := scanHost(s.DB.QueryRowContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.id = ?`, id))
+	h, err := scanHost(s.DB.QueryRowContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.id = ? AND h.kind = 'agent'`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -177,16 +177,17 @@ func (s *Store) HostByID(ctx context.Context, id int64) (*Host, error) {
 // HostIDByAPIKey authenticates an agent.
 func (s *Store) HostIDByAPIKey(ctx context.Context, keyHash string) (int64, error) {
 	var id int64
-	err := s.DB.QueryRowContext(ctx, `SELECT id FROM hosts WHERE api_key_hash = ?`, keyHash).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM hosts WHERE api_key_hash = ? AND kind = 'agent'`, keyHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNotFound
 	}
 	return id, err
 }
 
-// Hosts lists every host.
+// Hosts lists every host running an agent (the virtual host of push checks
+// is left out).
 func (s *Store) Hosts(ctx context.Context) ([]Host, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h ORDER BY h.hostname COLLATE NOCASE, h.id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.kind = 'agent' ORDER BY h.hostname COLLATE NOCASE, h.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +230,7 @@ func (s *Store) SetHostOffline(ctx context.Context, id int64) error {
 
 // StaleHosts returns online hosts not seen for 3 heartbeat intervals.
 func (s *Store) StaleHosts(ctx context.Context, now time.Time) ([]Host, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.offline = 0 AND h.last_seen_at IS NOT NULL
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.kind = 'agent' AND h.offline = 0 AND h.last_seen_at IS NOT NULL
 		AND h.last_seen_at + 3 * h.heartbeat_interval < ?`, now.Unix())
 	if err != nil {
 		return nil, err
@@ -248,7 +249,7 @@ func (s *Store) StaleHosts(ctx context.Context, now time.Time) ([]Host, error) {
 
 // DeleteHost removes a host, its jobs and runs. Its API key stops working.
 func (s *Store) DeleteHost(ctx context.Context, id int64) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM hosts WHERE id = ?`, id)
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM hosts WHERE id = ? AND kind = 'agent'`, id)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,12 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import type { AlertEvent, Channel, ChannelType, JobStatus, JobType } from '../lib/types'
+import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, SilenceInput, StatsState } from '../lib/types'
 import { MockDb } from './db'
+import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
+import { HOSTS, JOBS, nextRuns } from './fixtures'
 
 const MASK = '••••'
-const SECRET_KEYS = ['secret', 'token']
+const SECRET_KEYS = ['secret', 'token', 'user_key']
 
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
@@ -52,8 +54,58 @@ export function createHandlers(db: MockDb) {
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
 
+  /** What the statistics ping would send, as the settings page shows it. */
+  const statsState = (): StatsState => {
+    const { enabled, notice } = db.state.stats
+    const jobs = db.jobs()
+    const bucket = (n: number) => (n === 0 ? '0' : n === 1 ? '1' : n <= 5 ? '2-5' : n <= 20 ? '6-20' : n <= 100 ? '21-100' : '101+')
+    const count = (type: JobType) => bucket(jobs.filter((j) => j.type === type).length)
+    const channels = (type: ChannelType) => db.state.channels.some((c) => c.type === type)
+    const body = {
+      project: 'croncrow',
+      instance: '3f0c9a52-7d41-4e8b-a6c2-19b5e0d7f4a1',
+      version: MOCK_VERSION,
+      arch: 'amd64',
+      os: 'linux',
+      deploy: 'docker',
+      hosts: bucket(db.hosts().length),
+      jobs: bucket(jobs.length),
+      cron: count('cron'),
+      timers: count('timer'),
+      anacron: count('anacron'),
+      run_parts: count('run-parts'),
+      push: count('push'),
+      mail: channels('email'),
+      webhook: channels('webhook'),
+      discord: channels('discord'),
+      slack: channels('slack'),
+      ntfy: channels('ntfy'),
+      telegram: channels('telegram'),
+      gotify: channels('gotify'),
+      matrix: channels('matrix'),
+      pushover: channels('pushover'),
+    }
+    return {
+      source: 'default',
+      enabled,
+      notice: enabled && notice,
+      url: 'https://stats.leoderoin.fr/v1/ping',
+      user_agent: `croncrow/${MOCK_VERSION}`,
+      body: enabled ? body : null,
+      last: null,
+    }
+  }
+
+  const silences = () =>
+    db.state.silences.map((s) =>
+      silenceView(s, db.now(), {
+        host: s.host_id ? HOSTS.find((h) => h.id === s.host_id)?.hostname : undefined,
+        job: s.job_id ? db.jobs().find((j) => j.id === s.job_id)?.label : undefined,
+      }),
+    )
+
   return [
-    http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: '0.1.0' })),
+    http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
     http.post('/api/setup', async ({ request }) => {
@@ -154,9 +206,15 @@ export function createHandlers(db: MockDb) {
       authed(async ({ params, request }) => {
         const jobId = id(params)
         if (!db.job(jobId)) return error(404, 'job not found')
-        const body = (await request.json()) as { grace_minutes?: number | null; muted?: boolean }
+        const body = (await request.json()) as JobSettingsInput
         if (body.grace_minutes !== undefined && body.grace_minutes !== null && (body.grace_minutes < 1 || body.grace_minutes > 1440)) {
           return error(400, 'grace_minutes must be between 1 and 1440')
+        }
+        if (body.max_runtime_minutes != null && (body.max_runtime_minutes < 1 || body.max_runtime_minutes > 10080)) {
+          return error(400, 'max_runtime_minutes must be between 1 and 10080')
+        }
+        if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
+          return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
         db.patchJob(jobId, body)
         return HttpResponse.json(db.job(jobId))
@@ -184,6 +242,198 @@ export function createHandlers(db: MockDb) {
         return HttpResponse.json(paginate(runs, new URL(request.url)))
       }),
     ),
+    http.get(
+      '/api/jobs/:id/runs.csv',
+      authed(({ params }) => {
+        const jobId = id(params)
+        if (!db.job(jobId)) return error(404, 'job not found')
+        return new HttpResponse(runsCsv(db.runsOf(jobId)), {
+          headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="job-${jobId}-runs.csv"` },
+        })
+      }),
+    ),
+    http.post(
+      '/api/jobs/:id/badge',
+      authed(({ params }) => {
+        const jobId = id(params)
+        if (!db.job(jobId)) return error(404, 'job not found')
+        db.patchJob(jobId, { badge_id: newBadgeId() })
+        return HttpResponse.json(db.job(jobId))
+      }),
+    ),
+    http.delete(
+      '/api/jobs/:id/badge',
+      authed(({ params }) => {
+        const jobId = id(params)
+        if (!db.job(jobId)) return error(404, 'job not found')
+        db.patchJob(jobId, { badge_id: null })
+        return HttpResponse.json(db.job(jobId))
+      }),
+    ),
+    http.get('/badge/:file', ({ params }) => {
+      const badge = String(params.file).replace(/\.svg$/, '')
+      const entry = Object.entries(db.state.jobPatches).find(([, patch]) => patch.badge_id === badge)
+      const job = entry ? db.job(Number(entry[0])) : null
+      if (!job) return new HttpResponse('not found', { status: 404 })
+      return new HttpResponse(badgeSvg(job.label, job.status), { headers: { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache' } })
+    }),
+
+    http.get('/api/checks', authed(() => HttpResponse.json(db.checkJobs()))),
+    http.post(
+      '/api/checks',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as PushCheckInput & { name: string }
+        const invalid = validateCheck(body, false)
+        if (invalid) return error(400, invalid)
+        const check = {
+          id: db.nextId(),
+          name: body.name.trim(),
+          uuid: newUuid(),
+          period_seconds: body.period_seconds ?? null,
+          schedule: body.period_seconds ? '' : (body.schedule ?? '').trim(),
+          timezone: body.timezone || 'UTC',
+          grace_minutes: body.grace_minutes ?? db.state.settings.default_grace_minutes,
+          created_at: db.now().toISOString(),
+        }
+        db.addCheck(check)
+        return HttpResponse.json(db.job(check.id), { status: 201 })
+      }),
+    ),
+    http.patch(
+      '/api/checks/:id',
+      authed(async ({ params, request }) => {
+        const check = db.state.checks.find((c) => c.id === id(params))
+        if (!check) return error(404, 'check not found')
+        const body = (await request.json()) as PushCheckInput
+        const invalid = validateCheck(body, true)
+        if (invalid) return error(400, invalid)
+        if (body.name !== undefined) check.name = body.name.trim()
+        if (body.period_seconds) {
+          check.period_seconds = body.period_seconds
+          check.schedule = ''
+        } else if (body.schedule) {
+          check.period_seconds = null
+          check.schedule = body.schedule.trim()
+          check.timezone = body.timezone || 'UTC'
+        }
+        if (body.grace_minutes !== undefined) check.grace_minutes = body.grace_minutes
+        db.save()
+        return HttpResponse.json(db.job(check.id))
+      }),
+    ),
+    http.post(
+      '/api/checks/:id/rotate',
+      authed(({ params }) => {
+        const check = db.state.checks.find((c) => c.id === id(params))
+        if (!check) return error(404, 'check not found')
+        check.uuid = newUuid()
+        db.save()
+        return HttpResponse.json(db.job(check.id))
+      }),
+    ),
+    http.delete(
+      '/api/checks/:id',
+      authed(({ params }) => {
+        const before = db.state.checks.length
+        db.state.checks = db.state.checks.filter((c) => c.id !== id(params))
+        if (db.state.checks.length === before) return error(404, 'check not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get(
+      '/api/calendar',
+      authed(({ request }) => {
+        const hours = Number(new URL(request.url).searchParams.get('hours')) || 24
+        if (hours !== 24 && hours !== 168) return error(400, 'hours must be 24 or 168')
+        const now = db.now()
+        const hosts = db.hosts().map((h) => ({ id: h.id, hostname: h.hostname, timezone: h.timezone, offline: h.status === 'offline' }))
+        const jobs = db.jobs().map((job) => ({
+          job,
+          next: (count: number) => {
+            if (job.host_id === PUSH_HOST_ID) {
+              const span = (db.state.checks.find((c) => c.id === job.id)?.period_seconds ?? 86400) * 1000
+              const first = job.check?.next_expected_at ? new Date(job.check.next_expected_at).getTime() : now.getTime() + span
+              return Array.from({ length: count }, (_, i) => new Date(first + i * span).toISOString())
+            }
+            const seed = JOBS.find((s) => s.id === job.id)
+            return seed && job.host_status !== 'offline' ? nextRuns(seed, db.runsOf(job.id), now, count) : []
+          },
+        }))
+        return HttpResponse.json(buildCalendar(now, hours, hosts, jobs))
+      }),
+    ),
+
+    http.get('/api/silences', authed(() => HttpResponse.json(silences()))),
+    http.post(
+      '/api/silences',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as SilenceInput
+        if (body.scope === 'host' && !db.host(body.host_id ?? 0)) return error(400, 'host not found')
+        if (body.scope === 'job' && !db.job(body.job_id ?? 0)) return error(400, 'job not found')
+        const silence = silenceFromInput(body, db.now(), db.nextId())
+        if (typeof silence === 'string') return error(400, silence)
+        db.state.silences.push(silence)
+        db.save()
+        return HttpResponse.json(silences().find((s) => s.id === silence.id), { status: 201 })
+      }),
+    ),
+    http.delete(
+      '/api/silences/:id',
+      authed(({ params }) => {
+        const before = db.state.silences.length
+        db.state.silences = db.state.silences.filter((s) => s.id !== id(params))
+        if (db.state.silences.length === before) return error(404, 'silence not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get('/api/api-tokens', authed(() => HttpResponse.json(db.state.apiTokens))),
+    http.post(
+      '/api/api-tokens',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as { name?: string }
+        const name = (body.name ?? '').trim()
+        if (!name || name.length > 100) return error(400, 'name must be 1 to 100 characters')
+        const token = `ccro_${db.newEnrollmentToken().slice(5)}`
+        const entry = { id: db.nextId(), name, prefix: token.slice(0, 12), created_at: db.now().toISOString(), last_used_at: null }
+        db.state.apiTokens.push(entry)
+        db.save()
+        return HttpResponse.json({ ...entry, token }, { status: 201 })
+      }),
+    ),
+    http.delete(
+      '/api/api-tokens/:id',
+      authed(({ params }) => {
+        const before = db.state.apiTokens.length
+        db.state.apiTokens = db.state.apiTokens.filter((t) => t.id !== id(params))
+        if (db.state.apiTokens.length === before) return error(404, 'token not found')
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get('/api/stats', authed(() => HttpResponse.json(statsState()))),
+    http.put(
+      '/api/stats',
+      authed(async ({ request }) => {
+        const body = (await request.json()) as { enabled?: boolean }
+        db.state.stats = { enabled: Boolean(body.enabled), notice: false }
+        db.save()
+        return HttpResponse.json(statsState())
+      }),
+    ),
+    http.post(
+      '/api/stats/dismiss',
+      authed(() => {
+        db.state.stats.notice = false
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
     http.get(
       '/api/runs/:id',
       authed(({ params }) => {

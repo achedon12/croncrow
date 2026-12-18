@@ -66,7 +66,8 @@ RUN apk upgrade --no-cache \
 
 COPY --from=build /out/croncrow /usr/local/bin/croncrow
 
-ENV CRONCROW_DATA_DIR=/data
+ENV CRONCROW_DATA_DIR=/data \
+    CRONCROW_DEPLOY=docker
 USER 10001:10001
 EXPOSE 8080
 VOLUME /data

@@ -1,6 +1,6 @@
-import { Fragment } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { Archive, CalendarClock, ChartColumn, FileSearch, ServerOff, SquareTerminal } from 'lucide-react'
+import { Archive, BellOff, CalendarClock, ChartColumn, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
 import { CHART_RUNS, useHosts, useJob, useRecentRuns } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
@@ -17,13 +17,17 @@ import { Badge, JobStatusBadge, MutedTag, TypeTag } from '../../components/ui/Ba
 import { Callout, EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { CopyButton } from '../../components/ui/CopyButton'
-import { ButtonLink } from '../../components/ui/Button'
+import { Button, ButtonLink } from '../../components/ui/Button'
 import { Countdown } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
 import { RunChart } from '../../components/runs/RunChart'
 import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
+import { BadgePanel } from './BadgePanel'
+import { PingPanel } from '../checks/PingPanel'
+import { SilenceDialog } from '../silences/SilenceDialog'
+import { isPush } from '../../lib/checks'
 
 function sourceLocation(job: JobDetail) {
   return job.line ? `${job.source}:${job.line}` : job.source
@@ -77,12 +81,14 @@ function Stats({ job }: { job: JobDetail }) {
 
 function DurationPanel({ job }: { job: JobDetail }) {
   const { t, tn } = useI18n()
+  const f = useFormat()
   const runs = useRecentRuns(job.id, CHART_RUNS)
+  const scope = runs.data?.length ? tn('chart.runs', Math.min(runs.data.length, CHART_RUNS)) : undefined
   return (
     <Panel
       id="durations"
       title={t('chart.title')}
-      description={runs.data?.length ? tn('chart.runs', Math.min(runs.data.length, CHART_RUNS)) : undefined}
+      description={job.median_duration_ms != null && scope ? `${scope} · ${t('job.median', { duration: f.duration(job.median_duration_ms) })}` : scope}
       icon={<ChartColumn className="size-4" aria-hidden="true" />}
     >
       {runs.isPending ? (
@@ -147,15 +153,20 @@ function SchedulePanel({ job }: { job: JobDetail }) {
   const f = useFormat()
   const now = useNow()
   const human = useScheduleText(job)
+  const period = Boolean(job.check?.period_seconds)
   return (
     <Panel id="schedule" title={t('job.schedule')} icon={<CalendarClock className="size-4" aria-hidden="true" />}>
       <p className="text-[0.9375rem] font-medium text-pretty text-fg">{human ?? t('job.noPlainWords')}</p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        <code className="rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[0.8125rem] text-fg" translate="no">
-          {job.schedule}
-        </code>
-        {job.timezone ? <span className="text-xs text-fg-3">{job.timezone}</span> : null}
-      </div>
+      {period ? (
+        <p className="mt-1.5 text-13 text-fg-3">{t('checks.periodNote')}</p>
+      ) : (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <code className="rounded-md border border-border bg-surface-2 px-2 py-0.5 font-mono text-[0.8125rem] text-fg" translate="no">
+            {job.schedule}
+          </code>
+          {job.timezone ? <span className="text-xs text-fg-3">{job.timezone}</span> : null}
+        </div>
+      )}
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.next_runs.length ? (
@@ -200,6 +211,8 @@ export function JobDetailPage() {
   const id = Number(useParams().id)
   const job = useJob(id)
   const hosts = useHosts()
+  const [silencing, setSilencing] = useState(0)
+  const f = useFormat()
   useDocumentTitle(job.data?.label ?? t('jobs.title'))
   const back = { to: '/jobs', label: t('jobs.title') }
 
@@ -222,12 +235,18 @@ export function JobDetailPage() {
   const data = job.data
   const host = hosts.data?.find((h) => h.id === data.host_id)
   const { icon: StatusIcon, tone } = JOB_STATUS[data.status]
+  const push = isPush(data)
 
   return (
     <>
       <PageHeader
         title={<span translate="no">{data.label}</span>}
-        back={back}
+        back={push ? { to: '/checks', label: t('checks.title') } : back}
+        actions={
+          <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
+            {t('silences.silence')}
+          </Button>
+        }
         leading={
           <span className={cn('mt-0.5 hidden size-10 shrink-0 place-items-center rounded-xl sm:grid', toneSoft[tone])}>
             <StatusIcon className={cn('size-5', data.status === 'running' && 'motion-safe:animate-spin')} aria-hidden="true" />
@@ -243,11 +262,17 @@ export function JobDetailPage() {
                 {t('job.hostOffline')}
               </Badge>
             ) : null}
-            <span className="text-13 text-fg-3" translate="no">
-              <Link to={`/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
-                {data.hostname}
-              </Link>
-            </span>
+            {push ? (
+              data.check?.late ? (
+                <Badge tone="warning">{t('checks.late')}</Badge>
+              ) : null
+            ) : (
+              <span className="text-13 text-fg-3" translate="no">
+                <Link to={`/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
+                  {data.hostname}
+                </Link>
+              </span>
+            )}
             {data.next_run_at ? (
               <span className="inline-flex items-center gap-1.5 text-13 text-fg-3">
                 <CalendarClock className="size-3.5" aria-hidden="true" />
@@ -263,10 +288,15 @@ export function JobDetailPage() {
         {data.removed ? (
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
+        {data.overrunning && data.max_runtime_minutes ? (
+          <Callout tone="warning" icon={Gauge} role="status">
+            {t('job.overrunning', { duration: f.duration(data.max_runtime_minutes * 60_000) })}
+          </Callout>
+        ) : null}
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            <CommandPanel job={data} />
+            {push ? <PingPanel job={data} /> : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
@@ -275,10 +305,12 @@ export function JobDetailPage() {
         </div>
         <RunsPanel job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-          <TrackingCard job={data} host={host} />
-          <AlertingCard key={`${data.id}-${data.grace_minutes}`} job={data} />
+          {push ? null : <TrackingCard job={data} host={host} />}
+          <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
+          <BadgePanel job={data} />
         </div>
       </div>
+      {silencing ? <SilenceDialog key={silencing} open onClose={() => setSilencing(0)} target={{ scope: 'job', jobId: data.id, hostId: data.host_id, name: data.label }} /> : null}
     </>
   )
 }

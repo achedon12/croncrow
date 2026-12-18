@@ -37,6 +37,9 @@ What Croncrow defends against, and how:
 | A local user on a monitored host | forge runs of root's jobs, starve the monitoring, make the root agent delete or overwrite files | per-user inbox directories checked with `fstat` and handled through directory descriptors, results only for that user's own tracked jobs, per-user shares and caps, separate limits for unauthenticated syslog lines |
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
+| A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
+| Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
+| Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
 key), and someone who controls the server or its data folder (they see every
@@ -237,6 +240,47 @@ history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
 
+## Anonymous statistics
+
+**On by default**, with an off switch: new and upgraded servers send them
+without any action, until the admin turns them off in **Settings → Server**
+or `CRONCROW_ANONYMOUS_STATS=false` is set
+([Configuration](./configuration.md#anonymous-statistics)). The server says so
+at startup with one log line, and the interface tells the admin once, with
+**Turn off** and **OK**. The admin's "off" is stored for good: restarts and
+upgrades don't turn it back on.
+
+**What is sent**, at most once a day, by the server (never by a browser):
+
+```http
+POST https://stats.leoderoin.fr/v1/ping
+Content-Type: application/json
+User-Agent: croncrow/0.2.0
+
+{"project":"croncrow","instance":"0b7e3c1a-5d2f-4c8e-9a41-6f2d8b9e0c13","version":"0.2.0","arch":"amd64","os":"linux","deploy":"docker","hosts":"2-5","jobs":"21-100","cron":"21-100","timers":"6-20","anacron":"0","run_parts":"2-5","push":false,"mail":true,"webhook":false,"discord":false,"slack":false,"ntfy":true,"telegram":false,"gotify":false,"matrix":false,"pushover":false}
+```
+
+- `project`: always `croncrow`.
+- `instance`: a random UUID v4, made at the first start with sharing on (or
+  when it is turned back on) and stored in the database. It is not derived
+  from anything (no host name, address or secret). Turning sharing off deletes
+  it; turning it on again makes a new one, which can't be linked to the old.
+- `version`: the Croncrow version; `arch`: `amd64`, `arm64` or `other`; `os`:
+  `linux` or `other`; `deploy`: `docker` in the official image (it sets
+  `CRONCROW_DEPLOY=docker`), `other` otherwise.
+- `hosts`, `jobs` (push checks apart), `cron`, `timers`, `anacron`,
+  `run_parts`: how many, as a range: `0`, `1`, `2-5`, `6-20`, `21-100` or
+  `101+`. Never an exact number.
+- `push`: whether there is at least one push check.
+- `mail`, `webhook`, `discord`, `slack`, `ntfy`, `telegram`, `gotify`,
+  `matrix`, `pushover`: whether a channel of that kind exists. Never its
+  address, token or name.
+
+The client waits 5 seconds at most, never follows a redirect, and a failure is
+only written to the debug log: the next attempt is the next day's. Nothing is
+sent at startup itself, so the server never waits for it. **Settings → Server**
+shows the exact body last sent.
+
 ## Limits
 
 Every limit that protects the server and the agents, and how to change it:
@@ -253,6 +297,8 @@ Every limit that protects the server and the agents, and how to change it:
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
+| Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
+| Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
 | Instructions per heartbeat | 20 | fixed |
@@ -268,7 +314,8 @@ Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
-`CRONCROW_NOTIFY_ALLOW_LOOPBACK` and `CRONCROW_NOTIFY_BLOCK_PRIVATE`. On the
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
+`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on). On the
 agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
 is in the [reference](./api.md#configuration).
 

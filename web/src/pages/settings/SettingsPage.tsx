@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
-import { Palette, Server, UserRound } from 'lucide-react'
+import { KeyRound, Palette, Server, UserRound } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '../../lib/api'
@@ -13,13 +13,18 @@ import type { Settings } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
-import { Field, Input } from '../../components/ui/Form'
+import { Field, Input, Select } from '../../components/ui/Form'
 import { ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
 import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout/Appearance'
 import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
+import { ApiTokensPanel } from './ApiTokensPanel'
+import { StatsPanel } from './StatsPanel'
+
+/** Factors offered for unusually slow runs; 0 is off. */
+const SLOW_FACTORS = [0, 2, 3, 5, 10] as const
 
 
 function AccountForm() {
@@ -123,6 +128,7 @@ function ServerForm({ settings }: { settings: Settings }) {
     const retention = Number(form.get('retention_days'))
     const grace = Number(form.get('default_grace_minutes'))
     const publicUrl = String(form.get('public_url')).trim().replace(/\/+$/, '')
+    const slowFactor = Number(form.get('slow_factor'))
     const found: Record<string, string> = {}
     if (!Number.isInteger(retention) || retention < RETENTION.min || retention > RETENTION.max)
       found.retention_days = t('settings.range', RETENTION)
@@ -135,7 +141,7 @@ function ServerForm({ settings }: { settings: Settings }) {
       event.currentTarget.querySelector<HTMLInputElement>(`[name=${first}]`)?.focus()
       return
     }
-    save.mutate({ retention_days: retention, default_grace_minutes: grace, public_url: publicUrl })
+    save.mutate({ retention_days: retention, default_grace_minutes: grace, public_url: publicUrl, slow_factor: slowFactor })
   }
 
   return (
@@ -194,6 +200,15 @@ function ServerForm({ settings }: { settings: Settings }) {
             />
           </Field>
         </div>
+        <Field label={t('settings.slowFactor')} help={t('settings.slowFactorHelp')}>
+          <Select name="slow_factor" defaultValue={String(settings.slow_factor ?? 0)} wrapperClassName="sm:w-72">
+            {SLOW_FACTORS.map((factor) => (
+              <option key={factor} value={factor}>
+                {factor ? t('settings.slowFactorTimes', { factor }) : t('settings.slowFactorOff')}
+              </option>
+            ))}
+          </Select>
+        </Field>
         {save.isError ? <InlineError>{errorMessage(save.error, t)}</InlineError> : null}
         <div className="flex justify-end">
           <Button type="submit" variant="primary" loading={save.isPending}>
@@ -233,6 +248,7 @@ function AppearancePanel() {
 const TABS = [
   { id: 'appearance', icon: Palette, label: 'settings.appearance' },
   { id: 'server', icon: Server, label: 'settings.server' },
+  { id: 'tokens', icon: KeyRound, label: 'apiTokens.title' },
   { id: 'account', icon: UserRound, label: 'settings.account' },
 ] as const
 
@@ -310,8 +326,13 @@ export function SettingsPage() {
             ) : settings.isError ? (
               <ErrorState error={settings.error} onRetry={() => settings.refetch()} />
             ) : (
-              <ServerForm settings={settings.data} />
+              <div className="space-y-5">
+                <ServerForm settings={settings.data} />
+                <StatsPanel />
+              </div>
             )
+          ) : current === 'tokens' ? (
+            <ApiTokensPanel />
           ) : (
             <AccountForm />
           )}

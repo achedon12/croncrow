@@ -29,6 +29,11 @@ export const keys = {
   channels: ['channels'] as const,
   tokens: ['enrollment-tokens'] as const,
   settings: ['settings'] as const,
+  checks: ['jobs', 'checks'] as const,
+  silences: ['silences'] as const,
+  calendar: (hours: number) => ['calendar', hours] as const,
+  apiTokens: ['api-tokens'] as const,
+  stats: ['stats'] as const,
 }
 
 const LIVE = 30_000
@@ -76,6 +81,12 @@ export const useAlerts = (page: number) =>
 export const useChannels = () => useQuery({ queryKey: keys.channels, queryFn: api.channels })
 export const useTokens = () => useQuery({ queryKey: keys.tokens, queryFn: api.enrollmentTokens })
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: api.settings })
+export const useChecks = () => useQuery({ queryKey: keys.checks, queryFn: api.checks, refetchInterval: LIVE })
+export const useSilences = (enabled = true) => useQuery({ queryKey: keys.silences, queryFn: api.silences, refetchInterval: 60_000, enabled })
+export const useCalendar = (hours: 24 | 168) =>
+  useQuery({ queryKey: keys.calendar(hours), queryFn: () => api.calendar(hours), placeholderData: keepPreviousData, refetchInterval: 5 * 60_000 })
+export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
+export const useStats = () => useQuery({ queryKey: keys.stats, queryFn: api.stats })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

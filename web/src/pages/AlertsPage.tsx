@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
-import { BellOff, CircleCheck, ListChecks, Send, Server } from 'lucide-react'
+import { BellOff, CircleCheck, ListChecks, RadioTower, Send, Server } from 'lucide-react'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -48,11 +48,23 @@ function AlertRow({ alert }: { alert: Alert }) {
               {t('alerts.resolved')} <RelativeTime value={alert.resolved_at} />
             </Badge>
           ) : null}
+          {alert.silenced ? (
+            <Badge tone="neutral" icon={BellOff}>
+              {t('alerts.silenced')}
+            </Badge>
+          ) : null}
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border-strong" />
-          <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">
-            <Server className="size-3.5" aria-hidden="true" />
-            {alert.hostname}
-          </Link>
+          {alert.push ? (
+            <Link to="/checks" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <RadioTower className="size-3.5" aria-hidden="true" />
+              {t('checks.hostName')}
+            </Link>
+          ) : (
+            <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">
+              <Server className="size-3.5" aria-hidden="true" />
+              {alert.hostname}
+            </Link>
+          )}
           {alert.job_id !== null ? (
             <Link
               to={alert.run_id ? `/jobs/${alert.job_id}?run=${alert.run_id}` : `/jobs/${alert.job_id}`}

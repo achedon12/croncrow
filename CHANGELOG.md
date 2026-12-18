@@ -14,6 +14,54 @@ always run on their own at startup; back up the data folder first all the same.
 
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
+- **Push checks** for the jobs an agent cannot discover: other machines,
+  containers, Windows scheduled tasks, Kubernetes CronJobs, CI pipelines.
+  Create a check with a period (every N minutes, hours or days) or a cron
+  expression and time zone, and a grace period; the job calls its unique URL
+  (`/ping/<uuid>`, `/start`, `/fail` or `/<exit code>`, with an optional body
+  kept as the output). Missed, late and failed runs, run history and the log
+  viewer work as for discovered jobs; the page of a check gives copy-paste
+  snippets for curl, wget, PowerShell and Kubernetes.
+- **Duration alerts**: give a job a maximum runtime to be alerted while a run
+  is still going past it, and turn on unusually slow run detection (a run
+  taking more than N times the median of the last 20, off by default, set in
+  Settings and per job). The job's page shows the median duration and warns
+  while a run overruns.
+- **Silences** (maintenance windows): mute the notifications of a job, a host
+  or everything for an hour, four hours, a day, until a chosen time, or every
+  week at set days and times. Alerts are still recorded, tagged silenced; a
+  banner shows while a silence is active.
+- **Prometheus metrics** at `/metrics`, turned on by setting
+  `CRONCROW_METRICS_TOKEN` (requests must bear it): each job's status, last
+  run, last success, duration and missed runs, and whether each host is
+  online. The docs give a scrape configuration and Grafana panel queries.
+- **Calendar**: the upcoming runs of every job over the next 24 hours or 7
+  days, as a timeline per host, with the minutes where three jobs or more start
+  together on a host highlighted, and a hint to spread them.
+- **Outdated agents**: hosts whose agent is older than the server show a
+  badge, with the one-line command that upgrades it.
+- **Read-only API tokens** (Settings → API tokens) for scripts and
+  dashboards: shown once, stored hashed, sent as `Authorization: Bearer`, and
+  accepted only by the routes that list hosts, jobs, runs, alerts, checks,
+  the calendar and silences.
+- **Status badges**, opt-in per job: a public SVG with the job's name and
+  status for a README or a status page, at a random address that can be
+  replaced or turned off.
+- **CSV export** of a job's runs, from its page.
+- **Anonymous statistics**, on by default with an off switch: once a day, a
+  random id, the version, the system and coarse usage ranges (no host name,
+  command or address). `CRONCROW_ANONYMOUS_STATS=false` or Settings turns them
+  off; the interface says so once, and Settings shows the exact body sent.
+- **Telegram, Gotify, Matrix and Pushover** notification channels, with the
+  same address checks as webhooks, their tokens masked once saved, and a test
+  button.
+
+### Upgrading
+
+- Notification channels that send failures now also send the new duration
+  alerts (they only fire for jobs given a maximum runtime, or once slow-run
+  detection is on). Untick **Slow or overrunning runs** on a channel to opt
+  out.
 
 ## [0.1.0] - 2026-12-18
 

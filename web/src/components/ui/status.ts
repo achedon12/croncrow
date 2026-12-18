@@ -5,8 +5,10 @@ import {
   CircleHelp,
   Clock3,
   FolderCog,
+  Gauge,
   Hourglass,
   LoaderCircle,
+  RadioTower,
   RotateCcw,
   ServerOff,
   Timer,
@@ -66,6 +68,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   anacron: RotateCcw,
   'run-parts': FolderCog,
   timer: Timer,
+  push: RadioTower,
 }
 
 export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
@@ -73,4 +76,5 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   missed: { tone: 'warning', icon: Hourglass },
   host_offline: { tone: 'danger', icon: ServerOff },
   recovered: { tone: 'success', icon: CircleCheck },
+  duration: { tone: 'warning', icon: Gauge },
 }

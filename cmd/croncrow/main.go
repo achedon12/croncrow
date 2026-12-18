@@ -84,6 +84,8 @@ func run() error {
 		srv.AnnounceSetup(ctx, os.Stderr, token)
 	}
 	go mon.Run(ctx)
+	srv.Stats.Announce(ctx)
+	go srv.Stats.Run(ctx)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,

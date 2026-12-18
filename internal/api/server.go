@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"github.com/achedon12/croncrow/internal/stats"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -25,7 +26,9 @@ type Server struct {
 	Config  *Config
 	Store   *store.Store
 	Monitor *monitor.Monitor
-	Log     *slog.Logger
+	// Stats sends the anonymous statistics; nil in tests that don't need it.
+	Stats *stats.Reporter
+	Log   *slog.Logger
 	// UI is the built web UI (index.html at its root); nil serves a
 	// placeholder page.
 	UI fs.FS
@@ -35,6 +38,10 @@ type Server struct {
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
 	loginGuard      loginGuard
+	// Public endpoints: per client address, and per push check.
+	pingIPLimiter    *bucketLimiter
+	pingCheckLimiter *bucketLimiter
+	badgeLimiter     *bucketLimiter
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -50,9 +57,15 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		log = slog.Default()
 	}
 	return &Server{
-		Config: cfg, Store: st, Monitor: mon, Log: log,
+		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
+		// 60 requests at once then 1 per second per address (IPv6: /64),
+		// 20 at once then 1 every 2 seconds per check.
+		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
+		pingCheckLimiter: newBucketLimiter(0.5, 20, 100000),
+		// Badges: 120 at once then 2 per second per address.
+		badgeLimiter: newBucketLimiter(2, 120, 100000),
 	}
 }
 
@@ -68,17 +81,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/session", s.getSession)
 	mux.Handle("PUT /api/account", s.authed(s.putAccount))
 
-	mux.Handle("GET /api/overview", s.authed(s.overview))
-	mux.Handle("GET /api/hosts", s.authed(s.listHosts))
-	mux.Handle("GET /api/hosts/{id}", s.authed(s.getHost))
+	mux.Handle("GET /api/overview", s.readable(s.overview))
+	mux.Handle("GET /api/hosts", s.readable(s.listHosts))
+	mux.Handle("GET /api/hosts/{id}", s.readable(s.getHost))
 	mux.Handle("DELETE /api/hosts/{id}", s.authed(s.deleteHost))
-	mux.Handle("GET /api/jobs", s.authed(s.listJobs))
-	mux.Handle("GET /api/jobs/{id}", s.authed(s.getJob))
+	mux.Handle("GET /api/jobs", s.readable(s.listJobs))
+	mux.Handle("GET /api/jobs/{id}", s.readable(s.getJob))
 	mux.Handle("PATCH /api/jobs/{id}", s.authed(s.patchJob))
 	mux.Handle("POST /api/jobs/{id}/full-tracking", s.authed(s.fullTracking))
-	mux.Handle("GET /api/jobs/{id}/runs", s.authed(s.listRuns))
+	mux.Handle("GET /api/jobs/{id}/runs", s.readable(s.listRuns))
+	mux.Handle("GET /api/jobs/{id}/runs.csv", s.readable(s.runsCSV))
 	mux.Handle("GET /api/runs/{id}", s.authed(s.getRun))
-	mux.Handle("GET /api/alerts", s.authed(s.listAlerts))
+	mux.Handle("GET /api/alerts", s.readable(s.listAlerts))
 	mux.Handle("GET /api/channels", s.authed(s.listChannels))
 	mux.Handle("POST /api/channels", s.authed(s.createChannel))
 	mux.Handle("PUT /api/channels/{id}", s.authed(s.updateChannel))
@@ -87,6 +101,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/enrollment-tokens", s.authed(s.listTokens))
 	mux.Handle("POST /api/enrollment-tokens", s.authed(s.createToken))
 	mux.Handle("DELETE /api/enrollment-tokens/{id}", s.authed(s.revokeToken))
+	mux.Handle("GET /api/checks", s.readable(s.listChecks))
+	mux.Handle("POST /api/checks", s.authed(s.createCheck))
+	mux.Handle("PATCH /api/checks/{id}", s.authed(s.updateCheck))
+	mux.Handle("DELETE /api/checks/{id}", s.authed(s.deleteCheck))
+	mux.Handle("POST /api/checks/{id}/rotate", s.authed(s.rotateCheck))
+	mux.Handle("GET /api/calendar", s.readable(s.calendar))
+	mux.Handle("GET /api/silences", s.readable(s.listSilences))
+	mux.Handle("POST /api/silences", s.authed(s.createSilence))
+	mux.Handle("DELETE /api/silences/{id}", s.authed(s.deleteSilence))
+	mux.Handle("GET /api/stats", s.authed(s.getStats))
+	mux.Handle("PUT /api/stats", s.authed(s.putStats))
+	mux.Handle("POST /api/stats/dismiss", s.authed(s.dismissStats))
+	mux.Handle("GET /api/api-tokens", s.authed(s.listAPITokens))
+	mux.Handle("POST /api/api-tokens", s.authed(s.createAPIToken))
+	mux.Handle("DELETE /api/api-tokens/{id}", s.authed(s.deleteAPIToken))
 	mux.Handle("GET /api/settings", s.authed(s.getSettings))
 	mux.Handle("PUT /api/settings", s.authed(s.putSettings))
 
@@ -95,6 +124,17 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/agent/v1/inventory", s.agentAuthed(s.agentInventory))
 	mux.Handle("POST /api/agent/v1/events", s.agentAuthed(s.agentEvents))
 	mux.Handle("POST /api/agent/v1/instructions/{id}/result", s.agentAuthed(s.agentInstructionResult))
+
+	mux.HandleFunc("GET /ping/{uuid}", s.ping)
+	mux.HandleFunc("POST /ping/{uuid}", s.ping)
+	mux.HandleFunc("GET /ping/{uuid}/{action}", s.ping)
+	mux.HandleFunc("POST /ping/{uuid}/{action}", s.ping)
+
+	mux.HandleFunc("GET /badge/{file}", s.badge)
+	mux.Handle("POST /api/jobs/{id}/badge", s.authed(s.enableBadge))
+	mux.Handle("DELETE /api/jobs/{id}/badge", s.authed(s.disableBadge))
+
+	mux.HandleFunc("GET /metrics", s.metrics)
 
 	mux.HandleFunc("GET /install.sh", s.installScript)
 	mux.HandleFunc("GET /", s.static)

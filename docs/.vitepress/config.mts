@@ -94,12 +94,14 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|alerts|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|security|upgrading)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|push-checks|alerts|faq|comparison)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|reverse-proxy|metrics|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
+      { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
         text: 'Links',
         items: [
+          { text: "What's new", link: '/versions' },
           { text: 'Changelog', link: '/changelog' },
           { text: 'Releases', link: `${repo}/releases` },
           { text: 'Get notified of releases', link: `${repo}/releases.atom` },
@@ -115,6 +117,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
+          { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },
@@ -125,6 +128,7 @@ export default defineConfig({
         items: [
           { text: 'Server configuration', link: '/configuration' },
           { text: 'Reverse proxy', link: '/reverse-proxy' },
+          { text: 'Prometheus metrics', link: '/metrics' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },
         ],
@@ -135,6 +139,7 @@ export default defineConfig({
           { text: 'Configuration and API', link: '/api' },
           { text: 'Architecture', link: '/architecture' },
           { text: 'Contributing', link: '/contributing' },
+          { text: "What's new", link: '/versions' },
           { text: 'Changelog', link: '/changelog' },
         ],
       },

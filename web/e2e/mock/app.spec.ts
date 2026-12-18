@@ -41,7 +41,7 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/')
     const main = page.getByRole('main')
-    await expect(main.getByRole('region', { name: /2 jobs failing/ })).toContainText('25 jobs on 4 hosts')
+    await expect(main.getByRole('region', { name: /3 jobs failing/ })).toContainText('28 jobs on 4 hosts')
     await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText(/\d+ runs/)
     await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('sitemap-generate.sh')
     await expect(main.getByRole('region', { name: 'Missed runs', exact: true })).toContainText('vacuumdb')
@@ -52,11 +52,11 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/jobs')
     const main = page.getByRole('main')
-    await expect(main.getByText('25 jobs')).toBeVisible()
+    await expect(main.getByText('28 jobs')).toBeVisible()
 
     await main.getByRole('button', { name: /^Failing/ }).click()
     await expect(page).toHaveURL(/status=failing/)
-    await expect(main.getByText('2 jobs')).toBeVisible()
+    await expect(main.getByText('3 jobs')).toBeVisible()
     await expect(main.getByRole('link', { name: 'artisan schedule:run' })).toHaveCount(0)
 
     await page.getByRole('searchbox', { name: 'Search jobs' }).fill('sitemap')
@@ -148,7 +148,7 @@ test.describe('against the mock API', () => {
     await expect(more).toBeHidden()
     await expect(page.getByRole('heading', { level: 1, name: 'Agents' })).toBeVisible()
 
-    for (const path of ['/', '/jobs', '/jobs/2', '/hosts/2', '/alerts', '/notifications', '/agents', '/settings']) {
+    for (const path of ['/', '/jobs', '/jobs/2', '/hosts/2', '/alerts', '/notifications', '/agents', '/settings', '/checks', '/jobs/902', '/calendar', '/silences', '/settings?tab=tokens']) {
       await page.goto(path)
       await page.getByRole('heading', { level: 1 }).first().waitFor()
       await page.waitForLoadState('networkidle')
@@ -200,6 +200,41 @@ test.describe('against the mock API', () => {
     await page.unroute('**/src/main.tsx')
     await page.reload()
     await expect(page.getByRole('heading', { level: 1, name: 'Réglages' })).toBeVisible()
+  })
+
+  test('create a push check and copy its ping URL', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await useReadyMock(page)
+    await page.goto('/checks')
+    await page.getByRole('button', { name: 'New Check' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New Check' })
+    await dialog.getByLabel('Name').fill('Laptop backup')
+    await dialog.getByRole('radio', { name: 'Cron schedule' }).click()
+    await dialog.getByLabel('Cron expression').fill('30 4 * * *')
+    await dialog.getByRole('button', { name: 'Create Check' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Laptop backup' })).toBeVisible()
+    const url = page.getByTestId('ping-url')
+    await expect(url).toContainText('/ping/')
+    await page.getByRole('region', { name: 'Ping URL' }).getByRole('button', { name: 'Copy' }).first().click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await url.textContent())
+    await page.getByRole('radio', { name: 'Kubernetes' }).click()
+    await expect(page.getByTestId('ping-snippet')).toContainText('kind: CronJob')
+  })
+
+  test('silence everything and see the banner everywhere', async ({ page }) => {
+    await useReadyMock(page)
+    await page.goto('/silences')
+    await page.getByRole('button', { name: 'New Silence' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New Silence' })
+    await dialog.getByRole('radio', { name: '1 hr' }).click()
+    await dialog.getByRole('button', { name: 'Start Silence' }).click()
+    await expect(dialog).toBeHidden()
+    await page.goto('/jobs')
+    await expect(page.getByRole('status').filter({ hasText: 'All alerts are silenced until' })).toBeVisible()
+    await page.goto('/calendar')
+    await expect(page.getByRole('heading', { level: 1, name: 'Calendar' })).toBeVisible()
+    await page.getByRole('radio', { name: 'Next 7 days' }).click()
+    await expect(page.getByRole('region', { name: 'db-1' }).getByRole('link', { name: 'vacuumdb' })).toBeVisible()
   })
 
   test('unknown pages show a 404', async ({ page }) => {

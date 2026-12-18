@@ -35,7 +35,7 @@ export const HOSTS: HostSeed[] = [
     kernel: '6.8.0-49-generic',
     arch: 'x86_64',
     timezone: 'Europe/Paris',
-    agent_version: '0.1.0',
+    agent_version: '0.2.0',
     log_source: 'journald',
     allow_crontab_edits: true,
     status: 'online',
@@ -48,7 +48,7 @@ export const HOSTS: HostSeed[] = [
     kernel: '6.1.0-28-amd64',
     arch: 'x86_64',
     timezone: 'Europe/Paris',
-    agent_version: '0.1.0',
+    agent_version: '0.2.0',
     log_source: 'journald',
     allow_crontab_edits: true,
     status: 'online',
@@ -74,7 +74,7 @@ export const HOSTS: HostSeed[] = [
     kernel: '6.6.62+rpt-rpi-v8',
     arch: 'aarch64',
     timezone: 'Europe/Paris',
-    agent_version: '0.1.0',
+    agent_version: '0.2.0',
     log_source: 'syslog',
     allow_crontab_edits: true,
     status: 'offline',
@@ -486,6 +486,7 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     missed: (subject) => `${subject} missed a run`,
     host_offline: (subject) => `${subject} is offline`,
     recovered: (subject) => `${subject} recovered`,
+    duration: (subject) => `${subject} is running long`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,
@@ -509,7 +510,7 @@ export function initialTokens(now: Date): EnrollmentToken[] {
   ]
 }
 
-export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true }
+export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0 }
 
 /** The setup token of the demo; a real server prints its own in the log at first start. */
 export const DEMO_SETUP_TOKEN = 'cc-setup-demo-4f7a9c'

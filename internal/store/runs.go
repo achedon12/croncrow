@@ -29,6 +29,7 @@ type Run struct {
 	JobCommand string `json:"job_command,omitempty"`
 	JobType    string `json:"job_type,omitempty"`
 	JobUnit    string `json:"job_unit,omitempty"`
+	JobDesc    string `json:"-"`
 }
 
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
@@ -329,7 +330,7 @@ func (s *Store) LastRun(ctx context.Context, jobID int64) (*Run, error) {
 
 // RecentRuns lists the latest runs with the given statuses, across hosts.
 func (s *Store) RecentRuns(ctx context.Context, statuses []string, since time.Time, limit int) ([]Run, error) {
-	q := `SELECT ` + runCols + `, h.hostname, j.command, j.type, j.unit FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = r.host_id
+	q := `SELECT ` + runCols + `, h.hostname, j.command, j.type, j.unit, j.description FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = r.host_id
 		WHERE r.started_at >= ? AND j.removed_at IS NULL`
 	args := []any{since.Unix()}
 	if len(statuses) > 0 {
@@ -361,10 +362,10 @@ func (s *Store) queryRuns(ctx context.Context, q string, joined bool, args ...an
 	for rows.Next() {
 		var r *Run
 		if joined {
-			var host, cmd, typ, unit string
-			r, err = scanRun(rows, &host, &cmd, &typ, &unit)
+			var host, cmd, typ, unit, desc string
+			r, err = scanRun(rows, &host, &cmd, &typ, &unit, &desc)
 			if r != nil {
-				r.Hostname, r.JobCommand, r.JobType, r.JobUnit = host, cmd, typ, unit
+				r.Hostname, r.JobCommand, r.JobType, r.JobUnit, r.JobDesc = host, cmd, typ, unit, desc
 			}
 		} else {
 			r, err = scanRun(rows)
@@ -415,6 +416,10 @@ func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 		return n, err
 	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM instructions WHERE done_at IS NOT NULL AND done_at < ?`, before.Unix()); err != nil {
+		return n, err
+	}
+	// One-off silences, a day after they ended.
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM silences WHERE ends_at IS NOT NULL AND ends_at < ?`, time.Now().Add(-24*time.Hour).Unix()); err != nil {
 		return n, err
 	}
 	_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, time.Now().Unix())

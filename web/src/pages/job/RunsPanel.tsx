@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
-import { History } from 'lucide-react'
+import { FileDown, History } from 'lucide-react'
+import { api } from '../../lib/api'
+import { ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
 import { RUNS_PER_PAGE, useJobRuns, useRun } from '../../lib/queries'
 import { useFormat } from '../../lib/useFormat'
@@ -161,7 +163,17 @@ export function RunsPanel({ job }: { job: JobDetail }) {
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,23rem)_minmax(0,1fr)]">
-      <Panel id="history" title={t('job.history')} icon={<History className="size-4" aria-hidden="true" />} bodyClassName="p-0 sm:p-0">
+      <Panel
+        id="history"
+        title={t('job.history')}
+        icon={<History className="size-4" aria-hidden="true" />}
+        actions={
+          <ButtonAnchor href={api.runsCsvUrl(job.id)} download variant="ghost" size="xs" icon={<FileDown className="size-4" aria-hidden="true" />} title={t('job.exportCsvHelp')}>
+            {t('job.exportCsv')}
+          </ButtonAnchor>
+        }
+        bodyClassName="p-0 sm:p-0"
+      >
         {runs.isPending ? (
           <LoadingRegion label={t('common.loading')}>
             <SkeletonRows rows={6} />
