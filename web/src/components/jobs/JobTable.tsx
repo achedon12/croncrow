@@ -21,7 +21,7 @@ function Schedule({ job, compact }: { job: Job; compact?: boolean }) {
           </code>
         )}
       </p>
-      {human ? (
+      {human && job.schedule ? (
         <p className="mt-0.5 truncate font-mono text-xs text-fg-3" translate="no" title={job.schedule}>
           {job.schedule}
         </p>
@@ -64,6 +64,7 @@ function Strip({ job, count = 20, size }: { job: Job; count?: number; size?: 'sm
 }
 
 function JobTitle({ job, showHost }: { job: Job; showHost: boolean }) {
+  const { t } = useI18n()
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
@@ -80,8 +81,8 @@ function JobTitle({ job, showHost }: { job: Job; showHost: boolean }) {
       <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-3">
         {showHost ? (
           <>
-            <span className="shrink-0 font-medium text-fg-2" translate="no">
-              {job.hostname}
+            <span className="shrink-0 font-medium text-fg-2" translate={job.type === 'push' ? undefined : 'no'}>
+              {job.type === 'push' ? t('checks.hostName') : job.hostname}
             </span>
             <span aria-hidden="true" className="h-3 w-px shrink-0 bg-border-strong" />
           </>
