@@ -2,6 +2,7 @@
 // calendar, status badges and CSV export.
 import type { Calendar, CalendarHost, CalendarJob, Job, JobStatus, Silence, SilenceInput } from '../lib/types'
 import type { RunRecord } from './fixtures'
+import { isValidTag } from '../lib/filters'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -29,6 +30,7 @@ export interface MockSilence {
   scope: Silence['scope']
   host_id: number | null
   job_id: number | null
+  tag?: string
   reason: string
   starts_at: string
   ends_at: string | null
@@ -184,9 +186,19 @@ export function silenceView(s: MockSilence, now: Date, names: { host?: string; j
 }
 
 export function silenceFromInput(body: SilenceInput, now: Date, id: number): MockSilence | string {
-  if (!['all', 'host', 'job'].includes(body.scope)) return 'scope must be all, host or job'
+  if (!['all', 'host', 'job', 'tag'].includes(body.scope)) return 'scope must be all, host, job or tag'
   if ((body.reason ?? '').length > 200) return 'reason is too long'
-  const base = { id, scope: body.scope, host_id: body.host_id ?? null, job_id: body.job_id ?? null, reason: (body.reason ?? '').trim(), created_at: now.toISOString() }
+  const tag = body.scope === 'tag' ? (body.tag ?? '').trim().toLowerCase() : undefined
+  if (tag !== undefined && !isValidTag(tag)) return 'tag must be 1 to 32 lowercase letters, digits, - or _'
+  const base = {
+    id,
+    scope: body.scope,
+    host_id: tag ? null : (body.host_id ?? null),
+    job_id: tag ? null : (body.job_id ?? null),
+    ...(tag ? { tag } : {}),
+    reason: (body.reason ?? '').trim(),
+    created_at: now.toISOString(),
+  }
   if (body.weekly) {
     const w = body.weekly
     if (!w.days.length || w.days.some((d) => d < 0 || d > 6)) return 'weekly.days must list days from 0 to 6'

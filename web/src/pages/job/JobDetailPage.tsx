@@ -1,7 +1,9 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { Archive, BellOff, CalendarClock, ChartColumn, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
-import { CHART_RUNS, useHosts, useJob, useRecentRuns } from '../../lib/queries'
+import { CHART_RUNS, keys, useHosts, useJob, useRecentRuns } from '../../lib/queries'
+import { api } from '../../lib/api'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { isNotFound } from '../../lib/errors'
@@ -22,6 +24,8 @@ import { Countdown } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
 import { RunChart } from '../../components/runs/RunChart'
 import { ScheduleHints } from '../../components/jobs/ScheduleHints'
+import { TagsPanel } from '../../components/tags/TagsPanel'
+import { hostTagsOf } from '../../lib/tags'
 import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
@@ -190,6 +194,21 @@ function SchedulePanel({ job }: { job: JobDetail }) {
   )
 }
 
+/** The job's tags; admins edit its own, those of its host are shown apart. */
+function JobTagsPanel({ job, editable }: { job: JobDetail; editable: boolean }) {
+  const queryClient = useQueryClient()
+  const save = async (tags: string[]) => {
+    const updated = await api.updateJob(job.id, { tags })
+    queryClient.setQueryData<JobDetail>(keys.job(job.id), (old) =>
+      old && updated ? { ...old, tags: updated.tags, effective_tags: updated.effective_tags } : old,
+    )
+    void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+    void queryClient.invalidateQueries({ queryKey: keys.tags })
+    void queryClient.invalidateQueries({ queryKey: keys.overview })
+  }
+  return <TagsPanel kind="job" tags={job.tags ?? []} inherited={hostTagsOf(job)} onSave={editable ? save : undefined} />
+}
+
 function JobSkeleton() {
   const { t } = useI18n()
   return (
@@ -307,6 +326,7 @@ export function JobDetailPage() {
           </div>
           <div className="min-w-0 space-y-5">
             <SchedulePanel job={data} />
+            {push && !isAdmin && !data.tags?.length ? null : <JobTagsPanel job={data} editable={isAdmin} />}
           </div>
         </div>
         <RunsPanel job={data} />

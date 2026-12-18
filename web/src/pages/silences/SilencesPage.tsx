@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { BellOff, CalendarRange, Clock, Globe, ListChecks, Plus, Server } from 'lucide-react'
+import { BellOff, CalendarRange, Clock, Globe, ListChecks, Plus, Server, Tag } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useSilences } from '../../lib/queries'
@@ -22,11 +22,20 @@ import { useToast } from '../../components/ui/toast-context'
 import { useIsAdmin } from '../../lib/session'
 import { SilenceDialog } from './SilenceDialog'
 
-const SCOPE_ICON = { all: Globe, host: Server, job: ListChecks }
+const SCOPE_ICON = { all: Globe, host: Server, job: ListChecks, tag: Tag }
 
 /** What a silence covers, linked when it is a host or a job. */
 function SilenceScopeText({ silence }: { silence: Silence }) {
   const { t } = useI18n()
+  if (silence.scope === 'tag' && silence.tag)
+    return (
+      <span className="font-medium text-fg">
+        {t('silences.taggedWith')}{' '}
+        <Link to={`/jobs?tag=${encodeURIComponent(silence.tag)}`} className="font-mono hover:underline" translate="no">
+          {silence.tag}
+        </Link>
+      </span>
+    )
   if (silence.scope === 'job' && silence.job_id)
     return (
       <Link to={`/jobs/${silence.job_id}`} className="font-medium text-fg hover:underline" translate="no">

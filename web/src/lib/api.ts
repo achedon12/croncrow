@@ -22,6 +22,7 @@ import type {
   Run,
   RunWithOutput,
   ScheduleWarning,
+  TagCount,
   Session,
   Settings,
   User,
@@ -149,17 +150,20 @@ export const api = {
   updateUser: (id: number, body: { role?: User['role']; password?: string }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
-  overview: () => request<Overview>('GET', '/api/overview'),
+  overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
+  updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  tags: () => request<TagCount[]>('GET', '/api/tags'),
 
   jobs: (filters: JobFilters, perPage: number) =>
     request<Paginated<Job>>('GET', '/api/jobs', undefined, {
       host: filters.host,
       type: filters.type,
       status: filters.status,
+      tag: filters.tag,
       q: filters.q,
       page: filters.page,
       per_page: perPage,
@@ -201,7 +205,7 @@ export const api = {
   createSilence: (body: SilenceInput) => request<Silence>('POST', '/api/silences', body),
   deleteSilence: (id: number) => request<undefined>('DELETE', `/api/silences/${id}`),
 
-  calendar: (hours: 24 | 168) => request<Calendar>('GET', '/api/calendar', undefined, { hours }),
+  calendar: (hours: 24 | 168, tag?: string) => request<Calendar>('GET', '/api/calendar', undefined, { hours, tag }),
 
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
   createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),

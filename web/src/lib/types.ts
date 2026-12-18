@@ -118,6 +118,17 @@ export interface Job {
   badge_url?: string
   /** Possible mistakes in a cron schedule: hints, never errors. */
   schedule_warnings?: ScheduleWarning[]
+  /** The job's own tags (set by an admin). */
+  tags?: string[]
+  /** Its own tags and its host's: what filters, silences and channels see. */
+  effective_tags?: string[]
+}
+
+/** A tag in use, with how many jobs (own or through their host) and hosts carry it. */
+export interface TagCount {
+  tag: string
+  jobs: number
+  hosts: number
 }
 
 /** A lint hint about a schedule: a stable code and its parameters (docs/api.md). */
@@ -153,6 +164,7 @@ export interface JobSettingsInput {
   muted?: boolean
   max_runtime_minutes?: number | null
   slow_factor?: number | null
+  tags?: string[]
 }
 
 export interface Host {
@@ -177,6 +189,8 @@ export interface Host {
   agent_outdated?: boolean
   /** Set when the agent is outdated: reruns the installer on the host. */
   upgrade_command?: string
+  /** Tags of the host, which all its jobs carry too. */
+  tags?: string[]
 }
 
 export interface HostDetail extends Host {
@@ -218,12 +232,16 @@ export interface Channel {
   config: Record<string, string>
   events: AlertEvent[]
   enabled: boolean
+  /** Only alerts carrying one of these tags (empty: all). */
+  tags?: string[]
+  /** Never alerts carrying one of these. */
+  exclude_tags?: string[]
   created_at?: string
   last_sent_at?: string | null
   last_error?: string | null
 }
 
-export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled'>
+export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled' | 'tags' | 'exclude_tags'>
 
 export interface EnrollmentToken {
   id: number
@@ -257,7 +275,7 @@ export interface Settings {
 
 export type SettingsInput = Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url'> & { slow_factor?: number }
 
-export type SilenceScope = 'all' | 'host' | 'job'
+export type SilenceScope = 'all' | 'host' | 'job' | 'tag'
 
 export interface WeeklyWindow {
   /** 0 = Sunday … 6 = Saturday. */
@@ -275,6 +293,7 @@ export interface Silence {
   hostname?: string
   job_id: number | null
   job_label?: string
+  tag?: string
   reason: string
   starts_at: string
   ends_at: string | null
@@ -290,6 +309,7 @@ export interface SilenceInput {
   scope: SilenceScope
   host_id?: number
   job_id?: number
+  tag?: string
   reason?: string
   starts_at?: string
   ends_at?: string
@@ -357,6 +377,7 @@ export interface JobFilters {
   host?: number
   type?: JobType
   status?: JobStatus
+  tag?: string
   q?: string
   page: number
 }

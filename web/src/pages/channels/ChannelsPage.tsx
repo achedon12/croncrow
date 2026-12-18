@@ -19,6 +19,7 @@ import { ALERT_KIND } from '../../components/ui/status'
 import { ChannelFormDialog } from './ChannelForm'
 import { CHANNEL_ICON, channelTarget } from '../../lib/channels'
 import { useIsAdmin } from '../../lib/session'
+import { TagChips } from '../../components/tags/TagChips'
 
 function ChannelCard({
   channel,
@@ -98,6 +99,22 @@ function ChannelCard({
             })}
           </ul>
         </div>
+        {channel.tags?.length || channel.exclude_tags?.length ? (
+          <div className="space-y-1.5 text-xs text-fg-3">
+            {channel.tags?.length ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {t('channels.onlyTagged')}
+                <TagChips tags={channel.tags} />
+              </div>
+            ) : null}
+            {channel.exclude_tags?.length ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {t('channels.exceptTagged')}
+                <TagChips tags={channel.exclude_tags} />
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {canEdit ? (

@@ -12,6 +12,7 @@ import { EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, Skeleton } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { ButtonLink } from '../components/ui/Button'
+import { TagChips } from '../components/tags/TagChips'
 
 /** Job health of a host as a three-part bar: failing, missed, fine. */
 function JobBar({ host }: { host: Host }) {
@@ -53,6 +54,7 @@ function HostCard({ host }: { host: Host }) {
             <Cpu className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="shrink-0 font-mono">{host.arch}</span>
           </p>
+          <TagChips tags={host.tags} link className="mt-2" />
         </div>
         <HostStatusBadge status={host.status} />
       </div>

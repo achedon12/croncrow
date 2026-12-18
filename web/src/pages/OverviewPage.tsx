@@ -1,8 +1,9 @@
-import type { ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useMemo, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { CircleAlert, CircleCheck, Hourglass, KeyRound, Plus, ServerOff, Terminal, Wifi } from 'lucide-react'
 import { useAllJobs, useFleetRuns, useHosts, useOverview } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
+import { parseTag } from '../lib/filters'
 import { useI18n } from '../i18n/useI18n'
 import type { JobType, Overview, Run } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
@@ -16,6 +17,7 @@ import { RunStrip } from '../components/runs/RunStrip'
 import { HealthSummary } from '../components/overview/HealthSummary'
 import { FleetActivity } from '../components/overview/FleetActivity'
 import { StatsNotice } from '../components/overview/StatsNotice'
+import { TagFilter } from '../components/tags/TagFilter'
 
 function Row({ children }: { children: ReactNode }) {
   return <li className="relative flex items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-2/60 sm:px-5">{children}</li>
@@ -232,10 +234,19 @@ function Welcome() {
 export function OverviewPage() {
   const { t } = useI18n()
   useDocumentTitle(t('overview.title'))
-  const overview = useOverview()
-  const hosts = useHosts()
-  const jobs = useAllJobs()
-  const fleet = useFleetRuns(jobs.data)
+  const [params, setParams] = useSearchParams()
+  const tag = parseTag(params)
+  const overview = useOverview(true, tag)
+  const allHosts = useHosts()
+  const allJobs = useAllJobs()
+  // With a tag: its jobs, and the hosts carrying it or running one of them.
+  const jobs = useMemo(() => (tag ? allJobs.data?.filter((j) => j.effective_tags?.includes(tag)) : allJobs.data), [allJobs.data, tag])
+  const hosts = useMemo(
+    () => (tag ? allHosts.data?.filter((h) => h.tags?.includes(tag) || jobs?.some((j) => j.host_id === h.id)) : allHosts.data),
+    [allHosts.data, jobs, tag],
+  )
+  const fleet = useFleetRuns(jobs)
+  const setTag = (next: string | undefined) => setParams(next ? { tag: next } : {}, { replace: true })
 
   return (
     <>
@@ -244,16 +255,17 @@ export function OverviewPage() {
         <OverviewSkeleton />
       ) : overview.isError ? (
         <ErrorState error={overview.error} onRetry={() => overview.refetch()} />
-      ) : overview.data.hosts.total === 0 ? (
+      ) : overview.data.hosts.total === 0 && !tag ? (
         <Welcome />
       ) : (
         <div className="mb-5 space-y-5">
-          <HealthSummary data={overview.data} hosts={hosts.data} />
+          <TagFilter value={tag} onChange={setTag} />
+          <HealthSummary data={overview.data} hosts={hosts} />
           <FleetActivity
-            hosts={hosts.data ?? []}
-            jobs={jobs.data ?? []}
+            hosts={hosts ?? []}
+            jobs={jobs ?? []}
             runsByJob={fleet.byJob}
-            loading={jobs.isPending || (fleet.pending && fleet.loaded === 0)}
+            loading={allJobs.isPending || (fleet.pending && fleet.loaded === 0)}
           />
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
             <RecentFailures data={overview.data} runsByJob={fleet.byJob} />
