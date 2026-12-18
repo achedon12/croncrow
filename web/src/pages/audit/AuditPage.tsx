@@ -35,6 +35,7 @@ const ACTIONS = [
   'retention_rule.',
   'storage.',
   'backup.',
+  'config.',
 ] as const
 
 function parseParams(params: URLSearchParams) {
@@ -49,9 +50,18 @@ function parseParams(params: URLSearchParams) {
 }
 
 /** Who did it: an account, or an acknowledgement link sent to a channel. */
-function ActorText({ actor }: { actor: string }) {
+function ActorText({ actor, token }: { actor: string; token?: string }) {
   const { t } = useI18n()
   if (actor.startsWith('link:')) return <span className="text-fg-2">{t('incident.viaLink', { channel: actor.slice(5) })}</span>
+  if (token) {
+    // The token's owner, then the token the change was made with.
+    return (
+      <>
+        <span translate="no">{actor || t('audit.system')}</span>
+        <span className="block text-xs text-fg-3">{t('audit.viaToken', { name: token })}</span>
+      </>
+    )
+  }
   return <span translate="no">{actor || t('audit.system')}</span>
 }
 
@@ -65,7 +75,7 @@ function EntryRow({ entry }: { entry: AuditEntry }) {
         </time>
       </td>
       <td className="max-w-56 truncate px-4 py-2.5 text-fg">
-        <ActorText actor={entry.actor} />
+        <ActorText actor={entry.actor} token={entry.api_token} />
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
         <code className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-fg">{entry.action}</code>

@@ -8,6 +8,7 @@ import { HOSTS, JOBS, nextRuns } from './fixtures'
 import { lintSchedule } from './lint'
 import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
 import { backupView, patternError, settingsError, v04Handlers } from './v04Handlers'
+import { v05CliHandlers } from './v05cli'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -38,10 +39,19 @@ export function maskUrl(value: string): string {
   }
 }
 
+/** Teams and Mattermost URLs are the credential: only the host is shown. */
+function maskWholeUrl(value: string): string {
+  try {
+    return `${new URL(value).origin}/${MASK}`
+  } catch {
+    return MASK
+  }
+}
+
 function maskChannel(channel: Channel): Channel {
   const config = { ...channel.config }
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
-  if (config.url) config.url = maskUrl(config.url)
+  if (config.url) config.url = channel.type === 'teams' || channel.type === 'mattermost' ? maskWholeUrl(config.url) : maskUrl(config.url)
   return maskChannelHeaders({ ...channel, config })
 }
 
@@ -645,6 +655,7 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
+    ...v05CliHandlers(db, adminOnly),
     http.get('/api/api-tokens', adminOnly(() => HttpResponse.json(db.state.apiTokens))),
     http.post(
       '/api/api-tokens',

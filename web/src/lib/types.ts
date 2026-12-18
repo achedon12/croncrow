@@ -6,7 +6,19 @@ export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
-export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover' | 'webpush'
+export type ChannelType =
+  | 'email'
+  | 'webhook'
+  | 'discord'
+  | 'slack'
+  | 'teams'
+  | 'mattermost'
+  | 'ntfy'
+  | 'telegram'
+  | 'gotify'
+  | 'matrix'
+  | 'pushover'
+  | 'webpush'
 
 export interface Paginated<T> {
   items: T[]
@@ -490,8 +502,44 @@ export interface ApiToken {
   prefix: string
   created_at: string
   last_used_at: string | null
+  /** read always; the others are opt-in (docs/security.md). */
+  scopes: ApiTokenScope[]
+  /** Email of the admin who created it ("" for older tokens). */
+  owner: string
   /** Only in the answer to its creation. */
   token?: string
+}
+
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write'
+
+// Configuration as code (docs/config-as-code.md)
+
+export type ConfigAction = 'create' | 'update' | 'delete'
+
+export interface ConfigFieldChange {
+  field: string
+  old: unknown
+  new: unknown
+  /** A secret: neither value is shown. */
+  secret?: boolean
+}
+
+export interface ConfigChange {
+  kind: string
+  key: string
+  action: ConfigAction
+  fields?: ConfigFieldChange[]
+}
+
+export interface ConfigResult {
+  dry_run: boolean
+  prune: boolean
+  applied: boolean
+  changes: ConfigChange[]
+  created: number
+  updated: number
+  deleted: number
+  unchanged: number
 }
 
 export interface StatsBody {
@@ -663,6 +711,8 @@ export interface AuditEntry {
   target: string
   details: string
   ip: string
+  /** Name of the API token the change was made with ("" for a session). */
+  api_token?: string
 }
 
 export interface AuditFilters {
