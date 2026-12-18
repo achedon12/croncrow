@@ -2,8 +2,9 @@ name: Release
 
 # A version tag (v1.2.3), pushed from main, publishes the release:
 #
-# 1. the agent binaries (linux amd64, arm64, armv7), the files
-#    scripts/install.sh downloads; the agent's .deb and .rpm packages, built
+# 1. the agent binaries (linux amd64, arm64, armv7 and windows amd64), the
+#    files scripts/install.sh and scripts/install-windows.ps1 download, and
+#    agents with self_update on; the agent's .deb and .rpm packages, built
 #    from those binaries; and checksums.txt for all of them, with a signed
 #    build provenance attestation for each file (keyless, through GitHub's
 #    OIDC token and Sigstore:
@@ -44,20 +45,21 @@ jobs:
           cache: false
 
       # Static binaries (no CGO), cross-compiled: the names are the ones
-      # scripts/install.sh asks for.
+      # the install scripts and the agent's self-update ask for.
       - name: Build
         env:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir dist
           build() {
-            CGO_ENABLED=0 GOOS=linux GOARCH="$1" GOARM="$2" go build -trimpath \
+            CGO_ENABLED=0 GOOS="$1" GOARCH="$2" GOARM="$3" go build -trimpath \
               -ldflags "-s -w -X github.com/achedon12/croncrow/internal/version.Version=${TAG#v}" \
-              -o "dist/croncrow-agent-linux-$3" ./cmd/croncrow-agent
+              -o "dist/$4" ./cmd/croncrow-agent
           }
-          build amd64 "" amd64
-          build arm64 "" arm64
-          build arm 7 armv7
+          build linux amd64 "" croncrow-agent-linux-amd64
+          build linux arm64 "" croncrow-agent-linux-arm64
+          build linux arm 7 croncrow-agent-linux-armv7
+          build windows amd64 "" croncrow-agent-windows-amd64.exe
 
       # .deb and .rpm for each architecture, around the binaries built above
       # (nfpm from its official image, pinned by digest in packaging/build.sh).
@@ -69,7 +71,7 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          sha256sum croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm > checksums.txt
+          sha256sum croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm > checksums.txt
           cat checksums.txt
 
       # Signs where each file comes from (this repository, this workflow, this
@@ -79,6 +81,7 @@ jobs:
         with:
           subject-path: |
             dist/croncrow-agent-linux-*
+            dist/croncrow-agent-windows-amd64.exe
             dist/croncrow-agent*.deb
             dist/croncrow-agent*.rpm
             dist/checksums.txt
@@ -218,8 +221,8 @@ jobs:
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
+            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           else
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
-              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
+              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           fi
