@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/user"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/discovery"
@@ -59,7 +61,20 @@ func PrepareStateDir(dir string) error {
 	if err := os.MkdirAll(inbox, 0o755); err != nil {
 		return err
 	}
-	// Anyone may drop a file, nobody but root may list or remove others'.
+	for _, p := range []string{dir, inbox} {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s must be a directory, not a link", p)
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+			return fmt.Errorf("%s must be owned by the agent's user", p)
+		}
+	}
+	// Sticky and write-only for others: anyone may drop a file, nobody may
+	// list, rename or remove the files of another user.
 	if err := os.Chmod(inbox, os.ModeSticky|0o733); err != nil {
 		return err
 	}
@@ -210,21 +225,29 @@ func (a *Agent) send(ctx context.Context, runs []protocol.RunEvent, log *slog.Lo
 	}
 }
 
+// permanent reports whether the server rejected a batch for good (a 4xx
+// other than 401 and 429): retrying would never succeed.
+func permanent(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != 401 && he.Status != 429
+}
+
 func (a *Agent) flushOutbox(ctx context.Context, log *slog.Logger) {
 	files, err := a.Outbox.Files()
 	if err != nil {
 		return
 	}
 	for _, f := range files {
-		req, err := a.Outbox.Read(f)
+		req, _, err := a.Outbox.Read(f)
 		if err != nil {
-			a.Outbox.Remove(f)
+			if errors.Is(err, ErrBadSpoolFile) {
+				a.Outbox.Remove(f)
+			}
 			continue
 		}
 		if _, err := a.Client.Events(ctx, req); err != nil {
-			var he *HTTPError
-			if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 && he.Status != 429 && he.Status != 401 {
-				a.Outbox.Remove(f) // rejected for good
+			if permanent(err) {
+				a.Outbox.Remove(f)
 				continue
 			}
 			log.Debug("outbox flush stopped", "err", err)
@@ -235,7 +258,10 @@ func (a *Agent) flushOutbox(ctx context.Context, log *slog.Logger) {
 }
 
 // processInbox forwards results written by `croncrow-agent run`. Each run
-// must be for a known cron job whose user owns the file (or root).
+// must be for a known cron job whose user owns the file (or root). The
+// owner comes from fstat on the opened file. A bad file never blocks the
+// others: unusable or rejected files are removed, and a transient server
+// error keeps the remaining files for the next cycle.
 func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	files, err := a.Inbox.Files()
 	if err != nil {
@@ -249,14 +275,17 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 		lookup = defaultLookupUser
 	}
 	for _, f := range files {
-		req, err := a.Inbox.Read(f)
+		req, uid, err := a.Inbox.Read(f)
 		if err != nil {
-			a.Inbox.Remove(f)
+			if errors.Is(err, ErrBadSpoolFile) {
+				log.Warn("dropping unusable inbox file", "file", f.Path, "err", err)
+				a.Inbox.Remove(f)
+			}
 			continue
 		}
 		owner := ""
-		if f.UID != 0 {
-			owner = lookup(f.UID)
+		if uid != 0 {
+			owner = lookup(uid)
 		}
 		var ok []protocol.RunEvent
 		for _, r := range req.Runs {
@@ -264,15 +293,20 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			if !known || r.Source != protocol.SourceWrapper {
 				continue
 			}
-			if f.UID != 0 && (owner == "" || owner != u) {
-				log.Warn("dropping run from a file not owned by the job's user", "job", r.JobKey, "uid", f.UID)
+			if uid != 0 && (owner == "" || owner != u) {
+				log.Warn("dropping run from a file not owned by the job's user", "job", r.JobKey, "uid", uid)
 				continue
 			}
 			ok = append(ok, r)
 		}
 		if len(ok) > 0 {
 			if _, err := a.Client.Events(ctx, protocol.EventsRequest{Runs: ok}); err != nil {
-				return // try again next cycle
+				if permanent(err) {
+					log.Warn("server rejected inbox file", "file", f.Path, "err", err)
+					a.Inbox.Remove(f)
+					continue
+				}
+				return // transient: keep this and the remaining files
 			}
 		}
 		a.Inbox.Remove(f)

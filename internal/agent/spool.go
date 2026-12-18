@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,12 +34,15 @@ type Spool struct {
 
 // SpoolFile is one queued batch.
 type SpoolFile struct {
-	Path string
-	UID  uint32
-	Size int64
+	Path    string
+	ModTime time.Time
 }
 
 const spoolExt = ".json"
+
+// ErrBadSpoolFile marks a file that will never be readable (too large, not
+// a regular file, a symlink, invalid JSON): callers delete it.
+var ErrBadSpoolFile = errors.New("unusable spool file")
 
 // Put writes a batch atomically.
 func (s *Spool) Put(req protocol.EventsRequest) error {
@@ -68,7 +72,10 @@ func (s *Spool) Put(req protocol.EventsRequest) error {
 	return nil
 }
 
-// Files lists queued batches, oldest first.
+// Files lists queued batches, oldest first by modification time (file
+// names are chosen by the writer and are not trusted for ordering).
+// Symlinks and other non-regular entries are listed so that Read can
+// reject them and the caller remove them; directories are skipped.
 func (s *Spool) Files() ([]SpoolFile, error) {
 	ents, err := os.ReadDir(s.Dir)
 	if err != nil {
@@ -79,20 +86,21 @@ func (s *Spool) Files() ([]SpoolFile, error) {
 	}
 	var out []SpoolFile
 	for _, e := range ents {
-		if !strings.HasSuffix(e.Name(), spoolExt) || strings.HasPrefix(e.Name(), ".") {
+		if !strings.HasSuffix(e.Name(), spoolExt) || strings.HasPrefix(e.Name(), ".") || e.IsDir() {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		info, err := e.Info() // lstat
+		if err != nil {
 			continue
 		}
-		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), Size: info.Size()}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			f.UID = st.Uid
-		}
-		out = append(out, f)
+		out = append(out, SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime()})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].ModTime.Before(out[j].ModTime)
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out, nil
 }
 
@@ -102,21 +110,52 @@ func (s *Spool) Len() int {
 	return len(files)
 }
 
-// Read loads a batch.
-func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, error) {
+// Read loads a batch and returns the uid owning the file. The file is
+// opened without following symlinks and its type, owner and size come
+// from the open descriptor, so it cannot be swapped between the checks and
+// the read.
+func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
 	var req protocol.EventsRequest
-	if s.MaxBytes > 0 && f.Size > s.MaxBytes {
-		return req, errors.New("spool file too large")
-	}
-	data, err := os.ReadFile(f.Path)
+	fd, err := os.OpenFile(f.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return req, err
+		if errors.Is(err, syscall.ELOOP) {
+			return req, 0, fmt.Errorf("%w: symlink", ErrBadSpoolFile)
+		}
+		return req, 0, err
 	}
-	err = json.Unmarshal(data, &req)
-	return req, err
+	defer fd.Close()
+	info, err := fd.Stat()
+	if err != nil {
+		return req, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return req, 0, fmt.Errorf("%w: not a regular file", ErrBadSpoolFile)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return req, 0, fmt.Errorf("%w: no owner information", ErrBadSpoolFile)
+	}
+	var r io.Reader = fd
+	if s.MaxBytes > 0 {
+		if info.Size() > s.MaxBytes {
+			return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
+		}
+		r = io.LimitReader(fd, s.MaxBytes+1)
+	}
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return req, st.Uid, err
+	}
+	if s.MaxBytes > 0 && int64(len(data)) > s.MaxBytes {
+		return req, st.Uid, fmt.Errorf("%w: too large", ErrBadSpoolFile)
+	}
+	if err := json.Unmarshal(data, &req); err != nil {
+		return req, st.Uid, fmt.Errorf("%w: %v", ErrBadSpoolFile, err)
+	}
+	return req, st.Uid, nil
 }
 
-// Remove deletes a batch.
+// Remove deletes a batch (a symlink itself, never its target).
 func (s *Spool) Remove(f SpoolFile) { _ = os.Remove(f.Path) }
 
 // trim drops the oldest batches beyond MaxFiles.

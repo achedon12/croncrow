@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -265,6 +267,7 @@ type fakeServer struct {
 	results   map[int64]protocol.InstructionResult
 	instr     []protocol.Instruction
 	down      bool
+	reject    map[string]int // run id -> HTTP status for /events
 }
 
 func (f *fakeServer) handler(t *testing.T) http.Handler {
@@ -291,6 +294,13 @@ func (f *fakeServer) handler(t *testing.T) http.Handler {
 		case r.URL.Path == protocol.APIPrefix+"/events":
 			var req protocol.EventsRequest
 			_ = json.Unmarshal(body, &req)
+			for _, r := range req.Runs {
+				if code := f.reject[r.RunID]; code != 0 {
+					w.WriteHeader(code)
+					_, _ = w.Write([]byte(`{"error":"rejected"}`))
+					return
+				}
+			}
 			f.runs = append(f.runs, req.Runs...)
 			_ = json.NewEncoder(w).Encode(protocol.EventsResponse{Accepted: len(req.Runs)})
 		case strings.HasPrefix(r.URL.Path, protocol.APIPrefix+"/instructions/"):
@@ -350,7 +360,7 @@ func TestWrapperSpoolsWhenServerDown(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("spool files = %d", len(files))
 	}
-	req, err := inbox.Read(files[0])
+	req, _, err := inbox.Read(files[0])
 	if err != nil || len(req.Runs) != 1 || req.Runs[0].Output != "1234" || !req.Runs[0].OutputTruncated {
 		t.Fatalf("spooled = %+v %v", req, err)
 	}
@@ -565,7 +575,7 @@ func TestSpoolTrim(t *testing.T) {
 	if len(files) != 2 {
 		t.Fatalf("files = %d", len(files))
 	}
-	req, _ := s.Read(files[0])
+	req, _, _ := s.Read(files[0])
 	if req.Runs[0].RunID != "c" {
 		t.Fatalf("oldest kept = %s", req.Runs[0].RunID)
 	}
@@ -615,3 +625,127 @@ func TestSetTrackingRewrapsWrongKey(t *testing.T) {
 		t.Fatalf("not re-wrapped: %+v", fixed[0])
 	}
 }
+
+func writeInbox(t *testing.T, dir, name string, body string, mtime time.Time) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(p, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func inboxRun(key, id string) string {
+	b, _ := json.Marshal(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: time.Unix(1797588000, 0)}}})
+	return string(b)
+}
+
+func TestSpoolReadRejectsUnsafeFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := &Spool{Dir: dir, MaxBytes: 64}
+	target := filepath.Join(t.TempDir(), "secret.json")
+	_ = os.WriteFile(target, []byte(`{"runs":[]}`), 0o600)
+	if err := os.Symlink(target, filepath.Join(dir, "link.json")); err != nil {
+		t.Fatal(err)
+	}
+	writeInbox(t, dir, "big.json", `{"runs":[`+strings.Repeat(" ", 100)+`]}`, time.Now())
+	writeInbox(t, dir, "bad.json", `not json`, time.Now())
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo.json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := s.Files()
+	if err != nil || len(files) != 4 {
+		t.Fatalf("files = %v %v", files, err)
+	}
+	for _, f := range files {
+		if _, _, err := s.Read(f); !errors.Is(err, ErrBadSpoolFile) {
+			t.Errorf("%s: err = %v, want ErrBadSpoolFile", filepath.Base(f.Path), err)
+		}
+	}
+	_, uid, err := (&Spool{Dir: dir}).Read(SpoolFile{Path: target})
+	if err != nil || int(uid) != os.Getuid() {
+		t.Errorf("owner from fstat = %d, %v", uid, err)
+	}
+}
+
+func TestSpoolOrdersByModTime(t *testing.T) {
+	dir := t.TempDir()
+	s := &Spool{Dir: dir}
+	base := time.Now().Add(-time.Hour)
+	writeInbox(t, dir, "000-first-by-name.json", inboxRun("k", "late"), base.Add(2*time.Minute))
+	writeInbox(t, dir, "zzz-last-by-name.json", inboxRun("k", "early"), base)
+	files, _ := s.Files()
+	req, _, _ := s.Read(files[0])
+	if req.Runs[0].RunID != "early" {
+		t.Fatalf("first = %s", req.Runs[0].RunID)
+	}
+}
+
+func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
+	fs := &fakeServer{reject: map[string]int{"w-rejected": http.StatusBadRequest, "w-transient": http.StatusServiceUnavailable}}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL)
+	a.LookupUser = func(uint32) string { return "postgres" }
+	key := keysOf(t, root)[0].Key
+	a.Cycle(context.Background()) // sends the inventory, fills a.jobs
+
+	base := time.Now().Add(-time.Hour)
+	dir := a.Inbox.Dir
+	writeInbox(t, dir, "a.json", "garbage", base)
+	_ = os.Symlink("/etc/passwd", filepath.Join(dir, "b.json"))
+	writeInbox(t, dir, "c.json", inboxRun(key, "w-rejected"), base.Add(time.Second))
+	writeInbox(t, dir, "d.json", inboxRun(key, "w-good"), base.Add(2*time.Second))
+	// The symlink's own mtime is "now": put the transient failure after it.
+	later := time.Now().Add(time.Hour)
+	writeInbox(t, dir, "e.json", inboxRun(key, "w-transient"), later)
+	writeInbox(t, dir, "f.json", inboxRun(key, "w-after"), later.Add(time.Second))
+
+	a.processInbox(context.Background(), slogDiscard())
+	fs.mu.Lock()
+	got := map[string]bool{}
+	for _, r := range fs.runs {
+		got[r.RunID] = true
+	}
+	fs.mu.Unlock()
+	if os.Geteuid() != 0 && !got["w-good"] {
+		t.Fatalf("good run not delivered past bad files: %v", got)
+	}
+	left := map[string]bool{}
+	files, _ := a.Inbox.Files()
+	for _, f := range files {
+		left[filepath.Base(f.Path)] = true
+	}
+	for _, gone := range []string{"a.json", "b.json", "c.json", "d.json"} {
+		if left[gone] {
+			t.Errorf("%s should have been removed", gone)
+		}
+	}
+	if !left["e.json"] || !left["f.json"] {
+		t.Errorf("transient failure must keep the file and the ones after it: %v", left)
+	}
+	if _, err := os.Stat("/etc/passwd"); err != nil {
+		t.Error("symlink target touched")
+	}
+}
+
+func TestPrepareStateDirPermissions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := PrepareStateDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(filepath.Join(dir, InboxDir))
+	if info.Mode()&os.ModeSticky == 0 || info.Mode().Perm() != 0o733 {
+		t.Errorf("inbox mode = %v", info.Mode())
+	}
+	link := filepath.Join(t.TempDir(), "state-link")
+	_ = os.Symlink(t.TempDir(), link)
+	if err := PrepareStateDir(link); err == nil {
+		t.Error("symlinked state dir accepted")
+	}
+}
+
+func slogDiscard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
