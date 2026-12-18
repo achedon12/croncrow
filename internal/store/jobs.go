@@ -70,6 +70,8 @@ type Job struct {
 	ExpectedAt      *time.Time `json:"-"`
 	RemovedAt       *time.Time `json:"removed_at"`
 	RunCount        int        `json:"run_count"`
+	// BadgeID makes the public status badge's URL; empty: no badge.
+	BadgeID string `json:"-"`
 	// Push checks only: the period (nil for a cron schedule) and the
 	// secret part of the ping URL.
 	PeriodSeconds *int   `json:"-"`
@@ -106,7 +108,7 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
-	j.max_runtime_seconds, j.slow_factor`
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, '')`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
@@ -117,7 +119,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
-		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow); err != nil {
+		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
