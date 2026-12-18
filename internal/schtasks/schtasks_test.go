@@ -503,3 +503,30 @@ func TestIANAZone(t *testing.T) {
 		}
 	}
 }
+
+func TestEventResultCodeBounds(t *testing.T) {
+	ev := func(code string) string {
+		return `<Event><System><EventID>201</EventID><TimeCreated SystemTime='2026-12-18T02:41:12Z'/><EventRecordID>7</EventRecordID></System>` +
+			`<EventData><Data Name='TaskName'>\T</Data><Data Name='ResultCode'>` + code + `</Data></EventData></Event>`
+	}
+	for code, want := range map[string]int64{
+		"0":           0,
+		"2147943726":  2147943726,
+		"0x8004131F":  0x8004131F,
+		"-2147216609": 0x8004131F,
+		"4294967296":  -1, // wider than 32 bits: dropped
+		"-2147483649": -1,
+	} {
+		evs, err := ParseEvents([]byte(ev(code)))
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("%s: %v %v", code, evs, err)
+		}
+		got := evs[0].ResultCode
+		switch {
+		case want < 0 && got != nil:
+			t.Errorf("%s: got %d, want none", code, *got)
+		case want >= 0 && (got == nil || int64(*got) != want):
+			t.Errorf("%s: got %v, want %d", code, got, want)
+		}
+	}
+}

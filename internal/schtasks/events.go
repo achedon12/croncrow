@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -110,8 +111,10 @@ func toEvent(raw rawEvent) (Event, bool) {
 		case "InstanceId", "TaskInstanceId":
 			ev.Instance = guid(v)
 		case "ResultCode":
-			if n, err := strconv.ParseInt(v, 0, 64); err == nil {
-				code := uint32(n)
+			// Result codes come as unsigned (0x8004131F) or signed
+			// (-2147216609) 32-bit values; anything wider is not one.
+			if n, err := strconv.ParseInt(v, 0, 64); err == nil && n >= math.MinInt32 && n <= math.MaxUint32 {
+				code := uint32(n & 0xFFFFFFFF)
 				ev.ResultCode = &code
 			}
 		}
