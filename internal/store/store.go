@@ -205,70 +205,7 @@ func (s *Store) DeleteSetting(ctx context.Context, key string) error {
 	return err
 }
 
-// --- users and sessions -----------------------------------------------------
-
-// User is the admin account.
-type User struct {
-	ID           int64     `json:"id"`
-	Email        string    `json:"email"`
-	PasswordHash string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
-}
-
-// UserCount returns the number of accounts (0 means setup is needed).
-func (s *Store) UserCount(ctx context.Context) (int, error) {
-	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
-	return n, err
-}
-
-// ErrSetupDone is returned when creating the admin twice.
-var ErrSetupDone = errors.New("setup already done")
-
-// CreateFirstUser creates the admin account if none exists, atomically.
-func (s *Store) CreateFirstUser(ctx context.Context, email, hash string) (*User, error) {
-	now := time.Now().UTC()
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO users (email, password_hash, created_at)
-		SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`, email, hash, unix(now))
-	if err != nil {
-		return nil, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return nil, ErrSetupDone
-	}
-	id, _ := res.LastInsertId()
-	return &User{ID: id, Email: email, PasswordHash: hash, CreatedAt: now}, nil
-}
-
-func (s *Store) scanUser(row *sql.Row) (*User, error) {
-	var u User
-	var created int64
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &created); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	u.CreatedAt = time.Unix(created, 0).UTC()
-	return &u, nil
-}
-
-// UserByEmail looks a user up by email (case-insensitive).
-func (s *Store) UserByEmail(ctx context.Context, email string) (*User, error) {
-	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT id, email, password_hash, created_at FROM users WHERE lower(email) = lower(?)`, email))
-}
-
-// UserByID looks a user up by id.
-func (s *Store) UserByID(ctx context.Context, id int64) (*User, error) {
-	return s.scanUser(s.DB.QueryRowContext(ctx, `SELECT id, email, password_hash, created_at FROM users WHERE id = ?`, id))
-}
-
-// UpdateUser changes email and password hash.
-func (s *Store) UpdateUser(ctx context.Context, id int64, email, hash string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE users SET email = ?, password_hash = ? WHERE id = ?`, email, hash, id)
-	return err
-}
+// --- sessions ---------------------------------------------------------------
 
 // Session is a logged-in browser session.
 type Session struct {

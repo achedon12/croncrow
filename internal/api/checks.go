@@ -60,7 +60,8 @@ func (s *Server) checkInfo(r *http.Request, j *store.Job) *checkDTO {
 		now := time.Now()
 		d.Late = now.After(*d.NextExpectedAt) && !now.After(d.NextExpectedAt.Add(s.Monitor.Grace(r.Context(), j)))
 	}
-	if sessionFrom(r.Context()) != nil {
+	// The ping URL records runs: admins only, never a viewer or a token.
+	if sess := sessionFrom(r.Context()); sess != nil && sess.user.IsAdmin() {
 		d.PingURL = s.baseURL(r) + pingPath + j.PushUUID
 	}
 	return d
