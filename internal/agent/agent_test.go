@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -825,22 +826,43 @@ func TestInboxLimitsPerUser(t *testing.T) {
 func TestInboxOrderSharesCyclesAndBoundsBacklog(t *testing.T) {
 	dir := t.TempDir()
 	a := &Agent{Inbox: &Spool{Dir: dir}}
-	var files []SpoolFile
+	base := time.Now().Add(-time.Hour)
+	name := func(i int) string { return fmt.Sprintf("%05d.json", i) }
 	for i := 0; i < inboxBacklogPerUser+10; i++ {
-		p := filepath.Join(dir, strconv.Itoa(i)+".json")
-		_ = os.WriteFile(p, []byte("{}"), 0o600)
-		files = append(files, SpoolFile{Path: p, UID: 1001})
+		writeInbox(t, dir, name(i), "{}", base.Add(time.Duration(i)*time.Second))
 	}
-	files = append(files, SpoolFile{Path: filepath.Join(dir, "root.json"), UID: 0})
+	// A hard link to one of the files: not counted, never trimmed on the
+	// owner's behalf.
+	if err := os.Link(filepath.Join(dir, name(0)), filepath.Join(dir, "zz-link.json")); err != nil {
+		t.Fatal(err)
+	}
+	files, err := a.Inbox.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A file is only deleted for an owner fstat confirms.
+	if a.Inbox.Verify(SpoolFile{Path: filepath.Join(dir, name(1))}, 4242) || a.Inbox.Verify(SpoolFile{Path: filepath.Join(dir, name(0))}, uint32(os.Getuid())) {
+		t.Fatal("verify accepted another owner or a hard-linked file")
+	}
 	order := a.inboxOrder(files, slogDiscard())
-	if len(order) != inboxFilesPerUser+1 || order[0].UID != 0 {
-		t.Fatalf("order: %d files, first uid %d", len(order), order[0].UID)
+	if _, err := os.Stat(filepath.Join(dir, name(0))); err != nil {
+		t.Error("a hard-linked file was trimmed")
 	}
-	if order[1].Path != filepath.Join(dir, "10.json") {
-		t.Errorf("oldest kept file = %s", order[1].Path)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "9.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, name(5))); !os.IsNotExist(err) {
 		t.Error("backlog beyond the limit not deleted")
+	}
+	mine := 0
+	for _, f := range order {
+		if f.UID == uint32(os.Getuid()) && f.Counted {
+			mine++
+		}
+	}
+	if mine != inboxFilesPerUser {
+		t.Fatalf("files of one user in a cycle = %d", mine)
+	}
+	// The hard link itself is unusable.
+	if _, _, err := a.Inbox.Read(SpoolFile{Path: filepath.Join(dir, "zz-link.json")}); !errors.Is(err, ErrBadSpoolFile) {
+		t.Errorf("hard link read: %v", err)
 	}
 }
 

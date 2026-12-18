@@ -39,6 +39,11 @@ type SpoolFile struct {
 	// UID owns the entry when it was listed (lstat). Read checks the owner
 	// again on the open file; this one only groups files by writer.
 	UID uint32
+	// Counted is true for a regular file with a single link when it was
+	// listed: only those count towards their owner's backlog. A hard link
+	// to another user's file must not be charged to (and trimmed from)
+	// that user.
+	Counted bool
 }
 
 const spoolExt = ".json"
@@ -99,6 +104,7 @@ func (s *Spool) Files() ([]SpoolFile, error) {
 		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime()}
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
 			f.UID = st.Uid
+			f.Counted = info.Mode().IsRegular() && st.Nlink == 1
 		}
 		out = append(out, f)
 	}
@@ -142,6 +148,10 @@ func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
 	if !ok {
 		return req, 0, fmt.Errorf("%w: no owner information", ErrBadSpoolFile)
 	}
+	if st.Nlink != 1 {
+		// A hard link: its owner did not necessarily write it here.
+		return req, 0, fmt.Errorf("%w: %d hard links", ErrBadSpoolFile, st.Nlink)
+	}
 	var r io.Reader = fd
 	if s.MaxBytes > 0 {
 		if info.Size() > s.MaxBytes {
@@ -160,6 +170,23 @@ func (s *Spool) Read(f SpoolFile) (protocol.EventsRequest, uint32, error) {
 		return req, st.Uid, fmt.Errorf("%w: %v", ErrBadSpoolFile, err)
 	}
 	return req, st.Uid, nil
+}
+
+// Verify reports whether f is still a regular file with a single link,
+// owned by uid, checked with fstat on a descriptor opened without following
+// symlinks. Callers verify a file before deleting it on its owner's behalf.
+func (s *Spool) Verify(f SpoolFile, uid uint32) bool {
+	fd, err := os.OpenFile(f.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer fd.Close()
+	info, err := fd.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 1 && st.Uid == uid
 }
 
 // Remove deletes a batch (a symlink itself, never its target).

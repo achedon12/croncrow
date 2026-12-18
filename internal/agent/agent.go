@@ -272,11 +272,20 @@ const (
 // inboxOrder groups files by owner (oldest first within an owner), deletes
 // each owner's backlog beyond inboxBacklogPerUser, and returns up to
 // inboxFilesPerUser files per owner taken in turn, so that a user who
-// writes many files cannot delay the results of the others.
+// writes many files cannot delay the results of the others. Only regular
+// files with a single link count towards a backlog, and a file is deleted
+// only after fstat on an O_NOFOLLOW descriptor confirms it: a hard link to
+// another user's result can neither be charged to that user nor get their
+// files trimmed. Other entries are left to Read, which rejects them.
 func (a *Agent) inboxOrder(files []SpoolFile, log *slog.Logger) []SpoolFile {
 	byUID := map[uint32][]SpoolFile{}
 	var uids []uint32
+	var other []SpoolFile
 	for _, f := range files {
+		if !f.Counted {
+			other = append(other, f)
+			continue
+		}
 		if _, ok := byUID[f.UID]; !ok {
 			uids = append(uids, f.UID)
 		}
@@ -284,14 +293,20 @@ func (a *Agent) inboxOrder(files []SpoolFile, log *slog.Logger) []SpoolFile {
 	}
 	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
 	for _, uid := range uids {
-		if fs := byUID[uid]; len(fs) > inboxBacklogPerUser {
-			drop := len(fs) - inboxBacklogPerUser
-			log.Warn("too many inbox files from one user: dropping the oldest", "uid", uid, "dropped", drop)
-			for _, f := range fs[:drop] {
-				a.Inbox.Remove(f)
-			}
-			byUID[uid] = fs[drop:]
+		fs := byUID[uid]
+		if len(fs) <= inboxBacklogPerUser {
+			continue
 		}
+		drop := len(fs) - inboxBacklogPerUser
+		removed := 0
+		for _, f := range fs[:drop] {
+			if a.Inbox.Verify(f, uid) {
+				a.Inbox.Remove(f)
+				removed++
+			}
+		}
+		log.Warn("too many inbox files from one user: dropping the oldest", "uid", uid, "dropped", removed)
+		byUID[uid] = fs[drop:]
 	}
 	var out []SpoolFile
 	for i := 0; i < inboxFilesPerUser; i++ {
@@ -301,7 +316,12 @@ func (a *Agent) inboxOrder(files []SpoolFile, log *slog.Logger) []SpoolFile {
 			}
 		}
 	}
-	return out
+	// Entries that are not plain files first: Read rejects them and they
+	// are removed without asking the server, at a bounded rate.
+	if len(other) > inboxFilesPerUser {
+		other = other[:inboxFilesPerUser]
+	}
+	return append(other, out...)
 }
 
 // processInbox forwards results written by `croncrow-agent run`. Each run
