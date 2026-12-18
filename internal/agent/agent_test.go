@@ -360,11 +360,15 @@ func TestWrapperSpoolsWhenServerDown(t *testing.T) {
 	if out.String() != "123456789\n" {
 		t.Fatalf("output must not be truncated on the real stream: %q", out.String())
 	}
-	files, _ := inbox.Files()
+	own, err := inbox.Own()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := own.Files()
 	if len(files) != 1 {
 		t.Fatalf("spool files = %d", len(files))
 	}
-	req, _, err := inbox.Read(files[0])
+	req, _, err := own.Read(files[0])
 	if err != nil || len(req.Runs) != 1 || req.Runs[0].Output != "1234" || !req.Runs[0].OutputTruncated {
 		t.Fatalf("spooled = %+v %v", req, err)
 	}
@@ -462,7 +466,7 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 	// A result dropped by a wrapper running as the job's user is accepted,
 	// one written by another user is not.
 	pgKey := trackedKey(t, a, root)
-	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("1"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
+	if err := ownInbox(t, a).Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("1"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
 		t.Fatal(err)
 	}
 	fs.mu.Lock()
@@ -474,14 +478,14 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 	fs.mu.Lock()
 	n := len(fs.runs)
 	fs.mu.Unlock()
-	if a.Outbox.Len() != 0 || a.Inbox.Len() != 0 {
-		t.Fatalf("outbox=%d inbox=%d", a.Outbox.Len(), a.Inbox.Len())
+	if a.Outbox.Len() != 0 || ownInbox(t, a).Len() != 0 {
+		t.Fatalf("outbox=%d inbox=%d", a.Outbox.Len(), ownInbox(t, a).Len())
 	}
 	if os.Geteuid() != 0 && n != 2 {
 		t.Fatalf("runs after flush = %d", n)
 	}
 
-	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("2"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
+	if err := ownInbox(t, a).Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("2"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
 		t.Fatal(err)
 	}
 	a.LookupUser = func(uint32) string { return "mallory" }
@@ -712,7 +716,7 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 	a.Cycle(context.Background()) // sends the inventory, fills a.jobs
 
 	base := time.Now().Add(-time.Hour)
-	dir := a.Inbox.Dir
+	dir := ownInbox(t, a).Dir
 	writeInbox(t, dir, "a.json", "garbage", base)
 	_ = os.Symlink("/etc/passwd", filepath.Join(dir, "b.json"))
 	writeInbox(t, dir, "c.json", inboxRun(key, wid("rejected")), base.Add(time.Second))
@@ -733,7 +737,7 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 		t.Fatalf("good run not delivered past bad files: %v", got)
 	}
 	left := map[string]bool{}
-	files, _ := a.Inbox.Files()
+	files, _ := ownInbox(t, a).Files()
 	for _, f := range files {
 		left[filepath.Base(f.Path)] = true
 	}
@@ -767,7 +771,7 @@ func TestInboxOnlyAcceptsWrapperRunIDs(t *testing.T) {
 		runs = append(runs, protocol.RunEvent{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
 	}
 	runs = append(runs, protocol.RunEvent{RunID: wid("ok"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
-	if err := a.Inbox.Put(protocol.EventsRequest{Runs: runs}); err != nil {
+	if err := ownInbox(t, a).Put(protocol.EventsRequest{Runs: runs}); err != nil {
 		t.Fatal(err)
 	}
 	a.processInbox(context.Background(), slogDiscard())
@@ -793,7 +797,7 @@ func TestInboxLimitsPerUser(t *testing.T) {
 	now := time.Now()
 	// Runs outside [now - 24h, now + 5 min] are dropped.
 	old, future := now.Add(-25*time.Hour), now.Add(time.Hour)
-	_ = a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{
+	_ = ownInbox(t, a).Put(protocol.EventsRequest{Runs: []protocol.RunEvent{
 		{RunID: wid("old"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: old},
 		{RunID: wid("future"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: future},
 		{RunID: wid("ends-later"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now, EndedAt: &future},
@@ -803,9 +807,9 @@ func TestInboxLimitsPerUser(t *testing.T) {
 	for i := 0; i < inboxRunsPerUser+50; i++ {
 		many = append(many, protocol.RunEvent{RunID: wid("many" + strconv.Itoa(i)), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
 	}
-	_ = a.Inbox.Put(protocol.EventsRequest{Runs: many})
+	_ = ownInbox(t, a).Put(protocol.EventsRequest{Runs: many})
 	for i := 0; i < inboxFilesPerUser+5; i++ {
-		_ = a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("f" + strconv.Itoa(i)), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now}}})
+		_ = ownInbox(t, a).Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("f" + strconv.Itoa(i)), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now}}})
 	}
 	a.processInbox(context.Background(), slogDiscard())
 	fs.mu.Lock()
@@ -829,51 +833,141 @@ func TestInboxLimitsPerUser(t *testing.T) {
 	}
 	fs.mu.Unlock()
 	// The other files wait for the next cycle.
-	if left := a.Inbox.Len(); left != inboxFilesPerUser+5 {
+	if left := ownInbox(t, a).Len(); left != inboxFilesPerUser+5 {
 		t.Fatalf("files left for the next cycle = %d", left)
 	}
 }
 
-func TestInboxOrderSharesCyclesAndBoundsBacklog(t *testing.T) {
-	dir := t.TempDir()
-	a := &Agent{Inbox: &Spool{Dir: dir}}
-	base := time.Now().Add(-time.Hour)
-	name := func(i int) string { return fmt.Sprintf("%05d.json", i) }
-	for i := 0; i < inboxBacklogPerUser+10; i++ {
-		writeInbox(t, dir, name(i), "{}", base.Add(time.Duration(i)*time.Second))
-	}
-	// A hard link to one of the files: not counted, never trimmed on the
-	// owner's behalf.
-	if err := os.Link(filepath.Join(dir, name(0)), filepath.Join(dir, "zz-link.json")); err != nil {
-		t.Fatal(err)
-	}
-	files, err := a.Inbox.Files()
+// ownInbox is the test user's inbox directory.
+func ownInbox(t *testing.T, a *Agent) *Spool {
+	t.Helper()
+	own, err := a.Inbox.Own()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A file is only deleted for an owner fstat confirms.
-	if a.Inbox.Verify(SpoolFile{Path: filepath.Join(dir, name(1))}, 4242) || a.Inbox.Verify(SpoolFile{Path: filepath.Join(dir, name(0))}, uint32(os.Getuid())) {
-		t.Fatal("verify accepted another owner or a hard-linked file")
+	return own
+}
+
+func TestInboxPerUserDirectories(t *testing.T) {
+	state := t.TempDir()
+	if err := PrepareStateDir(state); err != nil {
+		t.Fatal(err)
 	}
-	order := a.inboxOrder(files, slogDiscard())
-	if _, err := os.Stat(filepath.Join(dir, name(0))); err != nil {
-		t.Error("a hard-linked file was trimmed")
-	}
-	if _, err := os.Stat(filepath.Join(dir, name(5))); !os.IsNotExist(err) {
-		t.Error("backlog beyond the limit not deleted")
-	}
-	mine := 0
-	for _, f := range order {
-		if f.UID == uint32(os.Getuid()) && f.Counted {
-			mine++
+	_, inbox := NewSpools(state)
+	a := &Agent{Inbox: inbox}
+	parent := inbox.Dir
+	uid := os.Geteuid()
+
+	if uid == 0 {
+		// Another user created the directory of a victim (here root's)
+		// first: the wrapper refuses it, the daemon removes it.
+		victim := filepath.Join(parent, "0")
+		if err := os.Mkdir(victim, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Chown(victim, 4242, 4242)
+		if _, err := inbox.Own(); err == nil {
+			t.Fatal("wrapper used a directory owned by someone else")
+		}
+		a.inboxSources(slogDiscard())
+		if _, err := os.Lstat(victim); !os.IsNotExist(err) {
+			t.Fatal("directory planted under another uid kept")
 		}
 	}
-	if mine != inboxFilesPerUser {
-		t.Fatalf("files of one user in a cycle = %d", mine)
+	own := ownInbox(t, a)
+	if info, _ := os.Lstat(own.Dir); info.Mode().Perm() != 0o700 {
+		t.Fatalf("own inbox mode = %v", info.Mode())
 	}
-	// The hard link itself is unusable.
-	if _, _, err := a.Inbox.Read(SpoolFile{Path: filepath.Join(dir, "zz-link.json")}); !errors.Is(err, ErrBadSpoolFile) {
-		t.Errorf("hard link read: %v", err)
+
+	base := time.Now().Add(-time.Hour)
+	name := func(i int) string { return fmt.Sprintf("%05d.json", i) }
+	for i := 0; i < inboxBacklogPerUser+10; i++ {
+		writeInbox(t, own.Dir, name(i), "{}", base.Add(time.Duration(i)*time.Second))
+	}
+	// A hard link and a symlink to files elsewhere, in the user's own
+	// directory: only the names go, the targets stay.
+	elsewhere := t.TempDir()
+	linked := writeInbox(t, elsewhere, "result.json", "kept", base)
+	if err := os.Link(linked, filepath.Join(own.Dir, "zz-link.json")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(linked, filepath.Join(own.Dir, "zz-sym.json"))
+	// Stray entries in the parent: a fresh flat file, a symlink, a
+	// directory not named after its owner.
+	writeInbox(t, parent, "stray.json", "{}", time.Now().Add(time.Hour))
+	_ = os.Symlink(own.Dir, filepath.Join(parent, "4243"))
+	_ = os.Mkdir(filepath.Join(parent, strconv.Itoa(uid+1)), 0o700)
+	_ = os.Mkdir(filepath.Join(parent, "x"+strconv.Itoa(uid)), 0o700)
+
+	sources := a.inboxSources(slogDiscard())
+	if len(sources) != 1 || sources[0].uid != uint32(uid) || sources[0].legacy {
+		t.Fatalf("sources = %+v", sources)
+	}
+	for _, gone := range []string{"stray.json", "4243", strconv.Itoa(uid + 1), "x" + strconv.Itoa(uid)} {
+		if _, err := os.Lstat(filepath.Join(parent, gone)); !os.IsNotExist(err) {
+			t.Errorf("stray %s kept", gone)
+		}
+	}
+	for _, gone := range []string{"zz-link.json", "zz-sym.json", name(0), name(9)} {
+		if _, err := os.Lstat(filepath.Join(own.Dir, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s kept", gone)
+		}
+	}
+	if b, err := os.ReadFile(linked); err != nil || string(b) != "kept" {
+		t.Fatal("link target touched")
+	}
+	if n := len(sources[0].files); n != inboxBacklogPerUser {
+		t.Fatalf("backlog = %d", n)
+	}
+	if n := len(inboxOrder(sources)); n != inboxFilesPerUser {
+		t.Fatalf("files of one user in a cycle = %d", n)
+	}
+
+	// A user directory others can write to is ignored, not used.
+	_ = os.Chmod(own.Dir, 0o777)
+	if _, err := inbox.Own(); err == nil {
+		t.Fatal("wrapper used a directory others can write to")
+	}
+	if s := a.inboxSources(slogDiscard()); len(s) != 0 {
+		t.Fatalf("loose directory used: %+v", s)
+	}
+}
+
+func TestInboxDrainsTheOldFlatLayoutOnce(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL)
+	key := trackedKey(t, a, root)
+	a.Cycle(context.Background())
+	if os.Geteuid() == 0 {
+		a.LookupUser = func(uint32) string { return "root" }
+	}
+	parent := a.Inbox.Dir
+	// Written by an older wrapper before the daemon started.
+	writeInbox(t, parent, "old.json", inboxRun(key, wid("legacy")), time.Now().Add(-time.Minute))
+	a.inboxSince = time.Now()
+	a.processInbox(context.Background(), slogDiscard())
+	fs.mu.Lock()
+	n := len(fs.runs)
+	fs.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("legacy run not drained: %d", n)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "old.json")); !os.IsNotExist(err) {
+		t.Fatal("drained file kept")
+	}
+	// After the drain window, flat files are stray entries.
+	writeInbox(t, parent, "late.json", inboxRun(key, wid("late")), time.Now().Add(-time.Hour))
+	a.inboxSince = time.Now().Add(-inboxMaxAge - time.Minute)
+	a.processInbox(context.Background(), slogDiscard())
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	if len(fs.runs) != 1 {
+		t.Fatalf("flat file forwarded after the drain window: %+v", fs.runs)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "late.json")); !os.IsNotExist(err) {
+		t.Fatal("stray flat file kept")
 	}
 }
 

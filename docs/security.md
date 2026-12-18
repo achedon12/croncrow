@@ -106,6 +106,22 @@ Things to know:
   "command not found".
 - **Edits made by hand are respected.** If you edit or remove the line, the
   agent sees it on its next discovery.
+- **Results of jobs running as other users go through the inbox.** Such a
+  job cannot read the agent's API key, so the wrapper writes its result into
+  `/var/lib/croncrow/inbox/<uid>/`, a directory of that user (mode 0700) inside
+  `inbox` (owned by root, mode 1733: anyone may create an entry, nobody may
+  list it or touch another user's entries). The wrapper refuses a directory
+  that is a link, belongs to someone else or is writable by others. The daemon
+  only reads `inbox/<uid>` when it is a real directory owned by that uid and
+  not writable by group or others, checked with `fstat` on a descriptor opened
+  without following links; it removes any other entry of `inbox` (a file, a
+  link, a directory named after another uid, which would otherwise block that
+  user's results). Inside a user's directory, each file is opened without
+  following links and must be a regular file with a single link owned by that
+  uid; anything else is removed, which only ever removes a name in that user's
+  own directory. Each user's directory holds at most 1000 results. Results left
+  in the flat `inbox` of an earlier version are forwarded, with the same
+  checks, during the first 24 hours after the daemon starts, then removed.
 
 ### Reverting full tracking
 

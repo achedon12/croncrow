@@ -264,14 +264,18 @@ A host is offline after three heartbeat intervals without a heartbeat.
   Cron logs carry no exit status: such runs have status `unknown`.
 - **full tracking**: `croncrow-agent run --job <key> -- /bin/sh -c '<command>'`
   reports exit code, duration and output. Jobs running as a regular user drop
-  their result in `/var/lib/croncrow/inbox` (sticky, write-only); the daemon
-  forwards it only if the file's owner is the job's user, and only run ids in
+  their result in `/var/lib/croncrow/inbox/<uid>/`, a 0700 directory of their
+  own inside the sticky, write-only `inbox` directory (the daemon ignores any
+  other entry there and removes it, including a directory named after a uid
+  that does not own it); the daemon forwards a result only if the file is a
+  regular file with a single link owned by that uid and that user is the job's
+  user, and only run ids in
   the wrapper's own format (`w-` and 24 hex digits): the run ids of journal and
   syslog runs can be computed by anyone who reads the logs. A file not owned by
   root may only report fully tracked jobs. Each local user gets a share of every
   cycle (20 files and 100 runs), runs that started more than 24 hours ago or
-  are dated more than 5 minutes ahead are dropped, and a user's files beyond
-  the 1000 most recent are deleted.
+  are dated more than 5 minutes ahead are dropped, and a user's entries beyond
+  the 1000 most recent files are deleted.
 
 Missed runs: a cron slot is missed when no run starts between one minute before
 it and the grace period after it; a timer is missed when its reported next

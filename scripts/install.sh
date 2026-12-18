@@ -127,6 +127,12 @@ else
 	say "keeping the existing configuration in $CONFIG_PATH"
 fi
 
+# State directory. The inbox, where wrapped jobs running as other users
+# drop their results, is sticky and write-only for others: each user writes
+# into inbox/<uid>/, a 0700 directory of their own.
+install -d -m 0755 -o root -g root /var/lib/croncrow
+install -d -m 1733 -o root -g root /var/lib/croncrow/inbox
+
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 	cat > "$UNIT_PATH" <<'UNIT'
 [Unit]

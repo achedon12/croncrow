@@ -62,7 +62,8 @@ type Wrapper struct {
 	JobKey string
 	// Client is nil when the API key is not readable (job running as a
 	// regular user): results then go to the inbox spool only.
-	Client    *Client
+	Client *Client
+	// Inbox is the inbox parent; results go to its <euid> directory.
 	Inbox     *Spool
 	MaxOutput int
 	Stdin     io.Reader
@@ -176,6 +177,8 @@ func (w *Wrapper) report(ev protocol.RunEvent, timeout time.Duration) {
 		}
 	}
 	if w.Inbox != nil {
-		_ = w.Inbox.Put(batch)
+		if own, err := w.Inbox.Own(); err == nil {
+			_ = own.Put(batch)
+		}
 	}
 }

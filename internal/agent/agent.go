@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +33,8 @@ type Agent struct {
 	Log        *slog.Logger
 	// LookupUser maps a uid to a user name (inbox ownership checks).
 	LookupUser func(uid uint32) string
+
+	inboxSince time.Time // first inbox scan: older flat files are drained
 
 	mu          sync.Mutex
 	jobs        []protocol.Job
@@ -269,72 +270,39 @@ const (
 	inboxMaxSkew        = 5 * time.Minute // runs dated later than now + this are dropped
 )
 
-// inboxOrder groups files by owner (oldest first within an owner), deletes
-// each owner's backlog beyond inboxBacklogPerUser, and returns up to
-// inboxFilesPerUser files per owner taken in turn, so that a user who
-// writes many files cannot delay the results of the others. Only regular
-// files with a single link count towards a backlog, and a file is deleted
-// only after fstat on an O_NOFOLLOW descriptor confirms it: a hard link to
-// another user's result can neither be charged to that user nor get their
-// files trimmed. Other entries are left to Read, which rejects them.
-func (a *Agent) inboxOrder(files []SpoolFile, log *slog.Logger) []SpoolFile {
-	byUID := map[uint32][]SpoolFile{}
-	var uids []uint32
-	var other []SpoolFile
-	for _, f := range files {
-		if !f.Counted {
-			other = append(other, f)
-			continue
-		}
-		if _, ok := byUID[f.UID]; !ok {
-			uids = append(uids, f.UID)
-		}
-		byUID[f.UID] = append(byUID[f.UID], f)
-	}
-	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
-	for _, uid := range uids {
-		fs := byUID[uid]
-		if len(fs) <= inboxBacklogPerUser {
-			continue
-		}
-		drop := len(fs) - inboxBacklogPerUser
-		removed := 0
-		for _, f := range fs[:drop] {
-			if a.Inbox.Verify(f, uid) {
-				a.Inbox.Remove(f)
-				removed++
-			}
-		}
-		log.Warn("too many inbox files from one user: dropping the oldest", "uid", uid, "dropped", removed)
-		byUID[uid] = fs[drop:]
-	}
-	var out []SpoolFile
+// inboxOrder takes up to inboxFilesPerUser files of each source, sources
+// in turn, so that a user who writes many files cannot delay the results
+// of the others.
+func inboxOrder(sources []inboxSource) []inboxItem {
+	var out []inboxItem
 	for i := 0; i < inboxFilesPerUser; i++ {
-		for _, uid := range uids {
-			if fs := byUID[uid]; i < len(fs) {
-				out = append(out, fs[i])
+		for si := range sources {
+			if fs := sources[si].files; i < len(fs) {
+				out = append(out, inboxItem{src: &sources[si], file: fs[i]})
 			}
 		}
 	}
-	// Entries that are not plain files first: Read rejects them and they
-	// are removed without asking the server, at a bounded rate.
-	if len(other) > inboxFilesPerUser {
-		other = other[:inboxFilesPerUser]
-	}
-	return append(other, out...)
+	return out
 }
 
-// processInbox forwards results written by `croncrow-agent run`. Each run
-// must be for a known cron job whose user owns the file (or root), and a
-// file not owned by root may only report fully tracked jobs: only wrapped
-// lines write to the inbox. The owner comes from fstat on the opened file.
-// Run ids must have the wrapper's format, start times must be recent, and
-// each user gets a share of every cycle (see the inbox limits). A bad file
-// never blocks the others: unusable or rejected files are removed, and a
-// transient server error keeps the remaining files for the next cycle.
+type inboxItem struct {
+	src  *inboxSource
+	file SpoolFile
+}
+
+// processInbox forwards results written by `croncrow-agent run` into
+// inbox/<uid>/ (see inbox.go). Each run must be for a known cron job whose
+// user owns the file (or root), and a file not owned by root may only
+// report fully tracked jobs: only wrapped lines write to the inbox. The
+// owner comes from fstat on the opened file and must be the uid of its
+// directory. Run ids must have the wrapper's format, start times must be
+// recent, and each user gets a share of every cycle (see the inbox
+// limits). A bad file never blocks the others: unusable or rejected files
+// are removed, and a transient server error keeps the remaining files for
+// the next cycle.
 func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
-	files, err := a.Inbox.Files()
-	if err != nil {
+	sources := a.inboxSources(log)
+	if len(sources) == 0 {
 		return
 	}
 	a.mu.Lock()
@@ -346,16 +314,26 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	}
 	now := time.Now()
 	budget := map[uint32]int{}
-	for _, f := range a.inboxOrder(files, log) {
-		if budget[f.UID] >= inboxRunsPerUser {
+	for _, it := range inboxOrder(sources) {
+		f, sp := it.file, it.src.spool
+		if !it.src.legacy && budget[it.src.uid] >= inboxRunsPerUser {
 			continue // this user's share of the cycle is used: next cycle
 		}
-		req, uid, err := a.Inbox.Read(f)
+		req, uid, err := sp.Read(f)
+		if err == nil && !it.src.legacy && uid != it.src.uid {
+			err = ErrBadSpoolFile
+		}
 		if err != nil {
-			if errors.Is(err, ErrBadSpoolFile) {
+			// In a user's own directory any bad name can go. In the old
+			// shared layout, a hard link may be another user's result:
+			// leave it, the drain window removes it later.
+			if errors.Is(err, ErrBadSpoolFile) && (!it.src.legacy || !hardLinked(f.Path)) {
 				log.Warn("dropping unusable inbox file", "file", f.Path, "err", err)
-				a.Inbox.Remove(f)
+				sp.Remove(f)
 			}
+			continue
+		}
+		if budget[uid] >= inboxRunsPerUser {
 			continue
 		}
 		owner := ""
@@ -380,11 +358,11 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 				dropped++
 				continue
 			}
-			if budget[f.UID] >= inboxRunsPerUser {
+			if budget[uid] >= inboxRunsPerUser {
 				dropped++
 				continue
 			}
-			budget[f.UID]++
+			budget[uid]++
 			ok = append(ok, r)
 		}
 		if dropped > 0 {
@@ -398,14 +376,24 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			if _, err := a.Client.Events(ctx, batch); err != nil {
 				if permanent(err) {
 					log.Warn("server rejected inbox file", "file", f.Path, "err", err)
-					a.Inbox.Remove(f)
+					sp.Remove(f)
 					continue
 				}
 				return // transient: keep this and the remaining files
 			}
 		}
-		a.Inbox.Remove(f)
+		sp.Remove(f)
 	}
+}
+
+// hardLinked reports whether path (not followed) has more than one link.
+func hardLinked(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && info.Mode().IsRegular() && st.Nlink > 1
 }
 
 // sourceRank orders crontab sources by privilege: system files first.
