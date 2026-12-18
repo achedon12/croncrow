@@ -1,0 +1,45 @@
+name: Docs check
+
+# Builds the website from the docs of the pull request, so a page VitePress or
+# Vue can't compile, or a dead link, fails here instead of in "Docs" once
+# released.
+on:
+  pull_request:
+    paths:
+      - docs/**
+      - CHANGELOG.md
+      - .github/workflows/docs-check.yml
+
+permissions: {}
+
+# A new push cancels the check of the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the website
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # "last updated" dates come from git history
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Install
+        working-directory: docs
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        working-directory: docs
+        run: npm run docs:build
