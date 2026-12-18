@@ -145,7 +145,7 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits,
 	h.created_at, h.last_seen_at, h.heartbeat_interval, h.offline, h.spool_size, h.remote_addr,
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failed'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failing'),
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'missed')`
 
 func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
