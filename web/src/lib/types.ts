@@ -40,6 +40,66 @@ export interface Session {
   has_password?: boolean
   /** An identity at the single sign-on provider is linked to the account. */
   sso_linked?: boolean
+  /** The server requires two-factor authentication and this account must set it up first. */
+  two_factor_setup_required?: boolean
+}
+
+/** The second factors a pending sign-in can finish with. */
+export interface TwoFactorMethods {
+  totp: boolean
+  passkey: boolean
+  recovery: boolean
+}
+
+/** A passkey of the signed-in account. */
+export interface Passkey {
+  id: number
+  name: string
+  created_at: string
+  last_used_at: string | null
+}
+
+/** The two-factor authentication of the signed-in account. */
+export interface TwoFactorState {
+  totp: boolean
+  passkeys: Passkey[]
+  recovery_codes_left: number
+  /** The server requires two-factor authentication. */
+  required: boolean
+  /** False for an account that signs in through single sign-on only. */
+  available: boolean
+}
+
+/** A new authenticator app secret, until a first code confirms it. */
+export interface TotpSetup {
+  secret: string
+  url: string
+  /** The QR code of `url`: one string of 0 and 1 per row. */
+  qr: string[]
+}
+
+/** Recovery codes, shown once. */
+export interface RecoveryCodes {
+  recovery_codes?: string[]
+}
+
+/** What navigator.credentials.create() needs to register a passkey. */
+export interface PasskeyCreationOptions {
+  challenge: string
+  rp_id: string
+  user_id: string
+  user_name: string
+  algorithms: number[]
+  exclude_credentials: string[]
+  timeout_ms: number
+}
+
+/** What navigator.credentials.get() needs to sign in with a passkey. */
+export interface PasskeyRequestOptions {
+  challenge: string
+  rp_id: string
+  allow_credentials: string[]
+  timeout_ms: number
 }
 
 /** An account of the interface (admins only list them). */
@@ -59,6 +119,8 @@ export interface User {
   sso_link_allowed?: boolean
   /** The caller's own account. */
   self: boolean
+  /** The account has a second factor (an authenticator app or a passkey). */
+  two_factor?: boolean
 }
 
 export interface UserInput {
@@ -354,6 +416,8 @@ export interface Settings {
   backup_last_at?: string | null
   backup_next_at?: string | null
   backup_error?: string
+  /** Accounts that sign in with a password must set up two-factor authentication. */
+  require_2fa?: boolean
 }
 
 export type SettingsInput = Partial<
@@ -369,6 +433,7 @@ export type SettingsInput = Partial<
     | 'audit_retention_days'
     | 'backup_interval_hours'
     | 'backup_keep'
+    | 'require_2fa'
   >
 >
 

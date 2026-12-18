@@ -17,6 +17,7 @@ export const keys = {
   setup: ['setup'] as const,
   authMethods: ['auth-methods'] as const,
   session: ['session'] as const,
+  twoFactor: ['two-factor'] as const,
   health: ['health'] as const,
   overview: ['overview'] as const,
   hosts: ['hosts'] as const,

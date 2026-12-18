@@ -14,6 +14,8 @@ import { Callout, InlineError } from '../components/ui/States'
 import { Clock, KeyRound } from 'lucide-react'
 import { FullPageLoader } from '../components/layout/AppShell'
 import { AuthLayout } from './AuthLayout'
+import { TwoFactorLogin } from './TwoFactorLogin'
+import type { TwoFactorMethods } from '../lib/types'
 
 export function LoginPage() {
   const { t } = useI18n()
@@ -25,6 +27,7 @@ export function LoginPage() {
   const methods = useAuthMethods()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [secondFactor, setSecondFactor] = useState<TwoFactorMethods | null>(null)
 
   if (setup.isPending || methods.isPending) return <FullPageLoader />
   if (setup.data?.needed) return <Navigate to="/setup" replace />
@@ -36,15 +39,39 @@ export function LoginPage() {
   const password = !sso || (methods.data?.password ?? true)
   const ssoError = ssoErrorKey(params.get('sso_error'))
 
+  const enter = async () => {
+    await queryClient.fetchQuery(sessionQuery)
+    navigate(next, { replace: true })
+  }
+
+  if (secondFactor) {
+    return (
+      <AuthLayout title={t('twoFactor.loginTitle')} lead={t('twoFactor.loginSub')}>
+        <TwoFactorLogin
+          methods={secondFactor}
+          onDone={() => void enter()}
+          onExpired={() => {
+            setSecondFactor(null)
+            setError(t('twoFactor.expired'))
+          }}
+        />
+      </AuthLayout>
+    )
+  }
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     setPending(true)
     setError(null)
     try {
-      await api.login(String(form.get('email')), String(form.get('password')))
-      await queryClient.fetchQuery(sessionQuery)
-      navigate(next, { replace: true })
+      const answer = await api.login(String(form.get('email')), String(form.get('password')))
+      if (answer?.two_factor) {
+        setPending(false)
+        setSecondFactor(answer.two_factor)
+        return
+      }
+      await enter()
     } catch (err) {
       setPending(false)
       if (err instanceof ApiError && (err.status === 401 || err.status === 400)) setError(t('login.invalid'))

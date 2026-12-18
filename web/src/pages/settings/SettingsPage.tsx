@@ -27,6 +27,7 @@ import { DigestPanel } from './DigestPanel'
 import { StatsPanel } from './StatsPanel'
 import { BackupsPanel } from './BackupsPanel'
 import { UsersPanel } from './UsersPanel'
+import { SecurityPanel, TwoFactorPanel } from './TwoFactorPanel'
 
 /** Factors offered for unusually slow runs; 0 is off. */
 const SLOW_FACTORS = [0, 2, 3, 5, 10] as const
@@ -360,6 +361,7 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-5">
                 <ServerForm settings={settings.data} />
+                <SecurityPanel settings={settings.data} />
                 <DigestPanel settings={settings.data} />
                 <BackupsPanel settings={settings.data} />
                 <StatsPanel />
@@ -374,6 +376,7 @@ export function SettingsPage() {
           ) : (
             <div className="space-y-5">
               <AccountForm />
+              <TwoFactorPanel />
               <SsoPanel />
             </div>
           )}

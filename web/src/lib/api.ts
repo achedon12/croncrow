@@ -53,7 +53,14 @@ import type {
   User,
   UserInput,
   SettingsInput,
+  PasskeyCreationOptions,
+  PasskeyRequestOptions,
+  RecoveryCodes,
+  TotpSetup,
+  TwoFactorMethods,
+  TwoFactorState,
 } from './types'
+import type { PasskeyAssertion } from './passkeys'
 
 /** An error answered by the server (`{"error": "message"}` with a 4xx/5xx status). */
 export class ApiError extends Error {
@@ -79,9 +86,17 @@ export class NetworkError extends Error {
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 // A 401 on these is an answer ("not signed in", "wrong password"), not an expired session.
-const AUTH_PATHS = new Set(['/api/session', '/api/login', '/api/setup', '/api/account'])
+const AUTH_PATHS = new Set([
+  '/api/session',
+  '/api/login',
+  '/api/login/2fa',
+  '/api/login/2fa/passkey',
+  '/api/login/2fa/passkey/options',
+  '/api/setup',
+  '/api/account',
+])
 // No session exists yet when these are called, so there is no CSRF token to send.
-const CSRF_EXEMPT = new Set(['/api/login', '/api/setup'])
+const CSRF_EXEMPT = new Set(['/api/login', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
 
 let csrfToken: string | null = null
 let unauthorizedHandler: (() => void) | null = null
@@ -169,7 +184,25 @@ export const api = {
   authMethods: () => request<AuthMethods>('GET', '/api/auth/methods'),
   setup: (setupToken: string, email: string, password: string) =>
     request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
-  login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
+  /** Signs in; a second factor set up on the account answers with the methods that finish it. */
+  login: (email: string, password: string) =>
+    request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login', { email, password }),
+  loginTwoFactor: (body: { code?: string; recovery_code?: string }) => request<undefined>('POST', '/api/login/2fa', body),
+  loginPasskeyOptions: () => request<PasskeyRequestOptions>('POST', '/api/login/2fa/passkey/options'),
+  loginPasskey: (assertion: PasskeyAssertion) => request<undefined>('POST', '/api/login/2fa/passkey', assertion),
+  twoFactor: () => request<TwoFactorState>('GET', '/api/account/2fa'),
+  setupTotp: (currentPassword: string) => request<TotpSetup>('POST', '/api/account/2fa/totp', { current_password: currentPassword }),
+  confirmTotp: (code: string) => request<RecoveryCodes>('POST', '/api/account/2fa/totp/confirm', { code }),
+  disableTotp: (currentPassword: string) => request<undefined>('DELETE', '/api/account/2fa/totp', { current_password: currentPassword }),
+  regenerateRecoveryCodes: (currentPassword: string) =>
+    request<RecoveryCodes>('POST', '/api/account/2fa/recovery-codes', { current_password: currentPassword }),
+  passkeyOptions: (currentPassword: string) =>
+    request<PasskeyCreationOptions>('POST', '/api/account/2fa/passkeys/options', { current_password: currentPassword }),
+  addPasskey: (body: { name: string; client_data_json: string; attestation_object: string }) =>
+    request<RecoveryCodes>('POST', '/api/account/2fa/passkeys', body),
+  deletePasskey: (id: number, currentPassword: string) =>
+    request<undefined>('DELETE', `/api/account/2fa/passkeys/${id}`, { current_password: currentPassword }),
+  resetUserTwoFactor: (id: number) => request<undefined>('POST', `/api/users/${id}/2fa/reset`),
   logout: () => request<undefined>('POST', '/api/logout'),
   session: () => request<Session>('GET', '/api/session'),
   updateAccount: (body: { current_password: string; email?: string; new_password?: string }) =>

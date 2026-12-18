@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eye, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
+import { Eye, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useUsers } from '../../lib/queries'
@@ -185,6 +185,15 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
+  const [resetting, setResetting] = useState(false)
+  const resetTwoFactor = useMutation({
+    mutationFn: () => api.resetUserTwoFactor(user.id),
+    onSuccess: () => {
+      setResetting(false)
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t('users.twoFactorResetDone', { email: user.email }), 'success')
+    },
+  })
   const locked = user.owner || user.self
   const other: Role = user.role === 'admin' ? 'viewer' : 'admin'
   return (
@@ -210,6 +219,11 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
         </p>
       </div>
       <div className="flex items-center gap-2">
+        {user.two_factor ? (
+          <Badge tone="neutral" icon={Smartphone}>
+            {t('users.twoFactor')}
+          </Badge>
+        ) : null}
         {user.owner ? <Badge tone="neutral">{t('users.owner')}</Badge> : null}
         <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'} icon={user.role === 'admin' ? ShieldCheck : Eye}>
           {t(`users.role.${user.role}`)}
@@ -234,6 +248,11 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             <MenuItem onSelect={onReset} icon={<KeyRound className="size-4 text-fg-3" aria-hidden="true" />}>
               {t('users.reset')}
             </MenuItem>
+            {user.two_factor ? (
+              <MenuItem onSelect={() => setResetting(true)} icon={<ShieldOff className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('users.twoFactorReset')}
+              </MenuItem>
+            ) : null}
             {sso && !user.sso_linked && !user.sso_link_allowed ? (
               <MenuItem onSelect={() => setLink.mutate(true)} icon={<Link2 className="size-4 text-fg-3" aria-hidden="true" />}>
                 {t('users.ssoAllowLink')}
@@ -251,6 +270,20 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           </Menu>
         )}
       </div>
+      <ConfirmDialog
+        open={resetting}
+        title={t('users.twoFactorResetTitle', { email: user.email })}
+        body={t('users.twoFactorResetBody')}
+        confirmLabel={t('users.twoFactorReset')}
+        onConfirm={() => resetTwoFactor.mutate()}
+        onClose={() => {
+          setResetting(false)
+          resetTwoFactor.reset()
+        }}
+        pending={resetTwoFactor.isPending}
+        error={resetTwoFactor.isError ? errorMessage(resetTwoFactor.error, t) : null}
+        danger
+      />
     </li>
   )
 }

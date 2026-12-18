@@ -54,6 +54,7 @@ import {
   type MockSilence,
 } from './extras'
 import { lintSchedule } from './lint'
+import { initialTwoFactor, type MockTwoFactor } from './v05'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -123,6 +124,8 @@ export interface MockState {
   role: Role
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { password: string })[]
+  /** The signed-in account's second factors. */
+  twoFactor: MockTwoFactor
   /** How one may sign in: the server's configuration. */
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */
@@ -177,6 +180,7 @@ export function freshState(now: Date, ready = false): MockState {
     retentionRules: initialRetentionRules(now),
     backups: initialBackups(now),
     audit: initialAudit(now),
+    twoFactor: initialTwoFactor(),
   }
 }
 
@@ -204,7 +208,7 @@ function initialUsers(now: Date): MockState['users'] {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
   return [
     { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, password: DEMO_ACCOUNT.password },
-    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password' },
+    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password', two_factor: true },
     { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, password: 'viewer-password' },
     { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, password: '' },
   ]
