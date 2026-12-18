@@ -10,14 +10,22 @@ import (
 	"github.com/achedon12/croncrow/internal/protocol"
 )
 
-// Job statuses.
+// Run statuses.
 const (
-	StatusNever   = "never"   // no run seen yet
-	StatusSuccess = "success" // last run exited 0
-	StatusFailed  = "failed"  // last run exited non-zero
-	StatusMissed  = "missed"  // last expected run did not happen
-	StatusRunning = "running" // a run is in progress
-	StatusStarted = "started" // started per cron logs, outcome unknown
+	StatusSuccess = "success" // exited 0
+	StatusFailed  = "failed"  // exited non-zero
+	StatusMissed  = "missed"  // expected but did not start within the grace period
+	StatusRunning = "running" // in progress
+	StatusUnknown = "unknown" // started per cron logs, outcome unknown
+)
+
+// Job statuses, derived from the latest run.
+const (
+	JobOK      = "ok"
+	JobFailing = "failing"
+	JobMissed  = "missed"
+	JobRunning = "running"
+	JobUnknown = "unknown" // never ran, or outcome unknown
 )
 
 // Job is a scheduled job on a host.
@@ -45,6 +53,7 @@ type Job struct {
 	TrackingPending *bool      `json:"tracking_pending"`
 	TrackingError   string     `json:"tracking_error"`
 	GraceSeconds    *int       `json:"grace_seconds"`
+	Muted           bool       `json:"muted"`
 	Status          string     `json:"status"`
 	AlertState      string     `json:"-"`
 	LastRunAt       *time.Time `json:"last_run_at"`
@@ -72,7 +81,7 @@ func (j *Job) Zone() *time.Location {
 
 const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.type, j.source, j.line, j.user, j.schedule, j.timezone,
 	j.command, j.unit, j.service, j.description, j.next_run_at, j.last_trigger_at, j.full_tracking, j.trackable,
-	j.tracking_pending, j.tracking_error, j.grace_seconds, j.status, j.alert_state, j.last_run_at, j.first_seen_at,
+	j.tracking_pending, j.tracking_error, j.grace_seconds, j.muted, j.status, j.alert_state, j.last_run_at, j.first_seen_at,
 	j.checked_until, j.expected_at, j.removed_at,
 	(SELECT r.exit_code FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
 	(SELECT r.duration_ms FROM runs r WHERE r.job_id = j.id AND r.status != 'missed' ORDER BY r.started_at DESC, r.id DESC LIMIT 1),
@@ -80,16 +89,16 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable int
+	var hostOff, full, trackable, muted int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur sql.NullInt64
 	var first int64
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
-		&pending, &j.TrackingError, &grace, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
+		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount); err != nil {
 		return nil, err
 	}
-	j.HostOffline, j.FullTracking, j.Trackable = hostOff != 0, full != 0, trackable != 0
+	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
@@ -151,54 +160,65 @@ type JobFilter struct {
 	Query   string
 	Removed bool
 	Limit   int
+	Offset  int
 }
 
 // Jobs lists jobs.
 func (s *Store) Jobs(ctx context.Context, f JobFilter) ([]Job, error) {
-	q := `SELECT ` + jobCols + ` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE 1 = 1`
+	jobs, _, err := s.JobsPage(ctx, f)
+	return jobs, err
+}
+
+// JobsPage lists jobs and returns the total matching the filter.
+func (s *Store) JobsPage(ctx context.Context, f JobFilter) ([]Job, int, error) {
+	where := ` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE 1 = 1`
 	var args []any
 	if !f.Removed {
-		q += ` AND j.removed_at IS NULL`
+		where += ` AND j.removed_at IS NULL`
 	}
 	if f.HostID > 0 {
-		q += ` AND j.host_id = ?`
+		where += ` AND j.host_id = ?`
 		args = append(args, f.HostID)
 	}
 	if f.Type != "" {
-		q += ` AND j.type = ?`
+		where += ` AND j.type = ?`
 		args = append(args, f.Type)
 	}
 	if f.Status != "" {
-		q += ` AND j.status = ?`
+		where += ` AND j.status = ?`
 		args = append(args, f.Status)
 	}
 	if f.Query != "" {
 		like := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Query) + "%"
-		q += ` AND (j.command LIKE ? ESCAPE '\' OR j.schedule LIKE ? ESCAPE '\' OR j.description LIKE ? ESCAPE '\'
+		where += ` AND (j.command LIKE ? ESCAPE '\' OR j.schedule LIKE ? ESCAPE '\' OR j.description LIKE ? ESCAPE '\'
 			OR j.source LIKE ? ESCAPE '\' OR j.unit LIKE ? ESCAPE '\' OR j.user LIKE ? ESCAPE '\' OR h.hostname LIKE ? ESCAPE '\')`
 		for i := 0; i < 7; i++ {
 			args = append(args, like)
 		}
 	}
-	q += ` ORDER BY h.hostname COLLATE NOCASE, j.type, j.source, j.line, j.id`
+	var total int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	q := `SELECT ` + jobCols + where + ` ORDER BY h.hostname COLLATE NOCASE, j.type, j.source, j.line, j.id`
 	if f.Limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, f.Limit)
+		q += ` LIMIT ? OFFSET ?`
+		args = append(args, f.Limit, f.Offset)
 	}
 	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Job{}
 	for rows.Next() {
 		j, err := scanJob(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		out = append(out, *j)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // JobByID returns one job.
@@ -229,6 +249,12 @@ func (s *Store) SetJobGrace(ctx context.Context, id int64, seconds *int) error {
 	return err
 }
 
+// SetJobMuted mutes or unmutes alerts for a job.
+func (s *Store) SetJobMuted(ctx context.Context, id int64, muted bool) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET muted = ? WHERE id = ?`, b2i(muted), id)
+	return err
+}
+
 // SetJobAlertState records the alerting state (ok, failing, missed).
 func (s *Store) SetJobAlertState(ctx context.Context, id int64, state string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET alert_state = ? WHERE id = ?`, state, id)
@@ -246,7 +272,9 @@ func refreshJobStatus(ctx context.Context, ex interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, jobID int64) error {
 	_, err := ex.ExecContext(ctx, `UPDATE jobs SET
-		status = COALESCE((SELECT r.status FROM runs r WHERE r.job_id = jobs.id ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT 1), 'never'),
+		status = COALESCE((SELECT CASE r.status WHEN 'success' THEN 'ok' WHEN 'failed' THEN 'failing' WHEN 'missed' THEN 'missed'
+			WHEN 'running' THEN 'running' ELSE 'unknown' END
+			FROM runs r WHERE r.job_id = jobs.id ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT 1), 'unknown'),
 		last_run_at = (SELECT MAX(r.started_at) FROM runs r WHERE r.job_id = jobs.id AND r.status != 'missed')
 		WHERE id = ?`, jobID)
 	return err

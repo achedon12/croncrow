@@ -71,7 +71,8 @@ CREATE TABLE jobs (
     tracking_pending INTEGER,
     tracking_error   TEXT NOT NULL DEFAULT '',
     grace_seconds    INTEGER,
-    status           TEXT NOT NULL DEFAULT 'never',
+    muted            INTEGER NOT NULL DEFAULT 0,
+    status           TEXT NOT NULL DEFAULT 'unknown',
     alert_state      TEXT NOT NULL DEFAULT 'ok',
     last_run_at      INTEGER,
     first_seen_at    INTEGER NOT NULL,
@@ -136,6 +137,7 @@ CREATE TABLE alerts (
     run_id     INTEGER REFERENCES runs(id) ON DELETE SET NULL,
     title      TEXT NOT NULL,
     message    TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
 );
 CREATE INDEX alerts_created ON alerts (created_at DESC);

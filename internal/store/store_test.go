@@ -122,7 +122,7 @@ func TestInventorySync(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, _ := s.Jobs(ctx, JobFilter{})
-	if len(list) != 2 || list[0].Hostname != "web-1" || list[0].Status != StatusNever {
+	if len(list) != 2 || list[0].Hostname != "web-1" || list[0].Status != JobUnknown {
 		t.Fatalf("jobs = %+v", list)
 	}
 	jb, _ := s.JobByKey(ctx, h.ID, "b")
@@ -218,7 +218,7 @@ func TestRunLifecycle(t *testing.T) {
 		t.Errorf("output = %q", *full.Output)
 	}
 	job, _ = s.JobByID(ctx, job.ID)
-	if job.Status != StatusFailed || job.LastExitCode == nil || *job.LastExitCode != 2 || job.RunCount != 1 {
+	if job.Status != JobFailing || job.LastExitCode == nil || *job.LastExitCode != 2 || job.RunCount != 1 {
 		t.Errorf("job = %+v", job)
 	}
 	// Replaying the end is not a new finish.
@@ -229,7 +229,7 @@ func TestRunLifecycle(t *testing.T) {
 
 	// Cron log start: outcome unknown.
 	up, _ = s.ApplyRunEvent(ctx, h.ID, job.ID, protocol.RunEvent{RunID: "c1", Source: protocol.SourceCronLog, StartedAt: start.Add(10 * time.Second)}, 10, 0)
-	if up.Run.Status != StatusStarted {
+	if up.Run.Status != StatusUnknown {
 		t.Errorf("cron log status = %s", up.Run.Status)
 	}
 
@@ -237,11 +237,11 @@ func TestRunLifecycle(t *testing.T) {
 	if len(failed) != 1 || failed[0].Hostname != "web-1" {
 		t.Fatalf("recent = %+v", failed)
 	}
-	runs, _ := s.RunsForJob(ctx, job.ID, 1, 0)
-	if len(runs) != 1 || runs[0].Status != StatusStarted {
+	runs, total, _ := s.RunsForJob(ctx, job.ID, 1, 0)
+	if len(runs) != 1 || total != 2 || runs[0].Status != StatusUnknown {
 		t.Fatalf("page 1 = %+v", runs)
 	}
-	runs, _ = s.RunsForJob(ctx, job.ID, 5, runs[0].ID)
+	runs, _, _ = s.RunsForJob(ctx, job.ID, 5, 1)
 	if len(runs) != 1 || runs[0].Status != StatusFailed {
 		t.Fatalf("page 2 = %+v", runs)
 	}
@@ -257,7 +257,7 @@ func TestMissedRunCancelledByLateRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	job, _ = s.JobByID(ctx, job.ID)
-	if job.Status != StatusMissed {
+	if job.Status != JobMissed {
 		t.Fatalf("status = %s", job.Status)
 	}
 	code := 0
@@ -267,7 +267,7 @@ func TestMissedRunCancelledByLateRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	job, _ = s.JobByID(ctx, job.ID)
-	if job.Status != StatusSuccess || job.RunCount != 1 {
+	if job.Status != JobOK || job.RunCount != 1 {
 		t.Fatalf("job after late run = %s, %d runs", job.Status, job.RunCount)
 	}
 }
@@ -285,7 +285,7 @@ func TestPruneAndStaleHosts(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("pruned %d %v", n, err)
 	}
-	if alerts, _ := s.Alerts(ctx, 10, 0); len(alerts) != 0 {
+	if alerts, _, _ := s.Alerts(ctx, 10, 0); len(alerts) != 0 {
 		t.Error("old alert kept")
 	}
 

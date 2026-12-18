@@ -58,9 +58,9 @@ func runStatus(source string, ended *time.Time, exit *int) string {
 	case exit != nil:
 		return StatusFailed
 	case source == protocol.SourceCronLog:
-		return StatusStarted
+		return StatusUnknown
 	case ended != nil:
-		return StatusStarted
+		return StatusUnknown
 	default:
 		return StatusRunning
 	}
@@ -241,17 +241,25 @@ func (s *Store) RunByID(ctx context.Context, id int64, withOutput bool) (*Run, e
 	return r, nil
 }
 
-// RunsForJob lists runs of a job, newest first. before (a run id) pages.
-func (s *Store) RunsForJob(ctx context.Context, jobID int64, limit int, before int64) ([]Run, error) {
-	q := `SELECT ` + runCols + ` FROM runs r WHERE r.job_id = ?`
-	args := []any{jobID}
-	if before > 0 {
-		q += ` AND (COALESCE(r.scheduled_at, r.started_at), r.id) < (SELECT COALESCE(scheduled_at, started_at), id FROM runs WHERE id = ?)`
-		args = append(args, before)
+// RunsForJob lists runs of a job, newest first, and their total.
+func (s *Store) RunsForJob(ctx context.Context, jobID int64, limit, offset int) ([]Run, int, error) {
+	var total int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE job_id = ?`, jobID).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	q += ` ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT ?`
-	args = append(args, limit)
-	return s.queryRuns(ctx, q, false, args...)
+	runs, err := s.queryRuns(ctx, `SELECT `+runCols+` FROM runs r WHERE r.job_id = ?
+		ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT ? OFFSET ?`, false, jobID, limit, offset)
+	return runs, total, err
+}
+
+// LastRun returns the latest run of a job, or nil.
+func (s *Store) LastRun(ctx context.Context, jobID int64) (*Run, error) {
+	runs, err := s.queryRuns(ctx, `SELECT `+runCols+` FROM runs r WHERE r.job_id = ?
+		ORDER BY COALESCE(r.scheduled_at, r.started_at) DESC, r.id DESC LIMIT 1`, false, jobID)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return &runs[0], nil
 }
 
 // RecentRuns lists the latest runs with the given statuses, across hosts.

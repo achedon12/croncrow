@@ -13,7 +13,7 @@ import (
 const (
 	AlertFailure   = "failure"
 	AlertMissed    = "missed"
-	AlertOffline   = "offline"
+	AlertOffline   = "host_offline"
 	AlertRecovered = "recovered"
 )
 
@@ -22,15 +22,20 @@ var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovere
 
 // Alert is an event worth notifying.
 type Alert struct {
-	ID        int64     `json:"id"`
-	Type      string    `json:"type"`
-	HostID    *int64    `json:"host_id"`
-	JobID     *int64    `json:"job_id"`
-	RunID     *int64    `json:"run_id"`
-	Title     string    `json:"title"`
-	Message   string    `json:"message"`
-	CreatedAt time.Time `json:"created_at"`
-	Hostname  string    `json:"hostname"`
+	ID         int64      `json:"id"`
+	Type       string     `json:"kind"`
+	HostID     *int64     `json:"host_id"`
+	JobID      *int64     `json:"job_id"`
+	RunID      *int64     `json:"run_id"`
+	Title      string     `json:"title"`
+	Message    string     `json:"message"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ResolvedAt *time.Time `json:"resolved_at"`
+	Hostname   string     `json:"hostname"`
+	// Job fields used to build the job label.
+	JobType    string `json:"-"`
+	JobCommand string `json:"-"`
+	JobUnit    string `json:"-"`
 }
 
 func nullID(id int64) any {
@@ -64,35 +69,50 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	return nil
 }
 
-// Alerts lists the latest alerts.
-func (s *Store) Alerts(ctx context.Context, limit int, before int64) ([]Alert, error) {
-	q := `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, COALESCE(h.hostname, '')
-		FROM alerts a LEFT JOIN hosts h ON h.id = a.host_id`
-	args := []any{}
-	if before > 0 {
-		q += ` WHERE a.id < ?`
-		args = append(args, before)
+// Alerts lists alerts, newest first, and their total.
+func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, error) {
+	var total int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts`).Scan(&total); err != nil {
+		return nil, 0, err
 	}
-	q += ` ORDER BY a.id DESC LIMIT ?`
-	args = append(args, limit)
-	rows, err := s.DB.QueryContext(ctx, q, args...)
+	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at,
+		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, '')
+		FROM alerts a LEFT JOIN hosts h ON h.id = a.host_id LEFT JOIN jobs j ON j.id = a.job_id
+		ORDER BY a.id DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
-		var host, job, run sql.NullInt64
+		var host, job, run, resolved sql.NullInt64
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &a.Hostname); err != nil {
-			return nil, err
+		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved,
+			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit); err != nil {
+			return nil, 0, err
 		}
 		a.HostID, a.JobID, a.RunID = int64Ptr(host), int64Ptr(job), int64Ptr(run)
 		a.CreatedAt = time.Unix(created, 0).UTC()
+		a.ResolvedAt = timePtr(resolved)
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
+}
+
+// ResolveJobAlerts marks the open failure and missed alerts of a job
+// resolved.
+func (s *Store) ResolveJobAlerts(ctx context.Context, jobID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE job_id = ? AND resolved_at IS NULL AND type IN ('failure', 'missed')`,
+		time.Now().Unix(), jobID)
+	return err
+}
+
+// ResolveHostAlerts marks the open offline alerts of a host resolved.
+func (s *Store) ResolveHostAlerts(ctx context.Context, hostID int64) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE host_id = ? AND job_id IS NULL AND resolved_at IS NULL AND type = 'host_offline'`,
+		time.Now().Unix(), hostID)
+	return err
 }
 
 // Channel is a notification destination.
