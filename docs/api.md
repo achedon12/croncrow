@@ -224,7 +224,8 @@ plus `created_at`, `missed_count`, `spool_size`, `heartbeat_interval`, and
 development build) with, then, `upgrade_command`: the one-line command that
 reruns the installer on the host to upgrade it (the PowerShell one for a
 Windows host, whose `os` starts with `Windows`). `tags` lists the host's
-[tags](#tags), which all its jobs carry too.
+[tags](#tags), which all its jobs carry too. `ssh` is `true` for a host the
+server polls over SSH (see [SSH hosts](#ssh-hosts)).
 
 #### Agent updates
 
@@ -1025,6 +1026,53 @@ and neither value. A file with problems answers `400`
 another content type `415`; nothing is applied. An applied import that changes
 something is one `config.import` entry of the audit log.
 
+### SSH hosts
+
+Hosts the server polls over SSH, without an agent (see
+[Agentless SSH hosts](./ssh.md)). They need `CRONCROW_SECRET_KEY`: without it,
+every route answers `409` with `{"error"}` saying so. Reads are open to every
+account and to API tokens; changes are for admins, each one recorded in the
+audit log (`ssh_host.create`, `ssh_host.update`, `ssh_host.delete`,
+`ssh_host.confirm_host_key`, `ssh_host.test`). An SSH host is also a
+[host](#hosts), with the same id: `PATCH` and `DELETE /api/hosts/{id}` work on
+it too.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/ssh-hosts` | | `{"items":[SSHHost],"total"}` |
+| POST | `/api/ssh-hosts` | `{"address","port"?,"username","private_key"?,"generate_key"?,"interval_seconds"?}` | admin: `201` `SSHHost`; `409` past 200 SSH hosts |
+| GET | `/api/ssh-hosts/{id}` | | `SSHHost` |
+| PATCH | `/api/ssh-hosts/{id}` | any of the fields of `POST` | admin: `SSHHost` |
+| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs |
+| POST | `/api/ssh-hosts/{id}/confirm-host-key` | `{"fingerprint":"SHA256:…"}` | admin: `SSHHost`; `409` unless it is the pending host key |
+| POST | `/api/ssh-hosts/{id}/test` | | admin: `{"ok","error"?,"host":SSHHost}`; `409` while the host is being polled |
+
+The body: `address` is a host name or an IP address (not link-local nor a
+cloud metadata address; loopback and private ranges as
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK` and `CRONCROW_NOTIFY_BLOCK_PRIVATE` say, also
+for the addresses a name resolves to), `port` 1 to 65535 (22 by default),
+`username` 1 to 64 letters, digits, `.`, `_` or `-` (not first),
+`interval_seconds` 60 to 3600 (300 by default). The key is either
+`private_key`, an Ed25519, ECDSA or RSA (2048 bits or more) private key in
+OpenSSH or PEM format without a passphrase (16 KiB at most), or
+`"generate_key": true`, for a new Ed25519 key made by the server; creating a
+host needs one of them, a `PATCH` with one replaces the key. Changing
+`address` or `port` forgets the confirmed host key.
+
+`SSHHost`: `{"id","hostname","address","port","username","public_key","key_fingerprint","key_type","interval_seconds",
+"host_key","pending_host_key","status","last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","created_at"}`.
+The private key is never returned: `public_key` is the line to add to
+`authorized_keys`, `key_fingerprint` its `SHA256:` fingerprint. `host_key` is
+the confirmed host key fingerprint (empty before), `pending_host_key` the one
+the host presented that waits for a confirmation. `status` is `new` (never
+reached), `host_key_pending`, `host_key_changed` (polling stopped),
+`waiting` (confirmed, not polled yet), `error` (`last_error` says why) or
+`ok`; `last_warning` lists what the last successful poll could not read (the
+journal without the right group...).
+
+`test` connects, checks the host key and signs in, then runs `true`, within
+40 seconds; it records a host key it has not seen like a poll does.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1244,6 +1292,7 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

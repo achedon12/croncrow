@@ -326,6 +326,8 @@ export interface Host {
   tags?: string[]
   /** The agent accepts run-now requests (allow_run_now in agent.yml). */
   allow_run_now?: boolean
+  /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
+  ssh?: boolean
 }
 
 export interface HostDetail extends Host {

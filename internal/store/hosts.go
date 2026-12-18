@@ -104,6 +104,8 @@ type Host struct {
 	FailingCount      int        `json:"failing_count"`
 	MissedCount       int        `json:"missed_count"`
 	Tags              []string   `json:"tags"`
+	// SSH: polled over SSH by the server, without an agent.
+	SSH bool `json:"ssh"`
 }
 
 // RegisterHost consumes an enrollment token and creates the host, in one
@@ -151,20 +153,21 @@ const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failing'),
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'missed'),
-	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = h.id), '')`
+	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = h.id), ''),
+	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id)`
 
 func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 	var h Host
 	var created int64
 	var seen sql.NullInt64
-	var edits, runNow, offline int
+	var edits, runNow, offline, ssh int
 	var tags string
 	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits, &runNow,
-		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags); err != nil {
+		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags, &ssh); err != nil {
 		return nil, err
 	}
 	h.Tags = splitTags(tags)
-	h.AllowCrontabEdits, h.AllowRunNow, h.Offline = edits != 0, runNow != 0, offline != 0
+	h.AllowCrontabEdits, h.AllowRunNow, h.Offline, h.SSH = edits != 0, runNow != 0, offline != 0, ssh != 0
 	h.CreatedAt = time.Unix(created, 0).UTC()
 	h.LastSeenAt = timePtr(seen)
 	return &h, nil

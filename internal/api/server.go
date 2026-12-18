@@ -19,6 +19,7 @@ import (
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -70,6 +71,10 @@ type Server struct {
 
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
+
+	// ssh polls the SSH hosts; nil without CRONCROW_SECRET_KEY.
+	sshOnce sync.Once
+	ssh     *sshpoll.Poller
 }
 
 // New returns a server.
@@ -251,6 +256,13 @@ func (s *Server) routes() []route {
 		{"POST /api/status-pages/{id}/rotate", accessAdmin, s.rotateStatusPage},
 		{"GET /api/config/export", accessAdmin, s.exportConfig},
 		{"POST /api/config/import", accessAdmin, s.importConfig},
+		{"GET /api/ssh-hosts", accessRead, s.listSSHHosts},
+		{"POST /api/ssh-hosts", accessAdmin, s.createSSHHost},
+		{"GET /api/ssh-hosts/{id}", accessRead, s.getSSHHost},
+		{"PATCH /api/ssh-hosts/{id}", accessAdmin, s.patchSSHHost},
+		{"DELETE /api/ssh-hosts/{id}", accessAdmin, s.deleteSSHHost},
+		{"POST /api/ssh-hosts/{id}/confirm-host-key", accessAdmin, s.confirmSSHHostKey},
+		{"POST /api/ssh-hosts/{id}/test", accessAdmin, s.testSSHHost},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
