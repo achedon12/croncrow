@@ -68,8 +68,10 @@ runs were missed, and their logs. It does not schedule anything itself.
 - First launch: setup page creates the single admin account (email + password,
   argon2id), with a one-time setup token printed in the server log (or set by
   `CRONCROW_SETUP_TOKEN`). Sessions in an HttpOnly cookie.
-- Enrollment: the admin creates an enrollment token in the UI; the install command
-  registers the agent, which receives its own API key (stored hashed).
+- Enrollment: the admin creates an enrollment token in the UI (single-use and
+  valid one hour by default); the install command, which passes it in the
+  environment, registers the agent, which receives its own API key (stored
+  hashed).
 - Missed runs: the server parses cron expressions (5 fields, `@daily` etc.) and
   uses the next elapse time systemd reports for timers; a run is missed when no
   start event arrives within a grace period (default 5 min, per job override).

@@ -108,8 +108,13 @@ In the interface, open **Settings → Agents** and create an enrollment token. T
 page then shows the install command for your server. It looks like this:
 
 ```bash
-curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- --token 'the-enrollment-token'
+curl -fsSL 'https://croncrow.example.com/install.sh' | CRONCROW_TOKEN='the-enrollment-token' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server 'https://croncrow.example.com'
 ```
+
+The token is passed in the environment (`CRONCROW_TOKEN`), so it never appears
+on a command line, where any local user could read it in the process list. By
+default a token registers **one** server and expires after **one hour**: create
+it with more uses (or no limit) and a longer lifetime to enroll a fleet.
 
 Run it as root on the server to watch. It:
 
@@ -127,7 +132,7 @@ Prefer to read a script before running it as root? Download it first:
 ```bash
 curl -fsSLo install.sh https://croncrow.example.com/install.sh
 less install.sh
-sudo sh install.sh --token 'the-enrollment-token'
+CRONCROW_TOKEN='the-enrollment-token' sudo --preserve-env=CRONCROW_TOKEN sh install.sh --server 'https://croncrow.example.com'
 ```
 
 The install script sets the agent up as a systemd service, on any Linux

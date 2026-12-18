@@ -128,8 +128,11 @@ In **Settings → Agents**, create an enrollment token: the page shows the
 install command, which looks like this:
 
 ```bash
-curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- --token 'the-enrollment-token'
+curl -fsSL 'https://croncrow.example.com/install.sh' | CRONCROW_TOKEN='the-enrollment-token' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server 'https://croncrow.example.com'
 ```
+
+The token goes through the environment, never on a command line, registers one
+server and expires after an hour (both can be changed when you create it).
 
 It downloads the agent for the machine (linux amd64, arm64 or armv7) from the
 [releases](https://github.com/achedon12/croncrow/releases), checks it, enrolls

@@ -343,8 +343,9 @@ func (e *testEnv) enroll() (string, string) {
 		InstallCommand string `json:"install_command"`
 	}
 	r.json(e.t, &tok)
-	if !strings.HasPrefix(tok.Token, "ccen_") || !strings.Contains(tok.InstallCommand, "--token "+tok.Token) ||
-		!strings.Contains(tok.InstallCommand, e.srv.URL+"/install.sh") || !strings.HasSuffix(tok.InstallCommand, "--insecure") {
+	if !strings.HasPrefix(tok.Token, "ccen_") || !strings.Contains(tok.InstallCommand, "CRONCROW_TOKEN='"+tok.Token+"' sudo --preserve-env=CRONCROW_TOKEN sh") ||
+		strings.Contains(tok.InstallCommand, "--token") ||
+		!strings.Contains(tok.InstallCommand, "'"+e.srv.URL+"/install.sh'") || !strings.HasSuffix(tok.InstallCommand, "--insecure") {
 		e.t.Fatalf("token = %+v", tok)
 	}
 	r = e.agent("", "/register", protocol.RegisterRequest{Token: tok.Token, Host: protocol.HostInfo{Hostname: "web-1", OS: "Debian 13", Timezone: "UTC", AllowCrontabEdits: true}})
@@ -355,6 +356,52 @@ func (e *testEnv) enroll() (string, string) {
 		e.t.Fatalf("register = %+v", reg)
 	}
 	return tok.Token, reg.APIKey
+}
+
+func TestEnrollmentTokensAreSingleUseAndShortLived(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	r := e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "one"})
+	expect(t, r, 201)
+	var tok struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+		Uses      int       `json:"uses"`
+	}
+	r.json(t, &tok)
+	if tok.Uses != 1 || tok.ExpiresAt.Before(time.Now().Add(59*time.Minute)) || tok.ExpiresAt.After(time.Now().Add(61*time.Minute)) {
+		t.Fatalf("defaults = %+v", tok)
+	}
+	reg := func(token, host string) int {
+		return e.agent("", "/register", protocol.RegisterRequest{Token: token, Host: protocol.HostInfo{Hostname: host}}).status
+	}
+	if reg(tok.Token, "a") != 201 || reg(tok.Token, "b") != 403 {
+		t.Fatal("default token registered two hosts")
+	}
+	r = e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "fleet", "uses": 0, "expires_in_hours": 24})
+	expect(t, r, 201)
+	r.json(t, &tok)
+	if tok.Uses != 0 || reg(tok.Token, "c") != 201 || reg(tok.Token, "d") != 201 {
+		t.Fatal("multi-use token refused")
+	}
+	expect(t, e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "x", "uses": -1}), 400)
+	r = e.do("GET", "/api/enrollment-tokens", nil)
+	var list []struct {
+		Uses   int  `json:"uses"`
+		UsedUp bool `json:"used_up"`
+	}
+	r.json(t, &list)
+	if len(list) != 2 || list[0].Uses != 0 || list[0].UsedUp || list[1].Uses != 1 || !list[1].UsedUp {
+		t.Fatalf("list = %+v", list)
+	}
+}
+
+func TestInstallCommandQuotesEverything(t *testing.T) {
+	got := InstallCommand("https://cron.example.com/a'b;rm -rf /", "ccen_x")
+	want := `curl -fsSL 'https://cron.example.com/a'\''b;rm -rf //install.sh' | CRONCROW_TOKEN='ccen_x' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server 'https://cron.example.com/a'\''b;rm -rf /'`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
 }
 
 func TestAgentFlowAndUI(t *testing.T) {
@@ -790,7 +837,7 @@ func TestChannelsAndSettings(t *testing.T) {
 	// The public URL is used in install commands.
 	var tok map[string]any
 	e.do("POST", "/api/enrollment-tokens", map[string]any{"name": "t"}, "Origin", "https://cron.example.com").json(t, &tok)
-	if !strings.HasPrefix(tok["install_command"].(string), "curl -fsSL https://cron.example.com/install.sh") {
+	if !strings.HasPrefix(tok["install_command"].(string), "curl -fsSL 'https://cron.example.com/install.sh'") {
 		t.Fatalf("install command = %v", tok["install_command"])
 	}
 }

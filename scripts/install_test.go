@@ -20,6 +20,7 @@ type installEnv struct {
 	bin   string
 	files string
 	log   string
+	token string
 }
 
 func newInstallEnv(t *testing.T, tools ...string) *installEnv {
@@ -27,7 +28,7 @@ func newInstallEnv(t *testing.T, tools ...string) *installEnv {
 	if runtime.GOOS != "linux" {
 		t.Skip("the installer targets Linux")
 	}
-	e := &installEnv{t: t, bin: t.TempDir(), files: t.TempDir()}
+	e := &installEnv{t: t, bin: t.TempDir(), files: t.TempDir(), token: "ccen_test"}
 	e.log = filepath.Join(t.TempDir(), "curl.log")
 	for _, tool := range append([]string{"sh", "awk", "mktemp", "rm", "grep", "cp", "cat", "head", "sed"}, tools...) {
 		p, err := exec.LookPath(tool)
@@ -67,8 +68,8 @@ func (e *installEnv) run(downloadURL string, args ...string) (string, error) {
 	if err := os.WriteFile(path, script, 0o644); err != nil {
 		e.t.Fatal(err)
 	}
-	cmd := exec.Command(filepath.Join(e.bin, "sh"), append([]string{path, "--server", "https://croncrow.example.com", "--token", "t"}, args...)...)
-	cmd.Env = []string{"PATH=" + e.bin, "HOME=" + e.t.TempDir()}
+	cmd := exec.Command(filepath.Join(e.bin, "sh"), append([]string{path, "--server", "https://croncrow.example.com"}, args...)...)
+	cmd.Env = []string{"PATH=" + e.bin, "HOME=" + e.t.TempDir(), "CRONCROW_TOKEN=" + e.token}
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -129,5 +130,20 @@ func TestInstallNeedsASHA256Tool(t *testing.T) {
 	}
 	if log, _ := os.ReadFile(e.log); len(log) != 0 {
 		t.Fatalf("downloaded before checking for the tool: %s", log)
+	}
+}
+
+func TestInstallTakesTheTokenFromTheEnvironmentOrAFile(t *testing.T) {
+	e := newInstallEnv(t, "sha256sum")
+	e.serve(asset, "binary")
+	e.serve("checksums.txt", sum("binary")+"  "+asset+"\n")
+	e.token = ""
+	if out, err := e.run("https://releases.example.com"); err == nil || !strings.Contains(out, "no enrollment token") {
+		t.Fatalf("ran without a token: %v %s", err, out)
+	}
+	file := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(file, []byte("ccen_file\n"), 0o600)
+	if out, _ := e.run("https://releases.example.com", "--token-file", file); !strings.Contains(out, "checksum verified") {
+		t.Fatalf("--token-file: %s", out)
 	}
 }

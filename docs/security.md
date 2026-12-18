@@ -39,7 +39,9 @@ a host.
 ## Enrollment and keys
 
 1. The admin creates an **enrollment token** in **Settings → Agents**. It is
-   only used to register a new agent.
+   only used to register a new agent. By default it registers one host and
+   expires after one hour; a longer lifetime (up to a year) or more uses (or no
+   limit) can be chosen when creating it, for a fleet.
 2. The install command registers the agent with that token. The server answers
    with an **API key for that host only**, which the agent saves in its
    configuration file (readable by root only). The server keeps only a hash of
@@ -50,6 +52,13 @@ To cut a host off, remove it in the interface: its key stops working. Revoke an
 enrollment token you no longer need, and treat a token like a password while it
 is valid: anyone who has it can register an agent that reports to your server
 (it cannot read other hosts' data).
+
+The install command passes the token in the environment (`CRONCROW_TOKEN`,
+kept by `sudo --preserve-env`), and the installer hands it to the agent in the
+environment too: it never appears on a command line, which every local user
+can read in the process list. `croncrow-agent register` also takes
+`--token-file PATH` (`-` for standard input); `--token TOKEN` still works but
+exposes the token that way.
 
 ## The admin account
 

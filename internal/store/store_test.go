@@ -27,7 +27,7 @@ func newStore(t *testing.T) *Store {
 
 func newHost(t *testing.T, s *Store) *Host {
 	t.Helper()
-	if _, err := s.CreateEnrollmentToken(ctx, "t", "tokhash-"+t.Name(), "ccen_ab", nil); err != nil {
+	if _, err := s.CreateEnrollmentToken(ctx, "t", "tokhash-"+t.Name(), "ccen_ab", nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.RegisterHost(ctx, "tokhash-"+t.Name(), protocol.HostInfo{Hostname: "web-1", Timezone: "Europe/Paris", AllowCrontabEdits: true}, "keyhash-"+t.Name(), 60, "10.0.0.1")
@@ -90,8 +90,8 @@ func TestFirstUserOnlyOnce(t *testing.T) {
 func TestEnrollmentTokens(t *testing.T) {
 	s := newStore(t)
 	past := time.Now().Add(-time.Hour)
-	tok, _ := s.CreateEnrollmentToken(ctx, "a", "h1", "p1", nil)
-	_, _ = s.CreateEnrollmentToken(ctx, "b", "h2", "p2", &past)
+	tok, _ := s.CreateEnrollmentToken(ctx, "a", "h1", "p1", nil, 0)
+	_, _ = s.CreateEnrollmentToken(ctx, "b", "h2", "p2", &past, 0)
 	if _, err := s.RegisterHost(ctx, "h2", protocol.HostInfo{Hostname: "x"}, "k2", 60, ""); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatalf("expired token: %v", err)
 	}
@@ -111,6 +111,14 @@ func TestEnrollmentTokens(t *testing.T) {
 	}
 	if id, err := s.HostIDByAPIKey(ctx, "k1"); err != nil || id != h.ID {
 		t.Fatalf("api key lookup: %d %v", id, err)
+	}
+	// A token registers at most max_uses hosts.
+	_, _ = s.CreateEnrollmentToken(ctx, "once", "h3", "p3", nil, 1)
+	if _, err := s.RegisterHost(ctx, "h3", protocol.HostInfo{Hostname: "z"}, "k4", 60, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterHost(ctx, "h3", protocol.HostInfo{Hostname: "z2"}, "k5", 60, ""); !errors.Is(err, ErrTokenInvalid) {
+		t.Fatalf("single-use token used twice: %v", err)
 	}
 }
 

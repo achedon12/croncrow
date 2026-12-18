@@ -25,7 +25,9 @@ import (
 
 const usage = `Usage:
   croncrow-agent [daemon] [--config PATH]      run the agent (default)
-  croncrow-agent register --server URL --token TOKEN [--config PATH] [--insecure] [--no-crontab-edits]
+  croncrow-agent register --server URL [--token-file PATH|-] [--config PATH] [--insecure] [--no-crontab-edits]
+                       (token from CRONCROW_TOKEN, --token-file, or --token TOKEN, which
+                       other local users can see in the process list)
   croncrow-agent run --job KEY [--config PATH] -- COMMAND [ARGS...]
   croncrow-agent discover                       print discovered jobs as JSON
   croncrow-agent version
@@ -129,16 +131,23 @@ func daemon(args []string) int {
 func register(args []string) int {
 	fs := flag.NewFlagSet("register", flag.ExitOnError)
 	server := fs.String("server", "", "server URL, e.g. https://croncrow.example.com")
-	token := fs.String("token", "", "enrollment token")
+	token := fs.String("token", "", "enrollment token (prefer CRONCROW_TOKEN or --token-file: a command line is visible to every local user)")
+	tokenFile := fs.String("token-file", "", "file holding the enrollment token, - for standard input")
 	cfgPath := fs.String("config", agent.DefaultConfigPath, "config file to write")
 	insecure := fs.Bool("insecure", false, "allow a plain http:// server URL")
 	noEdits := fs.Bool("no-crontab-edits", false, "never let the server change crontabs (full tracking off)")
 	hostname := fs.String("hostname", "", "name to report instead of the system hostname")
 	_ = fs.Parse(args)
-	if *server == "" || *token == "" {
-		fmt.Fprint(os.Stderr, "register needs --server and --token\n\n"+usage)
+	if *server == "" {
+		fmt.Fprint(os.Stderr, "register needs --server\n\n"+usage)
 		return 2
 	}
+	tok, err := agent.EnrollmentToken(*token, *tokenFile, os.Getenv, os.Stdin)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	_ = os.Unsetenv(agent.TokenEnv)
 	cfg := agent.DefaultConfig()
 	cfg.ServerURL = strings.TrimRight(*server, "/")
 	cfg.Insecure = *insecure
@@ -152,7 +161,7 @@ func register(args []string) int {
 	host.AllowCrontabEdits = cfg.AllowCrontabEdits
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	resp, err := agent.NewClient(cfg.ServerURL, "").Register(ctx, protocol.RegisterRequest{Token: *token, Hostname: host.Hostname, Host: host})
+	resp, err := agent.NewClient(cfg.ServerURL, "").Register(ctx, protocol.RegisterRequest{Token: tok, Hostname: host.Hostname, Host: host})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "registration failed:", err)
 		return 1

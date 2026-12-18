@@ -1,8 +1,14 @@
 #!/bin/sh
 # Croncrow agent installer.
 #
-#   curl -fsSL https://croncrow.example.com/install.sh | sudo sh -s -- \
-#     --server https://croncrow.example.com --token ccen_...
+#   curl -fsSL 'https://croncrow.example.com/install.sh' |
+#     CRONCROW_TOKEN='ccen_...' sudo --preserve-env=CRONCROW_TOKEN sh -s -- \
+#     --server 'https://croncrow.example.com'
+#
+# The enrollment token comes from CRONCROW_TOKEN, --token-file PATH, or
+# --token TOKEN (the last one is visible to every local user in the process
+# list while the script runs). It is handed to the agent in its
+# environment, never on a command line.
 #
 # Downloads croncrow-agent for this machine's architecture, registers it
 # with the server (writing /etc/croncrow/agent.yml) and installs a systemd
@@ -20,7 +26,8 @@ CONFIG_PATH="/etc/croncrow/agent.yml"
 UNIT_PATH="/etc/systemd/system/croncrow-agent.service"
 
 SERVER=""
-TOKEN=""
+TOKEN="${CRONCROW_TOKEN:-}"
+TOKEN_FILE=""
 INSECURE=""
 INSECURE_HTTP=""
 NO_EDITS=""
@@ -33,11 +40,13 @@ die() { printf '%s\n' "croncrow: error: $*" >&2; exit 1; }
 
 usage() {
 	cat <<'USAGE'
-Usage: install.sh --server URL --token TOKEN [options]
+Usage: CRONCROW_TOKEN=TOKEN install.sh --server URL [options]
 
 Options:
   --server URL          Croncrow server URL (https://...)
-  --token TOKEN         enrollment token created in Settings > Agents
+  --token-file PATH     read the enrollment token from a file
+  --token TOKEN         enrollment token (less safe: other local users can
+                        see it in the process list; prefer CRONCROW_TOKEN)
   --insecure            allow a plain http:// server URL
   --insecure-http       also allow downloading the agent over plain http://
                         (testing only: the checksums still have to match)
@@ -53,6 +62,7 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--server) SERVER="${2:-}"; shift 2 ;;
 		--token) TOKEN="${2:-}"; shift 2 ;;
+		--token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
 		--insecure) INSECURE=1; shift ;;
 		--insecure-http) INSECURE=1; INSECURE_HTTP=1; shift ;;
 		--no-crontab-edits) NO_EDITS=1; shift ;;
@@ -77,7 +87,11 @@ esac
 
 if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
 	[ -n "$SERVER" ] || die "--server is required"
-	[ -n "$TOKEN" ] || die "--token is required"
+	if [ -n "$TOKEN_FILE" ]; then
+		[ -r "$TOKEN_FILE" ] || die "cannot read $TOKEN_FILE"
+		TOKEN="$(head -n 1 "$TOKEN_FILE")"
+	fi
+	[ -n "$TOKEN" ] || die "no enrollment token: set CRONCROW_TOKEN (or use --token-file)"
 	case "$SERVER" in
 		https://*) ;;
 		http://*) [ -n "$INSECURE" ] || die "the server URL uses http://: use https:// or add --insecure" ;;
@@ -155,11 +169,12 @@ install -m 0755 "$TMP/$ASSET" "$BIN_PATH"
 say "installed $("$BIN_PATH" version) to $BIN_PATH"
 
 if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
-	set -- register --server "$SERVER" --token "$TOKEN" --config "$CONFIG_PATH"
+	set -- register --server "$SERVER" --config "$CONFIG_PATH"
 	[ -n "$INSECURE" ] && set -- "$@" --insecure
 	[ -n "$NO_EDITS" ] && set -- "$@" --no-crontab-edits
 	[ -n "$HOSTNAME_OVERRIDE" ] && set -- "$@" --hostname "$HOSTNAME_OVERRIDE"
-	"$BIN_PATH" "$@"
+	# The token goes through the environment of this one command only.
+	CRONCROW_TOKEN="$TOKEN" "$BIN_PATH" "$@"
 else
 	say "keeping the existing configuration in $CONFIG_PATH"
 fi

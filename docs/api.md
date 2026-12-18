@@ -181,9 +181,22 @@ hold secrets): they carry the label, host, schedule and a link to the job.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","revoked"}]` (plus `last_used_at`, `expired`) |
-| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?}` | `201` `{"id","token","install_command"}` (token shown once) |
+| GET | `/api/enrollment-tokens` | | `[{"id","name","token_prefix","created_at","expires_at","used_count","uses","revoked","expired","used_up"}]` (plus `last_used_at`) |
+| POST | `/api/enrollment-tokens` | `{"name","expires_in_hours"?,"uses"?}` | `201` `{"id","token","install_command","expires_at","uses"}` (token shown once) |
 | DELETE | `/api/enrollment-tokens/{id}` | | `204` |
+
+Enrollment tokens: `expires_in_hours` is 1 to 8760, default **1**; a token
+always expires. `uses` is how many hosts it may register, default **1**, `0`
+for no limit (at most 10000); `used_up` is true once `used_count` reaches it.
+`install_command` passes the token in the environment, every value quoted for
+the shell:
+
+```bash
+curl -fsSL '<base>/install.sh' | CRONCROW_TOKEN='<token>' sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server '<base>'
+```
+
+(with ` --insecure` appended when the base URL is `http://`). `<base>` is the
+public URL setting, or the request's origin.
 
 ### Settings
 
@@ -329,6 +342,8 @@ The server is configured with environment variables.
 | `state_dir` | `/var/lib/croncrow` | Journal cursor, spools and crontab backups. |
 | `hostname` | system hostname | Name reported to the server. |
 
-Agent commands: `croncrow-agent daemon`, `register --server URL --token TOKEN
-[--insecure] [--no-crontab-edits] [--hostname NAME]`, `run --job KEY -- CMD...`,
+Agent commands: `croncrow-agent daemon`, `register --server URL
+[--token-file PATH|-] [--insecure] [--no-crontab-edits] [--hostname NAME]` (the
+token comes from `CRONCROW_TOKEN`, `--token-file`, `-` for standard input, or
+`--token TOKEN`, which other local users can read in the process list), `run --job KEY -- CMD...`,
 `discover` (prints the jobs found, as JSON) and `version`.

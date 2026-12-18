@@ -700,31 +700,45 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt   *time.Time `json:"expires_at"`
 		LastUsedAt  *time.Time `json:"last_used_at"`
 		UsedCount   int        `json:"used_count"`
+		MaxUses     int        `json:"uses"` // hosts it may register, 0: no limit
 		Revoked     bool       `json:"revoked"`
 		Expired     bool       `json:"expired"`
+		UsedUp      bool       `json:"used_up"`
 	}
 	out := make([]dto, 0, len(toks))
 	now := time.Now()
 	for _, t := range toks {
 		out = append(out, dto{ID: t.ID, Name: t.Name, TokenPrefix: t.Prefix, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
-			LastUsedAt: t.LastUsedAt, UsedCount: t.Uses, Revoked: t.RevokedAt != nil, Expired: t.ExpiresAt != nil && t.ExpiresAt.Before(now)})
+			LastUsedAt: t.LastUsedAt, UsedCount: t.Uses, MaxUses: t.MaxUses, Revoked: t.RevokedAt != nil,
+			Expired: t.ExpiresAt != nil && t.ExpiresAt.Before(now), UsedUp: t.MaxUses > 0 && t.Uses >= t.MaxUses})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-// InstallCommand builds the one-line agent install command.
+// InstallCommand builds the one-line agent install command. The token is
+// passed in the environment, never on a command line (where any local
+// user could read it in the process list): the shell sets CRONCROW_TOKEN
+// for sudo only, and sudo keeps it for the installer. Every value is
+// quoted for the shell.
 func InstallCommand(base, token string) string {
-	cmd := fmt.Sprintf("curl -fsSL %s/install.sh | sudo sh -s -- --server %s --token %s", base, base, token)
+	cmd := fmt.Sprintf("curl -fsSL %s | CRONCROW_TOKEN=%s sudo --preserve-env=CRONCROW_TOKEN sh -s -- --server %s",
+		shellQuote(base+"/install.sh"), shellQuote(token), shellQuote(base))
 	if strings.HasPrefix(base, "http://") {
 		cmd += " --insecure"
 	}
 	return cmd
 }
 
+// shellQuote quotes s as one POSIX shell word.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name           string `json:"name"`
 		ExpiresInHours *int   `json:"expires_in_hours"`
+		Uses           *int   `json:"uses"`
 	}
 	if !readJSON(w, r, 4096, &body) {
 		return
@@ -737,23 +751,33 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "name is too long")
 		return
 	}
-	var expires *time.Time
+	// Tokens expire (1 hour by default) and register one host by default.
+	hours := 1
 	if body.ExpiresInHours != nil {
-		if *body.ExpiresInHours < 1 || *body.ExpiresInHours > 24*365 {
-			writeError(w, http.StatusBadRequest, "expires_in_hours must be between 1 and 8760")
-			return
-		}
-		t := time.Now().Add(time.Duration(*body.ExpiresInHours) * time.Hour).UTC()
-		expires = &t
+		hours = *body.ExpiresInHours
 	}
+	if hours < 1 || hours > 24*365 {
+		writeError(w, http.StatusBadRequest, "expires_in_hours must be between 1 and 8760")
+		return
+	}
+	uses := 1
+	if body.Uses != nil {
+		uses = *body.Uses
+	}
+	if uses < 0 || uses > 10000 {
+		writeError(w, http.StatusBadRequest, "uses must be between 0 (no limit) and 10000")
+		return
+	}
+	expires := time.Now().Add(time.Duration(hours) * time.Hour).UTC()
 	token := auth.Token("ccen_")
-	t, err := s.Store.CreateEnrollmentToken(r.Context(), name, auth.HashToken(token), token[:9], expires)
+	t, err := s.Store.CreateEnrollmentToken(r.Context(), name, auth.HashToken(token), token[:9], &expires, uses)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
+		"expires_at": t.ExpiresAt, "uses": t.MaxUses,
 	})
 }
 

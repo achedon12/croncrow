@@ -1038,3 +1038,36 @@ func TestPrepareStateDirPermissions(t *testing.T) {
 }
 
 func slogDiscard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestEnrollmentTokenSources(t *testing.T) {
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == TokenEnv {
+				return v
+			}
+			return ""
+		}
+	}
+	file := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(file, []byte("ccen_file\n"), 0o600)
+	cases := []struct {
+		flag, file, env, stdin, want string
+	}{
+		{flag: "ccen_flag", env: "ccen_env", want: "ccen_flag"},
+		{file: file, env: "ccen_env", want: "ccen_file"},
+		{file: "-", stdin: "ccen_stdin\n", want: "ccen_stdin"},
+		{env: " ccen_env ", want: "ccen_env"},
+	}
+	for _, c := range cases {
+		got, err := EnrollmentToken(c.flag, c.file, env(c.env), strings.NewReader(c.stdin))
+		if err != nil || got != c.want {
+			t.Errorf("%+v: %q %v", c, got, err)
+		}
+	}
+	if _, err := EnrollmentToken("", "", env(""), strings.NewReader("")); err == nil {
+		t.Error("missing token accepted")
+	}
+	if _, err := EnrollmentToken("", "-", env(""), strings.NewReader("a b")); err == nil {
+		t.Error("two words accepted")
+	}
+}

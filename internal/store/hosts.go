@@ -19,27 +19,29 @@ type EnrollmentToken struct {
 	RevokedAt  *time.Time `json:"revoked_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
 	Uses       int        `json:"uses"`
+	MaxUses    int        `json:"max_uses"` // 0: no limit
 }
 
-// CreateEnrollmentToken stores a new token by hash.
-func (s *Store) CreateEnrollmentToken(ctx context.Context, name, hash, prefix string, expires *time.Time) (*EnrollmentToken, error) {
+// CreateEnrollmentToken stores a new token by hash. It can register
+// maxUses hosts (0 for no limit).
+func (s *Store) CreateEnrollmentToken(ctx context.Context, name, hash, prefix string, expires *time.Time, maxUses int) (*EnrollmentToken, error) {
 	now := time.Now().UTC()
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO enrollment_tokens (name, token_hash, prefix, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		name, hash, prefix, unix(now), nullTime(expires))
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO enrollment_tokens (name, token_hash, prefix, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?)`,
+		name, hash, prefix, unix(now), nullTime(expires), maxUses)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &EnrollmentToken{ID: id, Name: name, Prefix: prefix, CreatedAt: now, ExpiresAt: expires}, nil
+	return &EnrollmentToken{ID: id, Name: name, Prefix: prefix, CreatedAt: now, ExpiresAt: expires, MaxUses: maxUses}, nil
 }
 
-const tokenCols = `id, name, prefix, created_at, expires_at, revoked_at, last_used_at, uses`
+const tokenCols = `id, name, prefix, created_at, expires_at, revoked_at, last_used_at, uses, max_uses`
 
 func scanToken(sc interface{ Scan(...any) error }) (*EnrollmentToken, error) {
 	var t EnrollmentToken
 	var created int64
 	var exp, rev, used sql.NullInt64
-	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &exp, &rev, &used, &t.Uses); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &exp, &rev, &used, &t.Uses, &t.MaxUses); err != nil {
 		return nil, err
 	}
 	t.CreatedAt = time.Unix(created, 0).UTC()
@@ -78,7 +80,7 @@ func (s *Store) RevokeEnrollmentToken(ctx context.Context, id int64) error {
 }
 
 // ErrTokenInvalid is returned for unknown, revoked or expired tokens.
-var ErrTokenInvalid = errors.New("enrollment token is invalid, revoked or expired")
+var ErrTokenInvalid = errors.New("enrollment token is invalid, revoked, expired or used up")
 
 // Host is a machine running the agent.
 type Host struct {
@@ -112,7 +114,7 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	defer tx.Rollback()
 	now := time.Now().UTC()
 	var tokenID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM enrollment_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+	err = tx.QueryRowContext(ctx, `SELECT id FROM enrollment_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND (max_uses = 0 OR uses < max_uses)`,
 		tokenHash, unix(now)).Scan(&tokenID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTokenInvalid
