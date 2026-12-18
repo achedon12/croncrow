@@ -731,4 +731,18 @@ export const nl: Messages = {
   'users.removeTitle': '{email} verwijderen?',
   'users.removeBody': 'Wordt meteen uitgelogd en kan niet meer inloggen. Taken, runs en meldingen blijven ongewijzigd.',
   'users.roles': 'De eigenaar, het account dat bij de installatie is gemaakt, blijft altijd beheerder. Kijkers zien nooit ping-URL’s, agent-tokens, API-tokens of gebruikers, en de server weigert elke wijziging die ze proberen.',
+
+  'type.k8s-cronjob': 'Kubernetes-CronJob',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'Kubernetes-API',
+  'source.ofelia': 'Ofelia-log',
+  'job.suspended': 'Gepauzeerd',
+  'job.suspendedNote': 'Deze CronJob is gepauzeerd in Kubernetes: tot hij wordt hervat, start er geen uitvoering en wordt er geen als gemist gemeld.',
+  'job.suspendedNextRuns': 'Geen zolang de CronJob gepauzeerd is.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Labels',
+  'job.container': 'Container',
+  'job.image': 'Image',
+  'tracking.notTrackableContainer': 'Niet nodig: de agent leest het einde, de exitcode en de logs van deze uitvoeringen al uit de Kubernetes-API of de log van Ofelia.',
 }

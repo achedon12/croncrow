@@ -729,6 +729,20 @@ export const en = {
   'users.removeTitle': 'Remove {email}?',
   'users.removeBody': 'They are signed out at once and can no longer sign in. Jobs, runs and alerts are not affected.',
   'users.roles': 'The owner, the account created at setup, always stays an admin. Viewers never see ping URLs, agent tokens, API tokens or users, and the server refuses any change they try.',
+
+  'type.k8s-cronjob': 'Kubernetes CronJob',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'Kubernetes API',
+  'source.ofelia': 'Ofelia log',
+  'job.suspended': 'Suspended',
+  'job.suspendedNote': 'This CronJob is suspended in Kubernetes: no run starts and none is flagged as missed until it is resumed.',
+  'job.suspendedNextRuns': 'None while the CronJob is suspended.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Labels',
+  'job.container': 'Container',
+  'job.image': 'Image',
+  'tracking.notTrackableContainer': 'Not needed: the agent already reads the end, exit code and logs of these runs, from the Kubernetes API or from Ofelia’s log.',
 } as const
 
 export type MessageKey = keyof typeof en

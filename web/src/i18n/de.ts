@@ -731,4 +731,18 @@ export const de: Messages = {
   'users.removeTitle': '{email} entfernen?',
   'users.removeBody': 'Die Sitzung endet sofort, eine Anmeldung ist nicht mehr möglich. Jobs, Läufe und Warnungen bleiben unverändert.',
   'users.roles': 'Der Eigentümer, das bei der Einrichtung angelegte Konto, bleibt immer Admin. Leser sehen nie Ping-URLs, Agent-Tokens, API-Tokens oder Benutzer, und der Server lehnt jede Änderung von ihnen ab.',
+
+  'type.k8s-cronjob': 'Kubernetes-CronJob',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'Kubernetes-API',
+  'source.ofelia': 'Ofelia-Log',
+  'job.suspended': 'Pausiert',
+  'job.suspendedNote': 'Dieser CronJob ist in Kubernetes pausiert: Bis er fortgesetzt wird, startet kein Lauf und keiner wird als verpasst gemeldet.',
+  'job.suspendedNextRuns': 'Keine, solange der CronJob pausiert ist.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Labels',
+  'job.container': 'Container',
+  'job.image': 'Image',
+  'tracking.notTrackableContainer': 'Nicht nötig: Der Agent liest Ende, Exit-Code und Logs dieser Läufe bereits aus der Kubernetes-API oder dem Ofelia-Log.',
 }

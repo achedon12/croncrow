@@ -731,4 +731,18 @@ export const pt: Messages = {
   'users.removeTitle': 'Remover {email}?',
   'users.removeBody': 'A sessão termina de imediato e deixa de poder entrar. Tarefas, execuções e alertas não mudam.',
   'users.roles': 'O proprietário, a conta criada na instalação, continua sempre administrador. Os leitores nunca veem URL de ping, tokens de agentes, tokens de API nem utilizadores, e o servidor recusa qualquer alteração que tentem.',
+
+  'type.k8s-cronjob': 'CronJob do Kubernetes',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'API do Kubernetes',
+  'source.ofelia': 'Log do Ofelia',
+  'job.suspended': 'Suspenso',
+  'job.suspendedNote': 'Este CronJob está suspenso no Kubernetes: nenhuma execução começa, e nenhuma é marcada como perdida, até que seja retomado.',
+  'job.suspendedNextRuns': 'Nenhuma enquanto o CronJob estiver suspenso.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Rótulos',
+  'job.container': 'Contêiner',
+  'job.image': 'Imagem',
+  'tracking.notTrackableContainer': 'Não é necessário: o agente já lê o fim, o código de saída e os logs destas execuções, pela API do Kubernetes ou pelo log do Ofelia.',
 }

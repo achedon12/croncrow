@@ -7,7 +7,11 @@ export function wrappedCommand(job: Pick<JobDetail, 'key' | 'command'>) {
 
 /** Why full tracking can't be changed for this job, or null when it can. */
 export function trackingBlocker(job: JobDetail, host: Host | undefined, t: I18n['t']): string | null {
-  if (!job.trackable) return job.type === 'timer' ? t('tracking.notTrackableTimer') : t('tracking.notTrackable')
+  if (!job.trackable) {
+    if (job.type === 'timer') return t('tracking.notTrackableTimer')
+    if (job.type === 'k8s-cronjob' || job.type === 'ofelia') return t('tracking.notTrackableContainer')
+    return t('tracking.notTrackable')
+  }
   if (host && !host.allow_crontab_edits) return t('tracking.editsDisallowed', { hostname: job.hostname })
   return null
 }

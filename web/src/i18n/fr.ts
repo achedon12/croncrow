@@ -731,4 +731,18 @@ export const fr: Messages = {
   'users.removeTitle': 'Retirer {email} ?',
   'users.removeBody': 'Il est déconnecté immédiatement et ne peut plus se connecter. Les tâches, exécutions et alertes ne changent pas.',
   'users.roles': 'Le propriétaire, le compte créé à l’installation, reste toujours administrateur. Les lecteurs ne voient jamais les URL de ping, les jetons d’agents, les jetons d’API ni les utilisateurs, et le serveur refuse toute modification de leur part.',
+
+  'type.k8s-cronjob': 'CronJob Kubernetes',
+  'type.ofelia': 'Ofelia (Docker)',
+  'source.kubernetes': 'API Kubernetes',
+  'source.ofelia': 'Log d’Ofelia',
+  'job.suspended': 'Suspendu',
+  'job.suspendedNote': 'Ce CronJob est suspendu dans Kubernetes : aucune exécution ne démarre, et aucune n’est signalée comme manquée, tant qu’il n’est pas réactivé.',
+  'job.suspendedNextRuns': 'Aucune tant que le CronJob est suspendu.',
+  'job.namespace': 'Namespace',
+  'job.cronJob': 'CronJob',
+  'job.labels': 'Labels',
+  'job.container': 'Conteneur',
+  'job.image': 'Image',
+  'tracking.notTrackableContainer': 'Inutile : l’agent lit déjà la fin, le code de sortie et les logs de ces exécutions, depuis l’API Kubernetes ou le log d’Ofelia.',
 }

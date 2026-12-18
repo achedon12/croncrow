@@ -4,6 +4,7 @@ import {
   CircleDashed,
   CircleHelp,
   Clock3,
+  Container,
   FolderCog,
   Gauge,
   Hourglass,
@@ -11,6 +12,7 @@ import {
   RadioTower,
   RotateCcw,
   ServerOff,
+  ShipWheel,
   Timer,
   type LucideIcon,
 } from 'lucide-react'
@@ -68,6 +70,8 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   anacron: RotateCcw,
   'run-parts': FolderCog,
   timer: Timer,
+  'k8s-cronjob': ShipWheel,
+  ofelia: Container,
   push: RadioTower,
 }
 

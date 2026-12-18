@@ -10,6 +10,8 @@ import type { JobType } from './types'
 
 export type ScheduleLocale = Locale
 
+type IntervalUnit = 'second' | 'minute' | 'hour' | 'day'
+
 const WORDS = {
   en: {
     reboot: 'At system startup',
@@ -41,6 +43,8 @@ const WORDS = {
     atStart: /^At (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} after the previous run`,
     afterBoot: (span: string) => `${span} after boot`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Every second', minute: 'Every minute', hour: 'Every hour', day: 'Every day' }[unit] : `Every ${span}`,
   },
   fr: {
     reboot: 'Au démarrage du système',
@@ -71,6 +75,12 @@ const WORDS = {
     atStart: /^À (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} après la précédente exécution`,
     afterBoot: (span: string) => `${span} après le démarrage`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1
+        ? { second: 'Chaque seconde', minute: 'Toutes les minutes', hour: 'Toutes les heures', day: 'Tous les jours' }[unit]
+        : unit === 'day'
+          ? `Tous les ${span}`
+          : `Toutes les ${span}`,
   },
   it: {
     reboot: 'All’avvio del sistema',
@@ -101,6 +111,8 @@ const WORDS = {
     atStart: /^Alle (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} dopo l’esecuzione precedente`,
     afterBoot: (span: string) => `${span} dopo l’avvio`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Ogni secondo', minute: 'Ogni minuto', hour: 'Ogni ora', day: 'Ogni giorno' }[unit] : `Ogni ${span}`,
   },
   es: {
     reboot: 'Al arrancar el sistema',
@@ -131,6 +143,8 @@ const WORDS = {
     atStart: /^A las (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} después de la ejecución anterior`,
     afterBoot: (span: string) => `${span} después del arranque`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Cada segundo', minute: 'Cada minuto', hour: 'Cada hora', day: 'Cada día' }[unit] : `Cada ${span}`,
   },
   de: {
     reboot: 'Beim Systemstart',
@@ -161,6 +175,8 @@ const WORDS = {
     atStart: /^Um (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} nach der vorigen Ausführung`,
     afterBoot: (span: string) => `${span} nach dem Systemstart`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Jede Sekunde', minute: 'Jede Minute', hour: 'Jede Stunde', day: 'Jeden Tag' }[unit] : `Alle ${span}`,
   },
   pt: {
     reboot: 'Ao iniciar o sistema',
@@ -191,6 +207,8 @@ const WORDS = {
     atStart: /^Às (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} após a execução anterior`,
     afterBoot: (span: string) => `${span} após a inicialização`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'A cada segundo', minute: 'A cada minuto', hour: 'A cada hora', day: 'Todos os dias' }[unit] : `A cada ${span}`,
   },
   nl: {
     reboot: 'Bij het opstarten van het systeem',
@@ -221,6 +239,8 @@ const WORDS = {
     atStart: /^Om (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} na de vorige uitvoering`,
     afterBoot: (span: string) => `${span} na het opstarten`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Elke seconde', minute: 'Elke minuut', hour: 'Elk uur', day: 'Elke dag' }[unit] : `Elke ${span}`,
   },
 }
 
@@ -251,11 +271,11 @@ const NICKNAMES: Record<string, keyof Words> = {
   '@hourly': 'hourly',
 }
 
-function cron(expression: string, locale: ScheduleLocale): string | null {
+function cron(expression: string, locale: ScheduleLocale, seconds = false): string | null {
   const w: Words = WORDS[locale]
   const nickname = NICKNAMES[expression.toLowerCase()]
   if (nickname) return w[nickname] as string
-  if (expression.trim().split(/\s+/).length !== 5) return null
+  if (expression.trim().split(/\s+/).length !== (seconds ? 6 : 5)) return null
   try {
     let text = cronstrue.toString(expression, {
       locale: CRONSTRUE_LOCALE[locale],
@@ -269,6 +289,42 @@ function cron(expression: string, locale: ScheduleLocale): string | null {
   } catch {
     return null
   }
+}
+
+const GO_DURATION = /^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:(\d+)s)?$/
+
+/** "@every 1h30m": an interval, in its largest whole unit. */
+function every(duration: string, locale: ScheduleLocale): string | null {
+  const m = GO_DURATION.exec(duration.trim())
+  if (!m || !(m[1] || m[2] || m[3])) return null
+  const seconds = Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)
+  if (seconds <= 0) return null
+  const [n, unit]: [number, IntervalUnit] =
+    seconds % 86_400 === 0
+      ? [seconds / 86_400, 'day']
+      : seconds % 3600 === 0
+        ? [seconds / 3600, 'hour']
+        : seconds % 60 === 0
+          ? [seconds / 60, 'minute']
+          : [seconds, 'second']
+  const text = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' }).format(n)
+  return WORDS[locale].interval(n, unit, text)
+}
+
+/**
+ * The go-cron syntax of Kubernetes CronJobs and Ofelia: an optional leading
+ * seconds field, "@every <duration>", and a CRON_TZ= prefix (the zone is
+ * shown next to the schedule).
+ */
+function goCron(expression: string, locale: ScheduleLocale): string | null {
+  const expr = expression.trim().replace(/^(?:CRON_TZ|TZ)=\S+\s+/, '')
+  const interval = /^@every\s+(.+)$/i.exec(expr)
+  if (interval) return every(interval[1]!, locale)
+  const fields = expr.split(/\s+/)
+  if (fields.length !== 6) return cron(expr.replaceAll('?', '*'), locale)
+  // On the minute, the seconds field adds nothing.
+  if (fields[0] === '0') return cron(fields.slice(1).join(' ').replaceAll('?', '*'), locale)
+  return cron(expr, locale, true)
 }
 
 function anacron(period: string, locale: ScheduleLocale): string | null {
@@ -401,6 +457,9 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'run-parts':
     case 'push':
       return cron(schedule.trim(), locale)
+    case 'k8s-cronjob':
+    case 'ofelia':
+      return goCron(schedule, locale)
     case 'anacron':
       return anacron(schedule, locale)
     case 'timer': {
