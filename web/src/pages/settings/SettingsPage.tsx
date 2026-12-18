@@ -21,6 +21,7 @@ import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout
 import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
+import { SsoPanel } from './SsoPanel'
 import { StatsPanel } from './StatsPanel'
 import { UsersPanel } from './UsersPanel'
 
@@ -340,7 +341,10 @@ export function SettingsPage() {
           ) : current === 'tokens' ? (
             <ApiTokensPanel />
           ) : (
-            <AccountForm />
+            <div className="space-y-5">
+              <AccountForm />
+              <SsoPanel />
+            </div>
           )}
         </div>
       </div>

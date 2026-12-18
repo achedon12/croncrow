@@ -86,6 +86,8 @@ export interface MockState {
   users: (Omit<User, 'self'> & { password: string })[]
   /** How one may sign in: the server's configuration. */
   auth: AuthMethods
+  /** The signed-in account is linked to its single sign-on identity. */
+  ssoLinked: boolean
 }
 
 function randomToken(length: number) {
@@ -116,6 +118,7 @@ export function freshState(now: Date, ready = false): MockState {
     role: 'admin',
     users: initialUsers(now),
     auth: { password: true, sso: false },
+    ssoLinked: false,
   }
 }
 

@@ -5,36 +5,15 @@ import { api, ApiError } from '../lib/api'
 import { errorMessage } from '../lib/errors'
 import { keys } from '../lib/queries'
 import { safeNext, sessionQuery, useAuthMethods, useSetupStatus } from '../lib/session'
-import type { SsoError } from '../lib/types'
+import { ssoErrorKey } from '../lib/sso'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useI18n } from '../i18n/useI18n'
-import type { MessageKey } from '../i18n/en'
 import { Button, ButtonAnchor } from '../components/ui/Button'
 import { Field, Input } from '../components/ui/Form'
 import { Callout, InlineError } from '../components/ui/States'
 import { Clock, KeyRound } from 'lucide-react'
 import { FullPageLoader } from '../components/layout/AppShell'
 import { AuthLayout } from './AuthLayout'
-
-/**
- * What each single sign-on error code says. The code is all the login page
- * takes from the address: no text from the identity provider is shown.
- */
-const SSO_ERRORS: Record<SsoError, MessageKey> = {
-  unavailable: 'login.ssoError.unavailable',
-  expired: 'login.ssoError.expired',
-  denied: 'login.ssoError.denied',
-  failed: 'login.ssoError.failed',
-  unverified: 'login.ssoError.unverified',
-  not_allowed: 'login.ssoError.not_allowed',
-  no_account: 'login.ssoError.no_account',
-  rate_limited: 'login.rateLimited',
-}
-
-function ssoErrorKey(code: string | null): MessageKey | null {
-  if (!code) return null
-  return Object.hasOwn(SSO_ERRORS, code) ? SSO_ERRORS[code as SsoError] : 'login.ssoError.failed'
-}
 
 export function LoginPage() {
   const { t } = useI18n()

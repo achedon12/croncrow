@@ -147,7 +147,9 @@ export const api = {
 
   users: () => request<User[]>('GET', '/api/users'),
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
-  updateUser: (id: number, body: { role?: User['role']; password?: string }) => request<User>('PATCH', `/api/users/${id}`, body),
+  linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
+  unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   overview: () => request<Overview>('GET', '/api/overview'),

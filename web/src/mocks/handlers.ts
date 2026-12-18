@@ -8,7 +8,7 @@ import { HOSTS, JOBS, nextRuns } from './fixtures'
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
 
-const SELF_SERVICE = new Set(['/api/account', '/api/logout'])
+const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout'])
 
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
@@ -160,7 +160,14 @@ export function createHandlers(db: MockDb) {
     ),
     http.get('/api/session', () =>
       db.state.signedIn
-        ? HttpResponse.json({ id: db.state.users[0]?.id ?? 1, email: db.state.email, role: db.state.role, csrf_token: db.state.csrf })
+        ? HttpResponse.json({
+            id: db.state.users[0]?.id ?? 1,
+            email: db.state.email,
+            role: db.state.role,
+            csrf_token: db.state.csrf,
+            has_password: true,
+            sso_linked: db.state.ssoLinked,
+          })
         : error(401, 'not signed in'),
     ),
     http.put(
@@ -171,6 +178,27 @@ export function createHandlers(db: MockDb) {
         if (body.new_password && body.new_password.length < 10) return error(400, 'the password needs at least 10 characters')
         if (body.email) db.state.email = body.email
         if (body.new_password) db.state.password = body.new_password
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.post(
+      '/api/account/sso',
+      authed(async ({ request }) => {
+        if (!db.state.auth.sso) return error(404, 'single sign-on is not configured')
+        const body = (await request.json()) as { current_password?: string }
+        if (body.current_password !== db.state.password) return error(403, 'the current password is wrong')
+        // The demo has no identity provider: the address comes straight back, linked.
+        db.state.ssoLinked = true
+        db.save()
+        return HttpResponse.json({ url: '/settings?tab=account&sso=linked' })
+      }),
+    ),
+    http.delete(
+      '/api/account/sso',
+      authed(() => {
+        db.state.ssoLinked = false
         db.save()
         return new HttpResponse(null, { status: 204 })
       }),
@@ -188,7 +216,7 @@ export function createHandlers(db: MockDb) {
         const password = body.password ?? ''
         if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
         if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
-        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, password }
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, password, sso_link_allowed: password === '' }
         db.state.users.push(user)
         db.save()
         return HttpResponse.json(userView(user), { status: 201 })
@@ -200,7 +228,15 @@ export function createHandlers(db: MockDb) {
         const user = db.state.users.find((u) => u.id === id(params))
         if (!user) return error(404, 'not found')
         if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
-        const body = (await request.json()) as { role?: Role; password?: string }
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean }
+        if (body.sso_link !== undefined) {
+          if (!db.state.auth.sso) return error(400, 'single sign-on is not configured')
+          if (!body.sso_link && user.password === '' && body.password === undefined) {
+            return error(409, 'an account without a password needs single sign-on: set a password first')
+          }
+          user.sso_linked = false
+          user.sso_link_allowed = body.sso_link
+        }
         if (body.role !== undefined) {
           if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
           if (user.owner && body.role !== 'admin') return error(409, 'the account created at setup stays an admin')

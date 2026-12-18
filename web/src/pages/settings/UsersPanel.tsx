@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eye, KeyRound, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
+import { Eye, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useUsers } from '../../lib/queries'
@@ -176,6 +176,15 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
+  const sso = useAuthMethods().data?.sso ?? false
+  const setLink = useMutation({
+    mutationFn: (allow: boolean) => api.updateUser(user.id, { sso_link: allow }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t(updated.sso_link_allowed ? 'users.ssoLinkAllowedDone' : 'users.ssoUnlinked', { email: updated.email }), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
   const locked = user.owner || user.self
   const other: Role = user.role === 'admin' ? 'viewer' : 'admin'
   return (
@@ -196,6 +205,8 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             t('users.neverLoggedIn')
           )}
           {!user.has_password ? <> · {t('users.ssoOnly')}</> : null}
+          {sso && user.sso_linked ? <> · {t('users.ssoLinked')}</> : null}
+          {sso && !user.sso_linked && user.sso_link_allowed ? <> · {t('users.ssoLinkPending')}</> : null}
         </p>
       </div>
       <div className="flex items-center gap-2">
@@ -223,6 +234,16 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             <MenuItem onSelect={onReset} icon={<KeyRound className="size-4 text-fg-3" aria-hidden="true" />}>
               {t('users.reset')}
             </MenuItem>
+            {sso && !user.sso_linked && !user.sso_link_allowed ? (
+              <MenuItem onSelect={() => setLink.mutate(true)} icon={<Link2 className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('users.ssoAllowLink')}
+              </MenuItem>
+            ) : null}
+            {sso && (user.sso_linked || user.sso_link_allowed) && user.has_password ? (
+              <MenuItem onSelect={() => setLink.mutate(false)} icon={<Link2Off className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('users.ssoUnlink')}
+              </MenuItem>
+            ) : null}
             <MenuSeparator />
             <MenuItem onSelect={onRemove} icon={<Trash2 className="size-4" aria-hidden="true" />} className="text-danger">
               {t('users.remove')}

@@ -741,6 +741,24 @@ export const en = {
   'login.ssoError.not_allowed': 'This account isn’t allowed to sign in to Croncrow. Ask your administrator if you should have access.',
   'login.ssoError.no_account': 'There’s no Croncrow account for this email address. Ask an administrator to add you.',
   'users.passwordOptionalHelp': 'Optional: without one, the account signs in through single sign-on only.',
+
+  'login.ssoError.link_required': 'A Croncrow account already uses this email. Sign in with its password, then link single sign-on in Settings → Account, or ask an administrator to allow the link.',
+  'login.ssoError.identity_taken': 'This identity is already linked to another Croncrow account.',
+  'sso.title': 'Single sign-on',
+  'sso.lead': 'Sign in with your {name} account instead of a password.',
+  'sso.passwordHelp': 'To prove this account is yours. You then sign in at {name}, and come back here.',
+  'sso.link': 'Link my {name} account',
+  'sso.linked': 'Your {name} account is linked: you can sign in with it.',
+  'sso.linkedNow': 'Done: your {name} account is now linked.',
+  'sso.only': 'This account signs in with {name} only.',
+  'sso.unlink': 'Unlink',
+  'sso.unlinked': 'Single sign-on unlinked. Sign in with your password from now on.',
+  'users.ssoLinked': 'linked to single sign-on',
+  'users.ssoLinkPending': 'links at its next single sign-on',
+  'users.ssoAllowLink': 'Allow single sign-on link',
+  'users.ssoLinkAllowedDone': 'The next single sign-on with {email} will link this account.',
+  'users.ssoUnlink': 'Unlink single sign-on',
+  'users.ssoUnlinked': 'Single sign-on unlinked from {email}.',
 } as const
 
 export type MessageKey = keyof typeof en

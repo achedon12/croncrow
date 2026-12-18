@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../../test/render'
 import { db } from '../../test/server'
+import { leaveTo } from '../../lib/sso'
+
+vi.mock('../../lib/sso', async (original) => ({ ...(await original<typeof import('../../lib/sso')>()), leaveTo: vi.fn() }))
 
 describe('single sign-on', () => {
   it('offers the provider next to the password form, keeping where to go', async () => {
@@ -88,5 +91,60 @@ describe('single sign-on', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Add a user' }))
     expect(within(dialog).getByText('Use at least 10 characters.')).toBeInTheDocument()
     expect(db.state.users.some((u) => u.email === 'nopass@example.com')).toBe(false)
+  })
+
+  it('links the account from its settings, with the current password', async () => {
+    db.state.auth = { password: true, sso: true, sso_name: 'Authentik' }
+    const user = userEvent.setup()
+    renderApp('/settings?tab=account')
+    const panel = await screen.findByRole('region', { name: 'Single sign-on' })
+    await user.type(within(panel).getByLabelText('Current password'), 'wrong password')
+    await user.click(within(panel).getByRole('button', { name: 'Link my Authentik account' }))
+    expect(await within(panel).findByText('The current password is wrong.')).toBeInTheDocument()
+    expect(leaveTo).not.toHaveBeenCalled()
+
+    await user.clear(within(panel).getByLabelText('Current password'))
+    await user.type(within(panel).getByLabelText('Current password'), db.state.password)
+    await user.click(within(panel).getByRole('button', { name: 'Link my Authentik account' }))
+    await waitFor(() => expect(leaveTo).toHaveBeenCalledWith('/settings?tab=account&sso=linked'))
+  })
+
+  it('shows a linked account, and unlinks it', async () => {
+    db.state.auth = { password: true, sso: true, sso_name: 'Authentik' }
+    db.state.ssoLinked = true
+    const user = userEvent.setup()
+    renderApp('/settings?tab=account&sso=linked')
+    const panel = await screen.findByRole('region', { name: 'Single sign-on' })
+    expect(within(panel).getByText('Done: your Authentik account is now linked.')).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Unlink' }))
+    await waitFor(() => expect(db.state.ssoLinked).toBe(false))
+    expect(await within(panel).findByRole('button', { name: 'Link my Authentik account' })).toBeInTheDocument()
+  })
+
+  it('explains a failed link on the settings page', async () => {
+    db.state.auth = { password: true, sso: true, sso_name: 'Authentik' }
+    renderApp('/settings?tab=account&sso_error=identity_taken')
+    const panel = await screen.findByRole('region', { name: 'Single sign-on' })
+    expect(within(panel).getByRole('alert')).toHaveTextContent('This identity is already linked to another Croncrow account.')
+  })
+
+  it('has no single sign-on panel without single sign-on', async () => {
+    renderApp('/settings?tab=account')
+    expect(await screen.findByRole('region', { name: 'Account' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Single sign-on' })).not.toBeInTheDocument()
+  })
+
+  it('lets an admin allow the link of an account', async () => {
+    db.state.auth = { password: true, sso: true, sso_name: 'Authentik' }
+    const user = userEvent.setup()
+    renderApp('/settings?tab=users')
+    await user.click(await screen.findByRole('button', { name: 'Actions for oncall@example.com' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Allow single sign-on link' }))
+    await waitFor(() => expect(db.state.users.find((u) => u.email === 'oncall@example.com')?.sso_link_allowed).toBe(true))
+    expect(await screen.findByText(/links at its next single sign-on/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Actions for oncall@example.com' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Unlink single sign-on' }))
+    await waitFor(() => expect(db.state.users.find((u) => u.email === 'oncall@example.com')?.sso_link_allowed).toBe(false))
   })
 })
