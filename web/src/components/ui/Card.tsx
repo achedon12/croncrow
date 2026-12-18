@@ -38,7 +38,7 @@ export function Panel({ title, description, icon, actions, children, className, 
             {description ? <p className="mt-0.5 text-13 text-fg-3">{description}</p> : null}
           </div>
         </div>
-        {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
       </header>
       <div className={cn('min-w-0 flex-1 border-t border-border px-4 py-4 sm:px-5', bodyClassName)}>{children}</div>
     </section>

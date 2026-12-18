@@ -135,7 +135,7 @@ export function HostsPage() {
         <SshHostForm key={addingSsh} open onClose={() => setAddingSsh(0)} onSaved={(host) => navigate(`/hosts/${host.id}`)} />
       ) : null}
       {hosts.isPending ? (
-        <LoadingRegion label={t('common.loading')} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <LoadingRegion label={t('common.loading')} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-52 rounded-xl" />
           ))}
@@ -158,7 +158,7 @@ export function HostsPage() {
           />
         </Card>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
+        <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
           {sorted.map((host) => (
             <HostCard key={host.id} host={host} />
           ))}
