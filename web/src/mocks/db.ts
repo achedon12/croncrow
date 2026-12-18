@@ -1,0 +1,250 @@
+// In-memory state of the mock API. Mutable parts (account, channels, tokens,
+// settings, job changes) are kept in localStorage in the browser so the demo
+// survives a reload; fixtures are rebuilt from the current time on each load.
+import type {
+  Alert,
+  Channel,
+  EnrollmentToken,
+  Host,
+  HostDetail,
+  Job,
+  JobDetail,
+  Overview,
+  Settings,
+} from '../lib/types'
+import {
+  DEMO_ACCOUNT,
+  HOSTS,
+  INITIAL_CHANNELS,
+  INITIAL_SETTINGS,
+  JOBS,
+  buildAlerts,
+  buildRuns,
+  initialTokens,
+  nextRuns,
+  toJob,
+  type RunRecord,
+} from './fixtures'
+
+const STORAGE_KEY = 'croncrow.mock'
+/** Set this key to "ready" (e.g. from a test) to start signed in with the demo account. */
+export const PRESET_KEY = 'croncrow.mock.preset'
+const APPLY_DELAY = 8_000
+
+interface JobPatch {
+  grace_minutes?: number | null
+  muted?: boolean
+  full_tracking?: boolean
+  pending?: { enabled: boolean; since: number }
+}
+
+export interface MockState {
+  setupDone: boolean
+  email: string
+  password: string
+  signedIn: boolean
+  csrf: string
+  channels: Channel[]
+  tokens: EnrollmentToken[]
+  settings: Settings
+  jobPatches: Record<number, JobPatch>
+  deletedHosts: number[]
+  nextId: number
+}
+
+function randomToken(length: number) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+  const bytes = new Uint8Array(length)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
+}
+
+export function freshState(now: Date, ready = false): MockState {
+  return {
+    setupDone: ready,
+    email: ready ? DEMO_ACCOUNT.email : '',
+    password: ready ? DEMO_ACCOUNT.password : '',
+    signedIn: ready,
+    csrf: randomToken(32),
+    channels: structuredClone(INITIAL_CHANNELS),
+    tokens: initialTokens(now),
+    settings: { ...INITIAL_SETTINGS },
+    jobPatches: {},
+    deletedHosts: [],
+    nextId: 100,
+  }
+}
+
+const storage = typeof window !== 'undefined' && typeof localStorage !== 'undefined' ? localStorage : null
+
+export class MockDb {
+  state: MockState
+  readonly now: () => Date
+  private runs: Map<number, RunRecord[]>
+  private alerts: Alert[]
+  private readonly persist: boolean
+
+  constructor(options: { now?: () => Date; state?: MockState; persist?: boolean } = {}) {
+    this.now = options.now ?? (() => new Date())
+    this.persist = options.persist ?? false
+    const at = this.now()
+    this.state = options.state ?? this.load(at)
+    this.save()
+    this.runs = buildRuns(at)
+    this.alerts = buildAlerts(at)
+  }
+
+  private load(at: Date): MockState {
+    if (this.persist && storage) {
+      try {
+        const preset = storage.getItem(PRESET_KEY)
+        if (preset) {
+          storage.removeItem(PRESET_KEY)
+          return freshState(at, preset === 'ready')
+        }
+        const saved = storage.getItem(STORAGE_KEY)
+        if (saved) return { ...freshState(at), ...(JSON.parse(saved) as MockState) }
+      } catch {
+        // Corrupt or blocked storage: start over.
+      }
+    }
+    return freshState(at)
+  }
+
+  save() {
+    if (this.persist && storage) storage.setItem(STORAGE_KEY, JSON.stringify(this.state))
+  }
+
+  nextId() {
+    this.state.nextId += 1
+    return this.state.nextId
+  }
+
+  newCsrf() {
+    this.state.csrf = randomToken(32)
+    return this.state.csrf
+  }
+
+  newEnrollmentToken() {
+    return `ccen_${randomToken(40)}`
+  }
+
+  // Hosts and jobs
+
+  private hostSeeds() {
+    return HOSTS.filter((h) => !this.state.deletedHosts.includes(h.id))
+  }
+
+  private jobSeeds() {
+    return JOBS.filter((j) => !this.state.deletedHosts.includes(j.host_id))
+  }
+
+  runsOf(jobId: number): RunRecord[] {
+    return this.runs.get(jobId) ?? []
+  }
+
+  /** Applies a pending full-tracking change once the "agent" had time to pick it up. */
+  private settle(jobId: number) {
+    const patch = this.state.jobPatches[jobId]
+    if (patch?.pending && this.now().getTime() - patch.pending.since > APPLY_DELAY) {
+      patch.full_tracking = patch.pending.enabled
+      delete patch.pending
+      this.save()
+    }
+  }
+
+  jobs(): Job[] {
+    const at = this.now()
+    return this.jobSeeds().map((seed) => {
+      this.settle(seed.id)
+      const job = toJob(seed, this.runsOf(seed.id), at)
+      const host = HOSTS.find((h) => h.id === seed.host_id)!
+      const patch = this.state.jobPatches[seed.id] ?? {}
+      const graceDefault = patch.grace_minutes === null || (patch.grace_minutes === undefined && seed.grace === undefined)
+      return {
+        ...job,
+        host_status: host.status,
+        tracking_error: '',
+        grace_minutes: graceDefault ? this.state.settings.default_grace_minutes : (patch.grace_minutes ?? job.grace_minutes),
+        grace_is_default: graceDefault,
+        muted: patch.muted ?? job.muted,
+        full_tracking: patch.full_tracking ?? job.full_tracking,
+        full_tracking_pending: Boolean(patch.pending),
+        first_seen_at: new Date(at.getTime() - 40 * 24 * 3600_000).toISOString(),
+        removed: false,
+      }
+    })
+  }
+
+  job(id: number): JobDetail | null {
+    const job = this.jobs().find((j) => j.id === id)
+    const seed = JOBS.find((j) => j.id === id)
+    if (!job || !seed) return null
+    return { ...job, next_runs: nextRuns(seed, this.runsOf(id), this.now()) }
+  }
+
+  patchJob(id: number, patch: JobPatch) {
+    this.state.jobPatches[id] = { ...this.state.jobPatches[id], ...patch }
+    this.save()
+  }
+
+  hosts(): Host[] {
+    const jobs = this.jobs()
+    const at = this.now().getTime()
+    return this.hostSeeds().map(({ last_seen_ago, ...seed }) => {
+      const own = jobs.filter((j) => j.host_id === seed.id)
+      return {
+        ...seed,
+        last_seen_at: new Date(at - last_seen_ago).toISOString(),
+        job_count: own.length,
+        failing_count: own.filter((j) => j.status === 'failing').length,
+        missed_count: own.filter((j) => j.status === 'missed').length,
+        created_at: new Date(at - 40 * 24 * 3600_000).toISOString(),
+        spool_size: seed.status === 'offline' ? 3 : 0,
+        heartbeat_interval: 60,
+      }
+    })
+  }
+
+  host(id: number): HostDetail | null {
+    const host = this.hosts().find((h) => h.id === id)
+    if (!host) return null
+    return { ...host, jobs: this.jobs().filter((j) => j.host_id === id) }
+  }
+
+  deleteHost(id: number) {
+    this.state.deletedHosts.push(id)
+    this.save()
+  }
+
+  overview(): Overview {
+    const hosts = this.hosts()
+    const jobs = this.jobs()
+    const count = (status: Job['status']) => jobs.filter((j) => j.status === status).length
+    const weekAgo = this.now().getTime() - 7 * 24 * 3600_000
+    const failures = jobs
+      .flatMap((job) =>
+        this.runsOf(job.id)
+          .filter((run) => run.status === 'failed' && new Date(run.started_at).getTime() > weekAgo)
+          .map(({ output: _output, ...run }) => ({
+            ...run,
+            job: { id: job.id, host_id: job.host_id, hostname: job.hostname, label: job.label, type: job.type },
+          })),
+      )
+      .sort((a, b) => b.started_at.localeCompare(a.started_at))
+      .slice(0, 10)
+    return {
+      hosts: { total: hosts.length, online: hosts.filter((h) => h.status === 'online').length, offline: hosts.filter((h) => h.status === 'offline').length },
+      jobs: { total: jobs.length, ok: count('ok'), failing: count('failing'), missed: count('missed'), running: count('running'), unknown: count('unknown') },
+      recent_failures: failures,
+      missed: jobs
+        .filter((j) => j.status === 'missed')
+        .map((j) => ({ id: j.id, host_id: j.host_id, hostname: j.hostname, label: j.label, type: j.type })),
+      offline_hosts: hosts.filter((h) => h.status === 'offline'),
+    }
+  }
+
+  alertList(): Alert[] {
+    return this.alerts.filter((a) => !this.state.deletedHosts.includes(a.host_id))
+  }
+}
