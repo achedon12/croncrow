@@ -118,6 +118,13 @@ type jobDTO struct {
 	FirstSeenAt         time.Time   `json:"first_seen_at"`
 	Removed             bool        `json:"removed"`
 	Check               *checkDTO   `json:"check,omitempty"`
+	MaxRuntimeMinutes   *int        `json:"max_runtime_minutes"`
+	SlowFactor          float64     `json:"slow_factor"`
+	SlowFactorIsDefault bool        `json:"slow_factor_is_default"`
+	// Overrunning: the latest run is still going past the maximum runtime.
+	Overrunning bool `json:"overrunning"`
+	// MedianDurationMs: of the last 20 finished runs (job detail only).
+	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
 }
 
 func strPtr(s string) *string {
@@ -185,7 +192,15 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
 		d.LastRun = &r
+		if j.MaxRuntimeSeconds != nil && last.Status == store.StatusRunning {
+			d.Overrunning = time.Since(last.StartedAt) > time.Duration(*j.MaxRuntimeSeconds)*time.Second
+		}
 	}
+	if j.MaxRuntimeSeconds != nil {
+		m := *j.MaxRuntimeSeconds / 60
+		d.MaxRuntimeMinutes = &m
+	}
+	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
 	n := 1
 	if withNext {
 		n = 5
@@ -198,6 +213,10 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.NextRuns = next
 		if d.NextRuns == nil {
 			d.NextRuns = []time.Time{}
+		}
+		if median, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
+			ms := median.Milliseconds()
+			d.MedianDurationMs = &ms
 		}
 	}
 	if j.IsPush() {
@@ -437,6 +456,37 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if raw, ok := body["max_runtime_minutes"]; ok {
+		var secs *int
+		if string(raw) != "null" {
+			var m int
+			if err := json.Unmarshal(raw, &m); err != nil || m < 1 || m > maxRuntimeMinutes {
+				writeError(w, http.StatusBadRequest, "max_runtime_minutes must be between 1 and 10080, or null for none")
+				return
+			}
+			v := m * 60
+			secs = &v
+		}
+		if err := s.Store.SetJobMaxRuntime(r.Context(), j.ID, secs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["slow_factor"]; ok {
+		var f *float64
+		if string(raw) != "null" {
+			var v float64
+			if err := json.Unmarshal(raw, &v); err != nil || !validSlowFactor(v) {
+				writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100, or null for the default")
+				return
+			}
+			f = &v
+		}
+		if err := s.Store.SetJobSlowFactor(r.Context(), j.ID, f); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
 	if raw, ok := body["muted"]; ok {
 		var m bool
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -455,6 +505,12 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
 }
+
+// maxRuntimeMinutes is the longest maximum runtime a job can be given (7
+// days).
+const maxRuntimeMinutes = 7 * 24 * 60
+
+func validSlowFactor(f float64) bool { return f == 0 || (f >= 1.5 && f <= 100) }
 
 func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 	j := s.loadJob(w, r)
@@ -850,17 +906,18 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 // --- settings ---------------------------------------------------------------------
 
 type settingsDTO struct {
-	RetentionDays       int    `json:"retention_days"`
-	DefaultGraceMinutes int    `json:"default_grace_minutes"`
-	PublicURL           string `json:"public_url"`
-	SMTPConfigured      bool   `json:"smtp_configured"`
-	Version             string `json:"version,omitempty"`
+	RetentionDays       int     `json:"retention_days"`
+	DefaultGraceMinutes int     `json:"default_grace_minutes"`
+	PublicURL           string  `json:"public_url"`
+	SlowFactor          float64 `json:"slow_factor"`
+	SMTPConfigured      bool    `json:"smtp_configured"`
+	Version             string  `json:"version,omitempty"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
 	st := s.Monitor.Settings(ctx)
 	return settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
-		PublicURL: st.PublicURL, SMTPConfigured: s.Config.SMTP.Enabled()}
+		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled()}
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -869,9 +926,10 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		RetentionDays       *int    `json:"retention_days"`
-		DefaultGraceMinutes *int    `json:"default_grace_minutes"`
-		PublicURL           *string `json:"public_url"`
+		RetentionDays       *int     `json:"retention_days"`
+		DefaultGraceMinutes *int     `json:"default_grace_minutes"`
+		PublicURL           *string  `json:"public_url"`
+		SlowFactor          *float64 `json:"slow_factor"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
@@ -900,6 +958,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		*b.PublicURL = v
 	}
+	if b.SlowFactor != nil && !validSlowFactor(*b.SlowFactor) {
+		writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100")
+		return
+	}
 	set := func(k, v string) bool {
 		if err := s.Store.SetSetting(ctx, k, v); err != nil {
 			s.internalError(w, r, err)
@@ -914,6 +976,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.PublicURL != nil && !set(monitor.KeyPublicURL, *b.PublicURL) {
+		return
+	}
+	if b.SlowFactor != nil && !set(monitor.KeySlowFactor, strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64)) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))
