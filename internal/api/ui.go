@@ -1265,6 +1265,8 @@ type settingsDTO struct {
 	BackupLastAt        *time.Time `json:"backup_last_at"`
 	BackupNextAt        *time.Time `json:"backup_next_at"`
 	BackupError         string     `json:"backup_error"`
+	// Require2FA: password accounts must set up two-factor authentication.
+	Require2FA bool `json:"require_2fa"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
@@ -1273,7 +1275,8 @@ func (s *Server) settings(ctx context.Context) settingsDTO {
 		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled(),
 		DigestWeekday: st.DigestWeekday, DigestHour: st.DigestHour, DigestTimezone: st.DigestZone().String(),
 		DigestNextAt:       st.NextDigest(time.Now()).UTC(),
-		AuditRetentionDays: st.AuditRetentionDays, BackupIntervalHours: st.BackupIntervalHours, BackupKeep: st.BackupKeep}
+		AuditRetentionDays: st.AuditRetentionDays, BackupIntervalHours: st.BackupIntervalHours, BackupKeep: st.BackupKeep,
+		Require2FA: st.Require2FA}
 	if s.Backups != nil {
 		b := s.Backups.State(time.Duration(st.BackupIntervalHours) * time.Hour)
 		d.BackupLastAt, d.BackupNextAt, d.BackupError = b.LastAt, b.NextAt, b.LastError
@@ -1300,11 +1303,24 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		AuditRetentionDays  *int     `json:"audit_retention_days"`
 		BackupIntervalHours *int     `json:"backup_interval_hours"`
 		BackupKeep          *int     `json:"backup_keep"`
+		Require2FA          *bool    `json:"require_2fa"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
 	}
 	ctx := r.Context()
+	if b.Require2FA != nil && *b.Require2FA && !s.Monitor.Settings(ctx).Require2FA {
+		// The admin turning it on would be locked out of everything but
+		// the setup on their next request: they set up theirs first.
+		me := sessionFrom(ctx).user
+		if tf, err := s.Store.TwoFactorOf(ctx, me.ID); err != nil {
+			s.internalError(w, r, err)
+			return
+		} else if me.PasswordHash != "" && !tf.Enabled() {
+			writeError(w, http.StatusConflict, "set up two-factor authentication on your own account first")
+			return
+		}
+	}
 	if b.RetentionDays != nil {
 		if *b.RetentionDays < 1 || *b.RetentionDays > 3650 {
 			writeError(w, http.StatusBadRequest, "retention_days must be between 1 and 3650")
@@ -1399,6 +1415,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if v.val != nil && !set(v.key, strconv.Itoa(*v.val)) {
 			return
 		}
+	}
+	if b.Require2FA != nil && !set(monitor.KeyRequire2FA, strconv.FormatBool(*b.Require2FA)) {
+		return
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))
 }

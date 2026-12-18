@@ -36,6 +36,9 @@ type Settings struct {
 	// Backups: one every BackupIntervalHours (0: off), BackupKeep kept.
 	BackupIntervalHours int
 	BackupKeep          int
+	// Require2FA: accounts that sign in with a password must set up a
+	// second factor.
+	Require2FA bool
 }
 
 // Setting keys in the store.
@@ -52,6 +55,7 @@ const (
 	KeyAuditRetention = "audit_retention_days"
 	KeyBackupInterval = "backup_interval_hours"
 	KeyBackupKeep     = "backup_keep"
+	KeyRequire2FA     = "require_2fa"
 )
 
 // Default digest slot: Monday at 08:00.
@@ -92,6 +96,7 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		AuditRetentionDays:  atoi(KeyAuditRetention, orDefault(d.AuditRetentionDays, 365)),
 		BackupIntervalHours: atoi(KeyBackupInterval, d.BackupIntervalHours),
 		BackupKeep:          atoi(KeyBackupKeep, orDefault(d.BackupKeep, 3)),
+		Require2FA:          s.Setting(ctx, KeyRequire2FA, "false") == "true",
 	}
 }
 

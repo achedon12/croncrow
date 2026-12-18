@@ -60,6 +60,9 @@ type Server struct {
 	deviceKeyCache []byte
 	budgets        budgets
 
+	// twoFactor: pending two-factor sign-ins and passkey setups.
+	twoFactor *twoFactorFlows
+
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
 }
@@ -90,6 +93,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		twoFactor:     newTwoFactorFlows(),
 	}
 }
 
@@ -128,6 +132,9 @@ func (s *Server) routes() []route {
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
+		{"POST /api/login/2fa", accessPublic, s.loginTwoFactor},
+		{"POST /api/login/2fa/passkey/options", accessPublic, s.loginPasskeyOptions},
+		{"POST /api/login/2fa/passkey", accessPublic, s.loginPasskey},
 		{"GET /api/auth/methods", accessPublic, s.authMethods},
 		{"GET /api/oidc/login", accessPublic, s.oidcLogin},
 		{"GET /api/oidc/callback", accessPublic, s.oidcCallback},
@@ -136,11 +143,20 @@ func (s *Server) routes() []route {
 		{"PUT /api/account", accessUser, s.putAccount},
 		{"POST /api/account/sso", accessUser, s.linkOIDC},
 		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+		{"GET /api/account/2fa", accessUser, s.getTwoFactor},
+		{"POST /api/account/2fa/totp", accessUser, s.setupTOTP},
+		{"POST /api/account/2fa/totp/confirm", accessUser, s.confirmTOTP},
+		{"DELETE /api/account/2fa/totp", accessUser, s.disableTOTP},
+		{"POST /api/account/2fa/recovery-codes", accessUser, s.regenerateRecoveryCodes},
+		{"POST /api/account/2fa/passkeys/options", accessUser, s.passkeyOptions},
+		{"POST /api/account/2fa/passkeys", accessUser, s.addPasskey},
+		{"DELETE /api/account/2fa/passkeys/{id}", accessUser, s.deletePasskey},
 
 		{"GET /api/users", accessAdmin, s.listUsers},
 		{"POST /api/users", accessAdmin, s.createUser},
 		{"PATCH /api/users/{id}", accessAdmin, s.updateUser},
 		{"DELETE /api/users/{id}", accessAdmin, s.deleteUser},
+		{"POST /api/users/{id}/2fa/reset", accessAdmin, s.resetUserTwoFactor},
 
 		{"GET /api/overview", accessRead, s.overview},
 		{"GET /api/hosts", accessRead, s.listHosts},

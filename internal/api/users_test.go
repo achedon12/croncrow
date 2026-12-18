@@ -100,6 +100,16 @@ var selfServiceRoutes = map[string]bool{
 	// removed through this route.
 	"POST /api/push/subscriptions":        true,
 	"DELETE /api/push/subscriptions/{id}": true,
+	// Two-factor authentication of the caller's own account: every
+	// change needs the current password or a code from the factor being
+	// set up, and touches only the caller's own factors.
+	"POST /api/account/2fa/totp":             true,
+	"POST /api/account/2fa/totp/confirm":     true,
+	"DELETE /api/account/2fa/totp":           true,
+	"POST /api/account/2fa/recovery-codes":   true,
+	"POST /api/account/2fa/passkeys/options": true,
+	"POST /api/account/2fa/passkeys":         true,
+	"DELETE /api/account/2fa/passkeys/{id}":  true,
 }
 
 // TestRouteTableAuthorization walks every route of the table and checks
@@ -128,7 +138,10 @@ func TestRouteTableAuthorization(t *testing.T) {
 			if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/agent/") &&
 				!map[string]bool{"/api/health": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true,
 					// Signing in through single sign-on, before any session.
-					"/api/auth/methods": true, "/api/oidc/login": true, "/api/oidc/callback": true}[path] {
+					"/api/auth/methods": true, "/api/oidc/login": true, "/api/oidc/callback": true,
+					// The second factor of a password sign-in, with the
+					// pending sign-in cookie the password gave.
+					"/api/login/2fa": true, "/api/login/2fa/passkey/options": true, "/api/login/2fa/passkey": true}[path] {
 				t.Errorf("%s: a UI API route must need a session", rt.pattern)
 			}
 			continue

@@ -212,12 +212,27 @@ type Session struct {
 	UserID    int64
 	CSRFToken string
 	ExpiresAt time.Time
+	// Method is how the session was opened: SessionPassword, SessionSSO,
+	// SessionSetup, or "" for a session opened before 0.5.0.
+	Method string
 }
+
+// How a session was opened.
+const (
+	SessionPassword = "password"
+	SessionSSO      = "sso"
+	SessionSetup    = "setup"
+)
 
 // CreateSession stores a session by the hash of its id.
 func (s *Store) CreateSession(ctx context.Context, idHash string, userID int64, csrf string, expires time.Time) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions (id_hash, user_id, csrf_token, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		idHash, userID, csrf, time.Now().Unix(), expires.Unix())
+	return s.CreateSessionVia(ctx, idHash, userID, csrf, "", expires)
+}
+
+// CreateSessionVia stores a session opened by method.
+func (s *Store) CreateSessionVia(ctx context.Context, idHash string, userID int64, csrf, method string, expires time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions (id_hash, user_id, csrf_token, created_at, expires_at, method) VALUES (?, ?, ?, ?, ?, ?)`,
+		idHash, userID, csrf, time.Now().Unix(), expires.Unix(), method)
 	return err
 }
 
@@ -225,8 +240,8 @@ func (s *Store) CreateSession(ctx context.Context, idHash string, userID int64, 
 func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, error) {
 	var sess Session
 	var exp int64
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id, csrf_token, expires_at FROM sessions WHERE id_hash = ? AND expires_at > ?`, idHash, time.Now().Unix()).
-		Scan(&sess.UserID, &sess.CSRFToken, &exp)
+	err := s.DB.QueryRowContext(ctx, `SELECT user_id, csrf_token, expires_at, method FROM sessions WHERE id_hash = ? AND expires_at > ?`, idHash, time.Now().Unix()).
+		Scan(&sess.UserID, &sess.CSRFToken, &exp, &sess.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
