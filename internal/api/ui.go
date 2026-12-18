@@ -177,9 +177,11 @@ type jobDTO struct {
 	FirstSeenAt         time.Time   `json:"first_seen_at"`
 	Removed             bool        `json:"removed"`
 	Check               *checkDTO   `json:"check,omitempty"`
-	MaxRuntimeMinutes   *int        `json:"max_runtime_minutes"`
-	SlowFactor          float64     `json:"slow_factor"`
-	SlowFactorIsDefault bool        `json:"slow_factor_is_default"`
+	// BadgeURL: the public status badge, when it is on (sessions only).
+	BadgeURL            string  `json:"badge_url,omitempty"`
+	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
+	SlowFactor          float64 `json:"slow_factor"`
+	SlowFactorIsDefault bool    `json:"slow_factor_is_default"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -280,6 +282,9 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	}
 	if j.IsPush() {
 		d.Check = s.checkInfo(r, j)
+	}
+	if sessionFrom(ctx) != nil {
+		d.BadgeURL = s.badgeURL(r, j)
 	}
 	return d
 }

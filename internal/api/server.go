@@ -41,6 +41,7 @@ type Server struct {
 	// Public endpoints: per client address, and per push check.
 	pingIPLimiter    *bucketLimiter
 	pingCheckLimiter *bucketLimiter
+	badgeLimiter     *bucketLimiter
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -63,6 +64,8 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		// 20 at once then 1 every 2 seconds per check.
 		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
 		pingCheckLimiter: newBucketLimiter(0.5, 20, 100000),
+		// Badges: 120 at once then 2 per second per address.
+		badgeLimiter: newBucketLimiter(2, 120, 100000),
 	}
 }
 
@@ -125,6 +128,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /ping/{uuid}", s.ping)
 	mux.HandleFunc("GET /ping/{uuid}/{action}", s.ping)
 	mux.HandleFunc("POST /ping/{uuid}/{action}", s.ping)
+
+	mux.HandleFunc("GET /badge/{file}", s.badge)
+	mux.Handle("POST /api/jobs/{id}/badge", s.authed(s.enableBadge))
+	mux.Handle("DELETE /api/jobs/{id}/badge", s.authed(s.disableBadge))
 
 	mux.HandleFunc("GET /metrics", s.metrics)
 
