@@ -1,6 +1,6 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
-// Discord, Slack, ntfy), push services (Telegram, Gotify, Matrix,
-// Pushover) and web push to browsers.
+// Discord, Slack, ntfy, Microsoft Teams, Mattermost), push services
+// (Telegram, Gotify, Matrix, Pushover) and web push to browsers.
 package notify
 
 import (
@@ -79,10 +79,20 @@ const (
 	TypeMatrix   = "matrix"
 	TypePushover = "pushover"
 	TypeWebPush  = "webpush"
+	// TypeTeams posts an Adaptive Card to a Teams Workflows webhook.
+	TypeTeams = "teams"
+	// TypeMattermost posts to a Mattermost incoming webhook.
+	TypeMattermost = "mattermost"
 )
 
 // Types lists every channel type.
-var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush}
+var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush,
+	TypeTeams, TypeMattermost}
+
+// SecretURL reports whether a channel type's whole URL is a secret (its
+// webhook URL lets anyone post): the API never shows it and keeps it when
+// an update leaves it out.
+func SecretURL(typ string) bool { return typ == TypeTeams || typ == TypeMattermost }
 
 // SecretKeys are config keys returned masked by the API (the values of
 // a webhook's headers are masked too, see MaskHeaders).
@@ -262,10 +272,15 @@ func Validate(c *store.Channel) error {
 				return fmt.Errorf("invalid address %q", addr)
 			}
 		}
-	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix:
+	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix, TypeTeams, TypeMattermost:
 		u, err := url.Parse(c.Config["url"])
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("url must be an http(s) URL")
+		}
+		if c.Type == TypeTeams || c.Type == TypeMattermost {
+			if err := validateChat(c, u); err != nil {
+				return err
+			}
 		}
 		if c.Type == TypeWebhook {
 			if err := validateWebhookBody(c); err != nil {
@@ -305,7 +320,7 @@ func Validate(c *store.Channel) error {
 			return err
 		}
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost")
 	}
 	return nil
 }
@@ -344,6 +359,8 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.do(req, c.Type)
 	case TypeWebPush:
 		return s.sendWebPush(ctx, c, m)
+	case TypeTeams, TypeMattermost:
+		return s.sendChat(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }

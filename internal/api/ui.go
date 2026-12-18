@@ -947,7 +947,7 @@ type channelBody struct {
 // apply copies the body into c. Values sent back masked, as the API
 // returned them, keep the stored ones: a secret field sent as the mask, a
 // webhook header whose value is the mask, or the URL sent exactly as
-// masked. A kept ntfy token is dropped when the URL now points to another
+// masked (or left out, for the types whose URL is a secret). A kept ntfy token is dropped when the URL now points to another
 // host, so it is never sent where it was not meant to go, kept header
 // values are refused then, and nothing kept is carried over when the type
 // changes.
@@ -990,6 +990,11 @@ func (b *channelBody) apply(c *store.Channel) error {
 			return errors.New("the URL contains a masked part: enter the full URL")
 		}
 		c.Config[k] = v
+	}
+	// A webhook URL that is a secret whole (Teams, Mattermost) is kept
+	// when an update leaves it out.
+	if old != nil && notify.SecretURL(c.Type) && c.Config["url"] == "" && old["url"] != "" {
+		c.Config["url"] = old["url"]
 	}
 	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
 		delete(c.Config, "token")
