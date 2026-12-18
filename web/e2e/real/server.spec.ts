@@ -7,6 +7,8 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const ADMIN = { email: 'admin@example.com', password: 'correct-horse-battery' }
+/** The token the first-run setup asks for (CRONCROW_SETUP_TOKEN in ../e2e/start-server.sh). */
+const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? 'croncrow-e2e-setup-token'
 
 interface FakeAgentModule {
   runFakeAgent: (options: { server: string; token: string; hostname?: string }) => Promise<{ hostname: string; accepted: number }>
@@ -33,6 +35,9 @@ test.afterAll(async () => {
 test('first setup creates the admin account', async () => {
   await page.goto('/')
   await expect(page).toHaveURL(/\/setup$/)
+  // The link the server prints in its log carries the token.
+  await page.goto(`/setup?token=${encodeURIComponent(SETUP_TOKEN)}`)
+  await expect(page.getByLabel('Setup token')).toHaveValue(SETUP_TOKEN)
   await page.getByLabel('Email').fill(ADMIN.email)
   await page.getByLabel('Password', { exact: true }).fill(ADMIN.password)
   await page.getByLabel('Confirm password').fill(ADMIN.password)
@@ -42,7 +47,8 @@ test('first setup creates the admin account', async () => {
 })
 
 test('sign out and sign in again', async () => {
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/login$/)
   await page.getByLabel('Email').fill(ADMIN.email)
   await page.getByLabel('Password').fill(ADMIN.password)
@@ -72,7 +78,8 @@ test('the jobs show up and can be filtered', async () => {
   await page.goto('/jobs')
   const main = page.getByRole('main')
   await expect(main.getByText('4 jobs')).toBeVisible()
-  await page.getByLabel('Status').selectOption('failing')
+  await main.getByRole('button', { name: /^Failing/ }).click()
+  await expect(page).toHaveURL(/status=failing/)
   await expect(main.getByText('1 job', { exact: true })).toBeVisible()
   await expect(main.getByRole('table').getByText('e2e-web-1').first()).toBeVisible()
 })
@@ -99,9 +106,9 @@ test('full tracking can be requested on the cron-log job', async () => {
 test('the overview shows the failure', async () => {
   await page.goto('/')
   const main = page.getByRole('main')
-  await expect(main.getByRole('link', { name: /Hosts online/ })).toContainText('1')
+  await expect(main.getByRole('region', { name: /1 job failing/ })).toContainText('4 jobs on 1 host')
   await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('backup')
-  await expect(main.getByRole('link', { name: /Failing/ })).toContainText('1')
+  await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText('e2e-web-1')
 })
 
 test('the host page lists its jobs', async () => {

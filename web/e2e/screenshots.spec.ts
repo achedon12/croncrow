@@ -1,15 +1,30 @@
-// Captures every page at phone and desktop sizes, in light and dark, against the
-// mock API. Skipped unless SCREENSHOTS=1 (`npm run screenshots`).
+// Captures every page at phone and desktop sizes against the mock API: the default
+// theme in light and dark, each other theme in one mode, and the overview in French
+// and German. Skipped unless SCREENSHOTS=1 (`npm run screenshots`).
+// SHOTS=crow-light,fjord-dark limits the variants; SHOT_SIZES=desktop the sizes.
 import { test, type Page } from '@playwright/test'
 
 test.skip(!process.env.SCREENSHOTS, 'set SCREENSHOTS=1 to capture screenshots')
-test.setTimeout(240_000)
+test.setTimeout(600_000)
+
+const SETUP_TOKEN = 'cc-setup-demo-4f7a9c'
+const ADMIN = { email: 'admin@example.com', password: 'correct-horse-battery' }
 
 const SIZES = [
   { name: 'mobile', width: 375, height: 812 },
-  { name: 'desktop', width: 1280, height: 800 },
-]
-const THEMES = ['light', 'dark'] as const
+  { name: 'desktop', width: 1440, height: 900 },
+].filter((size) => !process.env.SHOT_SIZES || process.env.SHOT_SIZES.split(',').includes(size.name))
+
+const VARIANTS = [
+  { theme: 'crow', mode: 'light' },
+  { theme: 'crow', mode: 'dark' },
+  { theme: 'fjord', mode: 'dark' },
+  { theme: 'forest', mode: 'light' },
+  { theme: 'dusk', mode: 'dark' },
+  { theme: 'mono', mode: 'light' },
+].filter(({ theme, mode }) => !process.env.SHOTS || process.env.SHOTS.split(',').includes(`${theme}-${mode}`))
+
+const desktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024
 
 const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<void> }[] = [
   { name: 'overview', path: '/' },
@@ -27,16 +42,32 @@ const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<voi
       await page.getByRole('button', { name: 'Enable Full Tracking' }).click()
     },
   },
+  {
+    name: 'log-fullscreen',
+    path: '/jobs/2',
+    prepare: async (page) => {
+      await page.getByLabel('Search output').fill('sitemap')
+      await page.getByRole('button', { name: 'Full screen' }).click()
+    },
+  },
   { name: 'alerts', path: '/alerts' },
   { name: 'notifications', path: '/notifications' },
   {
     name: 'notification-form',
     path: '/notifications',
     prepare: async (page) => {
-      await page.getByRole('button', { name: 'Add Channel' }).click()
+      await page.getByRole('button', { name: 'Edit #infra-alerts' }).click()
     },
   },
   { name: 'agents', path: '/agents' },
+  {
+    name: 'agents-create',
+    path: '/agents?create=1',
+    prepare: async (page) => {
+      await page.getByRole('dialog').getByLabel('Name').fill('Staging servers')
+      await page.getByRole('dialog').getByRole('radio', { name: 'Several servers' }).click()
+    },
+  },
   {
     name: 'agents-created',
     path: '/agents',
@@ -48,44 +79,107 @@ const PAGES: { name: string; path: string; prepare?: (page: Page) => Promise<voi
     },
   },
   { name: 'settings', path: '/settings' },
+  { name: 'settings-server', path: '/settings?tab=server' },
   { name: 'not-found', path: '/missing' },
   {
-    name: 'drawer',
+    name: 'palette',
     path: '/',
     prepare: async (page) => {
-      if ((page.viewportSize()?.width ?? 0) < 1024) await page.getByRole('button', { name: 'Open menu' }).click()
+      await page.keyboard.press('ControlOrMeta+k')
+      await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('db')
+      await page.waitForTimeout(400)
+    },
+  },
+  {
+    name: 'menu',
+    path: '/',
+    prepare: async (page) => {
+      if (desktop(page)) await page.getByRole('button', { name: 'Account menu' }).click()
+      else await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'More' }).click()
     },
   },
 ]
 
+/**
+ * A full-page capture with the viewport stretched to the whole page, so fixed
+ * parts (sidebar, bottom bar) sit where they would at the end of a scroll.
+ */
+async function capture(page: Page, path: string, fullPage = true) {
+  if (!fullPage) {
+    await page.screenshot({ path })
+    return
+  }
+  const size = page.viewportSize()!
+  const height = await page.evaluate(() => document.documentElement.scrollHeight)
+  if (height > size.height) {
+    await page.setViewportSize({ width: size.width, height })
+    await page.waitForTimeout(150)
+  }
+  await page.screenshot({ path })
+  await page.setViewportSize(size)
+}
+
+async function settle(page: Page) {
+  await page.getByRole('heading', { level: 1 }).first().waitFor()
+  await page.waitForLoadState('networkidle')
+  await page.waitForTimeout(200)
+}
+
+/** A fresh mock server, set up through the setup page with the token from the "log". */
+async function setUp(page: Page, shot?: string) {
+  await page.goto('/login')
+  await page.evaluate(() => localStorage.clear())
+  await page.goto(`/setup?token=${SETUP_TOKEN}`)
+  await page.getByLabel('Email').fill(ADMIN.email)
+  await page.getByLabel('Password', { exact: true }).fill(ADMIN.password)
+  await page.getByLabel('Confirm password').fill(ADMIN.password)
+  if (shot) await capture(page, shot)
+  await page.getByRole('button', { name: 'Create Account' }).click()
+  await page.getByRole('heading', { level: 1 }).waitFor()
+}
+
+async function appearance(page: Page, theme: string, mode: string, locale = 'en') {
+  await page.evaluate(
+    ([t, m, l]) => {
+      localStorage.setItem('croncrow.theme', t!)
+      localStorage.setItem('croncrow.mode', m!)
+      localStorage.setItem('croncrow.locale', l!)
+    },
+    [theme, mode, locale],
+  )
+}
+
 for (const size of SIZES) {
-  for (const theme of THEMES) {
-    test(`${size.name} ${theme}`, async ({ page }) => {
+  for (const { theme, mode } of VARIANTS) {
+    test(`${size.name} ${theme} ${mode}`, async ({ page }) => {
+      const prefix = `e2e/screenshots/${size.name}-${theme}-${mode}`
       await page.setViewportSize({ width: size.width, height: size.height })
-      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await page.goto('/login')
-      await page.evaluate(() => localStorage.clear())
-      await page.goto('/setup')
-      await page.getByLabel('Email').fill('admin@example.com')
-      await page.getByLabel('Password', { exact: true }).fill('correct-horse-battery')
-      await page.getByLabel('Confirm password').fill('correct-horse-battery')
-      await page.screenshot({ path: `e2e/screenshots/${size.name}-${theme}-setup.png`, fullPage: true })
+      await page.emulateMedia({ colorScheme: mode as 'light' | 'dark', reducedMotion: 'reduce' })
+      await setUp(page)
+      await appearance(page, theme, mode)
+      // The setup page in this appearance, on a fresh install.
+      await page.evaluate(() => {
+        const state = JSON.parse(localStorage.getItem('croncrow.mock') ?? '{}') as Record<string, unknown>
+        localStorage.setItem('croncrow.mock', JSON.stringify({ ...state, setupDone: false, signedIn: false }))
+      })
+      await page.goto(`/setup?token=${SETUP_TOKEN}`)
+      await page.getByLabel('Email').fill(ADMIN.email)
+      await page.getByLabel('Password', { exact: true }).fill(ADMIN.password)
+      await page.getByLabel('Confirm password').fill(ADMIN.password)
+      await capture(page, `${prefix}-setup.png`)
       await page.getByRole('button', { name: 'Create Account' }).click()
       await page.getByRole('heading', { level: 1 }).waitFor()
 
       for (const entry of PAGES) {
         await page.goto(entry.path)
-        await page.getByRole('heading', { level: 1 }).first().waitFor()
-        await page.waitForLoadState('networkidle')
-        await page.waitForTimeout(150)
+        await settle(page)
         if (entry.prepare) {
           await entry.prepare(page)
-          await page.waitForTimeout(250)
+          await page.waitForTimeout(300)
         }
-        await page.screenshot({ path: `e2e/screenshots/${size.name}-${theme}-${entry.name}.png`, fullPage: !entry.prepare })
+        await capture(page, `${prefix}-${entry.name}.png`, !entry.prepare)
       }
 
-      await page.getByRole('main').waitFor()
       // Sign out in the mock data only, keeping the account.
       await page.evaluate(() => {
         const state = JSON.parse(localStorage.getItem('croncrow.mock') ?? '{}') as { signedIn?: boolean }
@@ -93,8 +187,26 @@ for (const size of SIZES) {
       })
       await page.goto('/login')
       await page.getByRole('heading', { level: 1 }).waitFor()
-      await page.screenshot({ path: `e2e/screenshots/${size.name}-${theme}-login.png`, fullPage: true })
+      await capture(page, `${prefix}-login.png`)
     })
   }
-}
 
+  test(`${size.name} overview in French and German`, async ({ page }) => {
+    await page.setViewportSize({ width: size.width, height: size.height })
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+    await page.goto('/login')
+    await setUp(page)
+    for (const locale of ['fr', 'de']) {
+      await appearance(page, 'crow', 'light', locale)
+      for (const [name, path] of [
+        ['overview', '/'],
+        ['jobs', '/jobs'],
+        ['job', '/jobs/2'],
+      ] as const) {
+        await page.goto(path)
+        await settle(page)
+        await capture(page, `e2e/screenshots/${size.name}-${locale}-${name}.png`)
+      }
+    }
+  })
+}

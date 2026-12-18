@@ -1,11 +1,16 @@
 import { expect, test } from '@playwright/test'
-import { ADMIN, useReadyMock } from './helpers'
+import { ADMIN, SETUP_TOKEN, useReadyMock } from './helpers'
 
 test.describe('against the mock API', () => {
   test('first setup, then sign out and sign in again', async ({ page }) => {
     await page.goto('/')
     await expect(page).toHaveURL(/\/setup$/)
     await expect(page.getByRole('heading', { name: 'Welcome to Croncrow' })).toBeVisible()
+
+    // The link printed in the server log carries the token; it leaves the address bar once read.
+    await page.goto(`/setup?token=${SETUP_TOKEN}`)
+    await expect(page.getByLabel('Setup token')).toHaveValue(SETUP_TOKEN)
+    await expect(page).toHaveURL(/\/setup$/)
 
     await page.getByLabel('Email').fill(ADMIN.email)
     await page.getByLabel('Password', { exact: true }).fill('short')
@@ -18,7 +23,8 @@ test.describe('against the mock API', () => {
     await page.getByRole('button', { name: 'Create Account' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
 
-    await page.getByRole('button', { name: 'Sign out' }).click()
+    await page.getByRole('button', { name: 'Account menu' }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
     await expect(page).toHaveURL(/\/login$/)
 
     await page.getByLabel('Email').fill(ADMIN.email)
@@ -35,7 +41,8 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/')
     const main = page.getByRole('main')
-    await expect(main.getByRole('link', { name: /Hosts online/ })).toContainText('3')
+    await expect(main.getByRole('region', { name: /2 jobs failing/ })).toContainText('25 jobs on 4 hosts')
+    await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText(/\d+ runs/)
     await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('sitemap-generate.sh')
     await expect(main.getByRole('region', { name: 'Missed runs' })).toContainText('vacuumdb')
     await expect(main.getByRole('region', { name: 'Offline hosts' })).toContainText('pi-garage')
@@ -47,7 +54,7 @@ test.describe('against the mock API', () => {
     const main = page.getByRole('main')
     await expect(main.getByText('25 jobs')).toBeVisible()
 
-    await page.getByLabel('Status').selectOption('failing')
+    await main.getByRole('button', { name: /^Failing/ }).click()
     await expect(page).toHaveURL(/status=failing/)
     await expect(main.getByText('2 jobs')).toBeVisible()
     await expect(main.getByRole('link', { name: 'artisan schedule:run' })).toHaveCount(0)
@@ -109,49 +116,90 @@ test.describe('against the mock API', () => {
     await form.getByRole('button', { name: 'Create Token' }).click()
     await expect(form.getByText('Required.')).toBeVisible()
     await form.getByLabel('Name').fill('Staging')
+    await form.getByRole('radio', { name: 'Several servers' }).click()
+    await form.getByLabel('Number of servers').fill('4')
     await form.getByLabel('Expires').selectOption('168')
     await form.getByRole('button', { name: 'Create Token' }).click()
 
     const created = page.getByRole('dialog', { name: 'Token created' })
-    await expect(created.getByTestId('install-command')).toContainText('--token ccen_')
-    await created.getByRole('button', { name: 'Copy' }).nth(1).click()
+    await expect(created.getByTestId('install-command')).toContainText("| sudo CRONCROW_TOKEN='ccen_")
+    await created.getByRole('button', { name: 'Copy' }).first().click()
     await expect(created.getByRole('button', { name: 'Copied' })).toBeVisible()
     const clip = await page.evaluate(() => navigator.clipboard.readText())
-    expect(clip).toContain('install.sh')
+    expect(clip).toMatch(/^curl -fsSL '.*\/install\.sh' \| sudo CRONCROW_TOKEN='ccen_\w+' sh$/)
     await created.getByRole('button', { name: 'Done' }).click()
     await expect(page.getByRole('main')).toContainText('Staging')
+    await expect(page.getByRole('main')).toContainText('0 of 4')
   })
 
-  test('navigate with the drawer on a phone', async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 812 })
+  test('navigate with the bottom bar and the More sheet on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 760 })
     await useReadyMock(page)
     await page.goto('/')
-    await expect(page.getByRole('complementary')).toBeHidden()
-    await page.getByRole('button', { name: 'Open menu' }).click()
-    const drawer = page.getByRole('dialog', { name: 'Main' })
-    await expect(drawer).toBeVisible()
-    await drawer.getByRole('link', { name: 'Hosts' }).click()
-    await expect(drawer).toBeHidden()
+    await expect(page.getByRole('complementary', { name: 'Sidebar' })).toBeHidden()
+    const bar = page.getByRole('navigation', { name: 'Main' })
+    await bar.getByRole('link', { name: 'Hosts' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Hosts' })).toBeVisible()
-    const width = await page.evaluate(() => document.documentElement.scrollWidth)
-    expect(width).toBeLessThanOrEqual(375)
 
-    await page.getByRole('button', { name: 'Open menu' }).click()
-    await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: 'Main' })).toBeHidden()
+    await bar.getByRole('button', { name: 'More' }).click()
+    const more = page.getByRole('dialog', { name: 'More' })
+    await expect(more).toBeVisible()
+    await more.getByRole('link', { name: 'Agents' }).click()
+    await expect(more).toBeHidden()
+    await expect(page.getByRole('heading', { level: 1, name: 'Agents' })).toBeVisible()
+
+    for (const path of ['/', '/jobs', '/jobs/2', '/hosts/2', '/alerts', '/notifications', '/agents', '/settings']) {
+      await page.goto(path)
+      await page.getByRole('heading', { level: 1 }).first().waitFor()
+      await page.waitForLoadState('networkidle')
+      const width = await page.evaluate(() => document.documentElement.scrollWidth)
+      expect(width, path).toBeLessThanOrEqual(360)
+    }
   })
 
-  test('language and theme switchers persist', async ({ page }) => {
+  test('the setup and sign-in pages fit a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 760 })
+    await page.goto(`/setup?token=${SETUP_TOKEN}`)
+    await page.getByRole('heading', { level: 1 }).waitFor()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+    await page.goto('/login')
+    await page.getByRole('heading', { level: 1 }).waitFor()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+  })
+
+  test('the command palette opens with the keyboard and jumps to a job', async ({ page }) => {
     await useReadyMock(page)
     await page.goto('/')
-    await page.getByRole('complementary').getByLabel('Language').selectOption('fr')
-    await expect(page.getByRole('heading', { level: 1, name: 'Vue d’ensemble' })).toBeVisible()
-    await page.getByRole('complementary').getByRole('radio', { name: 'Sombre' }).click()
-    await expect(page.locator('html')).toHaveClass(/dark/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
+    await page.keyboard.press('ControlOrMeta+k')
+    const palette = page.getByRole('dialog', { name: 'Command palette' })
+    await expect(palette).toBeVisible()
+    await palette.getByRole('combobox').fill('pg-dump')
+    await expect(palette.getByRole('option', { name: /pg-dump-s3\.timer/ })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { level: 1, name: 'pg-dump-s3.timer' })).toBeVisible()
+  })
+
+  test('theme, mode and language persist without a flash', async ({ page }) => {
+    await useReadyMock(page)
+    await page.goto('/settings')
+    await page.getByRole('radio', { name: /Fjord/ }).click()
+    await page.getByRole('radio', { name: 'Dark' }).click()
+    await page.getByRole('combobox', { name: 'Language' }).selectOption('fr')
+    await expect(page.getByRole('heading', { level: 1, name: 'Paramètres' })).toBeVisible()
+    const html = page.locator('html')
+    await expect(html).toHaveAttribute('data-theme', 'fjord')
+    await expect(html).toHaveAttribute('data-mode', 'dark')
+
+    // theme-init.js sets everything before the app runs.
+    await page.route('**/src/main.tsx', (route) => route.abort())
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: 'Vue d’ensemble' })).toBeVisible()
-    await expect(page.locator('html')).toHaveClass(/dark/)
-    await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
+    await expect(html).toHaveAttribute('data-theme', 'fjord')
+    await expect(html).toHaveAttribute('data-mode', 'dark')
+    await expect(html).toHaveAttribute('lang', 'fr')
+    await page.unroute('**/src/main.tsx')
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: 'Paramètres' })).toBeVisible()
   })
 
   test('unknown pages show a 404', async ({ page }) => {
