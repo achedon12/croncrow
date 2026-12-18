@@ -208,6 +208,7 @@ export const fr: Record<MessageKey, string> = {
   'job.exit': 'Code {code}',
   'job.duration': 'Durée',
   'job.started': 'Début',
+  'job.scheduledAt': 'Prévue à',
   'job.ended': 'Fin',
   'job.exitCode': 'Code de sortie',
   'job.recordedBy': 'Enregistrée par',

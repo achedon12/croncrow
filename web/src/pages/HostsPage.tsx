@@ -36,19 +36,19 @@ function HostTable({ hosts }: { hosts: Host[] }) {
     <table className="hidden w-full text-left text-sm md:table">
       <thead className="border-b border-line text-xs font-medium uppercase tracking-wide text-muted">
         <tr>
-          <th scope="col" className="px-5 py-3 font-medium">
+          <th scope="col" className="w-[36%] px-5 py-3 font-medium">
             {t('hosts.hostname')}
           </th>
-          <th scope="col" className="px-3 py-3 font-medium">
+          <th scope="col" className="w-32 px-3 py-3 font-medium">
             {t('hosts.status')}
           </th>
           <th scope="col" className="px-3 py-3 font-medium">
             {t('hosts.jobs')}
           </th>
-          <th scope="col" className="px-3 py-3 font-medium">
+          <th scope="col" className="w-24 px-3 py-3 font-medium">
             {t('hosts.agent')}
           </th>
-          <th scope="col" className="px-5 py-3 text-right font-medium">
+          <th scope="col" className="w-36 px-5 py-3 text-right font-medium">
             {t('hosts.lastSeen')}
           </th>
         </tr>

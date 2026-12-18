@@ -206,6 +206,7 @@ export const en = {
   'job.exit': 'Exit {code}',
   'job.duration': 'Duration',
   'job.started': 'Started',
+  'job.scheduledAt': 'Scheduled',
   'job.ended': 'Ended',
   'job.exitCode': 'Exit code',
   'job.recordedBy': 'Recorded by',

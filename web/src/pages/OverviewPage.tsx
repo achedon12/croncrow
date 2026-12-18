@@ -7,11 +7,10 @@ import { useFormat } from '../lib/useFormat'
 import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
 import type { MessageKey } from '../i18n/en'
-import type { JobStatus, Overview } from '../lib/types'
+import type { JobStatus, JobType, Overview } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Section } from '../components/ui/Card'
-import { TypeBadge } from '../components/ui/Badge'
-import { JOB_STATUS, RUN_STATUS, toneText } from '../components/ui/status'
+import { JOB_STATUS, RUN_STATUS, TYPE_ICON, toneText } from '../components/ui/status'
 import { EmptyState, ErrorState } from '../components/ui/States'
 import { Skeleton, SkeletonRows, LoadingRegion } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
@@ -126,11 +125,7 @@ function RecentFailures({ data }: { data: Overview }) {
                 >
                   {run.job.label}
                 </Link>
-                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                  <span className="truncate">{run.job.hostname}</span>
-                  <span aria-hidden="true">·</span>
-                  <TypeBadge type={run.job.type} className="h-5 border-0 px-0" />
-                </p>
+                <JobMeta hostname={run.job.hostname} type={run.job.type} />
               </div>
               <div className="shrink-0 text-right">
                 <RelativeTime value={run.started_at} className="block text-sm text-muted" />
@@ -143,6 +138,22 @@ function RecentFailures({ data }: { data: Overview }) {
         </ul>
       )}
     </Section>
+  )
+}
+
+/** Host and job type on one line; the type gives way first on narrow screens. */
+function JobMeta({ hostname, type }: { hostname: string; type: JobType }) {
+  const { t } = useI18n()
+  const TypeIcon = TYPE_ICON[type]
+  return (
+    <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-muted">
+      <span className="max-w-[60%] shrink-0 truncate" translate="no">
+        {hostname}
+      </span>
+      <span aria-hidden="true">·</span>
+      <TypeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="min-w-0 truncate">{t(`type.${type}`)}</span>
+    </p>
   )
 }
 
@@ -165,9 +176,8 @@ function MissedRuns({ data }: { data: Overview }) {
                 >
                   {job.label}
                 </Link>
-                <p className="mt-0.5 truncate text-sm text-muted">{job.hostname}</p>
+                <JobMeta hostname={job.hostname} type={job.type} />
               </div>
-              <TypeBadge type={job.type} />
             </ListRow>
           ))}
         </ul>

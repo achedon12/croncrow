@@ -57,8 +57,24 @@ function RunRow({ run, selected, onSelect }: { run: Run; selected: boolean; onSe
 function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
   const { t } = useI18n()
   const f = useFormat()
+  const time = (value: string) => (
+    <time dateTime={value} title={f.dateTime(value)}>
+      {f.preciseDateTime(value)}
+    </time>
+  )
+  if (run.status === 'missed') {
+    // A run that never started has only its slot.
+    return (
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3" title={timezone}>
+        <div className="min-w-0">
+          <dt className="text-xs text-muted">{t('job.scheduledAt')}</dt>
+          <dd className="mt-0.5 truncate text-fg tabular-nums">{time(run.scheduled_at ?? run.started_at)}</dd>
+        </div>
+      </dl>
+    )
+  }
   const items: [string, React.ReactNode][] = [
-    [t('job.started'), <time dateTime={run.started_at} title={f.dateTime(run.started_at)}>{f.preciseDateTime(run.started_at)}</time>],
+    [t('job.started'), time(run.started_at)],
     [t('job.ended'), run.ended_at ? <time dateTime={run.ended_at} title={f.dateTime(run.ended_at)}>{f.preciseDateTime(run.ended_at)}</time> : '—'],
     [t('job.duration'), f.duration(run.duration_ms)],
     [

@@ -6,6 +6,7 @@ import { api } from '../lib/api'
 import { errorMessage, isNotFound } from '../lib/errors'
 import { useHost } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
+import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
 import type { HostDetail } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
@@ -19,11 +20,18 @@ import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
 import { JobList } from '../components/JobList'
 
-function Info({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
+function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
-    <div className="min-w-0">
+    // Wide values (the OS name) take the full row on phones and wrap instead of being cut.
+    <div className={cn('min-w-0', wide && 'col-span-2 sm:col-span-1')}>
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className={mono ? 'mt-0.5 truncate font-mono text-[0.8125rem] text-fg' : 'mt-0.5 truncate text-sm text-fg'}>
+      <dd
+        className={cn(
+          'mt-0.5 text-fg',
+          mono ? 'font-mono text-[0.8125rem]' : 'text-sm',
+          wide ? 'break-words' : 'truncate',
+        )}
+      >
         {children}
       </dd>
     </div>
@@ -36,7 +44,7 @@ function HostInfo({ host }: { host: HostDetail }) {
     <Card className="p-4 sm:p-5">
       <h2 className="sr-only">{t('host.details')}</h2>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
-        <Info label={t('host.os')}>{host.os || '—'}</Info>
+        <Info label={t('host.os')} wide>{host.os || '—'}</Info>
         <Info label={t('host.kernel')} mono>
           {host.kernel || '—'}
         </Info>

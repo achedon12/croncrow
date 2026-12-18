@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { Archive, CalendarClock, FileSearch, ServerOff } from 'lucide-react'
 import { useHosts, useJob } from '../../lib/queries'
@@ -17,6 +17,7 @@ import { CopyButton } from '../../components/ui/CopyButton'
 import { ButtonLink } from '../../components/ui/Button'
 import { useScheduleText } from '../../lib/useScheduleText'
 import { TrackingCard } from './TrackingCard'
+import { cn } from '../../lib/cn'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 
@@ -24,11 +25,27 @@ function sourceLocation(job: JobDetail) {
   return job.line ? `${job.source}:${job.line}` : job.source
 }
 
-function Detail({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
+/** A path that may wrap after each slash; <wbr> keeps copied text unchanged. */
+function PathText({ path }: { path: string }) {
+  const parts = path.split('/')
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {part}
+      {i < parts.length - 1 ? (
+        <>
+          /<wbr />
+        </>
+      ) : null}
+    </Fragment>
+  ))
+}
+
+function Detail({ label, children, mono, className }: { label: string; children: ReactNode; mono?: boolean; className?: string }) {
   return (
-    <div className="min-w-0">
+    <div className={cn('min-w-0', className)}>
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className={mono ? 'mt-0.5 break-all font-mono text-[0.8125rem] text-fg' : 'mt-0.5 truncate text-sm text-fg'} translate={mono ? 'no' : undefined}>
+      {/* Paths and unit names wrap at slashes and dashes, and only mid-word when nothing else fits. */}
+      <dd className={mono ? 'mt-0.5 wrap-break-word font-mono text-[0.8125rem] text-fg' : 'mt-0.5 truncate text-sm text-fg'} translate={mono ? 'no' : undefined}>
         {children}
       </dd>
     </div>
@@ -60,18 +77,16 @@ function CommandCard({ job }: { job: JobDetail }) {
           <Detail label={t('job.user')} mono>
             {job.user || '—'}
           </Detail>
-          <div className="col-span-2 min-w-0">
-            <Detail label={t('job.source')} mono>
-              {sourceLocation(job)}
-            </Detail>
-          </div>
+          <Detail label={t('job.source')} mono className="col-span-2">
+            <PathText path={sourceLocation(job)} />
+          </Detail>
           {job.unit ? (
-            <Detail label={t('job.unit')} mono>
+            <Detail label={t('job.unit')} mono className="sm:col-span-2">
               {job.unit}
             </Detail>
           ) : null}
           {job.service ? (
-            <Detail label={t('job.service')} mono>
+            <Detail label={t('job.service')} mono className="sm:col-span-2">
               {job.service}
             </Detail>
           ) : null}
