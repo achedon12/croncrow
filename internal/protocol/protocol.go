@@ -1,0 +1,147 @@
+// Package protocol defines the JSON messages exchanged between
+// croncrow-agent and the server on /api/agent/v1.
+package protocol
+
+import "time"
+
+// APIPrefix is the base path of the agent API.
+const APIPrefix = "/api/agent/v1"
+
+// Job types.
+const (
+	JobCron     = "cron"      // a crontab line (/etc/crontab, cron.d, user crontabs)
+	JobAnacron  = "anacron"   // an /etc/anacrontab entry
+	JobRunParts = "run-parts" // a script in /etc/cron.{hourly,daily,weekly,monthly}
+	JobTimer    = "timer"     // a systemd timer and the service it activates
+)
+
+// Run sources.
+const (
+	SourceWrapper = "wrapper"  // croncrow-agent run (full tracking)
+	SourceJournal = "journal"  // systemd unit lifecycle from journald
+	SourceCronLog = "cron-log" // cron daemon start lines (journal or syslog)
+)
+
+// Instruction types.
+const (
+	InstructionFullTracking = "full_tracking"
+)
+
+// MaxOutputBytes is the default cap for captured output per run.
+const MaxOutputBytes = 256 * 1024
+
+// RegisterRequest is sent once with an enrollment token.
+type RegisterRequest struct {
+	Token    string   `json:"token"`
+	Hostname string   `json:"hostname"`
+	Host     HostInfo `json:"host"`
+}
+
+// RegisterResponse carries the agent's own API key (shown only once).
+type RegisterResponse struct {
+	AgentID           int64  `json:"agent_id"`
+	APIKey            string `json:"api_key"`
+	HeartbeatInterval int    `json:"heartbeat_interval"`
+}
+
+// HostInfo describes the machine the agent runs on.
+type HostInfo struct {
+	Hostname          string `json:"hostname"`
+	OS                string `json:"os"`
+	Kernel            string `json:"kernel"`
+	Arch              string `json:"arch"`
+	Timezone          string `json:"timezone"`
+	AgentVersion      string `json:"agent_version"`
+	LogSource         string `json:"log_source"`
+	AllowCrontabEdits bool   `json:"allow_crontab_edits"`
+}
+
+// HeartbeatRequest is sent every interval.
+type HeartbeatRequest struct {
+	Host HostInfo `json:"host"`
+	// SpoolSize is the number of events waiting on disk.
+	SpoolSize int `json:"spool_size"`
+}
+
+// HeartbeatResponse returns pending instructions.
+type HeartbeatResponse struct {
+	HeartbeatInterval int           `json:"heartbeat_interval"`
+	Instructions      []Instruction `json:"instructions"`
+}
+
+// Instruction is an action the server asks the agent to perform.
+type Instruction struct {
+	ID      int64  `json:"id"`
+	Type    string `json:"type"`
+	JobKey  string `json:"job_key"`
+	Enabled bool   `json:"enabled"`
+}
+
+// InstructionResult reports the outcome of an instruction.
+type InstructionResult struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// Inventory is the full list of jobs found on the host.
+type Inventory struct {
+	Host HostInfo `json:"host"`
+	Jobs []Job    `json:"jobs"`
+}
+
+// Job is one scheduled job discovered on a host.
+type Job struct {
+	// Key is stable for a given job on a host (hash of its definition, or
+	// the id carried by the full-tracking wrapper).
+	Key  string `json:"key"`
+	Type string `json:"type"`
+	// Source is the file (crontab, cron.d file, anacrontab, folder) or the
+	// timer unit the job comes from.
+	Source string `json:"source"`
+	Line   int    `json:"line,omitempty"`
+	User   string `json:"user,omitempty"`
+	// Schedule: cron expression or @macro for cron jobs; anacron period;
+	// OnCalendar / monotonic specs joined by "; " for timers.
+	Schedule string `json:"schedule"`
+	// Timezone set by CRON_TZ / TZ in the crontab, empty for the host zone.
+	Timezone    string     `json:"timezone,omitempty"`
+	Command     string     `json:"command"`
+	Unit        string     `json:"unit,omitempty"`    // timer unit
+	Service     string     `json:"service,omitempty"` // activated service
+	Description string     `json:"description,omitempty"`
+	NextRunAt   *time.Time `json:"next_run_at,omitempty"`
+	LastRunAt   *time.Time `json:"last_run_at,omitempty"`
+	// FullTracking is true when the line is wrapped by croncrow-agent run.
+	FullTracking bool `json:"full_tracking"`
+	// Trackable is true when full tracking can be switched on (cron lines).
+	Trackable bool `json:"trackable"`
+}
+
+// EventsRequest carries a batch of run updates.
+type EventsRequest struct {
+	Runs []RunEvent `json:"runs"`
+}
+
+// EventsResponse reports how many runs were accepted.
+type EventsResponse struct {
+	Accepted int `json:"accepted"`
+	Ignored  int `json:"ignored"`
+}
+
+// RunEvent creates or updates a run. Fields left empty are not changed;
+// Output is appended to what was already received for the same RunID.
+type RunEvent struct {
+	RunID           string     `json:"run_id"`
+	JobKey          string     `json:"job_key"`
+	Source          string     `json:"source"`
+	StartedAt       time.Time  `json:"started_at"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	ExitCode        *int       `json:"exit_code,omitempty"`
+	Output          string     `json:"output,omitempty"`
+	OutputTruncated bool       `json:"output_truncated,omitempty"`
+}
+
+// ErrorResponse is returned with any non-2xx status.
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
