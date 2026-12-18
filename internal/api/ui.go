@@ -872,8 +872,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		v := strings.TrimRight(strings.TrimSpace(*b.PublicURL), "/")
 		if v != "" {
 			u, err := url.Parse(v)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-				writeError(w, http.StatusBadRequest, "public_url must be an http(s) URL")
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || !SafeURL(v) {
+				writeError(w, http.StatusBadRequest, "public_url must be an http(s) URL made of letters, digits and . - _ ~ : / % only")
 				return
 			}
 		}

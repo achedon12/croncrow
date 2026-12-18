@@ -960,6 +960,36 @@ func TestAgentStringsAreCleaned(t *testing.T) {
 	}
 }
 
+func TestURLsWrittenIntoScriptsAreSafe(t *testing.T) {
+	for _, u := range []string{"https://cron.example.com", "http://10.0.0.5:8080/croncrow", "https://[2001:db8::1]:8443", "https://github.com/achedon12/croncrow/releases"} {
+		if !SafeURL(u) {
+			t.Errorf("%s refused", u)
+		}
+	}
+	for _, u := range []string{"https://x.example/$(id)", "https://x.example/a\"b", "https://x.example/`id`", "https://x.example/a;b", "https://x.example/a b", "https://x.example/'", "ftp://x.example"} {
+		if SafeURL(u) {
+			t.Errorf("%s accepted", u)
+		}
+	}
+	env := func(k, v string) func(string) string {
+		return func(key string) string {
+			if key == k {
+				return v
+			}
+			return ""
+		}
+	}
+	if _, err := ConfigFromEnv(env("CRONCROW_AGENT_DOWNLOAD_URL", `https://evil.example/"$(id)"`)); err == nil {
+		t.Error("unsafe download URL accepted")
+	}
+	if _, err := ConfigFromEnv(env("CRONCROW_PUBLIC_URL", "https://cron.example.com/a'b")); err == nil {
+		t.Error("unsafe public URL accepted")
+	}
+	e := newEnv(t)
+	e.setup()
+	expect(t, e.do("PUT", "/api/settings", map[string]any{"public_url": "https://cron.example.com/$(reboot)"}), 400)
+}
+
 func TestChannelURLsAreMasked(t *testing.T) {
 	cases := []struct{ typ, in, want string }{
 		{"discord", "https://discord.com/api/webhooks/1234/AbCdEf-token", "https://discord.com/api/webhooks/1234/" + secretMask},

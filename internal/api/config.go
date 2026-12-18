@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -119,9 +120,13 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("CRONCROW_SETUP_TOKEN must be at least %d characters long", minSetupTokenLength)
 	}
 	if c.PublicURL != "" {
-		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return nil, fmt.Errorf("CRONCROW_PUBLIC_URL must be an http(s) URL")
+		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.PublicURL) {
+			return nil, fmt.Errorf("CRONCROW_PUBLIC_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
 		}
+	}
+	// Written into the install script, between double quotes.
+	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {
+		return nil, fmt.Errorf("CRONCROW_AGENT_DOWNLOAD_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
 	}
 	return c, nil
 }
@@ -144,3 +149,11 @@ func intVar(getenv func(string) string, key string, def, min, max int) (int, err
 	}
 	return n, nil
 }
+
+// safeURL matches URLs that are safe anywhere a shell or a script may see
+// them, quoted or not: no quote, space, $, backquote, backslash, ;, &, |,
+// parenthesis or other character a shell treats specially.
+var safeURL = regexp.MustCompile(`^https?://[A-Za-z0-9._~:/%\[\]-]+$`)
+
+// SafeURL reports whether u only uses the characters safeURL allows.
+func SafeURL(u string) bool { return safeURL.MatchString(u) }

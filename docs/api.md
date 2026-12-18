@@ -335,7 +335,7 @@ The server is configured with environment variables.
 | `CRONCROW_ADDR` | `:8080` | Listen address. |
 | `CRONCROW_DATA_DIR` | `/data` | Directory of the SQLite database (`croncrow.db`). |
 | `CRONCROW_SETUP_TOKEN` | random | Token required by the first-run setup (16 characters or more). Without it, a random token is generated at every start while no admin exists, printed with the setup address and written to `<data dir>/setup-token`. |
-| `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). |
+| `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). Letters, digits and `. - _ ~ : / %` only (also for the setting). |
 | `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
 | `CRONCROW_DEFAULT_GRACE_MINUTES` | `5` | Default grace period before a run is missed (setting `default_grace_minutes`). |
 | `CRONCROW_HEARTBEAT_INTERVAL` | `60` | Seconds between agent heartbeats, sent to agents. |
@@ -348,7 +348,7 @@ The server is configured with environment variables.
 | `CRONCROW_SECURE_COOKIES` | `auto` | `auto` (Secure when the request is HTTPS), `true` or `false`. |
 | `CRONCROW_TRUSTED_PROXIES` | (none) | Addresses or CIDR ranges of reverse proxies, comma-separated (e.g. `172.16.0.0/12`). Only requests coming straight from one of them have `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` read; the client address is the rightmost `X-Forwarded-For` entry that is not a trusted proxy. Empty: the headers are ignored. (`CRONCROW_TRUST_PROXY` is no longer accepted: the server refuses to start with it.) |
 | `CRONCROW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
-| `CRONCROW_AGENT_DOWNLOAD_URL` | `https://github.com/achedon12/croncrow/releases` | Where `/install.sh` downloads agent binaries (`<url>/download/vX.Y.Z/croncrow-agent-linux-<arch>` and `checksums.txt`, or `<url>/latest/download/...` for development builds). |
+| `CRONCROW_AGENT_DOWNLOAD_URL` | `https://github.com/achedon12/croncrow/releases` | Where `/install.sh` downloads agent binaries (`<url>/download/vX.Y.Z/croncrow-agent-linux-<arch>` and `checksums.txt`, or `<url>/latest/download/...` for development builds). An `http(s)` URL of letters, digits and `. - _ ~ : / %` only (it is written into the script). |
 | `CRONCROW_SMTP_HOST` | | SMTP server; email channels need it and `CRONCROW_SMTP_FROM`. |
 | `CRONCROW_SMTP_PORT` | `587` / `465` / `25` | Depends on `CRONCROW_SMTP_TLS`. |
 | `CRONCROW_SMTP_USERNAME` | | SMTP user (optional). |
