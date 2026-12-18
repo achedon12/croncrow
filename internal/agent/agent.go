@@ -13,12 +13,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/discovery"
 	"github.com/achedon12/croncrow/internal/journal"
 	"github.com/achedon12/croncrow/internal/protocol"
+	"github.com/achedon12/croncrow/internal/selfupdate"
 )
 
 // JobSource is a source of jobs and runs beside the host's crontabs and
@@ -53,6 +53,10 @@ type Agent struct {
 	Log    *slog.Logger
 	// LookupUser maps a uid to a user name (inbox ownership checks).
 	LookupUser func(uid uint32) string
+	// Updater carries out self-updates; nil unless self_update is set.
+	Updater *selfupdate.Updater
+
+	restart restartSignal
 
 	// sourceJobs keeps each source's last good list: a source that
 	// cannot be read for a while does not make its jobs look removed.
@@ -95,7 +99,7 @@ func PrepareStateDir(dir string) error {
 		if !info.IsDir() {
 			return fmt.Errorf("%s must be a directory, not a link", p)
 		}
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
+		if !ownedBySelf(info) {
 			return fmt.Errorf("%s must be owned by the agent's user", p)
 		}
 	}
@@ -139,6 +143,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-a.restart.channel():
+			return ErrRestart
 		case <-time.After(a.interval):
 		}
 	}
@@ -161,12 +167,20 @@ func (a *Agent) Cycle(ctx context.Context) {
 			host.LogSource = a.Logs.Name()
 		}
 	}
+	host.SelfUpdate = a.Config.SelfUpdate
 
 	changed := false
-	hb, err := a.Client.Heartbeat(ctx, protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()})
+	req := protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()}
+	if a.Updater != nil {
+		req.Update = a.Updater.Status()
+	}
+	hb, err := a.Client.Heartbeat(ctx, req)
 	if err != nil {
 		log.Warn("heartbeat failed", "err", err)
 	} else {
+		if a.Updater != nil {
+			a.Updater.Reported(req.Update)
+		}
 		if hb.HeartbeatInterval >= 10 {
 			a.interval = time.Duration(hb.HeartbeatInterval) * time.Second
 		}
@@ -569,6 +583,8 @@ func (a *Agent) Apply(in protocol.Instruction) protocol.InstructionResult {
 			return protocol.InstructionResult{Error: err.Error()}
 		}
 		return protocol.InstructionResult{OK: true}
+	case protocol.InstructionSelfUpdate:
+		return a.selfUpdate(in)
 	}
 	return protocol.InstructionResult{Error: "unknown instruction " + in.Type}
 }

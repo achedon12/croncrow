@@ -10,17 +10,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/achedon12/croncrow/internal/schtasks"
 )
 
-// Default paths.
-const (
-	DefaultConfigPath = "/etc/croncrow/agent.yml"
-	DefaultStateDir   = "/var/lib/croncrow"
-	DefaultInterval   = 60 * time.Second
-)
+// DefaultInterval is the time between two heartbeats. The default paths
+// are in paths_unix.go and paths_windows.go.
+const DefaultInterval = 60 * time.Second
 
 // Config is the agent configuration file (a flat YAML mapping).
 type Config struct {
@@ -36,6 +36,21 @@ type Config struct {
 	Hostname    string
 	Kubernetes  KubernetesConfig
 	Docker      DockerConfig
+	// SelfUpdate lets admins update the agent from the interface (off
+	// unless set in the file): it downloads the release the server asks
+	// for, checks it and replaces its own binary.
+	SelfUpdate bool
+	// TaskScheduler selects the Windows tasks reported.
+	TaskScheduler TaskSchedulerConfig
+}
+
+// TaskSchedulerConfig is the task_scheduler: section, read on Windows:
+// which tasks are reported, by path (see schtasks.Match). A task is left
+// out when it matches an exclude pattern and no include one; Microsoft's
+// own tasks, under \Microsoft\, are excluded by default.
+type TaskSchedulerConfig struct {
+	Include []string
+	Exclude []string
 }
 
 // KubernetesConfig is the kubernetes: section: cluster mode, where the
@@ -66,8 +81,9 @@ const (
 // DefaultConfig returns the defaults applied before reading a file.
 func DefaultConfig() *Config {
 	return &Config{Interval: DefaultInterval, AllowCrontabEdits: true, StateDir: DefaultStateDir,
-		Kubernetes: KubernetesConfig{Timezone: DefaultKubernetesZone},
-		Docker:     DockerConfig{Socket: DefaultDockerSocket}}
+		Kubernetes:    KubernetesConfig{Timezone: DefaultKubernetesZone},
+		Docker:        DockerConfig{Socket: DefaultDockerSocket},
+		TaskScheduler: TaskSchedulerConfig{Exclude: append([]string(nil), schtasks.DefaultExclude...)}}
 }
 
 // LoadConfig reads and validates a config file.
@@ -144,6 +160,12 @@ func ParseConfig(content string) (*Config, error) {
 			cfg.Docker.Enabled, err = strconv.ParseBool(v)
 		case "docker.socket":
 			cfg.Docker.Socket = v
+		case "self_update":
+			cfg.SelfUpdate, err = strconv.ParseBool(v)
+		case "task_scheduler.include":
+			cfg.TaskScheduler.Include = parseList(v)
+		case "task_scheduler.exclude":
+			cfg.TaskScheduler.Exclude = parseList(v)
 		default:
 			// Unknown keys are ignored so newer configs keep working.
 		}
@@ -225,6 +247,19 @@ func (c *Config) Validate() error {
 	if c.Docker.Enabled && !filepath.IsAbs(c.Docker.Socket) {
 		return errors.New("docker.socket must be an absolute path")
 	}
+	if runtime.GOOS == "windows" && (c.Docker.Enabled || c.Kubernetes.Enabled) {
+		return errors.New("docker and kubernetes are not supported on Windows")
+	}
+	for _, list := range [][]string{c.TaskScheduler.Include, c.TaskScheduler.Exclude} {
+		if len(list) > 100 {
+			return errors.New("task_scheduler: at most 100 patterns per list")
+		}
+		for _, p := range list {
+			if len(p) > 512 || strings.ContainsAny(p, "'\x00\n") {
+				return fmt.Errorf("task_scheduler: invalid pattern %q", p)
+			}
+		}
+	}
 	return nil
 }
 
@@ -240,6 +275,9 @@ func (c *Config) Marshal() string {
 	fmt.Fprintf(&b, "allow_crontab_edits: %t\n", c.AllowCrontabEdits)
 	b.WriteString("# Lets admins start a job now from Croncrow; it runs as the job's user.\n")
 	fmt.Fprintf(&b, "allow_run_now: %t\n", c.AllowRunNow)
+	b.WriteString("# Lets admins update the agent from Croncrow: it downloads the release,\n")
+	b.WriteString("# checks its checksum and signed provenance, then replaces itself.\n")
+	fmt.Fprintf(&b, "self_update: %t\n", c.SelfUpdate)
 	b.WriteString("# Allow a plain http:// server_url (not recommended).\n")
 	fmt.Fprintf(&b, "insecure: %t\n", c.Insecure)
 	fmt.Fprintf(&b, "state_dir: %q\n", c.StateDir)
@@ -258,7 +296,23 @@ func (c *Config) Marshal() string {
 		b.WriteString("# Jobs of Ofelia labels, read through the Docker socket.\n")
 		fmt.Fprintf(&b, "docker:\n  enabled: true\n  socket: %q\n", d.Socket)
 	}
+	if runtime.GOOS == "windows" {
+		ts := c.TaskScheduler
+		b.WriteString("# Tasks reported, by path (\\Folder\\ for a folder, * as a wildcard): a task\n")
+		b.WriteString("# matching an exclude pattern is left out unless it matches an include one.\n")
+		fmt.Fprintf(&b, "task_scheduler:\n  include: %s\n  exclude: %s\n", quotedList(ts.Include), quotedList(ts.Exclude))
+	}
 	return b.String()
+}
+
+// quotedList writes a flow sequence of single-quoted items, in which a
+// backslash is an ordinary character.
+func quotedList(items []string) string {
+	q := make([]string, len(items))
+	for i, it := range items {
+		q[i] = "'" + it + "'"
+	}
+	return "[" + strings.Join(q, ", ") + "]"
 }
 
 // Save writes the config with mode 0600 (it holds the API key).
