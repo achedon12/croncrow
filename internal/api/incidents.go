@@ -1,0 +1,405 @@
+package api
+
+import (
+	"bytes"
+	"errors"
+	"html/template"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/store"
+)
+
+// maxNoteLength bounds an incident note.
+const maxNoteLength = 2000
+
+type incidentDTO struct {
+	ID             int64      `json:"id"`
+	JobID          int64      `json:"job_id"`
+	HostID         int64      `json:"host_id"`
+	Hostname       string     `json:"hostname"`
+	JobLabel       string     `json:"job_label"`
+	JobType        string     `json:"job_type"`
+	Push           bool       `json:"push"`
+	Kind           string     `json:"kind"`
+	Status         string     `json:"status"`
+	Title          string     `json:"title"`
+	Failures       int        `json:"failures"`
+	Missed         int        `json:"missed"`
+	OpenedAt       time.Time  `json:"opened_at"`
+	LastEventAt    time.Time  `json:"last_event_at"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at"`
+	AcknowledgedBy *actorDTO  `json:"acknowledged_by"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+	ResolvedBy     *actorDTO  `json:"resolved_by"`
+	Tags           []string   `json:"tags"`
+	Events         []eventDTO `json:"events,omitempty"`
+}
+
+// actorDTO is who did something: an account (by its email), or the
+// acknowledgement link sent to a channel (by the channel's name).
+type actorDTO struct {
+	Kind string `json:"kind"` // "user" or "link"
+	Name string `json:"name"`
+}
+
+type eventDTO struct {
+	ID    int64     `json:"id"`
+	At    time.Time `json:"at"`
+	Kind  string    `json:"kind"`
+	RunID *int64    `json:"run_id"`
+	Actor *actorDTO `json:"actor"`
+	Text  string    `json:"text"`
+}
+
+// linkActor is how an acknowledgement link is named as an actor.
+const linkActor = "link:"
+
+func toActor(name string) *actorDTO {
+	if name == "" {
+		return nil
+	}
+	if ch, ok := strings.CutPrefix(name, linkActor); ok {
+		return &actorDTO{Kind: "link", Name: ch}
+	}
+	return &actorDTO{Kind: "user", Name: name}
+}
+
+func toIncident(i *store.Incident) incidentDTO {
+	d := incidentDTO{
+		ID: i.ID, JobID: i.JobID, HostID: i.HostID, Hostname: i.Hostname, JobLabel: i.JobLabel(), JobType: i.JobType,
+		Push: i.JobType == store.JobPush, Kind: i.Kind, Status: i.Status, Title: i.Title, Failures: i.Failures, Missed: i.Missed,
+		OpenedAt: i.OpenedAt, LastEventAt: i.LastEventAt, AcknowledgedAt: i.AcknowledgedAt, AcknowledgedBy: toActor(i.AcknowledgedName),
+		ResolvedAt: i.ResolvedAt, ResolvedBy: toActor(i.ResolvedName), Tags: i.EffectiveTags(),
+	}
+	if d.Tags == nil {
+		d.Tags = []string{}
+	}
+	return d
+}
+
+func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
+	limit, offset := page(r)
+	q := r.URL.Query()
+	f := store.IncidentFilter{Status: q.Get("status"), Q: q.Get("q"), Limit: limit, Offset: offset}
+	switch f.Status {
+	case "", "active", store.IncidentOpen, store.IncidentAcknowledged, store.IncidentResolved:
+	default:
+		writeError(w, http.StatusBadRequest, "status must be active, open, acknowledged or resolved")
+		return
+	}
+	if len(f.Q) > 200 {
+		writeError(w, http.StatusBadRequest, "search too long")
+		return
+	}
+	tag, ok := queryTag(w, r)
+	if !ok {
+		return
+	}
+	f.Tag = tag
+	for _, p := range []struct {
+		name string
+		dest *int64
+	}{{"host", &f.HostID}, {"job", &f.JobID}} {
+		if v := q.Get(p.name); v != "" {
+			id, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || id <= 0 {
+				writeError(w, http.StatusBadRequest, p.name+" must be an id")
+				return
+			}
+			*p.dest = id
+		}
+	}
+	list, total, err := s.Store.Incidents(r.Context(), f)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	items := make([]incidentDTO, 0, len(list))
+	for i := range list {
+		items = append(items, toIncident(&list[i]))
+	}
+	writeJSON(w, http.StatusOK, paged[incidentDTO]{Items: items, Total: total})
+}
+
+func (s *Server) loadIncident(w http.ResponseWriter, r *http.Request) *store.Incident {
+	id, ok := pathID(w, r)
+	if !ok {
+		return nil
+	}
+	inc, err := s.Store.IncidentByID(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "incident not found")
+		return nil
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil
+	}
+	return inc
+}
+
+func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64) {
+	inc, err := s.Store.IncidentByID(r.Context(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	events, err := s.Store.IncidentEvents(r.Context(), id)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	d := toIncident(inc)
+	d.Events = make([]eventDTO, 0, len(events))
+	for _, e := range events {
+		d.Events = append(d.Events, eventDTO{ID: e.ID, At: e.At, Kind: e.Kind, RunID: e.RunID, Actor: toActor(e.Actor), Text: e.Text})
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
+	if inc := s.loadIncident(w, r); inc != nil {
+		s.writeIncident(w, r, inc.ID)
+	}
+}
+
+func (s *Server) ackIncident(w http.ResponseWriter, r *http.Request) {
+	inc := s.loadIncident(w, r)
+	if inc == nil {
+		return
+	}
+	u := sessionFrom(r.Context()).user
+	err := s.Store.AcknowledgeIncident(r.Context(), inc.ID, &u.ID, u.Email, time.Now().UTC())
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "this incident is not open")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	auditTarget(r, "incident", inc.ID, inc.Title)
+	s.writeIncident(w, r, inc.ID)
+}
+
+func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
+	inc := s.loadIncident(w, r)
+	if inc == nil {
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 && !readJSON(w, r, 8192, &body) {
+		return
+	}
+	note, ok := cleanNote(w, body.Note, false)
+	if !ok {
+		return
+	}
+	u := sessionFrom(r.Context()).user
+	err := s.Store.ResolveIncident(r.Context(), inc.ID, &u.ID, u.Email, note, time.Now().UTC())
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "this incident is resolved already")
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	auditTarget(r, "incident", inc.ID, inc.Title)
+	s.writeIncident(w, r, inc.ID)
+}
+
+func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request) {
+	inc := s.loadIncident(w, r)
+	if inc == nil {
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, 8192, &body) {
+		return
+	}
+	text, ok := cleanNote(w, body.Text, true)
+	if !ok {
+		return
+	}
+	u := sessionFrom(r.Context()).user
+	if err := s.Store.AddIncidentEvent(r.Context(), store.IncidentEvent{IncidentID: inc.ID, Kind: store.EventNote, UserID: &u.ID, Actor: u.Email, Text: text}); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	auditTarget(r, "incident", inc.ID, inc.Title)
+	s.writeIncident(w, r, inc.ID)
+}
+
+// cleanNote trims a note and checks it: 1 to 2000 characters (or empty
+// when not required), without control characters but newlines and tabs.
+func cleanNote(w http.ResponseWriter, v string, required bool) (string, bool) {
+	v = strings.TrimSpace(strings.ToValidUTF8(v, "�"))
+	v = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, strings.ReplaceAll(v, "\r\n", "\n"))
+	if required && v == "" {
+		writeError(w, http.StatusBadRequest, "text is required")
+		return "", false
+	}
+	if len([]rune(v)) > maxNoteLength {
+		writeError(w, http.StatusBadRequest, "a note is 2000 characters at most")
+		return "", false
+	}
+	return v, true
+}
+
+// --- acknowledgement links --------------------------------------------------
+
+// ackTokenFormat matches the tokens of acknowledgement links.
+var ackTokenFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
+
+var ackBody = template.Must(template.New("ack").Parse(`<h1>{{.Heading}}</h1>
+{{if .Incident}}<div class="panel"><div class="banner"><span class="dot {{.Dot}}"></span><span>{{.Incident}}</span></div>
+<dl><dt>{{.StatusLabel}}</dt><dd>{{.Status}}</dd><dt>{{.SinceLabel}}</dt><dd>{{.Since}} UTC</dd>
+<dt>{{.FailuresLabel}}</dt><dd>{{.Failures}}</dd><dt>{{.MissedLabel}}</dt><dd>{{.Missed}}</dd></dl>
+{{if .Form}}<form method="post" action=""><p>{{.Lead}}</p><button type="submit">{{.Button}}</button></form>{{end}}
+</div>{{end}}
+{{if .Message}}<p>{{.Message}}</p>{{end}}
+{{if .Link}}<p><a href="{{.Link}}">{{.LinkLabel}}</a></p>{{end}}`))
+
+type ackView struct {
+	Heading, Incident, Dot, StatusLabel, Status, SinceLabel, Since, FailuresLabel, MissedLabel string
+	Failures, Missed                                                                           int
+	Form                                                                                       bool
+	Lead, Button, Message, Link, LinkLabel                                                     string
+}
+
+func (s *Server) renderAck(w http.ResponseWriter, r *http.Request, status int, inc *store.Incident, form bool, message string) {
+	lang := publicLang(r)
+	v := ackView{Heading: tr(lang, "ack.title"), Message: message}
+	if inc != nil {
+		v.Incident = inc.Title
+		v.Dot = map[string]string{store.IncidentOpen: "failing", store.IncidentAcknowledged: "missed", store.IncidentResolved: "ok"}[inc.Status]
+		v.StatusLabel, v.Status = tr(lang, "ack.status"), tr(lang, "status."+inc.Status)
+		v.SinceLabel, v.Since = tr(lang, "ack.since"), inc.OpenedAt.Format("2006-01-02 15:04")
+		v.FailuresLabel, v.Failures = tr(lang, "ack.failures"), inc.Failures
+		v.MissedLabel, v.Missed = tr(lang, "ack.missed"), inc.Missed
+		v.Form, v.Lead, v.Button = form, tr(lang, "ack.lead"), tr(lang, "ack.button")
+		v.Link, v.LinkLabel = "/incidents/"+strconv.FormatInt(inc.ID, 10), tr(lang, "ack.open")
+	}
+	var b bytes.Buffer
+	if err := ackBody.Execute(&b, v); err != nil {
+		s.Log.Error("ack page", "err", err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	// The form posts to the page itself: the browser must send its
+	// origin, which it does not under no-referrer.
+	writePublicPage(w, status, lang, tr(lang, "ack.title"), template.HTML(b.String()), "same-origin")
+}
+
+// ackPage shows what an acknowledgement link is about, with a button: a
+// GET never changes anything (mail scanners open links).
+func (s *Server) ackPage(w http.ResponseWriter, r *http.Request) {
+	lang := publicLang(r)
+	if ok, wait := s.ackLimiter.allow(limitKey(s.clientIP(r))); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writePublicPage(w, http.StatusTooManyRequests, lang, tr(lang, "ack.title"), "", "no-referrer")
+		return
+	}
+	token := r.PathValue("token")
+	if !ackTokenFormat.MatchString(token) {
+		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		return
+	}
+	t, err := s.Store.AckTokenByHash(r.Context(), auth.HashToken(token), time.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	inc, err := s.Store.IncidentByID(r.Context(), t.IncidentID)
+	if err != nil {
+		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		return
+	}
+	switch {
+	case t.Used:
+		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.used"))
+	case inc.Status == store.IncidentAcknowledged:
+		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.already"))
+	case inc.Status == store.IncidentResolved:
+		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.resolved"))
+	default:
+		s.renderAck(w, r, http.StatusOK, inc, true, "")
+	}
+}
+
+// ackSubmit acknowledges the incident of a link, once. The link grants
+// nothing else: no session, no other page.
+func (s *Server) ackSubmit(w http.ResponseWriter, r *http.Request) {
+	lang := publicLang(r)
+	if ok, wait := s.ackLimiter.allow(limitKey(s.clientIP(r))); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		writePublicPage(w, http.StatusTooManyRequests, lang, tr(lang, "ack.title"), "", "no-referrer")
+		return
+	}
+	if !s.sameOrigin(r) {
+		writeError(w, http.StatusForbidden, "cross-site request refused")
+		return
+	}
+	token := r.PathValue("token")
+	if !ackTokenFormat.MatchString(token) {
+		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		return
+	}
+	now := time.Now().UTC()
+	t, err := s.Store.UseAckToken(r.Context(), auth.HashToken(token), now)
+	if errors.Is(err, store.ErrNotFound) {
+		// Unknown, expired, or used meanwhile: say which when it can.
+		if t, err := s.Store.AckTokenByHash(r.Context(), auth.HashToken(token), now); err == nil && t.Used {
+			inc, _ := s.Store.IncidentByID(r.Context(), t.IncidentID)
+			s.renderAck(w, r, http.StatusConflict, inc, false, tr(lang, "ack.used"))
+			return
+		}
+		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		return
+	}
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	err = s.Store.AcknowledgeIncident(r.Context(), t.IncidentID, nil, linkActor+t.ChannelName, now)
+	inc, _ := s.Store.IncidentByID(r.Context(), t.IncidentID)
+	switch {
+	case errors.Is(err, store.ErrConflict) && inc != nil && inc.Status == store.IncidentResolved:
+		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.resolved"))
+		return
+	case errors.Is(err, store.ErrConflict):
+		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.already"))
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	note := auditNote{targetType: "incident", targetID: t.IncidentID}
+	if inc != nil {
+		note.target = inc.Title
+	}
+	note.details = []string{"from the link sent to " + t.ChannelName}
+	s.audit(r, "incident.acknowledge", "acknowledgement link ("+t.ChannelName+")", note)
+	s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.done"))
+}

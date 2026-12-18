@@ -262,7 +262,7 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 			resp.Ignored++
 			continue
 		}
-		opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour}
+		opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour, Assert: job.Assertions()}
 		res := s.budgets.reserve(id, inboxUser, now, s.Config.MaxRunsPerHostDay, int64(s.Config.MaxOutputMBPerHostDay)<<20, len(ev.Output))
 		opts.NoNewRuns = !res.run
 		opts.LimitOutput, opts.OutputBudget = res.limit, res.bytes

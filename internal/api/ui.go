@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/notify"
@@ -32,6 +33,7 @@ type hostDTO struct {
 	AgentVersion      string     `json:"agent_version"`
 	LogSource         string     `json:"log_source"`
 	AllowCrontabEdits bool       `json:"allow_crontab_edits"`
+	AllowRunNow       bool       `json:"allow_run_now"`
 	Status            string     `json:"status"`
 	LastSeenAt        *time.Time `json:"last_seen_at"`
 	CreatedAt         time.Time  `json:"created_at"`
@@ -110,7 +112,7 @@ func toHost(h *store.Host) hostDTO {
 	}
 	return hostDTO{
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
-		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, Status: status,
+		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
 		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags,
 	}
@@ -130,14 +132,30 @@ type runDTO struct {
 	OutputTruncated bool       `json:"output_truncated"`
 	Output          *string    `json:"output,omitempty"`
 	Job             *jobRef    `json:"job,omitempty"`
+	// Manual: started by "Run now".
+	Manual bool `json:"manual"`
+	// FailureReason: the output assertion that failed the run.
+	FailureReason *failureReason `json:"failure_reason"`
+}
+
+// failureReason is an output assertion that failed a run: the output did
+// not match the success pattern ("missing"), or matched the failure one
+// ("matched").
+type failureReason struct {
+	Rule    string `json:"rule"`
+	Pattern string `json:"pattern"`
 }
 
 func toRun(r *store.Run) runDTO {
-	return runDTO{
+	d := runDTO{
 		ID: r.ID, JobID: r.JobID, Source: r.Source, Status: r.Status, ScheduledAt: r.ScheduledAt, StartedAt: r.StartedAt,
 		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
-		OutputTruncated: r.OutputTruncated, Output: r.Output,
+		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 	}
+	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
+		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
+	}
+	return d
 }
 
 type jobRef struct {
@@ -197,6 +215,20 @@ type jobDTO struct {
 	Suspended bool    `json:"suspended"`
 	Container *string `json:"container"`
 	Image     *string `json:"image"`
+	// Run now: whether it applies, and the latest request (job detail).
+	Runnable bool          `json:"runnable"`
+	RunNow   *store.RunNow `json:"run_now,omitempty"`
+	// Output assertions ("" when unset).
+	OutputSuccessPattern string `json:"output_success_pattern"`
+	OutputFailurePattern string `json:"output_failure_pattern"`
+	// ActiveIncident: the job's incident not resolved yet (job detail).
+	ActiveIncident *incidentRef `json:"active_incident,omitempty"`
+}
+
+// incidentRef points to an incident.
+type incidentRef struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
 }
 
 func strPtr(s string) *string {
@@ -266,6 +298,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		GraceIsDefault: j.GraceSeconds == nil,
 		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
 		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
+		Runnable: j.Runnable(), OutputSuccessPattern: j.OutputSuccessPattern, OutputFailurePattern: j.OutputFailurePattern,
 	}
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
@@ -293,6 +326,12 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 			next = []time.Time{}
 		}
 		d.NextRuns = &next
+		if rn, err := s.Store.LatestRunNow(ctx, j.ID, time.Now()); err == nil {
+			d.RunNow = rn
+		}
+		if inc, err := s.Store.ActiveIncident(ctx, j.ID); err == nil {
+			d.ActiveIncident = &incidentRef{ID: inc.ID, Status: inc.Status}
+		}
 		if m, n, err := s.Store.MedianDuration(ctx, j.ID, 0, 20); err == nil && n > 0 {
 			ms := m.Milliseconds()
 			d.MedianDurationMs = &ms
@@ -341,6 +380,8 @@ type alertDTO struct {
 	Silenced   bool       `json:"silenced"`
 	// Push: the alert is about a push check (its host is not a server).
 	Push bool `json:"push"`
+	// IncidentID: the incident the alert belongs to.
+	IncidentID *int64 `json:"incident_id"`
 }
 
 // --- overview -------------------------------------------------------------------
@@ -422,8 +463,14 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		j := &missedJobs[i]
 		missed = append(missed, jobRef{ID: j.ID, HostID: j.HostID, Hostname: j.Hostname, Label: j.Label(), Type: j.Type})
 	}
+	openInc, ackInc, err := s.Store.IncidentCounts(ctx)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"hosts": hc,
+		"hosts":     hc,
+		"incidents": map[string]int{"open": openInc, "acknowledged": ackInc},
 		"jobs": map[string]int{
 			"total": total, "ok": sc[store.JobOK], "failing": sc[store.JobFailing], "missed": sc[store.JobMissed],
 			"running": sc[store.JobRunning], "unknown": sc[store.JobUnknown],
@@ -481,6 +528,9 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h, err := s.Store.HostByID(r.Context(), id); err == nil {
+		auditTarget(r, "host", id, h.Hostname)
+	}
 	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "host not found")
@@ -519,12 +569,14 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
+		auditDetail(r, "tags: %s", strings.Join(tags, ", "))
 	}
 	h, err := s.Store.HostByID(r.Context(), id)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "host", id, h.Hostname)
 	writeJSON(w, http.StatusOK, s.toHost(r, h))
 }
 
@@ -631,8 +683,47 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body map[string]json.RawMessage
-	if !readJSON(w, r, 4096, &body) {
+	if !readJSON(w, r, 8192, &body) {
 		return
+	}
+	auditTarget(r, "job", j.ID, j.Label()+where(j))
+	// Output assertions are checked before anything is changed.
+	success, failure, assert := j.OutputSuccessPattern, j.OutputFailurePattern, false
+	for _, f := range []struct {
+		key  string
+		dest *string
+	}{{"output_success_pattern", &success}, {"output_failure_pattern", &failure}} {
+		raw, ok := body[f.key]
+		if !ok {
+			continue
+		}
+		assert = true
+		var p *string
+		if err := json.Unmarshal(raw, &p); err != nil {
+			writeError(w, http.StatusBadRequest, f.key+" must be a string or null")
+			return
+		}
+		*f.dest = ""
+		if p != nil {
+			*f.dest = *p
+		}
+		if err := store.ValidatePattern(*f.dest); err != nil {
+			writeError(w, http.StatusBadRequest, f.key+": "+err.Error())
+			return
+		}
+	}
+	if assert {
+		if err := s.Store.SetJobAssertions(r.Context(), j.ID, success, failure); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "success must contain: %s", orNone(success))
+		auditDetail(r, "failure if contains: %s", orNone(failure))
+	}
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "muted"} {
+		if raw, ok := body[k]; ok && len(raw) <= 32 {
+			auditDetail(r, "%s: %s", k, raw)
+		}
 	}
 	if raw, ok := body["grace_minutes"]; ok {
 		if string(raw) == "null" {
@@ -694,6 +785,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
+		auditDetail(r, "tags: %s", strings.Join(tags, ", "))
 	}
 	if raw, ok := body["muted"]; ok {
 		var m bool
@@ -752,6 +844,8 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "job", j.ID, j.Label()+where(j))
+	auditDetail(r, "full tracking: %t", *body.Enabled)
 	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
 }
 
@@ -802,7 +896,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush}
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, IncidentID: a.IncidentID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l
@@ -952,6 +1046,7 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditChannel(r, c)
 	writeJSON(w, http.StatusCreated, maskChannel(*c))
 }
 
@@ -993,6 +1088,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditChannel(r, c)
 	writeJSON(w, http.StatusOK, maskChannel(*c))
 }
 
@@ -1005,6 +1101,7 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "channel", c.ID, c.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1022,6 +1119,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	err := s.Monitor.Sender.Send(ctx, c, msg)
 	_ = s.Store.ChannelDelivered(r.Context(), c.ID, err)
+	auditTarget(r, "channel", c.ID, c.Name)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, s.publicDeliveryError(c.Name, err))
 		return
@@ -1120,6 +1218,8 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	auditTarget(r, "enrollment_token", t.ID, name)
+	auditDetail(r, "expires in %d hours, uses: %d", hours, uses)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
 		"expires_at": t.ExpiresAt, "uses": t.MaxUses,
@@ -1158,6 +1258,13 @@ type settingsDTO struct {
 	DigestTimezone   string     `json:"digest_timezone"`
 	DigestNextAt     time.Time  `json:"digest_next_at"`
 	DigestLastSentAt *time.Time `json:"digest_last_sent_at"`
+	// Audit log retention and scheduled backups.
+	AuditRetentionDays  int        `json:"audit_retention_days"`
+	BackupIntervalHours int        `json:"backup_interval_hours"`
+	BackupKeep          int        `json:"backup_keep"`
+	BackupLastAt        *time.Time `json:"backup_last_at"`
+	BackupNextAt        *time.Time `json:"backup_next_at"`
+	BackupError         string     `json:"backup_error"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
@@ -1165,7 +1272,12 @@ func (s *Server) settings(ctx context.Context) settingsDTO {
 	d := settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
 		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled(),
 		DigestWeekday: st.DigestWeekday, DigestHour: st.DigestHour, DigestTimezone: st.DigestZone().String(),
-		DigestNextAt: st.NextDigest(time.Now()).UTC()}
+		DigestNextAt:       st.NextDigest(time.Now()).UTC(),
+		AuditRetentionDays: st.AuditRetentionDays, BackupIntervalHours: st.BackupIntervalHours, BackupKeep: st.BackupKeep}
+	if s.Backups != nil {
+		b := s.Backups.State(time.Duration(st.BackupIntervalHours) * time.Hour)
+		d.BackupLastAt, d.BackupNextAt, d.BackupError = b.LastAt, b.NextAt, b.LastError
+	}
 	if last := s.Monitor.LastDigest(ctx); !last.IsZero() {
 		d.DigestLastSentAt = &last
 	}
@@ -1185,6 +1297,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		DigestWeekday       *int     `json:"digest_weekday"`
 		DigestHour          *int     `json:"digest_hour"`
 		DigestTimezone      *string  `json:"digest_timezone"`
+		AuditRetentionDays  *int     `json:"audit_retention_days"`
+		BackupIntervalHours *int     `json:"backup_interval_hours"`
+		BackupKeep          *int     `json:"backup_keep"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
@@ -1225,6 +1340,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "digest_hour must be between 0 and 23")
 		return
 	}
+	if b.AuditRetentionDays != nil && (*b.AuditRetentionDays < 1 || *b.AuditRetentionDays > 3650) {
+		writeError(w, http.StatusBadRequest, "audit_retention_days must be between 1 and 3650")
+		return
+	}
+	if b.BackupIntervalHours != nil && (*b.BackupIntervalHours < 0 || *b.BackupIntervalHours > backup.MaxIntervalHours) {
+		writeError(w, http.StatusBadRequest, "backup_interval_hours must be between 0 (off) and 168")
+		return
+	}
+	if b.BackupKeep != nil && (*b.BackupKeep < 1 || *b.BackupKeep > backup.MaxKeep) {
+		writeError(w, http.StatusBadRequest, "backup_keep must be between 1 and 100")
+		return
+	}
 	if b.DigestTimezone != nil {
 		v := strings.TrimSpace(*b.DigestTimezone)
 		if v == "" || v == "Local" {
@@ -1241,6 +1368,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return false
 		}
+		auditDetail(r, "%s: %s", k, orNone(v))
 		return true
 	}
 	if b.RetentionDays != nil && !set(monitor.KeyRetentionDays, strconv.Itoa(*b.RetentionDays)) {
@@ -1264,5 +1392,40 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if b.DigestTimezone != nil && !set(monitor.KeyDigestZone, *b.DigestTimezone) {
 		return
 	}
+	for _, v := range []struct {
+		key string
+		val *int
+	}{{monitor.KeyAuditRetention, b.AuditRetentionDays}, {monitor.KeyBackupInterval, b.BackupIntervalHours}, {monitor.KeyBackupKeep, b.BackupKeep}} {
+		if v.val != nil && !set(v.key, strconv.Itoa(*v.val)) {
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))
+}
+
+// orNone shows an empty value as "(none)" in the audit log.
+func orNone(v string) string {
+	if v == "" {
+		return "(none)"
+	}
+	return v
+}
+
+// where says where a job runs: " on <host>", or that it is a push check.
+func where(j *store.Job) string {
+	if j.IsPush() {
+		return " (push check)"
+	}
+	return " on " + j.Hostname
+}
+
+// auditChannel describes a saved channel for the audit log: its type,
+// events and routing, never its configuration (it holds secrets).
+func auditChannel(r *http.Request, c *store.Channel) {
+	auditTarget(r, "channel", c.ID, c.Name)
+	auditDetail(r, "type: %s, enabled: %t", c.Type, c.Enabled)
+	auditDetail(r, "events: %s", strings.Join(c.Events, ", "))
+	if len(c.Tags) > 0 || len(c.ExcludeTags) > 0 {
+		auditDetail(r, "tags: %s; excluded: %s", strings.Join(c.Tags, ", "), strings.Join(c.ExcludeTags, ", "))
+	}
 }

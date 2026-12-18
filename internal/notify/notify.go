@@ -53,6 +53,14 @@ type Message struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
+	// The incident a failure or a missed run belongs to: its page, and a
+	// single-use link that acknowledges it (each channel gets its own).
+	IncidentID  int64  `json:"incident_id,omitempty"`
+	IncidentURL string `json:"incident_url,omitempty"`
+	AckURL      string `json:"ack_url,omitempty"`
+	// Escalated: sent by an escalation rule, the incident still not
+	// acknowledged.
+	Escalated bool `json:"escalated,omitempty"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
 	// ServerURL is the server's public URL, for body templates.

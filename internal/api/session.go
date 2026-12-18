@@ -509,6 +509,11 @@ func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.NewPassword != nil {
 		_ = s.Store.DeleteUserSessions(r.Context(), sess.user.ID, sess.idHash)
+		auditDetail(r, "password changed")
 	}
+	if email != sess.user.Email {
+		auditDetail(r, "email changed to %s", email)
+	}
+	auditTarget(r, "user", sess.user.ID, email)
 	w.WriteHeader(http.StatusNoContent)
 }

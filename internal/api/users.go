@@ -144,6 +144,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		link.LinkEmail = u.Email
 	}
 	s.Log.Info("account created", "id", u.ID, "role", u.Role, "by", sessionFrom(r.Context()).user.ID)
+	auditTarget(r, "user", u.ID, u.Email)
+	auditDetail(r, "role: %s", u.Role)
+	if hash == "" {
+		auditDetail(r, "single sign-on only")
+	}
 	owner, _ := s.Store.OwnerID(r.Context())
 	writeJSON(w, http.StatusCreated, toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link))
 }
@@ -228,6 +233,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		u.Role = *body.Role
+		auditDetail(r, "role: %s", u.Role)
 		s.Log.Info("account role changed", "id", u.ID, "role", u.Role, "by", sessionFrom(r.Context()).user.ID)
 	}
 	if body.Password != nil {
@@ -246,6 +252,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		auditDetail(r, "password reset")
 		s.Log.Info("account password reset", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
 	}
 	if body.SSOLink != nil {
@@ -257,8 +264,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			s.internalError(w, r, err)
 			return
 		}
+		auditDetail(r, "single sign-on link allowed: %t", *body.SSOLink)
 		s.Log.Info("account single sign-on link reset", "id", u.ID, "allowed", *body.SSOLink, "by", sessionFrom(r.Context()).user.ID)
 	}
+	auditTarget(r, "user", u.ID, u.Email)
 	link, err := s.Store.UserOIDC(r.Context(), u.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -281,6 +290,7 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Log.Info("account removed", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
+	auditTarget(r, "user", u.ID, u.Email)
 	w.WriteHeader(http.StatusNoContent)
 }
 
