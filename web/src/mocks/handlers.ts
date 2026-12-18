@@ -1,11 +1,12 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
+import type { Channel, ChannelEvent, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
 import { MockDb, normalizeTags, type MockState } from './db'
 import { isValidTag } from '../lib/filters'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
 import { lintSchedule } from './lint'
+import { maskChannelHeaders, notifyHandlers, restoreHeaders, settingsView } from './notify'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -40,7 +41,7 @@ function maskChannel(channel: Channel): Channel {
   const config = { ...channel.config }
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
   if (config.url) config.url = maskUrl(config.url)
-  return { ...channel, config }
+  return maskChannelHeaders({ ...channel, config })
 }
 
 /** The ?tag= filter: undefined when absent, null when invalid. */
@@ -698,6 +699,7 @@ export function createHandlers(db: MockDb) {
       authed(({ request }) => HttpResponse.json(paginate(db.alertList(), new URL(request.url)))),
     ),
 
+    ...notifyHandlers(db, authed),
     http.get('/api/channels', authed(() => HttpResponse.json(db.state.channels.map(maskChannel)))),
     http.post(
       '/api/channels',
@@ -711,7 +713,7 @@ export function createHandlers(db: MockDb) {
           type: body.type as ChannelType,
           name: body.name,
           config: body.config ?? {},
-          events: (body.events ?? []) as AlertEvent[],
+          events: (body.events ?? []) as ChannelEvent[],
           enabled: body.enabled ?? true,
           ...routing,
           created_at: db.now().toISOString(),
@@ -736,6 +738,7 @@ export function createHandlers(db: MockDb) {
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
+        if (config.headers) config.headers = restoreHeaders(config.headers, previous.config.headers ?? '')
         const channel = { ...previous, ...body, ...routing, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel
         db.save()
@@ -818,15 +821,15 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/settings', authed(() => HttpResponse.json(db.state.settings))),
+    http.get('/api/settings', authed(() => HttpResponse.json(settingsView(db.state.settings, db.now())))),
     http.put(
       '/api/settings',
       authed(async ({ request }) => {
         const body = (await request.json()) as Partial<typeof db.state.settings>
-        const { smtp_configured: _readOnly, ...changes } = body
+        const { smtp_configured: _readOnly, digest_next_at: _next, digest_last_sent_at: _last, ...changes } = body
         db.state.settings = { ...db.state.settings, ...changes }
         db.save()
-        return HttpResponse.json(db.state.settings)
+        return HttpResponse.json(settingsView(db.state.settings, db.now()))
       }),
     ),
   ]

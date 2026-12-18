@@ -226,6 +226,11 @@ func TestFailureAlertsOnTransitionsOnly(t *testing.T) {
 	if e.hook.msgs[0].Title != "backup failed on db-1" {
 		t.Errorf("title = %q", e.hook.msgs[0].Title)
 	}
+	// Webhooks also get the job and the run.
+	if m := e.hook.msgs[0]; m.Job != "backup" || m.JobID != j.ID || m.JobType != "cron" || m.Schedule != "* * * * *" || m.Status != store.StatusFailed ||
+		m.ExitCode == nil || *m.ExitCode != 3 || m.StartedAt == nil || m.EndedAt == nil || m.DurationMs == nil || *m.DurationMs != 1000 {
+		t.Errorf("message = %+v", m)
+	}
 	text := e.hook.msgs[0].Title + e.hook.msgs[0].Text
 	for _, secret := range []string{"hunter2", "tok", "pw@", "abc", "PGPASSWORD"} {
 		if strings.Contains(text, secret) {

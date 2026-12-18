@@ -120,6 +120,7 @@ export default defineConfig({
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
           { text: 'App and push notifications', link: '/pwa' },
+          { text: 'Home Assistant', link: '/home-assistant' },
           { text: 'FAQ', link: '/faq' },
           { text: 'How it compares', link: '/comparison' },
         ],

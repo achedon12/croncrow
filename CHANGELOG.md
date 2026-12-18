@@ -22,6 +22,20 @@ always run on their own at startup; back up the data folder first all the same.
   and turn passwords off with `CRONCROW_PASSWORD_LOGIN=false`. Authorization
   code flow with PKCE, state and nonce bound to the browser, ID tokens fully
   verified; the documentation has a Single sign-on page.
+- **Custom webhook bodies**: a generic webhook can send a body of your own,
+  written as a template over documented fields (job, host, status, exit code,
+  times, duration, links…), with its content type and extra headers such as
+  `Authorization`. Templates are checked when saving and can be previewed with
+  sample data; header values are kept secret like the other credentials. The
+  default JSON body now also carries the job and run the alert is about
+  (`job_id`, `status`, `exit_code`, `started_at`, `duration_ms`…).
+- **Weekly digest**, for the channels that opt in: runs, failures and missed
+  runs of the past 7 days, the jobs that failed most, the slowest ones, the
+  hosts that went offline and the silenced alerts, in one message. Choose the
+  day, hour and time zone in **Settings → Server**, or send it at once.
+- A **Home Assistant** guide: sensors for failing jobs, missed runs and
+  offline hosts from the read-only API, and automations triggered by a
+  Croncrow webhook.
 - **Several users**, each an admin or a read-only **viewer**. Admins add,
   promote, reset and remove accounts in **Settings → Users**; viewers see jobs,
   runs, logs and alerts and change nothing but their own password. The server

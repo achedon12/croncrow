@@ -144,6 +144,8 @@ func (s *Server) routes() []route {
 		{"PUT /api/channels/{id}", accessAdmin, s.updateChannel},
 		{"DELETE /api/channels/{id}", accessAdmin, s.deleteChannel},
 		{"POST /api/channels/{id}/test", accessAdmin, s.testChannel},
+		{"POST /api/channels/preview", accessAdmin, s.previewTemplate},
+		{"POST /api/digest/send", accessAdmin, s.sendDigest},
 		{"GET /api/enrollment-tokens", accessAdmin, s.listTokens},
 		{"POST /api/enrollment-tokens", accessAdmin, s.createToken},
 		{"DELETE /api/enrollment-tokens/{id}", accessAdmin, s.revokeToken},

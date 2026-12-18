@@ -30,19 +30,33 @@ import (
 	"github.com/achedon12/croncrow/internal/store"
 )
 
-// Message is an alert ready to send.
+// Message is an alert ready to send. Its JSON form is the generic
+// webhook's default body.
 type Message struct {
 	Type     string    `json:"event"`
 	Title    string    `json:"title"`
 	Text     string    `json:"message"`
 	Hostname string    `json:"host,omitempty"`
-	Job      string    `json:"job,omitempty"`
+	Job      string    `json:"job,omitempty"` // the job's label
 	URL      string    `json:"url,omitempty"`
 	Time     time.Time `json:"time"`
 	// Link is the page of the interface about the message (/jobs/12,
 	// /hosts/3, /alerts), set even without a public URL: web push opens
 	// it in the app.
 	Link string `json:"-"`
+	// The job and the run the alert is about, when there is one.
+	JobID      int64      `json:"job_id,omitempty"`
+	JobType    string     `json:"job_type,omitempty"`
+	Schedule   string     `json:"schedule,omitempty"`
+	Status     string     `json:"status,omitempty"` // of the run
+	ExitCode   *int       `json:"exit_code,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	EndedAt    *time.Time `json:"ended_at,omitempty"`
+	DurationMs *int64     `json:"duration_ms,omitempty"`
+	// Digest is set on the weekly digest only.
+	Digest *store.Digest `json:"digest,omitempty"`
+	// ServerURL is the server's public URL, for body templates.
+	ServerURL string `json:"-"`
 }
 
 // Channel types.
@@ -62,7 +76,8 @@ const (
 // Types lists every channel type.
 var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush}
 
-// SecretKeys are config keys returned masked by the API.
+// SecretKeys are config keys returned masked by the API (the values of
+// a webhook's headers are masked too, see MaskHeaders).
 var SecretKeys = []string{"secret", "token", "user_key"}
 
 // Default API addresses of the hosted services.
@@ -221,7 +236,7 @@ func Validate(c *store.Channel) error {
 	}
 	for _, e := range c.Events {
 		known := false
-		for _, t := range store.AlertTypes {
+		for _, t := range Events() {
 			known = known || e == t
 		}
 		if !known {
@@ -243,6 +258,11 @@ func Validate(c *store.Channel) error {
 		u, err := url.Parse(c.Config["url"])
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("url must be an http(s) URL")
+		}
+		if c.Type == TypeWebhook {
+			if err := validateWebhookBody(c); err != nil {
+				return err
+			}
 		}
 		if c.Type == TypeNtfy && strings.TrimSpace(c.Config["topic"]) == "" && strings.Trim(u.Path, "/") == "" {
 			return errors.New("topic is required")
@@ -332,6 +352,8 @@ func emoji(t string) string {
 		return "✅"
 	case store.AlertDuration:
 		return "⏱️"
+	case EventDigest:
+		return "📊"
 	}
 	return "ℹ️"
 }
@@ -345,16 +367,26 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, EventDigest: 0x2563eb}[m.Type]
+		description := m.Text
+		if m.Digest != nil {
+			description = DigestText(m.Digest, markdownText)
+		}
 		b, err := json.Marshal(map[string]any{
 			"username": "Croncrow",
 			"embeds": []map[string]any{{
-				"title": emoji(m.Type) + " " + m.Title, "description": m.Text, "url": m.URL, "color": color,
+				"title": emoji(m.Type) + " " + m.Title, "description": description, "url": m.URL, "color": color,
 				"timestamp": m.Time.UTC().Format(time.RFC3339),
 			}},
 		})
 		return b, "application/json", err
 	case TypeSlack:
+		if m.Digest != nil {
+			text = DigestText(m.Digest, slackMarkdown)
+			if m.URL != "" {
+				text += "\n" + m.URL
+			}
+		}
 		b, err := json.Marshal(map[string]any{"text": emoji(m.Type) + " *" + m.Title + "*\n" + text})
 		return b, "application/json", err
 	case TypeNtfy:
@@ -385,6 +417,21 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	if err != nil {
 		return err
 	}
+	var extra []Header
+	if format == TypeWebhook {
+		if src := cfg[KeyTemplate]; src != "" {
+			ctype = cfg[KeyContentType]
+			if ctype == "" {
+				ctype = DefaultContentType
+			}
+			if body, err = RenderTemplate(src, ctype, m); err != nil {
+				return &DeliveryError{Public: "delivery failed (body template: " + err.Error() + ")", Detail: err}
+			}
+		}
+		if extra, err = ParseHeaders(cfg[KeyHeaders]); err != nil {
+			return &DeliveryError{Public: "delivery failed (" + err.Error() + ")", Detail: err}
+		}
+	}
 	target := cfg["url"]
 	if format == TypeNtfy {
 		target = NtfyURL(target, cfg["topic"])
@@ -397,7 +444,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}
@@ -407,6 +454,9 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	}
 	if tok := cfg["token"]; tok != "" && format == TypeNtfy {
 		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	for _, h := range extra {
+		req.Header.Set(h.Name, h.Value)
 	}
 	if secret := cfg["secret"]; secret != "" && format == TypeWebhook {
 		req.Header.Set("X-Croncrow-Signature", Signature(secret, body))
@@ -530,6 +580,18 @@ func (s *Sender) sendEmail(ctx context.Context, to []string, m Message) error {
 	return c.Quit()
 }
 
+// pushoverMax is the longest message Pushover accepts, in characters.
+const pushoverMax = 1024
+
+// truncate cuts s to at most n characters, ending with an ellipsis.
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
 // pushText is the plain text of a message for the push services.
 func pushText(m Message) string {
 	text := m.Text
@@ -591,7 +653,7 @@ func (s *Sender) PushRequest(ctx context.Context, typ string, cfg map[string]str
 			base = PushoverAPI
 		}
 		target = base + "/1/messages.json"
-		form := url.Values{"token": {cfg["token"]}, "user": {cfg["user_key"]}, "title": {m.Title}, "message": {m.Text},
+		form := url.Values{"token": {cfg["token"]}, "user": {cfg["user_key"]}, "title": {m.Title}, "message": {truncate(m.Text, pushoverMax)},
 			"priority": {strconv.Itoa(pushPriority(m, 1, 0))}}
 		if m.URL != "" {
 			form.Set("url", m.URL)

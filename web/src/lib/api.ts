@@ -28,6 +28,9 @@ import type {
   TagCount,
   Session,
   Settings,
+  TemplatePreview,
+  TemplatePreviewInput,
+  DigestSendResult,
   User,
   UserInput,
   SettingsInput,
@@ -193,6 +196,8 @@ export const api = {
   updateChannel: (channel: Channel) => request<Channel>('PUT', `/api/channels/${channel.id}`, channel),
   deleteChannel: (id: number) => request<undefined>('DELETE', `/api/channels/${id}`),
   testChannel: (id: number) => request<undefined>('POST', `/api/channels/${id}/test`),
+  previewTemplate: (body: TemplatePreviewInput) => request<TemplatePreview>('POST', '/api/channels/preview', body),
+  sendDigest: () => request<DigestSendResult>('POST', '/api/digest/send'),
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
   createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>

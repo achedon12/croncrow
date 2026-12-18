@@ -26,6 +26,11 @@ type Settings struct {
 	// its job's recent runs is alerted (0: off), unless the job says
 	// otherwise.
 	SlowFactor float64
+	// The weekly digest is sent on DigestWeekday (0: Sunday) at
+	// DigestHour, in DigestTimezone (an IANA zone, UTC when empty).
+	DigestWeekday  int
+	DigestHour     int
+	DigestTimezone string
 }
 
 // Setting keys in the store.
@@ -34,6 +39,17 @@ const (
 	KeyDefaultGrace  = "default_grace_minutes"
 	KeyPublicURL     = "public_url"
 	KeySlowFactor    = "slow_factor"
+	KeyDigestWeekday = "digest_weekday"
+	KeyDigestHour    = "digest_hour"
+	KeyDigestZone    = "digest_timezone"
+	// KeyDigestLastSent holds the slot (Unix time) of the last digest sent.
+	KeyDigestLastSent = "digest_last_sent"
+)
+
+// Default digest slot: Monday at 08:00.
+const (
+	DefaultDigestWeekday = 1
+	DefaultDigestHour    = 8
 )
 
 // Defaults holds the values used when a setting was never saved (from the
@@ -54,10 +70,13 @@ func LoadSettings(ctx context.Context, s *store.Store, d Defaults) Settings {
 		return n
 	}
 	return Settings{
-		RetentionDays: atoi(KeyRetentionDays, d.RetentionDays),
-		DefaultGrace:  time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
-		PublicURL:     strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
-		SlowFactor:    slowFactor(s.Setting(ctx, KeySlowFactor, "0")),
+		RetentionDays:  atoi(KeyRetentionDays, d.RetentionDays),
+		DefaultGrace:   time.Duration(atoi(KeyDefaultGrace, d.GraceMinutes)) * time.Minute,
+		PublicURL:      strings.TrimRight(s.Setting(ctx, KeyPublicURL, d.PublicURL), "/"),
+		SlowFactor:     slowFactor(s.Setting(ctx, KeySlowFactor, "0")),
+		DigestWeekday:  atoi(KeyDigestWeekday, DefaultDigestWeekday),
+		DigestHour:     atoi(KeyDigestHour, DefaultDigestHour),
+		DigestTimezone: s.Setting(ctx, KeyDigestZone, ""),
 	}
 }
 
@@ -146,6 +165,7 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.CheckMissed(ctx)
 		m.CheckDurations(ctx)
 		m.FlushThrottled(ctx)
+		m.CheckDigest(ctx)
 		if time.Since(lastPrune) > time.Hour {
 			m.Prune(ctx)
 			lastPrune = time.Now()
@@ -201,16 +221,34 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if !notifyChannels {
 		return
 	}
-	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, Link: link}
-	if base := m.Settings(ctx).PublicURL; base != "" && link != "" {
+	base := m.Settings(ctx).PublicURL
+	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
+	if base != "" && link != "" {
 		msg.URL = base + link
 	}
+	m.describe(ctx, &msg, a)
 	// The tags of the job (its own and its host's), or of the host.
 	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
 	if err != nil {
 		m.log().Error("tags", "err", err)
 	}
 	m.dispatch(ctx, msg, a.HostID, tags)
+}
+
+// describe adds the job and the run an alert is about to its message,
+// for webhooks and body templates.
+func (m *Monitor) describe(ctx context.Context, msg *notify.Message, a *store.Alert) {
+	if a.JobID != nil {
+		if j, err := m.Store.JobByID(ctx, *a.JobID); err == nil {
+			msg.Job, msg.JobID, msg.JobType, msg.Schedule = j.Label(), j.ID, j.Type, j.Schedule
+		}
+	}
+	if a.RunID != nil {
+		if r, err := m.Store.RunByID(ctx, *a.RunID, false); err == nil {
+			started := r.StartedAt
+			msg.Status, msg.ExitCode, msg.StartedAt, msg.EndedAt, msg.DurationMs = r.Status, r.ExitCode, &started, r.EndedAt, r.DurationMs
+		}
+	}
 }
 
 // Dispatch sends a message about nothing tagged to every enabled channel
@@ -227,7 +265,9 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 	}
 	for i := range channels {
 		c := channels[i]
-		if !c.Enabled || !c.Wants(msg.Type) || !c.Routes(tags) {
+		// The weekly digest is about the whole fleet: a channel that asked
+		// for it gets it, whatever its tags.
+		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
 			continue
 		}
 		d := delivery{channel: c, msg: msg, hostID: hostID}

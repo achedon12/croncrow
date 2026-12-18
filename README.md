@@ -55,8 +55,10 @@ to touch a single job:
   first, output passes through unchanged (`MAILTO` and redirections keep
   working), and one click reverts it.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
-  webhooks (generic JSON, Discord, Slack, ntfy), or as notifications on your
-  phone through the installable app.
+  webhooks (generic JSON or a body template of your own, Discord, Slack,
+  ntfy), or as notifications on your phone through the installable app, with
+  an opt-in weekly digest. Works with
+  [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

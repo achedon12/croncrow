@@ -819,9 +819,16 @@ func maskChannel(c store.Channel) store.Channel {
 	if cfg["url"] != "" {
 		cfg["url"] = maskURL(cfg["url"], c.Type)
 	}
+	if cfg[notify.KeyHeaders] != "" {
+		cfg[notify.KeyHeaders] = notify.MaskHeaders(cfg[notify.KeyHeaders], secretMask)
+	}
 	c.Config = cfg
 	return c
 }
+
+// maxChannelBody bounds a channel's JSON body: a webhook's template and
+// headers make most of it.
+const maxChannelBody = 48 * 1024
 
 type channelBody struct {
 	Name        string            `json:"name"`
@@ -834,10 +841,12 @@ type channelBody struct {
 }
 
 // apply copies the body into c. Values sent back masked, as the API
-// returned them, keep the stored ones: a secret field sent as the mask, or
-// the URL sent exactly as masked. A kept ntfy token is dropped when the
-// URL now points to another host, so it is never sent where it was not
-// meant to go, and nothing kept is carried over when the type changes.
+// returned them, keep the stored ones: a secret field sent as the mask, a
+// webhook header whose value is the mask, or the URL sent exactly as
+// masked. A kept ntfy token is dropped when the URL now points to another
+// host, so it is never sent where it was not meant to go, kept header
+// values are refused then, and nothing kept is carried over when the type
+// changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
 	if old != nil && b.Type != oldType {
@@ -847,9 +856,23 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
 	c.Config = map[string]string{}
-	keptToken := false
+	keptToken, keptHeaders := false, false
 	for k, v := range b.Config {
 		v = strings.TrimSpace(v)
+		if len(k) > 64 {
+			continue
+		}
+		if len(v) > notify.ConfigLimit(k) {
+			return fmt.Errorf("%s is too long (%d characters at most)", k, notify.ConfigLimit(k))
+		}
+		if k == notify.KeyHeaders {
+			var err error
+			if v, keptHeaders, err = notify.RestoreHeaders(v, old[k], secretMask); err != nil {
+				return err
+			}
+			c.Config[k] = v
+			continue
+		}
 		if old != nil {
 			switch {
 			case v == secretMask:
@@ -862,12 +885,13 @@ func (b *channelBody) apply(c *store.Channel) error {
 		if k == "url" && strings.Contains(v, secretMask) {
 			return errors.New("the URL contains a masked part: enter the full URL")
 		}
-		if len(k) <= 64 && len(v) <= 2048 {
-			c.Config[k] = v
-		}
+		c.Config[k] = v
 	}
 	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
 		delete(c.Config, "token")
+	}
+	if keptHeaders && urlHost(c.Config["url"]) != urlHost(old["url"]) {
+		return errors.New("the URL points to another host: enter the header values again")
 	}
 	c.Events = b.Events
 	if c.Events == nil {
@@ -902,7 +926,7 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 	var b channelBody
-	if !readJSON(w, r, 16*1024, &b) {
+	if !readJSON(w, r, maxChannelBody, &b) {
 		return
 	}
 	c := &store.Channel{}
@@ -944,7 +968,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b channelBody
-	if !readJSON(w, r, 16*1024, &b) {
+	if !readJSON(w, r, maxChannelBody, &b) {
 		return
 	}
 	if err := b.apply(c); err != nil {
@@ -979,8 +1003,9 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		return
 	}
-	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC(), Link: "/alerts"}
-	if base := s.Monitor.Settings(r.Context()).PublicURL; base != "" {
+	base := s.Monitor.Settings(r.Context()).PublicURL
+	msg := notify.Message{Type: "test", Title: "Croncrow test notification", Text: "If you can read this, the channel works.", Time: time.Now().UTC(), ServerURL: base, Link: "/alerts"}
+	if base != "" {
 		msg.URL = base + "/alerts"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -988,17 +1013,7 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 	err := s.Monitor.Sender.Send(ctx, c, msg)
 	_ = s.Store.ChannelDelivered(r.Context(), c.ID, err)
 	if err != nil {
-		var de *notify.DeliveryError
-		public := "delivery failed"
-		switch {
-		case errors.As(err, &de):
-			public = de.Public
-		case errors.Is(err, notify.ErrSMTPNotConfigured):
-			public = err.Error()
-		default:
-			s.Log.Warn("test notification failed", "channel", c.Name, "err", err)
-		}
-		writeError(w, http.StatusBadGateway, public)
+		writeError(w, http.StatusBadGateway, s.publicDeliveryError(c.Name, err))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1126,12 +1141,25 @@ type settingsDTO struct {
 	SlowFactor          float64 `json:"slow_factor"`
 	SMTPConfigured      bool    `json:"smtp_configured"`
 	Version             string  `json:"version,omitempty"`
+	// Weekly digest: when it is sent (read-write), when it will be next
+	// and when it last was (read only).
+	DigestWeekday    int        `json:"digest_weekday"`
+	DigestHour       int        `json:"digest_hour"`
+	DigestTimezone   string     `json:"digest_timezone"`
+	DigestNextAt     time.Time  `json:"digest_next_at"`
+	DigestLastSentAt *time.Time `json:"digest_last_sent_at"`
 }
 
 func (s *Server) settings(ctx context.Context) settingsDTO {
 	st := s.Monitor.Settings(ctx)
-	return settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
-		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled()}
+	d := settingsDTO{RetentionDays: st.RetentionDays, DefaultGraceMinutes: int(st.DefaultGrace / time.Minute),
+		PublicURL: st.PublicURL, SlowFactor: st.SlowFactor, SMTPConfigured: s.Config.SMTP.Enabled(),
+		DigestWeekday: st.DigestWeekday, DigestHour: st.DigestHour, DigestTimezone: st.DigestZone().String(),
+		DigestNextAt: st.NextDigest(time.Now()).UTC()}
+	if last := s.Monitor.LastDigest(ctx); !last.IsZero() {
+		d.DigestLastSentAt = &last
+	}
+	return d
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
@@ -1144,6 +1172,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		DefaultGraceMinutes *int     `json:"default_grace_minutes"`
 		PublicURL           *string  `json:"public_url"`
 		SlowFactor          *float64 `json:"slow_factor"`
+		DigestWeekday       *int     `json:"digest_weekday"`
+		DigestHour          *int     `json:"digest_hour"`
+		DigestTimezone      *string  `json:"digest_timezone"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
@@ -1176,6 +1207,25 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "slow_factor must be 0 (off) or between 1.5 and 100")
 		return
 	}
+	if b.DigestWeekday != nil && (*b.DigestWeekday < 0 || *b.DigestWeekday > 6) {
+		writeError(w, http.StatusBadRequest, "digest_weekday must be between 0 (Sunday) and 6 (Saturday)")
+		return
+	}
+	if b.DigestHour != nil && (*b.DigestHour < 0 || *b.DigestHour > 23) {
+		writeError(w, http.StatusBadRequest, "digest_hour must be between 0 and 23")
+		return
+	}
+	if b.DigestTimezone != nil {
+		v := strings.TrimSpace(*b.DigestTimezone)
+		if v == "" || v == "Local" {
+			v = "UTC"
+		}
+		if _, err := time.LoadLocation(v); err != nil || len(v) > 64 {
+			writeError(w, http.StatusBadRequest, "digest_timezone must be an IANA time zone, like Europe/Paris")
+			return
+		}
+		*b.DigestTimezone = v
+	}
 	set := func(k, v string) bool {
 		if err := s.Store.SetSetting(ctx, k, v); err != nil {
 			s.internalError(w, r, err)
@@ -1193,6 +1243,15 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b.SlowFactor != nil && !set(monitor.KeySlowFactor, strconv.FormatFloat(*b.SlowFactor, 'f', -1, 64)) {
+		return
+	}
+	if b.DigestWeekday != nil && !set(monitor.KeyDigestWeekday, strconv.Itoa(*b.DigestWeekday)) {
+		return
+	}
+	if b.DigestHour != nil && !set(monitor.KeyDigestHour, strconv.Itoa(*b.DigestHour)) {
+		return
+	}
+	if b.DigestTimezone != nil && !set(monitor.KeyDigestZone, *b.DigestTimezone) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.settings(ctx))
