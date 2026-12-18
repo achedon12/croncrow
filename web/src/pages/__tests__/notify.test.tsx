@@ -82,7 +82,10 @@ describe('webhook body templates', () => {
     expect(renderTemplate('{{range .digest.top_failing}}{{.job_label}}={{.failures}};{{end}}', 'text/plain', 'digest', now)).toEqual({
       body: 'backup=3;nightly-report=1;',
     })
-    expect(renderTemplate('{{with .digest}}{{.runs}}{{else}}none{{end}}', 'text/plain', 'failure', now)).toEqual({ body: 'none' })
+    expect(renderTemplate('{{if .digest}}{{.digest.runs}}{{else}}none{{end}}', 'text/plain', 'failure', now)).toEqual({ body: 'none' })
+    expect(renderTemplate('{{with .digest}}{{.runs}}{{end}}', 'text/plain', 'digest', now)).toEqual({ error: expect.stringContaining('with') })
+    expect(renderTemplate('{{$x := .title}}', 'text/plain', 'digest', now)).toEqual({ error: expect.stringContaining('variables') })
+    expect(renderTemplate('{{print .title}}', 'text/plain', 'digest', now)).toEqual({ error: expect.stringContaining('print') })
     expect(renderTemplate('{{.command}}', 'text/plain', 'failure', now)).toEqual({ error: expect.stringContaining('no entry for key') })
     expect(renderTemplate('{{range .job_id}}{{end}}', 'text/plain', 'failure', now)).toEqual({ error: expect.stringContaining('range only') })
     expect(renderTemplate('{{json (upper .title)}}', 'text/plain', 'failure', now)).toEqual({ error: expect.any(String) })
@@ -92,7 +95,7 @@ describe('webhook body templates', () => {
       '{{range .digest.slowest}}{{$d := .host}}{{end}}',
       '{{range $i, $h := .digest.slowest}}{{end}}',
     ]
-    for (const template of refused) expect(renderTemplate(template, 'text/plain', 'digest', now)).toEqual({ error: expect.stringContaining('range') })
+    for (const template of refused) expect(renderTemplate(template, 'text/plain', 'digest', now)).toEqual({ error: expect.any(String) })
   })
 })
 

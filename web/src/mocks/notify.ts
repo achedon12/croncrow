@@ -1,7 +1,8 @@
 // Mock of the notification extras: webhook body templates and headers, and
 // the weekly digest (docs/api.md). The server renders Go templates; the
 // mock understands the common subset (fields, json/upper/lower/default,
-// if/with/range/else/end, eq/ne/not), enough for the demo and the tests.
+// if/range/else/end, eq/ne/not) and applies the same rules, enough for
+// the demo and the tests.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { Channel, Settings } from '../lib/types'
 import type { MockDb } from './db'
@@ -120,7 +121,7 @@ export function sampleData(event: string, now: Date): Record<string, Value> {
 type Node =
   | { kind: 'text'; text: string }
   | { kind: 'expr'; expr: string }
-  | { kind: 'block'; word: 'if' | 'with' | 'range'; expr: string; body: Node[]; otherwise: Node[] }
+  | { kind: 'block'; word: 'if' | 'range'; expr: string; body: Node[]; otherwise: Node[] }
 
 class TemplateError extends Error {}
 
@@ -139,17 +140,15 @@ function parse(source: string): Node[] {
         continue
       }
       const [word, ...rest] = part.split(/\s+/)
-      // One range level, without with or variables inside, like the server.
+      // One range level, no with and no variables, like the server.
       if (inRange && word === 'range') throw new TemplateError('template: a range cannot contain another range')
-      if (inRange && word === 'with') throw new TemplateError('template: with is not available inside a range')
-      if ((inRange || word === 'range') && /\$\w*\s*:?=/.test(part)) {
-        throw new TemplateError('template: variables ($x := …) are not available in or inside a range')
-      }
+      if (word === 'with') throw new TemplateError('template: with is not available: use if, and the full field name')
+      if (/\$\w*\s*:?=/.test(part)) throw new TemplateError('template: variables ($x := …) are not available')
       if (word === 'end' || word === 'else') {
         if (!stop) throw new TemplateError(`template: body: unexpected {{${word}}}`)
         return { nodes, end: word }
       }
-      if (word === 'if' || word === 'with' || word === 'range') {
+      if (word === 'if' || word === 'range') {
         const nested = inRange || word === 'range'
         const body = list(true, nested)
         const otherwise = body.end === 'else' ? list(true, nested) : { nodes: [], end: 'end' as const }
@@ -238,7 +237,7 @@ function run(nodes: Node[], dot: Value, root: Value, out: string[]) {
       else run(node.otherwise, dot, root, out)
     } else {
       const value = evaluate(node.expr, dot, root)
-      if (truthy(value)) run(node.body, node.word === 'with' ? value : dot, root, out)
+      if (truthy(value)) run(node.body, dot, root, out)
       else run(node.otherwise, dot, root, out)
     }
   }

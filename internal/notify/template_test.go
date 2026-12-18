@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +41,8 @@ func TestRenderTemplate(t *testing.T) {
 
 	// The examples of the documentation work.
 	for _, src := range []string{
-		`{"text": {{json (print .title "\n" .url)}}}`,
-		`{"runs": {{with .digest}}{{.runs}}{{else}}0{{end}}}`,
+		`{"text": {{json .title}}, "link": {{json .url}}}`,
+		`{"runs": {{if .digest}}{{.digest.runs}}{{else}}0{{end}}}`,
 		`{"job": {{json (default "none" .job_label)}}, "event": {{json (upper .event)}}, "code": {{json .exit_code}}}`,
 		// docs/home-assistant.md
 		`{
@@ -109,7 +110,16 @@ func TestTemplateSandbox(t *testing.T) {
 		"range in if":     `{{range .digest.slowest}}{{if .host}}{{range $.digest.offline_hosts}}{{end}}{{end}}{{end}}`,
 		"with in range":   `{{range .digest.slowest}}{{with $.digest}}{{.runs}}{{end}}{{end}}`,
 		"var in range":    `{{range .digest.slowest}}{{$d := $.digest}}{{end}}`,
-		"assign in range": `{{$d := 1}}{{range .digest.slowest}}{{$d = 2}}{{end}}`,
+		"assign in range": `{{range .digest.slowest}}{{$d = 2}}{{end}}`,
+		"var outside":     `{{$x := .title}}{{$x}}`,
+		"with outside":    `{{with .digest}}{{.runs}}{{end}}`,
+		"print":           `{{print .title .title}}`,
+		"println":         `{{println .title}}`,
+		"slice":           `{{slice .title 1}}`,
+		"urlquery":        `{{urlquery .title}}`,
+		"deep parens":     `{{json (upper (lower (upper (lower (upper (lower .title))))))}}`,
+		"chain":           `{{(index .digest "top_failing").x}}`,
+		"too many calls":  strings.Repeat("{{.event}}", maxCommands+1),
 		"var in if pipe":  `{{range .digest.slowest}}{{if $x := .host}}{{end}}{{end}}`,
 		"range variables": `{{range $i, $h := .digest.offline_hosts}}{{$i}}{{end}}`,
 		"unknown func":    `{{env "HOME"}}`,
@@ -144,8 +154,8 @@ func TestTemplateSandbox(t *testing.T) {
 		}
 	}
 
-	// Ranging over the digest's lists works, inside with too.
-	out, err = RenderTemplate(`{{range .digest.top_failing}}{{.job_label}}={{.failures}};{{end}}{{with .digest}}{{range .offline_hosts}}{{.host}}:{{$.event}}{{end}}{{end}}`, "text/plain", m)
+	// Ranging over the digest's lists works, with $ for the whole data.
+	out, err = RenderTemplate(`{{range .digest.top_failing}}{{.job_label}}={{.failures}};{{end}}{{range .digest.offline_hosts}}{{.host}}:{{$.event}}{{end}}`, "text/plain", m)
 	if err != nil || string(out) != "backup=3;nightly-report=1;web-2:digest" {
 		t.Fatalf("ranges: %s %v", out, err)
 	}
@@ -154,10 +164,30 @@ func TestTemplateSandbox(t *testing.T) {
 func TestTemplateOutputIsBounded(t *testing.T) {
 	m := SampleDigest(time.Now())
 	m.Text = strings.Repeat("a", 8*1024)
-	// 16 KB of template printing 8 KB each time: far over the limit.
-	src := strings.Repeat("{{.message}}", MaxTemplateSize/len("{{.message}}"))
+	// Nine times 8 KB: over the limit.
+	src := strings.Repeat("{{.message}}", 9)
 	if _, err := RenderTemplate(src, "text/plain", m); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTemplateFunctionsShareABudget(t *testing.T) {
+	m := SampleDigest(time.Now())
+	m.Text = strings.Repeat("\"", 6*1024)
+	// json doubles the text, nesting doubles it again: values built in
+	// memory count against the limit even when nothing is written.
+	nested := `{{if eq (json (json (json (json .message)))) "x"}}{{end}}`
+	if _, err := RenderTemplate(nested, "text/plain", m); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("nested json: %v", err)
+	}
+	// The budget is per rendering: many small calls add up too.
+	many := strings.Repeat(`{{if eq (upper .message) ""}}{{end}}`, 12)
+	if _, err := RenderTemplate(many, "text/plain", m); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("many calls: %v", err)
+	}
+	// A normal template stays well within it.
+	if _, err := RenderTemplate(`{{json (upper .title)}}`, "text/plain", SampleMessage(store.AlertFailure)); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -232,7 +262,7 @@ func TestValidateWebhookBody(t *testing.T) {
 	ok := []*store.Channel{
 		hook(map[string]string{KeyTemplate: `{"t": {{json .title}}}`}, store.AlertFailure),
 		hook(map[string]string{KeyTemplate: `{{.title}}`, KeyContentType: "text/plain"}, store.AlertFailure),
-		hook(map[string]string{KeyTemplate: `{"runs": {{with .digest}}{{.runs}}{{else}}0{{end}}}`}, store.AlertFailure, EventDigest),
+		hook(map[string]string{KeyTemplate: `{"runs": {{if .digest}}{{.digest.runs}}{{else}}0{{end}}}`}, store.AlertFailure, EventDigest),
 		hook(map[string]string{KeyHeaders: "Authorization: Bearer x"}),
 		hook(map[string]string{KeyTemplate: `{"a": 1}`, KeyContentType: "application/vnd.api+json"}),
 	}
@@ -352,21 +382,32 @@ func TestDigestMessages(t *testing.T) {
 func TestTemplateDeadline(t *testing.T) {
 	// A template the rules allow, over a list far longer than any digest
 	// has, writing nothing: the deadline stops waiting for it all the same.
-	tmpl, err := ParseTemplate(`{{range .top_failing}}{{if eq .job_label "never"}}x{{end}}{{end}}`)
+	st := &renderState{}
+	tmpl, err := parseTemplate(`{{range .top_failing}}{{if eq (lower .job_label) "never"}}x{{end}}{{end}}`, st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	long := make([]any, 5_000_000)
+	long := make([]any, 2_000_000)
 	for i := range long {
 		long[i] = map[string]any{"job_label": "backup"}
 	}
 	start := time.Now()
-	_, err = execute(tmpl, map[string]any{"top_failing": long}, 20*time.Millisecond)
+	before := runtime.NumGoroutine()
+	_, err = execute(tmpl, st, map[string]any{"top_failing": long}, 20*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("err = %v", err)
 	}
 	if took := time.Since(start); took > 500*time.Millisecond {
 		t.Fatalf("returned after %s", took)
+	}
+	// The abandoned rendering stops at its next function call: its
+	// goroutine is gone well before it could have walked the list.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before {
+		t.Fatalf("%d goroutines, %d before: the rendering still runs", n, before)
 	}
 
 	// The digest's lists are capped as templates see them.
@@ -380,7 +421,7 @@ func TestTemplateDeadline(t *testing.T) {
 	}
 
 	// The largest template allowed still renders well within the deadline.
-	big := strings.Repeat(`{{range .digest.slowest}}{{.job_label}}{{.longest}}{{end}}`, MaxTemplateSize/60)
+	big := strings.Repeat(`{{range .digest.slowest}}{{.job_label}}{{.longest}}{{end}}`, maxCommands/3)
 	start = time.Now()
 	if _, err := RenderTemplate(big, "text/plain", SampleDigest(time.Now())); err != nil || time.Since(start) > renderTimeout/2 {
 		t.Fatalf("big template: %v after %s", err, time.Since(start))

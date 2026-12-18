@@ -79,10 +79,10 @@ shows its error on the channel, and **Send a test** shows it too.
 
 ::: v-pre
 
-A template for a chat tool that takes `{"text": "…"}`:
+A template for a chat tool that takes `{"text": "…", "link": "…"}`:
 
 ```
-{"text": {{json (print .title "\n" .url)}}}
+{"text": {{json .title}}, "link": {{json .url}}}
 ```
 
 Always insert values with `json` in a JSON body: it adds the quotes and
@@ -115,7 +115,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 `failures`), `slowest` (`job_id`, `job_label`, `host`, `longest_ms`,
 `longest`, `median_ms`, `median`) and `offline_hosts` (`host_id`, `host`,
 `times`). A channel that receives both alerts and the digest guards it:
-`{{with .digest}}{{.runs}}{{else}}0{{end}}`.
+`{{if .digest}}{{.digest.runs}}{{else}}0{{end}}`.
 
 Numbers and null print as they are, so `"code": {{json .exit_code}}` gives
 `"code": 1` or `"code": null`.
@@ -128,27 +128,32 @@ Numbers and null print as they are, so `"code": {{json .exit_code}}` gives
 | `upper`, `lower` | Changes the case of a string: `{{upper .event}}` |
 | `default` | A value, or a fallback when it is empty, 0 or null: `{{default "none" .job_label}}` |
 
-The usual template actions work: `if`, `else`, `with`, variables
-(`{{$host := .host}}`), `eq`, `ne`, `lt`, `gt`, `and`, `or`, `not`, `len`,
-`index`, `print`, `urlquery`, and `range` over the digest's three lists
-(10 items each at most):
+Besides these, a template may use:
+
+- fields, like `.title` or `.digest.runs`, and `$` for the whole data
+  (`{{$.server_url}}`);
+- `if`, `else if`, `else` and `end`;
+- the comparisons and tests `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `and`, `or`,
+  `not`, `len` and `index`, and parentheses, 4 levels deep at most:
+  `{{if and (eq .event "failure") (gt .exit_code 1)}}`;
+- `range` over one of the digest's three lists (10 items each at most),
+  where `.` is the item; a `range` cannot contain another `range`:
 
 ```
 {{range .digest.top_failing}}{{.job_label}}: {{.failures}}
 {{end}}
 ```
 
-Inside a `range` (and its `else`), `.` is the item and `$` the whole data:
-`{{$.server_url}}`. A `range` cannot contain another `range`, a `with` or a
-variable, and does not take variables itself (`{{range $i, $x := …}}`).
-
 :::
 
-A template only sees these fields: nothing of the server, the database or
-the job's command (which may hold secrets) is reachable. `define`,
-`template`, `block`, `call` and `printf` are refused, and so is a `range`
-over anything else. Templates are 16 KB at most, their result 64 KB, and a
-rendering that takes more than a second is given up (and nothing is sent).
+Nothing else: no `with`, no variables (`$x := …`), no `print`, `printf`,
+`println`, `call`, `slice`, `html`, `js` or `urlquery`, no `define`,
+`template` or `block`, and at most 200 actions and function calls in all.
+A template only sees the fields above: nothing of the server, the database
+or the job's command (which may hold secrets) is reachable. Templates are
+16 KB at most; what the functions build and the result are 64 KB at most
+each, and a rendering that takes more than a second is given up (and
+nothing is sent).
 
 With a signing `secret`, the rendered body is what is signed.
 

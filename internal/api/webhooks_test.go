@@ -90,13 +90,13 @@ func TestWebhookTemplatesAndHeaders(t *testing.T) {
 		t.Fatalf("other host: %d %s", r.status, r.body)
 	}
 
-	// A body that turns out too large at sending time is reported by the
-	// test button and not sent.
+	// A template that fails at sending time (here, one stored before the
+	// rules allowed it) is reported by the test button, and nothing is sent.
 	_, _ = e.server.Store.DB.Exec(`UPDATE channels SET config = json_set(config, '$.template', ?) WHERE id = ?`,
 		strings.Repeat(`{{.}}`, 3000), ch.ID)
 	_, _ = e.server.Store.DB.Exec(`UPDATE channels SET config = json_set(config, '$.content_type', 'text/plain') WHERE id = ?`, ch.ID)
 	r = e.do("POST", path+"/test", nil)
-	if r.status != 502 || !strings.Contains(string(r.body), "larger than 64 KB") || len(got.bodies) != 1 {
+	if r.status != 502 || !strings.Contains(string(r.body), "body template: template: 200 actions") || len(got.bodies) != 1 {
 		t.Fatalf("test = %d %s", r.status, r.body)
 	}
 }

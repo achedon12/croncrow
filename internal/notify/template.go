@@ -32,9 +32,8 @@ const (
 	MaxHeadersSize  = 8 * 1024 // the whole headers field
 	maxHeaderValue  = 1024
 	maxContentType  = 200
-	// renderTimeout bounds one rendering. With flat data, a single range
-	// level over the digest's short lists and no printf, the work of a
-	// template is bounded by its size; the deadline holds on top of that.
+	// renderTimeout bounds one rendering, on top of the parse-time bounds
+	// of a template's work (see ParseTemplate).
 	renderTimeout = time.Second
 	// MaxListItems caps each of the digest's lists as templates see them.
 	MaxListItems = 10
@@ -60,20 +59,80 @@ const DefaultContentType = "application/json"
 // refused, so a template cannot loop for long.
 var listFields = map[string]bool{"top_failing": true, "slowest": true, "offline_hosts": true}
 
-// errFunc replaces the template built-ins that are not offered: call has
-// nothing to call in the data, and printf could allocate without bound
-// ("%01000000000d").
-func errFunc(name string) func(...any) (string, error) {
-	return func(...any) (string, error) { return "", fmt.Errorf("%s is not available in templates", name) }
+// Bounds of a template's shape, checked when it is parsed: with them, the
+// data's fixed size and lists of MaxListItems, a rendering does at most
+// maxCommands times MaxListItems small steps.
+const (
+	maxCommands  = 200 // commands (field reads and function calls) in all
+	maxNesting   = 4   // parenthesized pipelines within one another
+	maxRangeHint = "range only works over .digest.top_failing, .digest.slowest and .digest.offline_hosts"
+)
+
+// builtins are the text/template functions templates may use. None of
+// them builds a value larger than its arguments.
+var builtins = map[string]bool{
+	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
+	"and": true, "or": true, "not": true, "len": true, "index": true,
 }
 
-var templateFuncs = template.FuncMap{
-	"json":    jsonString,
-	"upper":   strings.ToUpper,
-	"lower":   strings.ToLower,
-	"default": defaultValue,
-	"call":    errFunc("call"),
-	"printf":  errFunc("printf"),
+// ownFuncs are Croncrow's functions; each charges what it builds to the
+// rendering's budget.
+var ownFuncs = map[string]bool{"json": true, "upper": true, "lower": true, "default": true}
+
+// refused replaces the built-ins that are not offered, should a template
+// reach them despite the parse-time checks.
+var refused = []string{"print", "printf", "println", "call", "html", "js", "urlquery", "slice"}
+
+// renderState is shared by the functions and the writer of one rendering:
+// the bytes built so far, and whether the rendering was given up.
+type renderState struct {
+	built     atomic.Int64
+	abandoned atomic.Bool
+}
+
+var (
+	errTooLarge = fmt.Errorf("the rendered body is larger than %d KB", MaxRenderedSize/1024)
+	errTooLong  = fmt.Errorf("the template took too long to render (%s at most)", renderTimeout)
+)
+
+// charge counts n bytes built by a function, and fails once the
+// rendering was given up or built more than MaxRenderedSize.
+func (st *renderState) charge(n int) error {
+	if st.abandoned.Load() {
+		return errTooLong
+	}
+	if st.built.Add(int64(n)) > MaxRenderedSize {
+		return errTooLarge
+	}
+	return nil
+}
+
+func (st *renderState) funcs() template.FuncMap {
+	m := template.FuncMap{
+		"json": func(v any) (string, error) {
+			if err := st.charge(0); err != nil {
+				return "", err
+			}
+			s, err := jsonString(v)
+			if err != nil {
+				return "", err
+			}
+			return s, st.charge(len(s))
+		},
+		"upper": func(s string) (string, error) {
+			out := strings.ToUpper(s)
+			return out, st.charge(len(out))
+		},
+		"lower": func(s string) (string, error) {
+			out := strings.ToLower(s)
+			return out, st.charge(len(out))
+		},
+		"default": func(def, v any) (any, error) { return defaultValue(def, v), st.charge(0) },
+	}
+	for _, name := range refused {
+		m[name] = func(...any) (string, error) { return "", fmt.Errorf("%s is not available in templates", name) }
+	}
+	return m
 }
 
 // jsonString encodes v as JSON, HTML characters left as they are.
@@ -104,14 +163,20 @@ func defaultValue(def, v any) any {
 	return v
 }
 
-// ParseTemplate parses a body template and checks that it stays within
-// what templates may do: no {{define}}, {{block}} or {{template}}, and
-// {{range}} over the digest's lists only.
+// ParseTemplate parses a body template and checks that it only uses what
+// templates may: fields, the functions of builtins and ownFuncs, if and
+// else, and one level of range over the digest's lists; no variables, no
+// with, no define, block or template; at most maxCommands commands and
+// maxNesting levels of parentheses.
 func ParseTemplate(src string) (*template.Template, error) {
+	return parseTemplate(src, &renderState{})
+}
+
+func parseTemplate(src string, st *renderState) (*template.Template, error) {
 	if len(src) > MaxTemplateSize {
 		return nil, fmt.Errorf("template is too long (%d KB at most)", MaxTemplateSize/1024)
 	}
-	t, err := template.New("body").Option("missingkey=error").Funcs(templateFuncs).Parse(src)
+	t, err := template.New("body").Option("missingkey=error").Funcs(st.funcs()).Parse(src)
 	if err != nil {
 		return nil, err
 	}
@@ -119,86 +184,101 @@ func ParseTemplate(src string) (*template.Template, error) {
 		return nil, errors.New("template: define and block are not available")
 	}
 	if t.Tree != nil {
-		if err := checkNode(t.Root, false); err != nil {
+		c := &checker{}
+		if err := c.node(t.Root, false); err != nil {
 			return nil, err
 		}
 	}
 	return t, nil
 }
 
-// Errors of the template rules.
-var (
-	errRangeList   = errors.New("template: range only works over .digest.top_failing, .digest.slowest and .digest.offline_hosts")
-	errNestedRange = errors.New("template: a range cannot contain another range")
-	errRangeWith   = errors.New("template: with is not available inside a range")
-	errRangeVar    = errors.New("template: variables ($x := …) are not available in or inside a range")
-)
+// checker walks a parsed template and applies the rules of ParseTemplate.
+type checker struct {
+	commands int
+}
 
-// checkNode applies the template rules to a node. inRange is true within
-// a range (its body and its else): there, another range, with and
-// variables are refused, so the work of a template stays one pass over a
-// short list.
-func checkNode(n parse.Node, inRange bool) error {
+func (c *checker) node(n parse.Node, inRange bool) error {
 	switch n := n.(type) {
 	case *parse.ListNode:
 		if n == nil {
 			return nil
 		}
-		for _, c := range n.Nodes {
-			if err := checkNode(c, inRange); err != nil {
+		for _, x := range n.Nodes {
+			if err := c.node(x, inRange); err != nil {
 				return err
 			}
 		}
-	case *parse.TemplateNode:
-		return errors.New("template: {{template}} is not available")
+	case *parse.TextNode, *parse.CommentNode, *parse.BreakNode, *parse.ContinueNode:
 	case *parse.ActionNode:
-		return checkPipe(n.Pipe, inRange)
+		return c.pipe(n.Pipe, 0)
 	case *parse.IfNode:
-		if err := checkPipe(n.Pipe, inRange); err != nil {
+		if err := c.pipe(n.Pipe, 0); err != nil {
 			return err
 		}
-		return checkBranch(&n.BranchNode, inRange)
-	case *parse.WithNode:
-		if inRange {
-			return errRangeWith
-		}
-		if err := checkPipe(n.Pipe, inRange); err != nil {
+		if err := c.node(n.List, inRange); err != nil {
 			return err
 		}
-		return checkBranch(&n.BranchNode, inRange)
+		return c.node(n.ElseList, inRange)
 	case *parse.RangeNode:
 		if inRange {
-			return errNestedRange
+			return errors.New("template: a range cannot contain another range")
 		}
-		if n.Pipe != nil && len(n.Pipe.Decl) > 0 {
-			return errRangeVar
+		if n.Pipe == nil || len(n.Pipe.Decl) > 0 || !rangesOverList(n.Pipe) {
+			return errors.New("template: " + maxRangeHint + ", without variables")
 		}
-		if !rangesOverList(n.Pipe) {
-			return errRangeList
+		if err := c.pipe(n.Pipe, 0); err != nil {
+			return err
 		}
-		return checkBranch(&n.BranchNode, true)
+		if err := c.node(n.List, true); err != nil {
+			return err
+		}
+		return c.node(n.ElseList, true)
+	case *parse.WithNode:
+		return errors.New("template: with is not available: use if, and the full field name")
+	case *parse.TemplateNode:
+		return errors.New("template: {{template}} is not available")
+	default:
+		return fmt.Errorf("template: %s is not available", n)
 	}
 	return nil
 }
 
-// checkPipe refuses variable declarations and assignments inside a range.
-func checkPipe(p *parse.PipeNode, inRange bool) error {
-	if inRange && p != nil && (len(p.Decl) > 0 || p.IsAssign) {
-		return errRangeVar
+// pipe checks a pipeline at a depth of parentheses.
+func (c *checker) pipe(p *parse.PipeNode, depth int) error {
+	if p == nil {
+		return nil
+	}
+	if depth > maxNesting {
+		return fmt.Errorf("template: %d levels of parentheses at most", maxNesting)
+	}
+	if len(p.Decl) > 0 || p.IsAssign {
+		return errors.New("template: variables ($x := …) are not available")
+	}
+	for _, cmd := range p.Cmds {
+		c.commands++
+		if c.commands > maxCommands {
+			return fmt.Errorf("template: %d actions and function calls at most", maxCommands)
+		}
+		for _, arg := range cmd.Args {
+			switch a := arg.(type) {
+			case *parse.IdentifierNode:
+				if !builtins[a.Ident] && !ownFuncs[a.Ident] {
+					return fmt.Errorf("template: function %q is not available", a.Ident)
+				}
+			case *parse.PipeNode:
+				if err := c.pipe(a, depth+1); err != nil {
+					return err
+				}
+			case *parse.ChainNode:
+				return errors.New("template: (…).field is not available")
+			}
+		}
 	}
 	return nil
-}
-
-func checkBranch(b *parse.BranchNode, inRange bool) error {
-	if err := checkNode(b.List, inRange); err != nil {
-		return err
-	}
-	return checkNode(b.ElseList, inRange)
 }
 
 // rangesOverList reports whether a range pipeline is a plain field that
-// names one of the digest's lists, like .digest.slowest or, within
-// {{with .digest}}, .slowest.
+// names one of the digest's lists, like .digest.slowest.
 func rangesOverList(p *parse.PipeNode) bool {
 	if p == nil || len(p.Cmds) != 1 || len(p.Cmds[0].Args) != 1 {
 		return false
@@ -210,18 +290,13 @@ func rangesOverList(p *parse.PipeNode) bool {
 // limitedWriter fails once the body grows past max, or once the
 // rendering was given up.
 type limitedWriter struct {
-	buf       bytes.Buffer
-	max       int
-	abandoned atomic.Bool
+	buf bytes.Buffer
+	max int
+	st  *renderState
 }
 
-var (
-	errTooLarge = fmt.Errorf("the rendered body is larger than %d KB", MaxRenderedSize/1024)
-	errTooLong  = fmt.Errorf("the template took too long to render (%s at most)", renderTimeout)
-)
-
 func (w *limitedWriter) Write(p []byte) (int, error) {
-	if w.abandoned.Load() {
+	if w.st.abandoned.Load() {
 		return 0, errTooLong
 	}
 	if w.buf.Len()+len(p) > w.max {
@@ -240,11 +315,12 @@ func IsJSON(contentType string) bool {
 // RenderTemplate renders a body template for m. When the content type is
 // JSON, the result must be valid JSON.
 func RenderTemplate(src, contentType string, m Message) ([]byte, error) {
-	t, err := ParseTemplate(src)
+	st := &renderState{}
+	t, err := parseTemplate(src, st)
 	if err != nil {
 		return nil, err
 	}
-	out, err := execute(t, TemplateData(m), renderTimeout)
+	out, err := execute(t, st, TemplateData(m), renderTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -264,11 +340,12 @@ func RenderTemplate(src, contentType string, m Message) ([]byte, error) {
 	return out, nil
 }
 
-// execute renders t in a goroutine and gives up at the deadline, whether
-// or not the template writes anything. An abandoned rendering stops at its
-// next write; the template rules bound its work in any case.
-func execute(t *template.Template, data any, timeout time.Duration) ([]byte, error) {
-	w := &limitedWriter{max: MaxRenderedSize}
+// execute renders t, whose functions share st, in a goroutine, and gives
+// up at the deadline whether or not the template writes anything. Once
+// given up, the next function call or write fails, and the parse-time
+// bounds keep what lies between two of them small.
+func execute(t *template.Template, st *renderState, data any, timeout time.Duration) ([]byte, error) {
+	w := &limitedWriter{max: MaxRenderedSize, st: st}
 	done := make(chan error, 1)
 	go func() { done <- t.Execute(w, data) }()
 	timer := time.NewTimer(timeout)
@@ -280,11 +357,14 @@ func execute(t *template.Template, data any, timeout time.Duration) ([]byte, err
 			if errors.As(err, &ee) && errors.Is(ee.Err, errTooLarge) {
 				return nil, errTooLarge
 			}
+			if errors.Is(err, errTooLarge) {
+				return nil, errTooLarge
+			}
 			return nil, err
 		}
 		return w.buf.Bytes(), nil
 	case <-timer.C:
-		w.abandoned.Store(true)
+		st.abandoned.Store(true)
 		return nil, errTooLong
 	}
 }

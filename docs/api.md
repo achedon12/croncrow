@@ -381,13 +381,15 @@ functions). `content_type` defaults to `application/json`; when it is JSON
 the stored one (`400` when there is none, or when the URL's host changed).
 Error messages name a header, never its value.
 
-Saving checks the template's rules (no `define`, `block`, `template`, `call`
-or `printf`; one `range` level, only over `.digest.top_failing`,
-`.digest.slowest` or `.digest.offline_hosts`, with no `range`, `with` or
-variable inside it), renders it with sample data of `test` and of every event
+Saving checks the template's rules (fields, `if`/`else`, the functions
+`json`, `upper`, `lower`, `default`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
+`and`, `or`, `not`, `len` and `index` only, parentheses 4 levels deep and 200
+actions and calls at most; no `with`, variables, `define`, `block` or
+`template`; one `range` level, only over `.digest.top_failing`,
+`.digest.slowest` or `.digest.offline_hosts`), renders it with sample data of `test` and of every event
 of the channel, and answers `400` with the error. Templates are 16 KB at
 most; each digest list holds 10 items at most; rendering is given up past
-64 KB of output or one second. A template that fails
+64 KB of output, 64 KB built by the functions, or one second. A template that fails
 when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
