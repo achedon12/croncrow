@@ -273,6 +273,14 @@ may use at most half of the host's daily totals together and a tenth per user,
 so the other half always stays for the host's system jobs (journal, cron logs,
 root's wrapper). A host keeps at most 64 user budgets.
 
+Strings an agent sends are cleaned before they are stored: invalid UTF-8 is
+replaced, control characters (newlines, escape sequences, NUL) and
+bidirectional overrides are removed (a tab becomes a space), and each field is
+cut to a maximum length (hostname 253 bytes, OS and kernel 200, job command
+4096, source, schedule and description 512, user 64…). Job keys with any such
+character are ignored. Run output keeps its newlines, tabs and colours, but is
+made valid UTF-8 and loses its NUL bytes.
+
 `Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
 applies it only when `allow_crontab_edits` is true, edits only the matching
 line (keys recomputed locally), keeps a timestamped backup of the file in

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/protocol"
@@ -68,21 +70,57 @@ func (s *Server) agentAuthed(h http.HandlerFunc) http.Handler {
 	})
 }
 
-func cleanHostInfo(h *protocol.HostInfo) {
-	trim := func(s string, n int) string {
-		s = strings.TrimSpace(s)
-		if len(s) > n {
-			return s[:n]
+// cleanText makes a string an agent sent safe to store and show: valid
+// UTF-8, without control characters (newlines, escape sequences, NUL; a
+// tab becomes a space) or
+// bidirectional overrides that could disguise it, trimmed, and at most n
+// bytes (cut on a character boundary).
+func cleanText(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
 		}
-		return s
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		s = s[:n]
+		for len(s) > 0 && !utf8.ValidString(s) {
+			s = s[:len(s)-1]
+		}
 	}
-	h.Hostname = trim(h.Hostname, 253)
-	h.OS = trim(h.OS, 200)
-	h.Kernel = trim(h.Kernel, 200)
-	h.Arch = trim(h.Arch, 32)
-	h.Timezone = trim(h.Timezone, 64)
-	h.AgentVersion = trim(h.AgentVersion, 64)
-	h.LogSource = trim(h.LogSource, 32)
+	return s
+}
+
+// cleanOutput keeps job output as it is (newlines, tabs, colours) but
+// valid UTF-8 and without NUL bytes.
+func cleanOutput(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
+}
+
+func cleanHostInfo(h *protocol.HostInfo) {
+	h.Hostname = cleanText(h.Hostname, 253)
+	h.OS = cleanText(h.OS, 200)
+	h.Kernel = cleanText(h.Kernel, 200)
+	h.Arch = cleanText(h.Arch, 32)
+	h.Timezone = cleanText(h.Timezone, 64)
+	h.AgentVersion = cleanText(h.AgentVersion, 64)
+	h.LogSource = cleanText(h.LogSource, 32)
+}
+
+func cleanJob(j *protocol.Job) {
+	j.Source = cleanText(j.Source, 512)
+	j.User = cleanText(j.User, 64)
+	j.Schedule = cleanText(j.Schedule, 512)
+	j.Timezone = cleanText(j.Timezone, 64)
+	j.Command = cleanText(j.Command, 4096)
+	j.Unit = cleanText(j.Unit, 256)
+	j.Service = cleanText(j.Service, 256)
+	j.Description = cleanText(j.Description, 512)
 }
 
 func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
@@ -158,9 +196,10 @@ func (s *Server) agentInventory(w http.ResponseWriter, r *http.Request) {
 		default:
 			continue
 		}
-		if j.Key == "" || len(j.Key) > 128 {
+		if j.Key == "" || len(j.Key) > 128 || cleanText(j.Key, 128) != j.Key {
 			continue
 		}
+		cleanJob(&j)
 		jobs = append(jobs, j)
 	}
 	if err := s.Store.SyncInventory(r.Context(), id, jobs); err != nil {
@@ -189,8 +228,9 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 	// Runs a non-root local user forwarded through the inbox may only be
 	// for that user's own jobs, and are charged to the inbox's share of
 	// the host's budget, never to the part kept for its system jobs.
-	inboxUser := strings.TrimSpace(req.InboxUser)
+	inboxUser := cleanText(req.InboxUser, 64)
 	for _, ev := range req.Runs {
+		ev.Output = cleanOutput(ev.Output)
 		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" || !runTimesOK(ev, now, retention) {
 			resp.Ignored++
 			continue

@@ -923,6 +923,43 @@ func TestBudgetReservationIsAtomicAndBounded(t *testing.T) {
 	}
 }
 
+func TestAgentStringsAreCleaned(t *testing.T) {
+	cases := map[string]string{
+		"web-1":                  "web-1",
+		"evil\x1b[31mhost\n":     "evil[31mhost",
+		"admin\u202Egnp.exe":     "admingnp.exe",
+		"bad\xffutf8":            "bad\uFFFDutf8",
+		strings.Repeat("é", 200): strings.Repeat("é", 126), // 253 bytes cut on a character
+	}
+	for in, want := range cases {
+		if got := cleanText(in, 253); got != want {
+			t.Errorf("cleanText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := cleanOutput("line 1\n\tline\x002\x1b[0m\xff"); got != "line 1\n\tline2\x1b[0m\uFFFD" {
+		t.Errorf("cleanOutput = %q", got)
+	}
+	e := newEnv(t)
+	e.setup()
+	_, key := e.enroll()
+	expect(t, e.agent(key, "/heartbeat", protocol.HeartbeatRequest{Host: protocol.HostInfo{Hostname: "web-1\r\nFAKE LOG LINE", Timezone: "UTC"}}), 200)
+	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "k1", Type: protocol.JobCron, Schedule: "* * * * *", Command: "echo hi\x1b]0;title\x07", User: "root\n"},
+		{Key: "k\n2", Type: protocol.JobCron, Schedule: "* * * * *", Command: "x"},
+	}}), 204)
+	hosts, _ := e.server.Store.Hosts(t.Context())
+	if len(hosts) != 1 || hosts[0].Hostname != "web-1FAKE LOG LINE" {
+		t.Fatalf("hostname = %q", hosts[0].Hostname)
+	}
+	j, err := e.server.Store.JobByKey(t.Context(), hosts[0].ID, "k1")
+	if err != nil || j.Command != "echo hi]0;title" || j.User != "root" {
+		t.Fatalf("job = %+v %v", j, err)
+	}
+	if _, err := e.server.Store.JobByKey(t.Context(), hosts[0].ID, "k\n2"); err == nil {
+		t.Fatal("key with a control character stored")
+	}
+}
+
 func TestChannelURLsAreMasked(t *testing.T) {
 	cases := []struct{ typ, in, want string }{
 		{"discord", "https://discord.com/api/webhooks/1234/AbCdEf-token", "https://discord.com/api/webhooks/1234/" + secretMask},
