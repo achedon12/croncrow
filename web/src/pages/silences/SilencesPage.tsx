@@ -19,6 +19,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
+import { useIsAdmin } from '../../lib/session'
 import { SilenceDialog } from './SilenceDialog'
 
 const SCOPE_ICON = { all: Globe, host: Server, job: ListChecks }
@@ -59,7 +60,7 @@ function useSilenceWhen() {
   }
 }
 
-function SilenceRow({ silence, onEnd }: { silence: Silence; onEnd: () => void }) {
+function SilenceRow({ silence, onEnd }: { silence: Silence; onEnd?: () => void }) {
   const { t } = useI18n()
   const f = useFormat()
   const when = useSilenceWhen()
@@ -96,9 +97,11 @@ function SilenceRow({ silence, onEnd }: { silence: Silence; onEnd: () => void })
             {t('silences.scheduled')}
           </Badge>
         )}
-        <Button size="sm" variant="danger-ghost" onClick={onEnd} aria-label={t('silences.endAction')}>
-          {silence.ended ? t('common.delete') : t('silences.end')}
-        </Button>
+        {onEnd ? (
+          <Button size="sm" variant="danger-ghost" onClick={onEnd} aria-label={t('silences.endAction')}>
+            {silence.ended ? t('common.delete') : t('silences.end')}
+          </Button>
+        ) : null}
       </div>
     </li>
   )
@@ -120,7 +123,8 @@ export function SilencesPage() {
       toast.show(t('silences.endedToast'), 'success')
     },
   })
-  const button = (
+  const isAdmin = useIsAdmin()
+  const button = !isAdmin ? undefined : (
     <Button variant="primary" onClick={() => setCreating(Date.now())} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('silences.new')}
     </Button>
@@ -141,7 +145,7 @@ export function SilencesPage() {
         ) : (
           <ul className="divide-y divide-border">
             {list.map((silence) => (
-              <SilenceRow key={silence.id} silence={silence} onEnd={() => setEnding(silence)} />
+              <SilenceRow key={silence.id} silence={silence} onEnd={isAdmin ? () => setEnding(silence) : undefined} />
             ))}
           </ul>
         )}

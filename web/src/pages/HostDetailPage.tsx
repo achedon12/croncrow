@@ -20,6 +20,7 @@ import { SilenceDialog } from './silences/SilenceDialog'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
+import { useIsAdmin } from '../lib/session'
 import { JobTable } from '../components/jobs/JobTable'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
@@ -69,6 +70,7 @@ function HostInfo({ host }: { host: HostDetail }) {
 }
 
 export function HostDetailPage() {
+  const isAdmin = useIsAdmin()
   const { t, tn } = useI18n()
   const id = Number(useParams().id)
   const host = useHost(id)
@@ -144,6 +146,7 @@ export function HostDetailPage() {
           </>
         }
         actions={
+          isAdmin ? (
           <>
             <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
               {t('silences.silence')}
@@ -159,6 +162,7 @@ export function HostDetailPage() {
               {t('host.delete')}
             </Button>
           </>
+          ) : undefined
         }
       />
       <div className="space-y-5">

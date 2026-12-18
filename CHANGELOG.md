@@ -12,6 +12,12 @@ always run on their own at startup; back up the data folder first all the same.
 
 ### Added
 
+- **Several users**, each an admin or a read-only **viewer**. Admins add,
+  promote, reset and remove accounts in **Settings → Users**; viewers see jobs,
+  runs, logs and alerts and change nothing but their own password. The server
+  enforces the role on every route; the interface hides what a viewer can't
+  use. The account created at setup stays an admin; a 0.2 database keeps its
+  admin as is.
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
 - **Push checks** for the jobs an agent cannot discover: other machines,

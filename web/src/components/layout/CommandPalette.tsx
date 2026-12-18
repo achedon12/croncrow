@@ -11,7 +11,8 @@ import { THEMES, THEME_LABELS } from '../../theme/themes'
 import { JOB_STATUS, TYPE_ICON, toneFill } from '../ui/status'
 import { Kbd } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
-import { ALL_NAV_ITEMS } from './nav'
+import { ALL_NAV_ITEMS, visibleItems } from './nav'
+import { useIsAdmin } from '../../lib/session'
 import { MODE_ICONS } from './modeIcons'
 
 interface Command {
@@ -41,6 +42,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const listId = useId()
   const { t } = useI18n()
   const navigate = useNavigate()
+  const isAdmin = useIsAdmin()
   const { setTheme, setMode } = useTheme()
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -106,7 +108,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         run: go(`/hosts/${host.id}`),
       })
     }
-    const pages: Command[] = ALL_NAV_ITEMS.map((item) => {
+    const pages: Command[] = visibleItems(ALL_NAV_ITEMS, isAdmin).map((item) => {
       const Icon = item.icon
       return {
         id: `page-${item.to}`,
@@ -146,7 +148,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return list
     // `go` only depends on navigate and onClose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobs.data, hosts.data, query, t, setMode, setTheme, onClose, navigate])
+  }, [jobs.data, hosts.data, query, t, setMode, setTheme, onClose, navigate, isAdmin])
 
   const current = Math.min(active, Math.max(0, commands.length - 1))
 

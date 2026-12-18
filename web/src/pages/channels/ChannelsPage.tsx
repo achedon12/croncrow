@@ -18,15 +18,18 @@ import { useToast } from '../../components/ui/toast-context'
 import { ALERT_KIND } from '../../components/ui/status'
 import { ChannelFormDialog } from './ChannelForm'
 import { CHANNEL_ICON, channelTarget } from '../../lib/channels'
+import { useIsAdmin } from '../../lib/session'
 
 function ChannelCard({
   channel,
   smtpMissing,
+  canEdit,
   onEdit,
   onDelete,
 }: {
   channel: Channel
   smtpMissing: boolean
+  canEdit: boolean
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -54,6 +57,7 @@ function ChannelCard({
           </p>
           <p className="mt-0.5 text-xs text-fg-3">{t(`channels.type.${channel.type}`)}</p>
         </div>
+        {canEdit ? (
         <div className="-mr-1.5 -mt-1 flex items-center" role="group" aria-label={t('channels.actions', { name: channel.name })}>
           <IconButton label={`${t('common.edit')} ${channel.name}`} size="sm" onClick={onEdit}>
             <Pencil className="size-4" aria-hidden="true" />
@@ -62,6 +66,7 @@ function ChannelCard({
             <Trash2 className="size-4" aria-hidden="true" />
           </IconButton>
         </div>
+        ) : null}
       </div>
 
       <div className="flex-1 space-y-3 px-4 pb-4 sm:px-5">
@@ -95,6 +100,7 @@ function ChannelCard({
         </div>
       </div>
 
+      {canEdit ? (
       <div className="flex items-center justify-end border-t border-border px-4 py-2.5 sm:px-5">
         <Button
           size="sm"
@@ -107,6 +113,7 @@ function ChannelCard({
           {test.isPending ? t('channels.testing') : t('channels.test')}
         </Button>
       </div>
+      ) : null}
     </li>
   )
 }
@@ -130,8 +137,9 @@ export function ChannelsPage() {
     },
   })
 
+  const isAdmin = useIsAdmin()
   const openNew = () => setEditing({ channel: null, key: Date.now() })
-  const add = (
+  const add = !isAdmin ? null : (
     <Button variant="primary" onClick={openNew} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('channels.add')}
     </Button>
@@ -161,6 +169,7 @@ export function ChannelsPage() {
               key={channel.id}
               channel={channel}
               smtpMissing={settings.data?.smtp_configured === false}
+              canEdit={isAdmin}
               onEdit={() => setEditing({ channel, key: Date.now() })}
               onDelete={() => {
                 remove.reset()

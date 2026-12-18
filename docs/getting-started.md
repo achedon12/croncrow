@@ -96,8 +96,9 @@ croncrow: this setup token is also in /data/setup-token, works once, and changes
 (with Docker Compose: `docker compose logs croncrow`; the token is also in the
 file `setup-token` of the data folder, `docker exec croncrow cat /data/setup-token`). Open that address, with
 your public address instead of `http://localhost:8080` if you browse through the
-proxy, and choose the email address and password of the admin account. There is
-one account in this version.
+proxy, and choose the email address and password of the admin account. More
+accounts, admins or read-only viewers, can be added later in **Settings →
+Users**.
 
 The setup page only works with the token, so whoever reaches a fresh server
 before you cannot claim it. A new token is drawn at every start until the

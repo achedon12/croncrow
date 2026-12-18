@@ -23,6 +23,8 @@ import type {
   RunWithOutput,
   Session,
   Settings,
+  User,
+  UserInput,
   SettingsInput,
 } from './types'
 
@@ -140,6 +142,11 @@ export const api = {
   session: () => request<Session>('GET', '/api/session'),
   updateAccount: (body: { current_password: string; email?: string; new_password?: string }) =>
     request<undefined>('PUT', '/api/account', body),
+
+  users: () => request<User[]>('GET', '/api/users'),
+  createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
+  updateUser: (id: number, body: { role?: User['role']; password?: string }) => request<User>('PATCH', `/api/users/${id}`, body),
+  deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   overview: () => request<Overview>('GET', '/api/overview'),
 

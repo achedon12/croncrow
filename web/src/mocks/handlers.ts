@@ -1,12 +1,14 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, SilenceInput, StatsState } from '../lib/types'
-import { MockDb } from './db'
+import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
+import { MockDb, type MockState } from './db'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
+
+const SELF_SERVICE = new Set(['/api/account', '/api/logout'])
 
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
@@ -49,8 +51,23 @@ export function createHandlers(db: MockDb) {
       if (method !== 'GET' && info.request.headers.get('X-CSRF-Token') !== db.state.csrf) {
         return error(403, 'invalid CSRF token')
       }
+      // Viewers only read, and change their own account.
+      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(new URL(info.request.url).pathname)) {
+        return error(403, 'this account can only read')
+      }
       return resolver(info)
     }
+
+  /** Admins only, whatever the method. */
+  const adminOnly =
+    (resolver: Resolver): Resolver =>
+    (info) =>
+      db.state.signedIn && db.state.role === 'viewer' ? error(403, 'this account can only read') : authed(resolver)(info)
+
+  const userView = (u: MockState['users'][number]): User => {
+    const { password, ...rest } = u
+    return { ...rest, has_password: password !== '', self: u.id === db.state.users[0]?.id }
+  }
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
 
@@ -138,7 +155,9 @@ export function createHandlers(db: MockDb) {
       }),
     ),
     http.get('/api/session', () =>
-      db.state.signedIn ? HttpResponse.json({ email: db.state.email, csrf_token: db.state.csrf }) : error(401, 'not signed in'),
+      db.state.signedIn
+        ? HttpResponse.json({ id: db.state.users[0]?.id ?? 1, email: db.state.email, role: db.state.role, csrf_token: db.state.csrf })
+        : error(401, 'not signed in'),
     ),
     http.put(
       '/api/account',
@@ -148,6 +167,54 @@ export function createHandlers(db: MockDb) {
         if (body.new_password && body.new_password.length < 10) return error(400, 'the password needs at least 10 characters')
         if (body.email) db.state.email = body.email
         if (body.new_password) db.state.password = body.new_password
+        db.save()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ),
+
+    http.get('/api/users', adminOnly(() => HttpResponse.json(db.state.users.map(userView)))),
+    http.post(
+      '/api/users',
+      adminOnly(async ({ request }) => {
+        const body = (await request.json()) as { email?: string; role?: Role; password?: string }
+        const email = body.email?.trim() ?? ''
+        if (!/^[^\s@]+@[^\s@]+$/.test(email)) return error(400, 'a valid email is required')
+        if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+        if (!body.password || body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
+        if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: true, owner: false, password: body.password }
+        db.state.users.push(user)
+        db.save()
+        return HttpResponse.json(userView(user), { status: 201 })
+      }),
+    ),
+    http.patch(
+      '/api/users/:id',
+      adminOnly(async ({ params, request }) => {
+        const user = db.state.users.find((u) => u.id === id(params))
+        if (!user) return error(404, 'not found')
+        if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
+        const body = (await request.json()) as { role?: Role; password?: string }
+        if (body.role !== undefined) {
+          if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+          if (user.owner && body.role !== 'admin') return error(409, 'the account created at setup stays an admin')
+          user.role = body.role
+        }
+        if (body.password !== undefined) {
+          if (body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
+          user.password = body.password
+        }
+        db.save()
+        return HttpResponse.json(userView(user))
+      }),
+    ),
+    http.delete(
+      '/api/users/:id',
+      adminOnly(({ params }) => {
+        const user = db.state.users.find((u) => u.id === id(params))
+        if (!user) return error(404, 'not found')
+        if (user.owner || user.id === db.state.users[0]?.id) return error(409, 'the account created at setup cannot be removed')
+        db.state.users = db.state.users.filter((u) => u !== user)
         db.save()
         return new HttpResponse(null, { status: 204 })
       }),
@@ -390,7 +457,7 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/api-tokens', authed(() => HttpResponse.json(db.state.apiTokens))),
+    http.get('/api/api-tokens', adminOnly(() => HttpResponse.json(db.state.apiTokens))),
     http.post(
       '/api/api-tokens',
       authed(async ({ request }) => {
@@ -415,7 +482,7 @@ export function createHandlers(db: MockDb) {
       }),
     ),
 
-    http.get('/api/stats', authed(() => HttpResponse.json(statsState()))),
+    http.get('/api/stats', adminOnly(() => HttpResponse.json(statsState()))),
     http.put(
       '/api/stats',
       authed(async ({ request }) => {
@@ -512,7 +579,7 @@ export function createHandlers(db: MockDb) {
 
     http.get(
       '/api/enrollment-tokens',
-      authed(() => {
+      adminOnly(() => {
         const now = db.now().getTime()
         return HttpResponse.json(
           db.state.tokens.map((token) => ({

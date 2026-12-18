@@ -15,6 +15,15 @@ export const useSession = (enabled = true) => useQuery({ ...sessionQuery, enable
 export const useSetupStatus = () => useQuery(setupQuery)
 
 /**
+ * Whether the signed-in user may change things. Viewers only read: the
+ * interface hides what they can't use, and the server refuses it anyway.
+ */
+export function useIsAdmin(): boolean {
+  const session = useSession()
+  return session.data?.role !== 'viewer'
+}
+
+/**
  * Where to go after signing in: only a path of this app. It must start with a
  * single "/" (not "//" or "/\", which browsers read as another host), and hold
  * no backslash, scheme or control character; anything else goes to "/".

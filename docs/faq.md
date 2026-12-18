@@ -64,8 +64,10 @@ for hosts that don't come back.
 
 ## Can several people use it?
 
-There is one admin account in this version. Multiple users and roles may come
-later.
+Yes. The account created at setup is an admin; in **Settings → Users** an
+admin adds more accounts, each an **admin** (everything) or a **viewer**
+(sees jobs, runs, logs and alerts, changes nothing but their own password).
+See [Accounts](./security.md#accounts).
 
 ## Is there a hosted version?
 

@@ -37,6 +37,7 @@ What Croncrow defends against, and how:
 | A local user on a monitored host | forge runs of root's jobs, starve the monitoring, make the root agent delete or overwrite files | per-user inbox directories checked with `fstat` and handled through directory descriptors, results only for that user's own tracked jobs, per-user shares and caps, separate limits for unauthenticated syslog lines |
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
+| A viewer account, or whoever steals its password | change anything, or read credentials | every route declares its access level; viewers get reads only, without ping URLs, tokens or accounts; checked server-side and tested over the whole route table |
 | A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
 | Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
@@ -90,7 +91,7 @@ can read in the process list. `croncrow-agent register` also takes
 `--token-file PATH` (`-` for standard input); `--token TOKEN` still works but
 exposes the token that way.
 
-## The admin account
+## Accounts
 
 Logins are limited to 10 attempts per 15 minutes per client address (an IPv6
 address counts with its whole /64), and per client address and email, so one
@@ -119,9 +120,20 @@ working and its file is deleted. With `CRONCROW_SETUP_TOKEN` set, that token is
 used instead and is never logged nor written anywhere. Whoever reaches a fresh
 server before you cannot claim it without the token.
 
-There is one admin account. Its password is hashed with argon2id, and the
-session is an HttpOnly cookie. Use a long, unique password: whoever signs in
-can see every job's command and output on every host, and turn full tracking on.
+The account created at setup is the **owner**, an admin that cannot be
+demoted or removed. Admins can add more accounts in **Settings → Users**, each
+an `admin` (everything) or a `viewer`. A viewer sees jobs, runs, their output
+and alerts, and changes nothing but their own password: the server refuses any
+other change from them (`403`), whatever the interface shows, and never gives
+them ping URLs, enrollment or API tokens, the list of accounts or the
+statistics settings. Every route of the server declares who may call it, and a
+test walks the whole route table as an anonymous client, a viewer and an
+admin.
+
+Passwords are hashed with argon2id, and the session is an HttpOnly cookie.
+Use long, unique passwords: whoever signs in can see every job's command and
+output on every host, and an admin can turn full tracking on. A password
+reset by an admin, and removing an account, sign that account out everywhere.
 
 ## TLS
 

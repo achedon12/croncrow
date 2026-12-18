@@ -27,6 +27,7 @@ import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
+import { useIsAdmin } from '../../lib/session'
 import { isPush } from '../../lib/checks'
 
 function sourceLocation(job: JobDetail) {
@@ -207,6 +208,7 @@ function JobSkeleton() {
 }
 
 export function JobDetailPage() {
+  const isAdmin = useIsAdmin()
   const { t } = useI18n()
   const id = Number(useParams().id)
   const job = useJob(id)
@@ -243,9 +245,11 @@ export function JobDetailPage() {
         title={<span translate="no">{data.label}</span>}
         back={push ? { to: '/checks', label: t('checks.title') } : back}
         actions={
-          <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
-            {t('silences.silence')}
-          </Button>
+          isAdmin ? (
+            <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
+              {t('silences.silence')}
+            </Button>
+          ) : undefined
         }
         leading={
           <span className={cn('mt-0.5 hidden size-10 shrink-0 place-items-center rounded-xl sm:grid', toneSoft[tone])}>
@@ -296,7 +300,7 @@ export function JobDetailPage() {
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            {push ? <PingPanel job={data} /> : <CommandPanel job={data} />}
+            {push ? isAdmin ? <PingPanel job={data} /> : null : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
@@ -304,11 +308,13 @@ export function JobDetailPage() {
           </div>
         </div>
         <RunsPanel job={data} />
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-          {push ? null : <TrackingCard job={data} host={host} />}
-          <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
-          <BadgePanel job={data} />
-        </div>
+        {isAdmin ? (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+            {push ? null : <TrackingCard job={data} host={host} />}
+            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
+            <BadgePanel job={data} />
+          </div>
+        ) : null}
       </div>
       {silencing ? <SilenceDialog key={silencing} open onClose={() => setSilencing(0)} target={{ scope: 'job', jobId: data.id, hostId: data.host_id, name: data.label }} /> : null}
     </>

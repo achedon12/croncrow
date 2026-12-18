@@ -18,9 +18,34 @@ export interface Health {
   version: string
 }
 
+export type Role = 'admin' | 'viewer'
+
 export interface Session {
+  id: number
   email: string
+  role: Role
   csrf_token: string
+}
+
+/** An account of the interface (admins only list them). */
+export interface User {
+  id: number
+  email: string
+  role: Role
+  created_at: string
+  last_login_at: string | null
+  /** False for an account that only signs in through single sign-on. */
+  has_password: boolean
+  /** The account created at setup: it stays an admin. */
+  owner: boolean
+  /** The caller's own account. */
+  self: boolean
+}
+
+export interface UserInput {
+  email: string
+  role: Role
+  password?: string
 }
 
 export interface Run {

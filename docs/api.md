@@ -47,8 +47,8 @@ minute.
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `429` when rate limited |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"email","csrf_token"}` or `401` |
-| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password |
+| GET | `/api/session` | | `{"id","email","role","csrf_token"}` or `401` |
+| PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
 
 First-run setup needs the setup token. While no admin account exists, the
 server generates one at every start, prints it on one plain line of its output
@@ -75,6 +75,37 @@ request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `cro
 (HttpOnly, SameSite=Lax, Secure behind HTTPS). Besides the CSRF header, state
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
+
+### Users and roles
+
+Every account has a role:
+
+- `admin`: everything.
+- `viewer`: reads what the interface shows (overview, hosts, jobs, runs and
+  their output, alerts, checks without their ping URLs, calendar, silences,
+  channels with their secrets masked, settings) and changes nothing but their
+  own account (`PUT /api/account`, `POST /api/logout`). Every other
+  `POST`, `PUT`, `PATCH` and `DELETE` answers `403`, and so do the reads of
+  credentials and accounts: `/api/users`, `/api/api-tokens`,
+  `/api/enrollment-tokens` and `/api/stats`.
+
+The account created at setup is the **owner**: it stays an admin and cannot
+be removed. The server checks the role on every request, from a route table
+in which each route declares who may call it.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/users` | | `[User]`, oldest first |
+| POST | `/api/users` | `{"email","role","password"}` | `201` `User`; `409` when the email is taken (whatever its case) |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?}` | `User`; a new password signs that account out everywhere |
+| DELETE | `/api/users/{id}` | | `204`, signs the account out |
+
+Admins only. `User` is `{"id","email","role","created_at","last_login_at",
+"has_password","owner","self"}` (`has_password` is false for an account that
+only signs in through single sign-on). An admin changes their own account in
+`PUT /api/account`, not here (`409`), and the owner cannot be demoted or
+removed (`409`). Passwords need at least 10 characters; a server holds at most
+200 accounts.
 
 ### Overview
 

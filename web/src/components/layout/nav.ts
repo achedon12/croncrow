@@ -8,6 +8,8 @@ export interface NavItem {
   end?: boolean
   /** Where the attention count comes from. */
   badge?: 'jobs' | 'hosts'
+  /** Only for admins (viewers can't use the page). */
+  adminOnly?: boolean
 }
 
 export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
@@ -27,11 +29,16 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
     items: [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
-      { to: '/agents', label: 'nav.agents', icon: KeyRound },
+      { to: '/agents', label: 'nav.agents', icon: KeyRound, adminOnly: true },
       { to: '/settings', label: 'nav.settings', icon: Settings },
     ],
   },
 ]
+
+/** The items a user sees: viewers don't get the admin-only pages. */
+export function visibleItems(items: NavItem[], isAdmin: boolean): NavItem[] {
+  return isAdmin ? items : items.filter((item) => !item.adminOnly)
+}
 
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
 

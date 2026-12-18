@@ -1,0 +1,301 @@
+import { useState, type FormEvent } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Eye, KeyRound, MoreHorizontal, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
+import { api } from '../../lib/api'
+import { errorMessage } from '../../lib/errors'
+import { keys, useUsers } from '../../lib/queries'
+import { MIN_PASSWORD } from '../../lib/limits'
+import { useI18n } from '../../i18n/useI18n'
+import type { Role, User } from '../../lib/types'
+import { Panel } from '../../components/ui/Card'
+import { Badge } from '../../components/ui/Badge'
+import { Button, IconButton } from '../../components/ui/Button'
+import { Dialog } from '../../components/ui/Dialog'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Field, Input, Segmented } from '../../components/ui/Form'
+import { Menu, MenuItem, MenuSeparator } from '../../components/ui/Menu'
+import { Callout, ErrorState, InlineError } from '../../components/ui/States'
+import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
+import { RelativeTime } from '../../components/ui/RelativeTime'
+import { useToast } from '../../components/ui/toast-context'
+
+const EMAIL = /^[^\s@]+@[^\s@]+$/
+
+function RolePicker({ value, onChange }: { value: Role; onChange: (role: Role) => void }) {
+  const { t } = useI18n()
+  return (
+    <Segmented
+      label={t('users.role')}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'viewer', label: t('users.role.viewer'), icon: Eye },
+        { value: 'admin', label: t('users.role.admin'), icon: ShieldCheck },
+      ]}
+      className="w-full [&>button]:flex-1"
+    />
+  )
+}
+
+function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [role, setRole] = useState<Role>('viewer')
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const create = useMutation({
+    mutationFn: api.createUser,
+    onSuccess: (user) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t('users.added', { email: user.email }), 'success')
+      onClose()
+    },
+  })
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const email = String(form.get('email')).trim()
+    const password = String(form.get('password'))
+    const confirm = String(form.get('confirm'))
+    const found: Record<string, string> = {}
+    if (!EMAIL.test(email)) found.email = t('users.invalidEmail')
+    if (password.length < MIN_PASSWORD) found.password = t('setup.tooShort')
+    else if (password !== confirm) found.confirm = t('setup.mismatch')
+    setErrors(found)
+    const first = Object.keys(found)[0]
+    if (first) {
+      event.currentTarget.querySelector<HTMLInputElement>(`[name=${first}]`)?.focus()
+      return
+    }
+    create.mutate({ email, role, password })
+  }
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={t('users.add')}
+      description={t('users.addLead')}
+      icon={<UserPlus className="size-5" aria-hidden="true" />}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button type="submit" form="user-form" variant="primary" loading={create.isPending}>
+            {t('users.add')}
+          </Button>
+        </>
+      }
+    >
+      <form id="user-form" onSubmit={submit} className="space-y-4" noValidate>
+        <Field label={t('settings.email')} error={errors.email}>
+          <Input name="email" type="email" autoComplete="off" spellCheck={false} autoCapitalize="none" required />
+        </Field>
+        <Field label={t('users.role')} help={role === 'admin' ? t('users.role.adminHelp') : t('users.role.viewerHelp')}>
+          <RolePicker value={role} onChange={setRole} />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t('users.password')} help={t('users.passwordHelp')} error={errors.password}>
+            <Input name="password" type="password" autoComplete="new-password" required />
+          </Field>
+          <Field label={t('settings.confirmPassword')} error={errors.confirm}>
+            <Input name="confirm" type="password" autoComplete="new-password" required />
+          </Field>
+        </div>
+        {create.isError ? <InlineError>{errorMessage(create.error, t)}</InlineError> : null}
+      </form>
+    </Dialog>
+  )
+}
+
+function ResetPasswordDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const reset = useMutation({
+    mutationFn: (password: string) => api.updateUser(user.id, { password }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t('users.passwordReset', { email: user.email }), 'success')
+      onClose()
+    },
+  })
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get('password'))
+    const found: Record<string, string> = {}
+    if (password.length < MIN_PASSWORD) found.password = t('setup.tooShort')
+    else if (password !== String(form.get('confirm'))) found.confirm = t('setup.mismatch')
+    setErrors(found)
+    if (Object.keys(found).length === 0) reset.mutate(password)
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={t('users.resetTitle', { email: user.email })}
+      description={t('users.resetLead')}
+      icon={<KeyRound className="size-5" aria-hidden="true" />}
+      size="sm"
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button type="submit" form="reset-form" variant="primary" loading={reset.isPending}>
+            {t('users.reset')}
+          </Button>
+        </>
+      }
+    >
+      <form id="reset-form" onSubmit={submit} className="space-y-4" noValidate>
+        <Field label={t('settings.newPassword')} error={errors.password}>
+          <Input name="password" type="password" autoComplete="new-password" required />
+        </Field>
+        <Field label={t('settings.confirmPassword')} error={errors.confirm}>
+          <Input name="confirm" type="password" autoComplete="new-password" required />
+        </Field>
+        {reset.isError ? <InlineError>{errorMessage(reset.error, t)}</InlineError> : null}
+      </form>
+    </Dialog>
+  )
+}
+
+function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void; onRemove: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const setRole = useMutation({
+    mutationFn: (role: Role) => api.updateUser(user.id, { role }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t('users.roleChanged', { email: updated.email, role: t(`users.role.${updated.role}`) }), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
+  const locked = user.owner || user.self
+  const other: Role = user.role === 'admin' ? 'viewer' : 'admin'
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="truncate font-medium text-fg" translate="no">
+            {user.email}
+          </span>
+          {user.self ? <span className="text-xs text-fg-3">{t('users.you')}</span> : null}
+        </p>
+        <p className="mt-0.5 text-13 text-fg-3">
+          {user.last_login_at ? (
+            <>
+              {t('users.lastLogin')} <RelativeTime value={user.last_login_at} />
+            </>
+          ) : (
+            t('users.neverLoggedIn')
+          )}
+          {!user.has_password ? <> · {t('users.ssoOnly')}</> : null}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        {user.owner ? <Badge tone="neutral">{t('users.owner')}</Badge> : null}
+        <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'} icon={user.role === 'admin' ? ShieldCheck : Eye}>
+          {t(`users.role.${user.role}`)}
+        </Badge>
+        {locked ? (
+          <span className="size-8" aria-hidden="true" />
+        ) : (
+          <Menu
+            label={t('users.actions', { email: user.email })}
+            trigger={(props) => (
+              <IconButton {...props} label={t('users.actions', { email: user.email })} size="sm">
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </IconButton>
+            )}
+          >
+            <MenuItem
+              onSelect={() => setRole.mutate(other)}
+              icon={other === 'admin' ? <ShieldCheck className="size-4 text-fg-3" aria-hidden="true" /> : <Eye className="size-4 text-fg-3" aria-hidden="true" />}
+            >
+              {other === 'admin' ? t('users.makeAdmin') : t('users.makeViewer')}
+            </MenuItem>
+            <MenuItem onSelect={onReset} icon={<KeyRound className="size-4 text-fg-3" aria-hidden="true" />}>
+              {t('users.reset')}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onSelect={onRemove} icon={<Trash2 className="size-4" aria-hidden="true" />} className="text-danger">
+              {t('users.remove')}
+            </MenuItem>
+          </Menu>
+        )}
+      </div>
+    </li>
+  )
+}
+
+/** Accounts of the interface: admins add, promote, reset and remove them. */
+export function UsersPanel() {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const users = useUsers()
+  const [adding, setAdding] = useState(0)
+  const [resetting, setResetting] = useState<User | null>(null)
+  const [removing, setRemoving] = useState<User | null>(null)
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteUser(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      setRemoving(null)
+      toast.show(t('users.removed'), 'success')
+    },
+  })
+  return (
+    <div className="space-y-5">
+      <Panel
+        id="users"
+        title={t('users.title')}
+        description={t('users.lead')}
+        icon={<Users className="size-4" aria-hidden="true" />}
+        actions={
+          <Button size="sm" variant="primary" onClick={() => setAdding(Date.now())} icon={<UserPlus className="size-4" aria-hidden="true" />}>
+            {t('users.add')}
+          </Button>
+        }
+        bodyClassName="p-0 sm:p-0"
+      >
+        {users.isPending ? (
+          <LoadingRegion label={t('common.loading')}>
+            <SkeletonRows rows={2} />
+          </LoadingRegion>
+        ) : users.isError ? (
+          <ErrorState error={users.error} onRetry={() => users.refetch()} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {users.data.map((user) => (
+              <UserRow
+                key={user.id}
+                user={user}
+                onReset={() => setResetting(user)}
+                onRemove={() => {
+                  remove.reset()
+                  setRemoving(user)
+                }}
+              />
+            ))}
+          </ul>
+        )}
+      </Panel>
+      <Callout>{t('users.roles')}</Callout>
+      {adding ? <AddUserDialog key={adding} open onClose={() => setAdding(0)} /> : null}
+      {resetting ? <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} /> : null}
+      <ConfirmDialog
+        open={removing !== null}
+        title={t('users.removeTitle', { email: removing?.email ?? '' })}
+        body={t('users.removeBody')}
+        confirmLabel={t('users.remove')}
+        danger
+        onConfirm={() => removing && remove.mutate(removing.id)}
+        onClose={() => setRemoving(null)}
+        pending={remove.isPending}
+        error={remove.isError ? errorMessage(remove.error, t) : null}
+      />
+    </div>
+  )
+}
