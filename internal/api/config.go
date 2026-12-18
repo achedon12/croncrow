@@ -14,14 +14,21 @@ import (
 
 // Config is the server configuration, read from CRONCROW_* variables.
 type Config struct {
-	Addr              string
-	DataDir           string
-	PublicURL         string
-	RetentionDays     int
-	GraceMinutes      int
-	HeartbeatInterval int // seconds, sent to agents
-	OutputLimitKB     int
-	SecureCookies     string // auto, true, false
+	Addr          string
+	DataDir       string
+	PublicURL     string
+	RetentionDays int
+	GraceMinutes  int
+	// AuditRetentionDays: how long the audit log is kept
+	// (CRONCROW_AUDIT_RETENTION_DAYS), the default of the setting.
+	AuditRetentionDays int
+	// Scheduled backups of the database: every BackupIntervalHours (0:
+	// off), keeping BackupKeep (defaults of the settings).
+	BackupIntervalHours int
+	BackupKeep          int
+	HeartbeatInterval   int // seconds, sent to agents
+	OutputLimitKB       int
+	SecureCookies       string // auto, true, false
 	// TrustedProxies are the reverse proxies whose X-Forwarded-* headers
 	// are believed (CRONCROW_TRUSTED_PROXIES); empty: none.
 	TrustedProxies   []netip.Prefix
@@ -90,6 +97,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}{
 		{"CRONCROW_RETENTION_DAYS", 30, 1, 3650, &c.RetentionDays},
 		{"CRONCROW_DEFAULT_GRACE_MINUTES", 5, 0, 1440, &c.GraceMinutes},
+		{"CRONCROW_AUDIT_RETENTION_DAYS", 365, 1, 3650, &c.AuditRetentionDays},
+		{"CRONCROW_BACKUP_INTERVAL_HOURS", 24, 0, 168, &c.BackupIntervalHours},
+		{"CRONCROW_BACKUP_KEEP", 3, 1, 100, &c.BackupKeep},
 		{"CRONCROW_HEARTBEAT_INTERVAL", 60, 10, 3600, &c.HeartbeatInterval},
 		{"CRONCROW_OUTPUT_LIMIT_KB", 256, 1, 10240, &c.OutputLimitKB},
 		{"CRONCROW_MAX_RUNS_PER_JOB_HOUR", 240, 0, 1000000, &c.MaxRunsPerJobHour},

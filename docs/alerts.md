@@ -148,6 +148,10 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.duration_ms` | The run's duration in milliseconds, or null |
 | `.duration` | The same, readable: `1m35s` (empty without one) |
 | `.digest` | The [weekly digest](#weekly-digest)'s figures, null for other events |
+| `.incident_id` | The [incident](./incidents) a failure or a missed run belongs to, or null |
+| `.incident_url` | The incident's page (empty when no public URL is set) |
+| `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
+| `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
 `silenced`, and three lists: `top_failing` (`job_id`, `job_label`, `host`,
@@ -283,6 +287,25 @@ subscribed to **Slow or overrunning runs**; channels that sent failures
 before 0.2.0 were subscribed to them when upgrading. Within the throttle
 window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
 notification, a new one is recorded in the alerts list but not sent.
+
+## Output assertions
+
+Some jobs exit with 0 when they failed: a script that prints `ERROR` and
+carries on, a backup tool that reports "0 files copied". On the job's page,
+under **Output assertions**, two optional patterns catch them:
+
+- **Success must contain**: the run fails when its output does **not** match.
+  For example `Backup completed` or `(?m)^OK$`.
+- **Failure if it contains**: the run fails when its output matches. For
+  example `(?i)error|fatal`.
+
+They are regular expressions in the [RE2 syntax](https://github.com/google/re2/wiki/Syntax)
+(no back-references, always fast), 512 characters at most, checked when
+saved. They apply to the output Croncrow captures: fully tracked cron jobs,
+systemd timers, Kubernetes and Ofelia jobs, push checks that send a body.
+A run that breaks one is recorded as **failed**, with the reason on the run
+("its output did not match /Backup completed/"), and alerts and incidents
+follow as for any failure.
 
 ## Silences
 

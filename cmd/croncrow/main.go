@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata" // schedules use IANA zones even in a scratch image
 
 	"github.com/achedon12/croncrow/internal/api"
+	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
@@ -63,7 +65,9 @@ func run() error {
 	sender.Log = log
 	mon := &monitor.Monitor{
 		Store: st, Sender: sender, Log: log,
-		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL},
+		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL,
+			AuditRetentionDays: cfg.AuditRetentionDays, BackupIntervalHours: cfg.BackupIntervalHours, BackupKeep: cfg.BackupKeep},
+		Backups:  &backup.Manager{Store: st, Dir: filepath.Join(cfg.DataDir, backup.DirName), Log: log},
 		Throttle: time.Duration(cfg.AlertThrottleMinutes) * time.Minute,
 	}
 	sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string {
@@ -71,6 +75,7 @@ func run() error {
 	})
 	srv := api.New(cfg, st, mon, log)
 	srv.InstallScript = scripts.InstallSh
+	srv.Backups = mon.Backups
 	if ui, ok := web.Dist(); ok {
 		srv.UI = ui
 	} else {

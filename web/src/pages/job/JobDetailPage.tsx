@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Archive, BellOff, CalendarClock, ChartColumn, CirclePause, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
+import { Archive, BellOff, CalendarClock, ChartColumn, CircleAlert, CirclePause, Eye, FileSearch, Gauge, ServerOff, SquareTerminal } from 'lucide-react'
 import { CHART_RUNS, keys, useHosts, useJob, useRecentRuns } from '../../lib/queries'
 import { api } from '../../lib/api'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
@@ -30,6 +30,8 @@ import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
+import { AssertionsCard } from './AssertionsCard'
+import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
 import { useIsAdmin } from '../../lib/session'
@@ -285,9 +287,12 @@ export function JobDetailPage() {
         back={push ? { to: '/checks', label: t('checks.title') } : back}
         actions={
           isAdmin ? (
-            <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
-              {t('silences.silence')}
-            </Button>
+            <>
+              {data.runnable && !data.removed ? <RunNowButton job={data} /> : null}
+              <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
+                {t('silences.silence')}
+              </Button>
+            </>
           ) : undefined
         }
         leading={
@@ -338,6 +343,22 @@ export function JobDetailPage() {
             {t('job.overrunning', { duration: f.duration(data.max_runtime_minutes * 60_000) })}
           </Callout>
         ) : null}
+        {data.active_incident ? (
+          <Callout tone={data.active_incident.status === 'open' ? 'danger' : 'warning'} icon={data.active_incident.status === 'open' ? CircleAlert : Eye} role="status">
+            <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <span>
+                {data.active_incident.status === 'open'
+                  ? t('job.incidentOpen', { id: data.active_incident.id })
+                  : t('job.incidentAcknowledged', { id: data.active_incident.id })}
+              </span>
+              <Link to={`/incidents/${data.active_incident.id}`} className="font-medium text-accent-text hover:underline">
+                {t('job.viewIncident')}
+              </Link>
+            </span>
+          </Callout>
+        ) : null}
+        <RunNowStatus job={data} />
+        {isAdmin ? <RunNowDisabled job={data} host={host} /> : null}
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
@@ -355,6 +376,11 @@ export function JobDetailPage() {
             {push ? null : <TrackingCard job={data} host={host} />}
             <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
             <BadgePanel job={data} />
+            <AssertionsCard key={`${data.id}-${data.output_success_pattern ?? ''}-${data.output_failure_pattern ?? ''}`} job={data} editable />
+          </div>
+        ) : data.output_success_pattern || data.output_failure_pattern ? (
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+            <AssertionsCard job={data} editable={false} />
           </div>
         ) : null}
       </div>

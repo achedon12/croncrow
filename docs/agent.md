@@ -319,6 +319,49 @@ Leave the section off if you don't use Ofelia.
 
 Other label schemes (`docker-crontab`, `swarm-cronjob`) are not read yet.
 
+## Run now
+
+Admins can start a job immediately from its page, outside its schedule: to
+test a fix, or to rerun a backup that failed. It is **off by default**: each
+host opts in by adding this line to its `agent.yml` and restarting the agent:
+
+```yaml
+allow_run_now: true
+```
+
+The agent must run as root (the packages and the install script do). When an
+admin confirms **Run now**:
+
+1. the server queues the request; the agent receives it with its next
+   heartbeat (within a minute by default). A request not picked up within 10
+   minutes expires;
+2. the server only sends the job's **key**. The agent looks the job up among
+   the ones it found itself on the host, reads its crontab line again, and
+   never runs anything that came from the server;
+3. the job runs:
+   - **cron lines**: as the line's user, with the crontab's `SHELL=` (or
+     `/bin/sh`) and its variables, in the user's home folder, like cron
+     would. Lines that feed their command through `%` (standard input) are
+     refused;
+   - **anacron jobs and run-parts scripts**: as root, like anacron and
+     run-parts;
+   - **systemd timers**: their service is started with `systemctl start`, and
+     the run shows up from the journal as usual;
+4. on systemd hosts the job runs as a transient service (`systemd-run`),
+   outside the agent's own sandbox, so it gets the same file system access
+   and memory as when cron runs it. Elsewhere it runs in a session of its
+   own;
+5. the output, exit code and duration are captured like
+   [full tracking](#full-tracking), and the run is marked **manual**.
+
+Manual runs count in no report, uptime bar or missed-run check, and do not
+open incidents. A job can only have one request waiting at a time, and each
+admin can make 10 requests in a row, then one every 30 seconds. Every request
+is in the [audit log](./audit-log.md). Viewers and API tokens cannot start
+jobs.
+
+Kubernetes CronJobs and Ofelia jobs cannot be started from Croncrow.
+
 ## Permissions
 
 The agent runs as **root**. It needs to:
@@ -346,6 +389,8 @@ interval: 1m0s
 # Lets the server switch full tracking on and off for a cron job.
 # Only the targeted line is changed and a backup is kept.
 allow_crontab_edits: true
+# Lets admins start a job now from Croncrow; it runs as the job's user.
+allow_run_now: false
 # Allow a plain http:// server_url (not recommended).
 insecure: false
 state_dir: "/var/lib/croncrow"
@@ -360,6 +405,7 @@ and two optional sections (below). Unknown keys are ignored.
 | `api_key` | (set at enrollment) | This host's own key. The server stores only its hash. |
 | `interval` | `60s` | How often discovery runs: a Go duration (`90s`, `2m`) or a number of seconds. At least `10s`. |
 | `allow_crontab_edits` | `true` | `false` forbids every crontab edit, including turning full tracking on or off. |
+| `allow_run_now` | `false` | `true` lets admins start this host's jobs from Croncrow ([run now](#run-now)). Always off in cluster mode. |
 | `insecure` | `false` | `true` allows an `http://` server URL. The key and the logs then travel unencrypted. |
 | `state_dir` | `/var/lib/croncrow` | Absolute path where the agent keeps its state: journal cursor, offline spool, and crontab backups (in `backups/`). |
 | `hostname` | the machine's hostname | The name the host is shown under in the interface. |

@@ -146,7 +146,7 @@ func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 		ev.EndedAt, ev.ExitCode = &now, &code
 	}
 
-	opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour}
+	opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour, Assert: job.Assertions()}
 	res := s.budgets.reserve(job.HostID, "", now, s.Config.MaxRunsPerHostDay, int64(s.Config.MaxOutputMBPerHostDay)<<20, len(output))
 	opts.NoNewRuns = !res.run
 	opts.LimitOutput, opts.OutputBudget = res.limit, res.bytes

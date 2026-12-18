@@ -93,6 +93,7 @@ type Host struct {
 	AgentVersion      string     `json:"agent_version"`
 	LogSource         string     `json:"log_source"`
 	AllowCrontabEdits bool       `json:"allow_crontab_edits"`
+	AllowRunNow       bool       `json:"allow_run_now"`
 	CreatedAt         time.Time  `json:"created_at"`
 	LastSeenAt        *time.Time `json:"last_seen_at"`
 	HeartbeatInterval int        `json:"heartbeat_interval"`
@@ -130,10 +131,10 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	if tz == "" {
 		tz = "UTC"
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO hosts (hostname, os, kernel, arch, timezone, agent_version, log_source, allow_crontab_edits,
+	res, err := tx.ExecContext(ctx, `INSERT INTO hosts (hostname, os, kernel, arch, timezone, agent_version, log_source, allow_crontab_edits, allow_run_now,
 		api_key_hash, enrollment_token_id, created_at, last_seen_at, heartbeat_interval, remote_addr)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion, info.LogSource, b2i(info.AllowCrontabEdits),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion, info.LogSource, b2i(info.AllowCrontabEdits), b2i(info.AllowRunNow),
 		apiKeyHash, tokenID, unix(now), unix(now), interval, remote)
 	if err != nil {
 		return nil, err
@@ -145,7 +146,7 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	return s.HostByID(ctx, id)
 }
 
-const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits,
+const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits, h.allow_run_now,
 	h.created_at, h.last_seen_at, h.heartbeat_interval, h.offline, h.spool_size, h.remote_addr,
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failing'),
@@ -156,14 +157,14 @@ func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 	var h Host
 	var created int64
 	var seen sql.NullInt64
-	var edits, offline int
+	var edits, runNow, offline int
 	var tags string
-	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits,
+	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits, &runNow,
 		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags); err != nil {
 		return nil, err
 	}
 	h.Tags = splitTags(tags)
-	h.AllowCrontabEdits, h.Offline = edits != 0, offline != 0
+	h.AllowCrontabEdits, h.AllowRunNow, h.Offline = edits != 0, runNow != 0, offline != 0
 	h.CreatedAt = time.Unix(created, 0).UTC()
 	h.LastSeenAt = timePtr(seen)
 	return &h, nil
@@ -220,9 +221,9 @@ func (s *Store) Heartbeat(ctx context.Context, id int64, info protocol.HostInfo,
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE hosts SET last_seen_at = ?, offline = 0, spool_size = ?, remote_addr = ?,
 		hostname = CASE WHEN ? != '' THEN ? ELSE hostname END, os = ?, kernel = ?, arch = ?, timezone = ?, agent_version = ?,
-		log_source = ?, allow_crontab_edits = ? WHERE id = ?`,
+		log_source = ?, allow_crontab_edits = ?, allow_run_now = ? WHERE id = ?`,
 		time.Now().Unix(), spool, remote, info.Hostname, info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion,
-		info.LogSource, b2i(info.AllowCrontabEdits), id)
+		info.LogSource, b2i(info.AllowCrontabEdits), b2i(info.AllowRunNow), id)
 	return off != 0, err
 }
 
@@ -279,7 +280,7 @@ func (s *Store) QueueTrackingInstruction(ctx context.Context, hostID, jobID int6
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	if _, err := tx.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = 0, error = 'superseded' WHERE job_id = ? AND done_at IS NULL`, now, jobID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = 0, error = 'superseded' WHERE job_id = ? AND type = 'full_tracking' AND done_at IS NULL`, now, jobID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO instructions (host_id, job_id, type, job_key, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -298,8 +299,13 @@ func (s *Store) QueueTrackingInstruction(ctx context.Context, hostID, jobID int6
 // sent again.
 func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protocol.Instruction, error) {
 	now := time.Now().Unix()
+	if err := s.expireRunNow(ctx, hostID, now); err != nil {
+		return nil, err
+	}
+	// Full tracking changes are sent again when no result came back within
+	// 10 minutes; a run now is sent once, never twice.
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, type, job_key, enabled FROM instructions
-		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR delivered_at < ?) ORDER BY id LIMIT ?`, hostID, now-600, protocol.MaxInstructions)
+		WHERE host_id = ? AND done_at IS NULL AND (delivered_at IS NULL OR (delivered_at < ? AND type != 'run_now')) ORDER BY id LIMIT ?`, hostID, now-600, protocol.MaxInstructions)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +333,8 @@ func (s *Store) PendingInstructions(ctx context.Context, hostID int64) ([]protoc
 // host can be completed.
 func (s *Store) CompleteInstruction(ctx context.Context, hostID, id int64, ok bool, msg string) error {
 	var jobID sql.NullInt64
-	err := s.DB.QueryRowContext(ctx, `SELECT job_id FROM instructions WHERE id = ? AND host_id = ? AND done_at IS NULL`, id, hostID).Scan(&jobID)
+	var typ string
+	err := s.DB.QueryRowContext(ctx, `SELECT job_id, type FROM instructions WHERE id = ? AND host_id = ? AND done_at IS NULL`, id, hostID).Scan(&jobID, &typ)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -340,7 +347,7 @@ func (s *Store) CompleteInstruction(ctx context.Context, hostID, id int64, ok bo
 	if _, err := s.DB.ExecContext(ctx, `UPDATE instructions SET done_at = ?, ok = ?, error = ? WHERE id = ?`, time.Now().Unix(), b2i(ok), msg, id); err != nil {
 		return err
 	}
-	if jobID.Valid {
+	if jobID.Valid && typ == protocol.InstructionFullTracking {
 		if ok {
 			_, err = s.DB.ExecContext(ctx, `UPDATE jobs SET tracking_error = '' WHERE id = ?`, jobID.Int64)
 		} else {

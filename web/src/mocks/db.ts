@@ -3,7 +3,14 @@
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type {
   Alert,
+  AuditEntry,
   AuthMethods,
+  Backup,
+  EscalationRule,
+  Incident,
+  RetentionRule,
+  RunNowRequest,
+  StatusPage,
   Channel,
   EnrollmentToken,
   Host,
@@ -47,6 +54,19 @@ import {
   type MockSilence,
 } from './extras'
 import { lintSchedule } from './lint'
+import {
+  INITIAL_ASSERTIONS,
+  RUNNABLE_TYPES,
+  RUN_NOW_HOSTS,
+  applyIncidentPatch,
+  buildIncidents,
+  initialAudit,
+  initialBackups,
+  initialEscalations,
+  initialRetentionRules,
+  initialStatusPages,
+  type IncidentPatch,
+} from './v04'
 import { TAGS_MAX, isValidTag } from '../lib/filters'
 
 /** Validates and normalizes a list of tags like the server; a string is the error. */
@@ -73,6 +93,8 @@ interface JobPatch {
   max_runtime_minutes?: number | null
   slow_factor?: number | null
   badge_id?: string | null
+  output_success_pattern?: string
+  output_failure_pattern?: string
 }
 
 export interface MockStats {
@@ -109,6 +131,12 @@ export interface MockState {
   hostTags: Record<number, string[]>
   /** Browsers with web push on, every account's. */
   pushDevices: (Omit<PushDevice, 'user_email' | 'endpoint'> & { endpoint: string })[]
+  incidentPatches: Record<number, IncidentPatch>
+  escalations: EscalationRule[]
+  statusPages: Omit<StatusPage, 'path' | 'url'>[]
+  retentionRules: Omit<RetentionRule, 'job'>[]
+  backups: Backup[]
+  audit: AuditEntry[]
 }
 
 function randomToken(length: number) {
@@ -143,8 +171,25 @@ export function freshState(now: Date, ready = false): MockState {
     jobTags: structuredClone(INITIAL_JOB_TAGS),
     hostTags: structuredClone(INITIAL_HOST_TAGS),
     pushDevices: initialPushDevices(now),
+    incidentPatches: {},
+    escalations: initialEscalations(now),
+    statusPages: initialStatusPages(now),
+    retentionRules: initialRetentionRules(now),
+    backups: initialBackups(now),
+    audit: initialAudit(now),
   }
 }
+
+/** A run-now request and when the "agent" got it. */
+interface MockRunNow extends RunNowRequest {
+  since: number
+  /** The run it reported, once done. */
+  added?: boolean
+}
+
+/** Seconds the demo agent takes to pick up a run-now request, then to finish the run. */
+const RUN_NOW_PICKUP = 4_000
+const RUN_NOW_DONE = 9_000
 
 /** Two colleagues' phones, so the admins' list of devices is not empty. */
 function initialPushDevices(now: Date): MockState['pushDevices'] {
@@ -172,6 +217,11 @@ export class MockDb {
   readonly now: () => Date
   private runs: Map<number, RunRecord[]>
   private alerts: Alert[]
+  private baseIncidents: Incident[]
+  private incidentOfAlert: Map<number, number>
+  private runNowRequests = new Map<number, MockRunNow>()
+  /** When each admin's run-now requests came, for the rate limit. */
+  runNowLog: number[] = []
   private readonly persist: boolean
 
   constructor(options: { now?: () => Date; state?: MockState; persist?: boolean } = {}) {
@@ -182,7 +232,125 @@ export class MockDb {
     this.save()
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
+    this.decorateRuns()
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
+    const built = buildIncidents(this.alerts, this.jobs())
+    this.baseIncidents = built.incidents
+    this.incidentOfAlert = built.byAlert
+  }
+
+  /** A run failed by an output assertion, and one started by hand. */
+  private decorateRuns() {
+    const purge = this.runs.get(3)?.[20]
+    if (purge && purge.status === 'success') {
+      purge.status = 'failed'
+      purge.failure_reason = { rule: 'missing', pattern: 'entries removed' }
+      purge.output = 'Purging page cache…\nvarnishadm: connection refused (127.0.0.1:6082), nothing purged\n'
+      purge.output_size = new TextEncoder().encode(purge.output).length
+    }
+    const backup = this.runs.get(10)?.[2]
+    if (backup) backup.manual = true
+  }
+
+  /** Adds a run at the top of a job's history. */
+  addRun(jobId: number, run: RunRecord) {
+    this.runs.set(jobId, [run, ...this.runsOf(jobId)])
+  }
+
+  // Incidents
+
+  incidents(): Incident[] {
+    return this.baseIncidents
+      .filter((incident) => !this.state.deletedHosts.includes(incident.host_id))
+      .map((incident) => applyIncidentPatch(structuredClone(incident), this.state.incidentPatches[incident.id]))
+  }
+
+  incident(id: number): Incident | null {
+    return this.incidents().find((incident) => incident.id === id) ?? null
+  }
+
+  patchIncident(id: number, patch: IncidentPatch) {
+    const old = this.state.incidentPatches[id] ?? {}
+    this.state.incidentPatches[id] = { ...old, ...patch, events: [...(old.events ?? []), ...(patch.events ?? [])] }
+    this.save()
+  }
+
+  nextEventId() {
+    return 10_000 + this.nextId()
+  }
+
+  /** Records a change in the audit log, as the signed-in account. */
+  record(action: string, targetType: string, targetId: number | null, target: string, details = '') {
+    const user = this.state.users[0]
+    this.state.audit.unshift({
+      id: (this.state.audit[0]?.id ?? 0) + 1,
+      at: this.now().toISOString(),
+      user_id: user?.id ?? null,
+      actor: this.state.email || user?.email || 'admin@example.com',
+      action,
+      target_type: targetType,
+      target_id: targetId,
+      target,
+      details,
+      ip: '203.0.113.7',
+    })
+    this.save()
+  }
+
+  // Run now
+
+  /** The latest run-now request of a job in the last 10 minutes, moved along by the demo agent. */
+  runNowOf(jobId: number): RunNowRequest | undefined {
+    const request = this.runNowRequests.get(jobId)
+    if (!request) return undefined
+    const elapsed = this.now().getTime() - request.since
+    if (elapsed > 10 * 60_000) {
+      this.runNowRequests.delete(jobId)
+      return undefined
+    }
+    if (request.state === 'pending' && elapsed >= RUN_NOW_PICKUP) {
+      request.state = 'started'
+      request.delivered_at = new Date(request.since + RUN_NOW_PICKUP).toISOString()
+    }
+    if (request.state === 'started' && !request.added && elapsed >= RUN_NOW_DONE) {
+      request.added = true
+      request.done_at = new Date(request.since + RUN_NOW_DONE).toISOString()
+      const started = new Date(request.since + RUN_NOW_PICKUP)
+      const output = `Started by ${request.requested_by} from Croncrow.\nDone.\n`
+      this.addRun(jobId, {
+        id: this.nextId() + 100_000,
+        job_id: jobId,
+        source: 'wrapper',
+        started_at: started.toISOString(),
+        ended_at: request.done_at,
+        duration_ms: RUN_NOW_DONE - RUN_NOW_PICKUP,
+        exit_code: 0,
+        status: 'success',
+        output_size: output.length,
+        output_truncated: false,
+        output,
+        manual: true,
+      })
+    }
+    const { since: _since, added: _added, ...view } = request
+    return view
+  }
+
+  /** Queues a run-now request; the caller checked that the job may run. */
+  queueRunNow(jobId: number): MockRunNow {
+    const at = this.now()
+    const request: MockRunNow = {
+      id: this.nextId(),
+      requested_at: at.toISOString(),
+      requested_by: this.state.email || 'admin@example.com',
+      delivered_at: null,
+      done_at: null,
+      state: 'pending',
+      error: '',
+      since: at.getTime(),
+    }
+    this.runNowRequests.set(jobId, request)
+    return request
   }
 
   /** A failed push check and an alert raised during the backup-1 silence. */
@@ -248,6 +416,9 @@ export class MockDb {
       slow_factor_is_default: slowDefault,
       overrunning: false,
       badge_url: patch.badge_id ? `${origin}/badge/${patch.badge_id}.svg` : undefined,
+      runnable: RUNNABLE_TYPES.has(job.type) && RUN_NOW_HOSTS.has(job.host_id),
+      output_success_pattern: patch.output_success_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_success_pattern ?? '',
+      output_failure_pattern: patch.output_failure_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_failure_pattern ?? '',
       schedule_warnings: this.warnings(job),
       ...this.tagsOf(job),
     }
@@ -390,7 +561,16 @@ export class MockDb {
     const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
     const median = this.median(id)
     const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
-    return { ...job, next_runs: next, median_duration_ms: median, schedule_warnings: this.warnings(job, finished >= 5 ? median : undefined) }
+    const runNow = this.runNowOf(id)
+    const incident = this.incidents().find((i) => i.job_id === id && i.status !== 'resolved')
+    return {
+      ...job,
+      next_runs: next,
+      median_duration_ms: median,
+      schedule_warnings: this.warnings(job, finished >= 5 ? median : undefined),
+      ...(runNow ? { run_now: runNow } : {}),
+      ...(incident ? { active_incident: { id: incident.id, status: incident.status } } : {}),
+    }
   }
 
   patchJob(id: number, patch: JobPatch) {
@@ -413,6 +593,7 @@ export class MockDb {
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
         tags: [...(this.state.hostTags[seed.id] ?? [])],
+        allow_run_now: RUN_NOW_HOSTS.has(seed.id),
         ...(olderVersion(seed.agent_version, MOCK_VERSION)
           ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }
           : {}),
@@ -455,10 +636,16 @@ export class MockDb {
         .filter((j) => j.status === 'missed')
         .map((j) => ({ id: j.id, host_id: j.host_id, hostname: j.hostname, label: j.label, type: j.type })),
       offline_hosts: hosts.filter((h) => h.status === 'offline'),
+      incidents: {
+        open: this.incidents().filter((i) => i.status === 'open' && (!tag || i.tags.includes(tag))).length,
+        acknowledged: this.incidents().filter((i) => i.status === 'acknowledged' && (!tag || i.tags.includes(tag))).length,
+      },
     }
   }
 
   alertList(): Alert[] {
-    return this.alerts.filter((a) => !this.state.deletedHosts.includes(a.host_id))
+    return this.alerts
+      .filter((a) => !this.state.deletedHosts.includes(a.host_id))
+      .map((a) => ({ ...a, incident_id: this.incidentOfAlert.get(a.id) ?? null }))
   }
 }

@@ -244,3 +244,64 @@
     opacity: 0.35;
   }
 }
+
+/* Printing (the reports page has a Print button): no navigation, light colours whatever the mode. */
+@media print {
+  html,
+  html[data-theme][data-mode] {
+    --canvas: #ffffff !important;
+    --surface: #ffffff !important;
+    --surface-2: #f3f3f1 !important;
+    --surface-3: #e8e8e4 !important;
+    --nav: #ffffff !important;
+    --border: #d9d9d4 !important;
+    --border-strong: #b9b9b2 !important;
+    --fg: #111214 !important;
+    --fg-2: #33353b !important;
+    --fg-3: #55585f !important;
+    --accent-soft: #f4f4f1 !important;
+    --accent-text: #6b3d00 !important;
+    --success: #157a3b !important;
+    --success-soft: #e6f5eb !important;
+    --warning: #8a4208 !important;
+    --warning-soft: #fcf0e1 !important;
+    --danger: #b42318 !important;
+    --danger-soft: #fdebe9 !important;
+    --info: #1f5ed1 !important;
+    --info-soft: #e7eefc !important;
+    color-scheme: light;
+  }
+
+  body {
+    background: #ffffff;
+  }
+
+  [data-chrome],
+  [data-shell] > a[href='#main'],
+  [role='region'][aria-live] {
+    display: none !important;
+  }
+
+  [data-shell] {
+    padding-left: 0 !important;
+  }
+
+  [data-shell] > main {
+    max-width: none;
+    padding: 0 !important;
+  }
+
+  * {
+    box-shadow: none !important;
+  }
+
+  section,
+  tr,
+  li {
+    break-inside: avoid;
+  }
+
+  a {
+    text-decoration: none;
+  }
+}

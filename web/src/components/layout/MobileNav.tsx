@@ -22,6 +22,7 @@ export function BottomNav({ onMore, moreOpen }: { onMore: () => void; moreOpen: 
     )
   return (
     <nav
+      data-chrome=""
       aria-label={t('nav.main')}
       className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-nav/95 pb-[env(safe-area-inset-bottom)] backdrop-blur supports-[backdrop-filter]:bg-nav/85 lg:hidden"
     >

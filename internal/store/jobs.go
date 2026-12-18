@@ -89,6 +89,20 @@ type Job struct {
 	Suspended bool   `json:"suspended"`
 	Container string `json:"container"`
 	Image     string `json:"image"`
+	// Output assertions (RE2 patterns, empty: none).
+	OutputSuccessPattern string `json:"-"`
+	OutputFailurePattern string `json:"-"`
+	// HostAllowRunNow: the job's agent lets admins start jobs at once.
+	HostAllowRunNow bool `json:"-"`
+}
+
+// RunNowTypes are the job types an agent can start at once.
+var RunNowTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true}
+
+// Runnable reports whether "Run now" applies to the job: a type the agent
+// can start, still present, on a host whose agent allows it.
+func (j *Job) Runnable() bool {
+	return RunNowTypes[j.Type] && j.RemovedAt == nil && j.HostAllowRunNow
 }
 
 // IsPush reports whether the job is a push check.
@@ -150,11 +164,11 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
-	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, ` + jobTagsCol + `, ` + hostTagsCol
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable, muted, suspended int
+	var hostOff, full, trackable, muted, suspended, runNow int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
@@ -163,11 +177,11 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
-		&suspended, &j.Container, &j.Image, &tags, &hostTags); err != nil {
+		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
-	j.Suspended = suspended != 0
+	j.Suspended, j.HostAllowRunNow = suspended != 0, runNow != 0
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
@@ -407,4 +421,10 @@ func (s *Store) StatusCounts(ctx context.Context, tag string) (map[string]int, e
 		out[st] = n
 	}
 	return out, rows.Err()
+}
+
+// SetJobAssertions sets a job's output rules (empty patterns: none).
+func (s *Store) SetJobAssertions(ctx context.Context, id int64, success, failure string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET output_success_pattern = ?, output_failure_pattern = ? WHERE id = ?`, success, failure, id)
+	return err
 }

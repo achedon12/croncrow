@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { FileDown, History } from 'lucide-react'
+import { FileDown, Hand, History, Regex } from 'lucide-react'
 import { api } from '../../lib/api'
 import { ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
@@ -9,20 +9,33 @@ import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import type { JobDetail, Run, RunWithOutput } from '../../lib/types'
 import { Panel } from '../../components/ui/Card'
-import { RunStatusBadge } from '../../components/ui/Badge'
+import { Badge, RunStatusBadge } from '../../components/ui/Badge'
+import { Callout } from '../../components/ui/States'
 import { RUN_STATUS, toneText } from '../../components/ui/status'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { Pagination } from '../../components/ui/Pagination'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
+import { useFailureReason } from '../../lib/useFailureReason'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
+
+/** A small mark for runs started with "run now". */
+function ManualBadge() {
+  const { t } = useI18n()
+  return (
+    <Badge tone="info" icon={Hand}>
+      {t('run.manual')}
+    </Badge>
+  )
+}
 
 /** One run on the timeline: a dot on the rail, its outcome, when and how long. */
 function RunRow({ run, selected, onSelect }: { run: Run; selected: boolean; onSelect: () => void }) {
   const { t } = useI18n()
   const f = useFormat()
+  const reason = useFailureReason()(run)
   const { icon: Icon, tone } = RUN_STATUS[run.status]
   return (
     <li className="relative">
@@ -41,8 +54,14 @@ function RunRow({ run, selected, onSelect }: { run: Run; selected: boolean; onSe
         <span className="min-w-0">
           <span className="flex items-baseline gap-2">
             <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
+            {run.manual ? <ManualBadge /> : null}
             <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
           </span>
+          {reason ? (
+            <span className="mt-0.5 block truncate font-mono text-xs text-danger" title={reason}>
+              {reason}
+            </span>
+          ) : null}
           <span className="mt-0.5 block truncate text-xs text-fg-3">
             {f.shortDateTime(runTime(run))} · {t(`source.${run.source}`)}
           </span>
@@ -94,6 +113,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   const { t } = useI18n()
   const f = useFormat()
   const run = useRun(runId)
+  const failureReason = useFailureReason()
 
   if (run.isPending)
     return (
@@ -107,6 +127,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   if (run.isError) return <ErrorState error={run.error} onRetry={() => run.refetch()} />
 
   const data = run.data
+  const reason = failureReason(data)
   let message: string | null = null
   if (data.status === 'missed') message = t('log.noOutputMissed')
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
@@ -116,9 +137,15 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <RunStatusBadge status={data.status} />
+        {data.manual ? <ManualBadge /> : null}
         <span className="tabular text-13 text-fg-3">{f.dateTime(data.status === 'missed' ? (data.scheduled_at ?? data.started_at) : data.started_at)}</span>
       </div>
       <RunMeta run={data} timezone={job.timezone} />
+      {reason ? (
+        <Callout tone="danger" icon={Regex}>
+          <span className="font-mono text-13">{reason}</span>
+        </Callout>
+      ) : null}
       {message ? (
         <p className="rounded-xl border border-dashed border-border-strong px-4 py-8 text-center text-sm text-fg-3">{message}</p>
       ) : (

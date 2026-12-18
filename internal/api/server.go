@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -34,6 +35,8 @@ type Server struct {
 	UI fs.FS
 	// InstallScript is the agent installer served at /install.sh.
 	InstallScript []byte
+	// Backups makes the database backups; nil turns them off.
+	Backups *backup.Manager
 
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
@@ -46,6 +49,12 @@ type Server struct {
 	pingIPLimiter    *bucketLimiter
 	pingCheckLimiter *bucketLimiter
 	badgeLimiter     *bucketLimiter
+	statusLimiter    *bucketLimiter
+	ackLimiter       *bucketLimiter
+	// runNowLimiter: run now requests per admin.
+	runNowLimiter *bucketLimiter
+	// searchLimiter: output searches per account.
+	searchLimiter *bucketLimiter
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -73,6 +82,14 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		pingCheckLimiter: newBucketLimiter(0.5, 20, 100000),
 		// Badges: 120 at once then 2 per second per address.
 		badgeLimiter: newBucketLimiter(2, 120, 100000),
+		// Status pages: 60 at once then 1 per second per address.
+		statusLimiter: newBucketLimiter(1, 60, 100000),
+		// Acknowledgement links: 20 at once then 1 every 5 seconds.
+		ackLimiter: newBucketLimiter(0.2, 20, 100000),
+		// Run now: 10 at once then 1 every 30 seconds per admin.
+		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
+		// Output search: 30 at once then 1 per second per account.
+		searchLimiter: newBucketLimiter(1, 30, 10000),
 	}
 }
 
@@ -175,6 +192,34 @@ func (s *Server) routes() []route {
 		{"DELETE /api/push/all-subscriptions/{id}", accessAdmin, s.deleteAnyPushSubscription},
 		{"POST /api/jobs/{id}/badge", accessAdmin, s.enableBadge},
 		{"DELETE /api/jobs/{id}/badge", accessAdmin, s.disableBadge},
+		{"POST /api/jobs/{id}/run", accessAdmin, s.runNow},
+
+		{"GET /api/incidents", accessRead, s.listIncidents},
+		{"GET /api/incidents/{id}", accessRead, s.getIncident},
+		{"POST /api/incidents/{id}/ack", accessAdmin, s.ackIncident},
+		{"POST /api/incidents/{id}/resolve", accessAdmin, s.resolveIncident},
+		{"POST /api/incidents/{id}/notes", accessAdmin, s.addIncidentNote},
+		{"GET /api/escalations", accessUser, s.listEscalations},
+		{"POST /api/escalations", accessAdmin, s.createEscalation},
+		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},
+		{"DELETE /api/escalations/{id}", accessAdmin, s.deleteEscalation},
+		{"GET /api/reports", accessRead, s.report},
+		{"GET /api/reports.csv", accessRead, s.reportCSV},
+		{"GET /api/audit", accessAdmin, s.listAudit},
+		{"GET /api/search", accessUser, s.search},
+		{"GET /api/storage", accessUser, s.storage},
+		{"POST /api/storage/clean", accessAdmin, s.cleanStorage},
+		{"POST /api/retention-rules", accessAdmin, s.createRetentionRule},
+		{"DELETE /api/retention-rules/{id}", accessAdmin, s.deleteRetentionRule},
+		{"GET /api/backups", accessAdmin, s.listBackups},
+		{"POST /api/backups", accessAdmin, s.createBackup},
+		{"GET /api/backups/{name}", accessAdmin, s.downloadBackup},
+		{"DELETE /api/backups/{name}", accessAdmin, s.deleteBackup},
+		{"GET /api/status-pages", accessUser, s.listStatusPages},
+		{"POST /api/status-pages", accessAdmin, s.createStatusPage},
+		{"PUT /api/status-pages/{id}", accessAdmin, s.updateStatusPage},
+		{"DELETE /api/status-pages/{id}", accessAdmin, s.deleteStatusPage},
+		{"POST /api/status-pages/{id}/rotate", accessAdmin, s.rotateStatusPage},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
@@ -187,6 +232,9 @@ func (s *Server) routes() []route {
 		{"GET /ping/{uuid}/{action}", accessPublic, s.ping},
 		{"POST /ping/{uuid}/{action}", accessPublic, s.ping},
 		{"GET /badge/{file}", accessPublic, s.badge},
+		{"GET /ack/{token}", accessPublic, s.ackPage},
+		{"POST /ack/{token}", accessPublic, s.ackSubmit},
+		{"GET /status/{id}", accessPublic, s.publicStatus},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
 		{"GET /", accessPublic, s.static},
@@ -213,6 +261,7 @@ func (s *Server) guard(rt route) http.Handler {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range s.routes() {
+		rt.handler = s.audited(rt.pattern, rt.handler)
 		mux.Handle(rt.pattern, s.guard(rt))
 	}
 	return s.recoverer(s.securityHeaders(mux))

@@ -80,6 +80,16 @@ export interface Run {
   output_truncated: boolean
   /** Set on missed runs: the slot that was missed. */
   scheduled_at?: string | null
+  /** Started with "run now". */
+  manual?: boolean
+  /** Set when an output assertion failed the run. */
+  failure_reason?: FailureReason | null
+}
+
+/** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
+export interface FailureReason {
+  rule: 'missing' | 'matched'
+  pattern: string
 }
 
 export interface RunWithOutput extends Run {
@@ -147,6 +157,24 @@ export interface Job {
   tags?: string[]
   /** Its own tags and its host's: what filters, silences and channels see. */
   effective_tags?: string[]
+  /** An admin may start it now (a runnable type on a host whose agent allows it). */
+  runnable?: boolean
+  /** Output assertions: RE2 patterns, "" when unset. */
+  output_success_pattern?: string
+  output_failure_pattern?: string
+}
+
+export type RunNowState = 'pending' | 'started' | 'failed'
+
+/** The latest run-now request of the last 10 minutes. */
+export interface RunNowRequest {
+  id: number
+  requested_at: string
+  requested_by: string
+  delivered_at: string | null
+  done_at: string | null
+  state: RunNowState
+  error: string
 }
 
 /** A tag in use, with how many jobs (own or through their host) and hosts carry it. */
@@ -174,6 +202,10 @@ export interface JobDetail extends Job {
   next_runs: string[]
   /** Median duration of the last 20 finished runs. */
   median_duration_ms?: number
+  /** The latest run-now request, when there was one in the last 10 minutes. */
+  run_now?: RunNowRequest
+  /** The job's open or acknowledged incident. */
+  active_incident?: { id: number; status: IncidentStatus }
 }
 
 export interface PushCheckInput {
@@ -190,6 +222,8 @@ export interface JobSettingsInput {
   max_runtime_minutes?: number | null
   slow_factor?: number | null
   tags?: string[]
+  output_success_pattern?: string
+  output_failure_pattern?: string
 }
 
 export interface Host {
@@ -216,6 +250,8 @@ export interface Host {
   upgrade_command?: string
   /** Tags of the host, which all its jobs carry too. */
   tags?: string[]
+  /** The agent accepts run-now requests (allow_run_now in agent.yml). */
+  allow_run_now?: boolean
 }
 
 export interface HostDetail extends Host {
@@ -228,6 +264,7 @@ export interface Overview {
   recent_failures: (Run & { job: JobRef })[]
   missed: JobRef[]
   offline_hosts: Host[]
+  incidents?: { open: number; acknowledged: number }
 }
 
 export interface Alert {
@@ -246,6 +283,8 @@ export interface Alert {
   silenced?: boolean
   /** The alert is about a push check; its host is the virtual one. */
   push?: boolean
+  /** The incident the alert belongs to. */
+  incident_id?: number | null
 }
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
@@ -306,10 +345,31 @@ export interface Settings {
   /** Read only: when the digest is sent next, and when it last was. */
   digest_next_at?: string
   digest_last_sent_at?: string | null
+  /** Days the audit log is kept (1 to 3650). */
+  audit_retention_days?: number
+  /** Hours between scheduled backups (0: off) and how many are kept. */
+  backup_interval_hours?: number
+  backup_keep?: number
+  /** Read only. */
+  backup_last_at?: string | null
+  backup_next_at?: string | null
+  backup_error?: string
 }
 
 export type SettingsInput = Partial<
-  Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url' | 'slow_factor' | 'digest_weekday' | 'digest_hour' | 'digest_timezone'>
+  Pick<
+    Settings,
+    | 'retention_days'
+    | 'default_grace_minutes'
+    | 'public_url'
+    | 'slow_factor'
+    | 'digest_weekday'
+    | 'digest_hour'
+    | 'digest_timezone'
+    | 'audit_retention_days'
+    | 'backup_interval_hours'
+    | 'backup_keep'
+  >
 >
 
 /** POST /api/channels/preview */
@@ -458,4 +518,272 @@ export interface JobFilters {
   tag?: string
   q?: string
   page: number
+}
+
+// Incidents
+
+export type IncidentStatus = 'open' | 'acknowledged' | 'resolved'
+/** The status filter of the incidents list; `active` is open or acknowledged. */
+export type IncidentFilter = 'active' | IncidentStatus | 'all'
+export type IncidentEventKind = 'opened' | 'failure' | 'missed' | 'acknowledged' | 'note' | 'escalated' | 'resolved' | 'recovered'
+
+/** Who did something: an account, or the acknowledgement link sent to a channel. */
+export interface Actor {
+  kind: 'user' | 'link'
+  name: string
+}
+
+export interface IncidentEvent {
+  id: number
+  at: string
+  kind: IncidentEventKind
+  run_id: number | null
+  actor: Actor | null
+  text: string
+}
+
+export interface Incident {
+  id: number
+  job_id: number
+  host_id: number
+  hostname: string
+  job_label: string
+  job_type: JobType
+  push: boolean
+  kind: 'failure' | 'missed'
+  status: IncidentStatus
+  title: string
+  failures: number
+  missed: number
+  opened_at: string
+  last_event_at: string
+  acknowledged_at: string | null
+  acknowledged_by: Actor | null
+  resolved_at: string | null
+  resolved_by: Actor | null
+  tags: string[]
+  events?: IncidentEvent[]
+}
+
+export interface IncidentFilters {
+  status: IncidentFilter
+  q?: string
+  tag?: string
+  page: number
+}
+
+// Escalation
+
+export type EscalationMatch = 'all' | 'channel' | 'tag'
+
+export interface EscalationRule {
+  id: number
+  name: string
+  match: EscalationMatch
+  channel_id: number | null
+  tag: string
+  after_minutes: number
+  target_channel_id: number
+  enabled: boolean
+  created_at?: string
+}
+
+export type EscalationInput = Omit<EscalationRule, 'id' | 'created_at'>
+
+// Reliability reports
+
+export type ReportDays = 7 | 30 | 90
+export type ReportGroup = 'jobs' | 'hosts' | 'tags'
+
+export interface ReportCounts {
+  runs: number
+  success: number
+  failed: number
+  missed: number
+  unknown: number
+  /** 0 to 1, null without data. */
+  success_rate: number | null
+  on_time_rate: number | null
+}
+
+export interface ReportJob extends ReportCounts {
+  job_id: number
+  host_id: number
+  hostname: string
+  label: string
+  type: JobType
+  push: boolean
+  removed: boolean
+  tags: string[]
+  median_ms: number | null
+  p95_ms: number | null
+  max_ms: number | null
+}
+
+export interface ReportHost extends ReportCounts {
+  key: string
+  host_id: number
+  jobs: number
+}
+
+export interface ReportTag extends ReportCounts {
+  key: string
+  jobs: number
+}
+
+export interface Report {
+  days: ReportDays
+  from: string
+  to: string
+  retention_days: number
+  totals: ReportCounts
+  jobs: ReportJob[]
+  hosts: ReportHost[]
+  tags: ReportTag[]
+  slowest: ReportJob[]
+  most_failing: ReportJob[]
+}
+
+export interface ReportFilters {
+  days: ReportDays
+  tag?: string
+  host?: number
+}
+
+// Audit log
+
+export interface AuditEntry {
+  id: number
+  at: string
+  user_id: number | null
+  actor: string
+  action: string
+  target_type: string
+  target_id: number | null
+  target: string
+  details: string
+  ip: string
+}
+
+export interface AuditFilters {
+  q?: string
+  action?: string
+  from?: string
+  to?: string
+  page: number
+}
+
+// Search
+
+export type SearchScope = 'all' | 'jobs' | 'hosts' | 'tags' | 'output'
+
+export interface SearchHost {
+  id: number
+  hostname: string
+  status: HostStatus
+  tags: string[]
+}
+
+export interface SearchRun {
+  run_id: number
+  job: JobRef
+  started_at: string
+  status: RunStatus
+  /** The matched words are between U+0002 and U+0003. */
+  snippet: string
+}
+
+export interface SearchResult {
+  query: string
+  jobs: JobRef[]
+  hosts: SearchHost[]
+  tags: TagCount[]
+  runs: SearchRun[]
+}
+
+// Storage and retention
+
+export interface StorageUsage {
+  host_id: number
+  hostname: string
+  job_id?: number
+  label?: string
+  runs: number
+  output_bytes: number
+  oldest_run_at: string | null
+}
+
+export interface RetentionRule {
+  id: number
+  scope: 'job' | 'tag'
+  job_id: number | null
+  job?: JobRef
+  tag: string
+  days: number
+  created_at: string
+}
+
+export type RetentionRuleInput = { scope: 'job'; job_id: number; days: number } | { scope: 'tag'; tag: string; days: number }
+
+export interface Storage {
+  database_bytes: number
+  free_bytes: number
+  wal_bytes: number
+  backups: number
+  backups_bytes: number
+  runs: number
+  output_bytes: number
+  oldest_run_at: string | null
+  alerts: number
+  oldest_alert_at: string | null
+  incidents: number
+  audit_entries: number
+  oldest_audit_at: string | null
+  retention_days: number
+  hosts: StorageUsage[]
+  jobs: StorageUsage[]
+  rules: RetentionRule[]
+}
+
+export interface CleanResult {
+  deleted_runs: number
+  vacuumed: boolean
+}
+
+// Backups
+
+export interface Backup {
+  name: string
+  size: number
+  created_at: string
+}
+
+// Status pages
+
+/** A line of a status page: a job or a tag, under the label the public sees. */
+export interface StatusItem {
+  kind: 'job' | 'tag'
+  /** Set for a job, null for a tag. */
+  job_id: number | null
+  /** Set for a tag, "" for a job. */
+  tag: string
+  label: string
+}
+
+export interface StatusPage {
+  id: number
+  public_id: string
+  /** /status/<public_id> */
+  path: string
+  /** With the public URL, when set. */
+  url?: string
+  title: string
+  items: StatusItem[]
+  created_at: string
+  updated_at: string
+}
+
+export interface StatusPageInput {
+  title: string
+  items: StatusItem[]
 }
