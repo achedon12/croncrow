@@ -28,6 +28,7 @@ What Croncrow defends against, and how:
 | Who | Could try to | What stops it |
 |---|---|---|
 | Anyone who reaches a fresh server | claim it by creating the admin account | the one-time setup token, printed in the log and written to the data folder only |
+| Someone with an account at your identity provider | take a Croncrow account by holding its email there, replay or inject a sign-in, forge an ID token | an identity links to an account only with its owner's password or an admin's say-so, by subject afterwards; PKCE, single-use state and nonce bound to the browser, ID tokens verified against the provider's keys; verified emails only; see [single sign-on](./sso.md#security) |
 | Anyone on the network | guess the admin password | per-address limits and a per-account exponential backoff; the admin's own browser is never locked out |
 | Anyone on the network | read keys or job output in transit | HTTPS through the reverse proxy; agents refuse `http://` unless told otherwise, and never follow redirects |
 | A client behind your proxy | spoof its address to dodge limits | `X-Forwarded-*` only read from `CRONCROW_TRUSTED_PROXIES` |
@@ -134,6 +135,37 @@ Passwords are hashed with argon2id, and the session is an HttpOnly cookie.
 Use long, unique passwords: whoever signs in can see every job's command and
 output on every host, and an admin can turn full tracking on. A password
 reset by an admin, and removing an account, sign that account out everywhere.
+
+### Single sign-on
+
+With [single sign-on](./sso.md) on, an account is reached through an identity
+at the provider (its issuer and subject), never through an email alone:
+
+- An identity links to an **account with a password** only when its owner
+  links it, signed in, from **Settings → Account** (the current password,
+  then signing in at the provider in the same browser), or when an admin
+  allows it from **Settings → Users** (the next sign-in with that verified
+  email links it).
+- An account an admin **created without a password** links at the first
+  sign-in with its email, as long as that email is unchanged and nobody gave
+  it a password since.
+- Matching or creating an account by email, and the allowed emails and
+  domains, need `email_verified: true`. The email and `email_verified` are
+  taken together: the userinfo answer's `email_verified` only counts for the
+  ID token's email.
+- Roles from groups never change the owner, nor an account on the sign-in
+  that links it.
+- An identity already linked elsewhere is refused, and a linked account
+  stays with its subject even when the email moves at the provider.
+
+The flow is the authorization code flow with PKCE (S256), a state and a
+nonce, single-use, 10 minutes long and bound to the browser by a cookie; the
+ID token's signature, issuer, audience, authorized party, expiry, issue time
+and nonce are checked. The server keeps the issuer and subject of linked
+accounts and no provider token. An account without a password fails a
+password sign-in like a wrong password, in the same time.
+`CRONCROW_PASSWORD_LOGIN=false` turns passwords off; setting it back to
+`true` is the way back in when the provider is down.
 
 ## TLS
 
@@ -309,6 +341,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
+| Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
@@ -327,7 +360,8 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
 `CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
-`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on). On the
+`CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), the single sign-on
+variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
 agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
 is in the [reference](./api.md#configuration).
 

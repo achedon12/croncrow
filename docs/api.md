@@ -45,10 +45,15 @@ minute.
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
-| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `429` when rate limited |
+| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
+| POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `403` when password sign-in is off; `429` when rate limited |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"id","email","role","csrf_token"}` or `401` |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
+| GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
+| GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
+| POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
+| DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
 
 First-run setup needs the setup token. While no admin account exists, the
 server generates one at every start, prints it on one plain line of its output
@@ -76,6 +81,26 @@ request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `cro
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
 
+**Single sign-on** (OpenID Connect, see [Single sign-on](./sso.md)): the
+browser opens `/api/oidc/login`, which sends it to the provider with PKCE
+(S256), a state and a nonce, and sets the `croncrow_oidc` cookie (HttpOnly,
+SameSite=Lax, path `/api/oidc/`, 10 minutes) that binds the sign-in to this
+browser. The provider sends it back to `/api/oidc/callback`, which verifies
+the ID token, finds the account and opens the same session as a password
+sign-in (session, device cookie, last sign-in), then redirects to `next`: a
+path of this app only (`/` otherwise, and never an `/api/` path). Without a
+public URL the flow does not start. The error codes are `unavailable`,
+`expired` (unknown, used or old state, or another browser), `denied`,
+`failed` (the answer did not verify), `unverified`, `not_allowed`,
+`no_account`, `link_required` (an account has this email but was not linked
+with consent), `identity_taken` and `rate_limited`. A link flow
+(`POST /api/account/sso`) comes back to `/settings?tab=account` with
+`sso=linked` or `sso_error=<code>`, and links the identity to the account
+still signed in in that browser, without changing its role. These routes
+answer `404` when single sign-on is off, and share a limit of 30 requests per
+15 minutes per client address. An account without a password fails
+`POST /api/login` like a wrong password.
+
 ### Users and roles
 
 Every account has a role:
@@ -96,13 +121,15 @@ in which each route declares who may call it.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
-| POST | `/api/users` | `{"email","role","password"}` | `201` `User`; `409` when the email is taken (whatever its case) |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?}` | `User`; a new password signs that account out everywhere |
+| POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 
 Admins only. `User` is `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self"}` (`has_password` is false for an account that
-only signs in through single sign-on). An admin changes their own account in
+"has_password","owner","self","sso_linked","sso_link_allowed"}` (`has_password`
+is false for an account that only signs in through single sign-on;
+`sso_linked`: an identity is linked; `sso_link_allowed`: the next single
+sign-on with its email links it). An admin changes their own account in
 `PUT /api/account`, not here (`409`), and the owner cannot be demoted or
 removed (`409`). Passwords need at least 10 characters; a server holds at most
 200 accounts.
@@ -542,6 +569,18 @@ The server is configured with environment variables.
 | `CRONCROW_SMTP_TLS` | `starttls` | `starttls`, `tls` (implicit, port 465) or `none`. |
 | `CRONCROW_NOTIFY_ALLOW_LOOPBACK` | `false` | Let webhook channels reach loopback addresses. Off because loopback is Croncrow's own host or container. |
 | `CRONCROW_METRICS_TOKEN` | | Turns on Prometheus metrics at `/metrics`, for requests with `Authorization: Bearer <token>` (16 characters or more). Off when unset. See [Prometheus metrics](./metrics.md). |
+| `CRONCROW_OIDC_ISSUER` | | Turns [single sign-on](./sso.md) on: the provider's issuer URL, as its discovery document gives it (`https://`, or `http://` on localhost). The other `CRONCROW_OIDC_*` variables need it. |
+| `CRONCROW_OIDC_CLIENT_ID` | | Client ID; required with the issuer. |
+| `CRONCROW_OIDC_CLIENT_SECRET` | | Client secret (1024 bytes at most); never logged nor returned. Empty for a public client. |
+| `CRONCROW_OIDC_NAME` | `SSO` | The sign-in button's label, 40 characters at most. |
+| `CRONCROW_OIDC_SCOPES` | `openid email profile` | Space or comma separated; `openid` is always added; `groups` is added when groups are set and this is not. |
+| `CRONCROW_OIDC_ALLOWED_EMAILS` | | Comma-separated emails allowed to sign in through single sign-on. |
+| `CRONCROW_OIDC_ALLOWED_DOMAINS` | | Comma-separated email domains allowed to sign in. |
+| `CRONCROW_OIDC_GROUPS_CLAIM` | `groups` | The claim with the user's groups. |
+| `CRONCROW_OIDC_ADMIN_GROUPS` | | Comma-separated groups whose members are admins; with viewer groups, only members of one of them may sign in, and the role follows the groups at every sign-in (not the owner's, nor on the sign-in that links an account). |
+| `CRONCROW_OIDC_VIEWER_GROUPS` | | Comma-separated groups whose members are viewers. |
+| `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 
 ### Agent configuration
