@@ -1,6 +1,18 @@
 import { useMemo } from 'react'
 import { useI18n } from '../i18n/useI18n'
-import { formatBytes, formatDateTime, formatPreciseDateTime, formatDuration, formatNumber, formatRelative, formatShortDateTime } from './format'
+import {
+  formatBytes,
+  formatCountdown,
+  formatDateTime,
+  formatDay,
+  formatDuration,
+  formatNumber,
+  formatPercent,
+  formatPreciseDateTime,
+  formatRelative,
+  formatShortDateTime,
+  formatTime,
+} from './format'
 
 export function useFormat() {
   const { locale } = useI18n()
@@ -13,6 +25,10 @@ export function useFormat() {
       duration: (ms: number | null | undefined) => formatDuration(ms, locale),
       bytes: (n: number) => formatBytes(n, locale),
       number: (n: number) => formatNumber(n, locale),
+      countdown: (value: string | Date, now?: Date) => formatCountdown(value, locale, now),
+      time: (value: string | Date, timeZone?: string) => formatTime(value, locale, timeZone),
+      day: (value: string | Date, now?: Date) => formatDay(value, locale, now),
+      percent: (ratio: number) => formatPercent(ratio, locale),
     }),
     [locale],
   )

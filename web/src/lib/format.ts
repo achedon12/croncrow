@@ -77,8 +77,61 @@ export function formatDuration(ms: number | null | undefined, locale: string): s
   const hours = Math.floor(totalMinutes / 60)
   if (hours < 24) return `${hours}\u00a0h ${pad(totalMinutes % 60)}\u00a0min`
   const days = Math.floor(hours / 24)
-  const dayUnit = locale.startsWith('fr') ? 'j' : 'd'
-  return `${days}\u00a0${dayUnit} ${hours % 24}\u00a0h`
+  return `${days}\u00a0${dayUnit(locale)} ${hours % 24}\u00a0h`
+}
+
+const DAY_UNIT: Record<string, string> = { fr: 'j', it: 'g', de: 'T' }
+
+/** The short day unit: "d", "j" in French, "g" in Italian, "T" in German. */
+function dayUnit(locale: string): string {
+  return DAY_UNIT[locale.slice(0, 2)] ?? 'd'
+}
+
+/**
+ * Time left until a run, to the minute: "45 s", "14 min", "2 h 05 min", "3 d 4 h".
+ * Returns null once the time has passed.
+ */
+export function formatCountdown(target: string | Date, locale: string, now: Date = new Date()): string | null {
+  const ms = toDate(target).getTime() - now.getTime()
+  if (ms < 0) return null
+  const totalMinutes = Math.floor(ms / 60_000)
+  if (totalMinutes < 1) return `${Math.max(1, Math.round(ms / 1000))}\u00a0s`
+  if (totalMinutes < 60) return `${totalMinutes}\u00a0min`
+  const hours = Math.floor(totalMinutes / 60)
+  if (hours < 24) return `${hours}\u00a0h ${String(totalMinutes % 60).padStart(2, '0')}\u00a0min`
+  return `${Math.floor(hours / 24)}\u00a0${dayUnit(locale)} ${hours % 24}\u00a0h`
+}
+
+/** "14:05" in the user's locale and zone. */
+export function formatTime(value: string | Date, locale: string, timeZone?: string): string {
+  return new Intl.DateTimeFormat(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(timeZone ? { timeZone } : {}),
+  }).format(toDate(value))
+}
+
+/** A day heading: "Today", "Yesterday" (from Intl), else "Monday 14 December". */
+export function formatDay(value: string | Date, locale: string, now: Date = new Date()): string {
+  const date = toDate(value)
+  const startOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startOf(date) - startOf(now)) / 86_400_000)
+  if (days === 0 || days === -1) {
+    const text = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day')
+    return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
+  }
+  const text = new Intl.DateTimeFormat(locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}),
+  }).format(date)
+  return text.charAt(0).toLocaleUpperCase(locale) + text.slice(1)
+}
+
+/** "98.2 %" with the locale's own percent style. */
+export function formatPercent(ratio: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: ratio > 0.99 && ratio < 1 ? 1 : 0 }).format(ratio)
 }
 
 /** "2.0 KB", "256 KB", "1.5 MB" (powers of 1024, as output caps are configured). */

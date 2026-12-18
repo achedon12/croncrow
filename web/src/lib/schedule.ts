@@ -1,8 +1,14 @@
 import cronstrue from 'cronstrue'
 import 'cronstrue/locales/fr'
+import 'cronstrue/locales/it'
+import 'cronstrue/locales/es'
+import 'cronstrue/locales/de'
+import 'cronstrue/locales/pt_BR'
+import 'cronstrue/locales/nl'
+import type { Locale } from '../i18n/context'
 import type { JobType } from './types'
 
-export type ScheduleLocale = 'en' | 'fr'
+export type ScheduleLocale = Locale
 
 const WORDS = {
   en: {
@@ -24,11 +30,13 @@ const WORDS = {
     anacronYearly: 'Once a year',
     anacronDaily: 'Once a day',
     onDays: (days: string, time: string) => `Every ${days} at ${time}`,
+    onRange: (from: string, to: string, time: string) => `Every ${from} to ${to} at ${time}`,
     monthDay: (day: string, time: string) => `On day ${day} of every month at ${time}`,
     everyMinutes: (n: number) => `Every ${n} minutes`,
     everyHourAt: (minute: string) => `Every hour at ${minute} past`,
     and: ' and ',
     through: ' to ',
+    joiner: '; ',
     days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
     atStart: /^At (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} after the previous run`,
@@ -52,17 +60,183 @@ const WORDS = {
     anacronYearly: 'Une fois par an',
     anacronDaily: 'Une fois par jour',
     onDays: (days: string, time: string) => `Chaque ${days} à ${time}`,
+    onRange: (from: string, to: string, time: string) => `Du ${from} au ${to} à ${time}`,
     monthDay: (day: string, time: string) => `Le ${day} de chaque mois à ${time}`,
     everyMinutes: (n: number) => `Toutes les ${n} minutes`,
     everyHourAt: (minute: string) => `Toutes les heures à ${minute}`,
     and: ' et ',
     through: ' au ',
+    joiner: ' ; ',
     days: ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'],
     atStart: /^À (\d{2}:\d{2})$/,
     monotonic: (span: string) => `${span} après la précédente exécution`,
     afterBoot: (span: string) => `${span} après le démarrage`,
   },
+  it: {
+    reboot: 'All’avvio del sistema',
+    yearly: 'Una volta l’anno, il 1º gennaio alle 00:00',
+    monthly: 'Una volta al mese, il giorno 1 alle 00:00',
+    weekly: 'Una volta a settimana, la domenica alle 00:00',
+    weeklyMonday: 'Una volta a settimana, il lunedì alle 00:00',
+    daily: 'Ogni giorno alle 00:00',
+    hourly: 'Ogni ora, allo scoccare dell’ora',
+    minutely: 'Ogni minuto',
+    quarterly: 'Ogni tre mesi, il giorno 1 alle 00:00',
+    semiannually: 'Ogni sei mesi, il giorno 1 alle 00:00',
+    everyDayAt: (time: string) => `Ogni giorno alle ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Una volta al giorno' : `Una volta ogni ${n} giorni`),
+    anacronMonthly: 'Una volta al mese',
+    anacronWeekly: 'Una volta a settimana',
+    anacronYearly: 'Una volta l’anno',
+    anacronDaily: 'Una volta al giorno',
+    onDays: (days: string, time: string) => `Ogni ${days} alle ${time}`,
+    onRange: (from: string, to: string, time: string) => `Dal ${from} al ${to} alle ${time}`,
+    monthDay: (day: string, time: string) => `Il giorno ${day} di ogni mese alle ${time}`,
+    everyMinutes: (n: number) => `Ogni ${n} minuti`,
+    everyHourAt: (minute: string) => `Ogni ora al minuto ${minute}`,
+    and: ' e ',
+    through: ' a ',
+    joiner: '; ',
+    days: ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'],
+    atStart: /^Alle (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} dopo l’esecuzione precedente`,
+    afterBoot: (span: string) => `${span} dopo l’avvio`,
+  },
+  es: {
+    reboot: 'Al arrancar el sistema',
+    yearly: 'Una vez al año, el 1 de enero a las 00:00',
+    monthly: 'Una vez al mes, el día 1 a las 00:00',
+    weekly: 'Una vez a la semana, el domingo a las 00:00',
+    weeklyMonday: 'Una vez a la semana, el lunes a las 00:00',
+    daily: 'Todos los días a las 00:00',
+    hourly: 'Cada hora, en punto',
+    minutely: 'Cada minuto',
+    quarterly: 'Cada tres meses, el día 1 a las 00:00',
+    semiannually: 'Cada seis meses, el día 1 a las 00:00',
+    everyDayAt: (time: string) => `Todos los días a las ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Una vez al día' : `Una vez cada ${n} días`),
+    anacronMonthly: 'Una vez al mes',
+    anacronWeekly: 'Una vez a la semana',
+    anacronYearly: 'Una vez al año',
+    anacronDaily: 'Una vez al día',
+    onDays: (days: string, time: string) => `Cada ${days} a las ${time}`,
+    onRange: (from: string, to: string, time: string) => `De ${from} a ${to} a las ${time}`,
+    monthDay: (day: string, time: string) => `El día ${day} de cada mes a las ${time}`,
+    everyMinutes: (n: number) => `Cada ${n} minutos`,
+    everyHourAt: (minute: string) => `Cada hora en el minuto ${minute}`,
+    and: ' y ',
+    through: ' a ',
+    joiner: '; ',
+    days: ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'],
+    atStart: /^A las (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} después de la ejecución anterior`,
+    afterBoot: (span: string) => `${span} después del arranque`,
+  },
+  de: {
+    reboot: 'Beim Systemstart',
+    yearly: 'Einmal im Jahr, am 1. Januar um 00:00',
+    monthly: 'Einmal im Monat, am 1. um 00:00',
+    weekly: 'Einmal pro Woche, sonntags um 00:00',
+    weeklyMonday: 'Einmal pro Woche, montags um 00:00',
+    daily: 'Täglich um 00:00',
+    hourly: 'Stündlich, zur vollen Stunde',
+    minutely: 'Jede Minute',
+    quarterly: 'Alle drei Monate, am 1. um 00:00',
+    semiannually: 'Alle sechs Monate, am 1. um 00:00',
+    everyDayAt: (time: string) => `Täglich um ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Einmal täglich' : `Einmal alle ${n} Tage`),
+    anacronMonthly: 'Einmal im Monat',
+    anacronWeekly: 'Einmal pro Woche',
+    anacronYearly: 'Einmal im Jahr',
+    anacronDaily: 'Einmal täglich',
+    onDays: (days: string, time: string) => `Jeden ${days} um ${time}`,
+    onRange: (from: string, to: string, time: string) => `${from} bis ${to} um ${time}`,
+    monthDay: (day: string, time: string) => `Am ${day}. jedes Monats um ${time}`,
+    everyMinutes: (n: number) => `Alle ${n} Minuten`,
+    everyHourAt: (minute: string) => `Stündlich zur Minute ${minute}`,
+    and: ' und ',
+    through: ' bis ',
+    joiner: '; ',
+    days: ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'],
+    atStart: /^Um (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} nach der vorigen Ausführung`,
+    afterBoot: (span: string) => `${span} nach dem Systemstart`,
+  },
+  pt: {
+    reboot: 'Ao iniciar o sistema',
+    yearly: 'Uma vez por ano, em 1º de janeiro às 00:00',
+    monthly: 'Uma vez por mês, no dia 1 às 00:00',
+    weekly: 'Uma vez por semana, no domingo às 00:00',
+    weeklyMonday: 'Uma vez por semana, na segunda-feira às 00:00',
+    daily: 'Todos os dias às 00:00',
+    hourly: 'A cada hora, na hora cheia',
+    minutely: 'A cada minuto',
+    quarterly: 'A cada três meses, no dia 1 às 00:00',
+    semiannually: 'A cada seis meses, no dia 1 às 00:00',
+    everyDayAt: (time: string) => `Todos os dias às ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Uma vez por dia' : `Uma vez a cada ${n} dias`),
+    anacronMonthly: 'Uma vez por mês',
+    anacronWeekly: 'Uma vez por semana',
+    anacronYearly: 'Uma vez por ano',
+    anacronDaily: 'Uma vez por dia',
+    onDays: (days: string, time: string) => `Toda ${days} às ${time}`,
+    onRange: (from: string, to: string, time: string) => `De ${from} a ${to} às ${time}`,
+    monthDay: (day: string, time: string) => `No dia ${day} de cada mês às ${time}`,
+    everyMinutes: (n: number) => `A cada ${n} minutos`,
+    everyHourAt: (minute: string) => `A cada hora, no minuto ${minute}`,
+    and: ' e ',
+    through: ' a ',
+    joiner: '; ',
+    days: ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'],
+    atStart: /^Às (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} após a execução anterior`,
+    afterBoot: (span: string) => `${span} após a inicialização`,
+  },
+  nl: {
+    reboot: 'Bij het opstarten van het systeem',
+    yearly: 'Eens per jaar, op 1 januari om 00:00',
+    monthly: 'Eens per maand, op dag 1 om 00:00',
+    weekly: 'Eens per week, op zondag om 00:00',
+    weeklyMonday: 'Eens per week, op maandag om 00:00',
+    daily: 'Elke dag om 00:00',
+    hourly: 'Elk uur, op het hele uur',
+    minutely: 'Elke minuut',
+    quarterly: 'Elke drie maanden, op dag 1 om 00:00',
+    semiannually: 'Elk halfjaar, op dag 1 om 00:00',
+    everyDayAt: (time: string) => `Elke dag om ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Eens per dag' : `Eens per ${n} dagen`),
+    anacronMonthly: 'Eens per maand',
+    anacronWeekly: 'Eens per week',
+    anacronYearly: 'Eens per jaar',
+    anacronDaily: 'Eens per dag',
+    onDays: (days: string, time: string) => `Elke ${days} om ${time}`,
+    onRange: (from: string, to: string, time: string) => `Van ${from} t/m ${to} om ${time}`,
+    monthDay: (day: string, time: string) => `Op dag ${day} van elke maand om ${time}`,
+    everyMinutes: (n: number) => `Elke ${n} minuten`,
+    everyHourAt: (minute: string) => `Elk uur op minuut ${minute}`,
+    and: ' en ',
+    through: ' t/m ',
+    joiner: '; ',
+    days: ['maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag', 'zondag'],
+    atStart: /^Om (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} na de vorige uitvoering`,
+    afterBoot: (span: string) => `${span} na het opstarten`,
+  },
 }
+
+/** Small corrections to cronstrue's wording, per language. */
+const CRON_FIXES: Partial<Record<ScheduleLocale, [RegExp, (match: string, ...groups: string[]) => string][]>> = {
+  it: [[/\bil domenica\b/g, () => 'la domenica']],
+  // Current spelling drops the accent of "solo".
+  es: [[/\bsólo\b/g, () => 'solo']],
+  de: [[/\bnur jeden (Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag)\b/g, (_, day: string) => `nur ${day.toLowerCase()}s`]],
+  pt: [
+    [/somente de (domingo|sábado)/g, (_, day: string) => `somente aos ${day}s`],
+    [/somente de (segunda|terça|quarta|quinta|sexta)-feira/g, (_, day: string) => `somente às ${day}s-feiras`],
+  ],
+}
+
+const CRONSTRUE_LOCALE: Record<ScheduleLocale, string> = { en: 'en', fr: 'fr', it: 'it', es: 'es', de: 'de', pt: 'pt_BR', nl: 'nl' }
 
 type Words = (typeof WORDS)['en']
 
@@ -83,12 +257,13 @@ function cron(expression: string, locale: ScheduleLocale): string | null {
   if (nickname) return w[nickname] as string
   if (expression.trim().split(/\s+/).length !== 5) return null
   try {
-    const text = cronstrue.toString(expression, {
-      locale,
+    let text = cronstrue.toString(expression, {
+      locale: CRONSTRUE_LOCALE[locale],
       use24HourTimeFormat: true,
       throwExceptionOnParseError: true,
       verbose: false,
     })
+    for (const [pattern, replacement] of CRON_FIXES[locale] ?? []) text = text.replace(pattern, replacement)
     const onlyTime = w.atStart.exec(text)
     return onlyTime ? w.everyDayAt(onlyTime[1]!) : text
   } catch {
@@ -125,6 +300,15 @@ function dayList(spec: string, w: Words): string | null {
   }
   if (parts.length === 1) return parts[0]!
   return `${parts.slice(0, -1).join(', ')}${w.and}${parts.at(-1)}`
+}
+
+/** "Mon..Fri" alone: the two ends, to say "Monday to Friday" the way each language does. */
+function dayRange(spec: string, w: Words): [string, string] | null {
+  const m = /^([a-z]+)\.\.([a-z]+)$/i.exec(spec)
+  if (!m) return null
+  const a = DAY_INDEX[m[1]!.slice(0, 3).toLowerCase()]
+  const b = DAY_INDEX[m[2]!.slice(0, 3).toLowerCase()]
+  return a === undefined || b === undefined ? null : [w.days[a]!, w.days[b]!]
 }
 
 const SPAN = /^(\d+)\s*(s|sec|second|seconds|m|min|minute|minutes|h|hr|hour|hours|d|day|days|w|week|weeks)$/i
@@ -174,8 +358,11 @@ function systemd(spec: string, locale: ScheduleLocale): string | null {
   // [DOW] DATE TIME, e.g. "Mon..Fri *-*-* 09:00:00", "*-*-01 04:00", "*:0/15".
   const tokens = s.split(/\s+/)
   let days: string | null = null
+  let range: [string, string] | null = null
   if (tokens.length && /^[a-z]/i.test(tokens[0]!)) {
-    days = dayList(tokens.shift()!, w)
+    const spec = tokens.shift()!
+    range = dayRange(spec, w)
+    days = dayList(spec, w)
     if (!days) return null
   }
   let date = '*-*-*'
@@ -197,7 +384,7 @@ function systemd(spec: string, locale: ScheduleLocale): string | null {
   if (!fixed) return null
   const times = fixed[1]!.split(',').map((h) => `${h.padStart(2, '0')}:${fixed[2]}`)
   const hhmm = times.length === 1 ? times[0]! : `${times.slice(0, -1).join(', ')}${w.and}${times.at(-1)}`
-  if (date === '*-*-*') return days ? w.onDays(days, hhmm) : w.everyDayAt(hhmm)
+  if (date === '*-*-*') return range ? w.onRange(range[0], range[1], hhmm) : days ? w.onDays(days, hhmm) : w.everyDayAt(hhmm)
   const monthDay = /^\*-\*-(\d{1,2})$/.exec(date)
   if (monthDay && !days) return w.monthDay(String(Number(monthDay[1])), hhmm)
   return null
@@ -219,7 +406,7 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
       // A timer can have several triggers; the agent joins them with "; ".
       const parts = schedule.split(/\s*[;\n]\s*/).filter(Boolean)
       const texts = parts.map((part) => systemd(part, locale))
-      return texts.every((t): t is string => t !== null) ? texts.join(' ; ') : null
+      return texts.every((t): t is string => t !== null) ? texts.join(WORDS[locale].joiner) : null
     }
   }
 }

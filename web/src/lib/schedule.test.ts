@@ -55,6 +55,21 @@ describe('humanizeSchedule', () => {
 
   it('describes timers in French and joins several triggers', () => {
     expect(humanizeSchedule('Mon *-*-* 04:00:00', 'timer', 'fr')).toBe('Chaque lundi à 04:00')
-    expect(humanizeSchedule('daily; OnBootSec=5min', 'timer', 'fr')).toBe('Tous les jours à 00:00 ; 5 minutes après le démarrage')
+    expect(humanizeSchedule('daily; OnBootSec=5min', 'timer', 'fr')).toBe('Tous les jours à 00:00\u00a0; 5 minutes après le démarrage')
+  })
+
+  it.each([
+    ['en', 'Every day at 03:30', 'At 04:00, only on Sunday', 'Every Monday to Friday at 07:00', 'Once every 7 days'],
+    ['fr', 'Tous les jours à 03:30', 'À 04:00, uniquement le dimanche', 'Du lundi au vendredi à 07:00', 'Une fois tous les 7 jours'],
+    ['it', 'Ogni giorno alle 03:30', 'Alle 04:00, solo la domenica', 'Dal lunedì al venerdì alle 07:00', 'Una volta ogni 7 giorni'],
+    ['es', 'Todos los días a las 03:30', 'A las 04:00, solo el domingo', 'De lunes a viernes a las 07:00', 'Una vez cada 7 días'],
+    ['de', 'Täglich um 03:30', 'Um 04:00, nur sonntags', 'Montag bis Freitag um 07:00', 'Einmal alle 7 Tage'],
+    ['pt', 'Todos os dias às 03:30', 'Às 04:00, somente aos domingos', 'De segunda-feira a sexta-feira às 07:00', 'Uma vez a cada 7 dias'],
+    ['nl', 'Elke dag om 03:30', 'Om 04:00, alleen op zondag', 'Van maandag t/m vrijdag om 07:00', 'Eens per 7 dagen'],
+  ] as const)('speaks %s', (locale, daily, sunday, weekdays, anacron) => {
+    expect(humanizeSchedule('30 3 * * *', 'cron', locale)).toBe(daily)
+    expect(humanizeSchedule('0 4 * * 0', 'cron', locale)).toBe(sunday)
+    expect(humanizeSchedule('Mon..Fri *-*-* 07:00:00', 'timer', locale)).toBe(weekdays)
+    expect(humanizeSchedule('7', 'anacron', locale)).toBe(anacron)
   })
 })

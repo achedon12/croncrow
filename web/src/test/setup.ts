@@ -2,8 +2,14 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterEach, beforeAll, afterAll } from 'vitest'
 import { server, resetMockServer } from './server'
+import { LOCALES } from '../i18n/context'
+import { loadLocale } from '../i18n/messages'
 
-beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
+beforeAll(async () => {
+  server.listen({ onUnhandledFrame: 'error' })
+  // Languages load on demand in the app; tests have them all at hand.
+  await Promise.all(LOCALES.map((locale) => loadLocale(locale)))
+})
 afterEach(async () => {
   cleanup()
   // Let requests still in flight from the unmounted app settle against the old data.
