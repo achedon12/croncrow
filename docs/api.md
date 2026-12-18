@@ -11,6 +11,33 @@ The UI is authenticated with an HttpOnly session cookie. Every state-changing
 request (`POST`, `PUT`, `PATCH`, `DELETE`) must send the `X-CSRF-Token` header with
 the token returned by `GET /api/session`.
 
+### API tokens
+
+Scripts and dashboards read the API with a **read-only API token** instead of a
+session: create one in **Settings → API tokens** (it is shown once; the server
+keeps only its SHA-256 hash) and send it as a bearer token:
+
+```bash
+curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?status=failing
+```
+
+A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
+`/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs`, `/api/alerts`,
+`/api/checks` (without their ping URLs), `/api/calendar` and `/api/silences`,
+and nothing else: never a route that changes something, nor run output,
+settings, channels, enrollment or API tokens, statistics, or the agent API.
+Any other method with a token answers `405`; a wrong or revoked token, `401`.
+A server holds at most 50 tokens; revoking one takes effect at once.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at"}]` |
+| POST | `/api/api-tokens` | `{"name"}` (1 to 100 characters) | `201`, the same plus `token`, returned only this once |
+| DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
+
+These three routes need a session. `last_used_at` is updated at most once a
+minute.
+
 ### Setup and session
 
 | Method | Path | Body | Response |

@@ -40,6 +40,10 @@ always run on their own at startup; back up the data folder first all the same.
   together on a host highlighted, and a hint to spread them.
 - **Outdated agents**: hosts whose agent is older than the server show a
   badge, with the one-line command that upgrades it.
+- **Read-only API tokens** (Settings → API tokens) for scripts and
+  dashboards: shown once, stored hashed, sent as `Authorization: Bearer`, and
+  accepted only by the routes that list hosts, jobs, runs, alerts, checks,
+  the calendar and silences.
 - **Anonymous statistics**, on by default with an off switch: once a day, a
   random id, the version, the system and coarse usage ranges (no host name,
   command or address). `CRONCROW_ANONYMOUS_STATS=false` or Settings turns them
