@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/sshpoll"
 )
 
 // Config is the server configuration, read from CRONCROW_* variables.
@@ -63,6 +64,9 @@ type Config struct {
 	// messages, a mailto: or https: URL (CRONCROW_WEBPUSH_SUBJECT); empty:
 	// the public URL when it is https.
 	WebPushSubject string
+	// SecretKey seals the private keys of SSH hosts
+	// (CRONCROW_SECRET_KEY, 32 bytes); nil turns SSH hosts off.
+	SecretKey []byte
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -172,6 +176,11 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}
 	if c.WebPushSubject != "" && !validVAPIDSubject(c.WebPushSubject) {
 		return nil, fmt.Errorf("CRONCROW_WEBPUSH_SUBJECT must be a mailto: address (mailto:ops@example.com) or an https URL")
+	}
+	if v := getenv("CRONCROW_SECRET_KEY"); v != "" {
+		if c.SecretKey, err = sshpoll.ParseSecretKey(v); err != nil {
+			return nil, err
+		}
 	}
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {

@@ -76,6 +76,13 @@ var auditActions = map[string]string{
 	"DELETE /api/status-pages/{id}":           "status_page.delete",
 	"POST /api/status-pages/{id}/rotate":      "status_page.rotate",
 	"POST /api/config/import":                 "config.import",
+
+	// SSH hosts.
+	"POST /api/ssh-hosts":                       "ssh_host.create",
+	"PATCH /api/ssh-hosts/{id}":                 "ssh_host.update",
+	"DELETE /api/ssh-hosts/{id}":                "ssh_host.delete",
+	"POST /api/ssh-hosts/{id}/confirm-host-key": "ssh_host.confirm_host_key",
+	"POST /api/ssh-hosts/{id}/test":             "ssh_host.test",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit

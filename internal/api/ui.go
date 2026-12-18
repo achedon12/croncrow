@@ -49,6 +49,9 @@ type hostDTO struct {
 	// Tags apply to the host's own alerts and to all its jobs.
 	Tags []string `json:"tags"`
 	Jobs []jobDTO `json:"jobs,omitempty"`
+	// SSH: polled over SSH by the server, without an agent (see
+	// /api/ssh-hosts/{id}).
+	SSH bool `json:"ssh"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -114,7 +117,7 @@ func toHost(h *store.Host) hostDTO {
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
-		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH,
 	}
 }
 
