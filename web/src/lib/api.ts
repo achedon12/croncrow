@@ -1,5 +1,12 @@
 import type {
   Alert,
+  ApiToken,
+  Calendar,
+  JobSettingsInput,
+  PushCheckInput,
+  Silence,
+  SilenceInput,
+  StatsState,
   Channel,
   ChannelInput,
   CreatedEnrollmentToken,
@@ -150,8 +157,10 @@ export const api = {
       per_page: perPage,
     }),
   job: (id: number) => request<JobDetail>('GET', `/api/jobs/${id}`),
-  updateJob: (id: number, body: { grace_minutes?: number | null; muted?: boolean }) =>
-    request<Job>('PATCH', `/api/jobs/${id}`, body),
+  updateJob: (id: number, body: JobSettingsInput) => request<Job>('PATCH', `/api/jobs/${id}`, body),
+  enableBadge: (id: number) => request<JobDetail>('POST', `/api/jobs/${id}/badge`),
+  disableBadge: (id: number) => request<JobDetail>('DELETE', `/api/jobs/${id}/badge`),
+  runsCsvUrl: (id: number) => `/api/jobs/${id}/runs.csv`,
   setFullTracking: (id: number, enabled: boolean) =>
     request<{ state: string }>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
   jobRuns: (id: number, page: number, perPage: number) =>
@@ -171,6 +180,26 @@ export const api = {
   createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>
     request<CreatedEnrollmentToken>('POST', '/api/enrollment-tokens', body),
   revokeEnrollmentToken: (id: number) => request<undefined>('DELETE', `/api/enrollment-tokens/${id}`),
+
+  checks: () => request<Job[]>('GET', '/api/checks'),
+  createCheck: (body: PushCheckInput & { name: string }) => request<JobDetail>('POST', '/api/checks', body),
+  updateCheck: (id: number, body: PushCheckInput) => request<JobDetail>('PATCH', `/api/checks/${id}`, body),
+  rotateCheck: (id: number) => request<JobDetail>('POST', `/api/checks/${id}/rotate`),
+  deleteCheck: (id: number) => request<undefined>('DELETE', `/api/checks/${id}`),
+
+  silences: () => request<Silence[]>('GET', '/api/silences'),
+  createSilence: (body: SilenceInput) => request<Silence>('POST', '/api/silences', body),
+  deleteSilence: (id: number) => request<undefined>('DELETE', `/api/silences/${id}`),
+
+  calendar: (hours: 24 | 168) => request<Calendar>('GET', '/api/calendar', undefined, { hours }),
+
+  apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
+  createApiToken: (name: string) => request<ApiToken>('POST', '/api/api-tokens', { name }),
+  deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),
+
+  stats: () => request<StatsState>('GET', '/api/stats'),
+  setStats: (enabled: boolean) => request<StatsState>('PUT', '/api/stats', { enabled }),
+  dismissStats: () => request<undefined>('POST', '/api/stats/dismiss'),
 
   settings: () => request<Settings>('GET', '/api/settings'),
   updateSettings: (body: SettingsInput) => request<Settings>('PUT', '/api/settings', body),

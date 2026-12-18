@@ -1,12 +1,12 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'push'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered'
-export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
+export type ChannelType = 'email' | 'webhook' | 'discord' | 'slack' | 'ntfy' | 'telegram' | 'gotify' | 'matrix' | 'pushover'
 
 export interface Paginated<T> {
   items: T[]
@@ -80,10 +80,46 @@ export interface Job {
   grace_is_default?: boolean
   first_seen_at?: string
   removed?: boolean
+  /** Duration alerts: the maximum runtime in minutes (null: none). */
+  max_runtime_minutes?: number | null
+  /** The slow-run factor in effect, 0 when off. */
+  slow_factor?: number
+  slow_factor_is_default?: boolean
+  /** The latest run is still going past the maximum runtime. */
+  overrunning?: boolean
+  /** Push checks only. */
+  check?: PushCheckInfo
+  /** The public status badge, while it is on. */
+  badge_url?: string
+}
+
+export interface PushCheckInfo {
+  /** Hidden from API tokens; always there in the interface. */
+  ping_url?: string
+  period_seconds: number | null
+  next_expected_at: string | null
+  late: boolean
 }
 
 export interface JobDetail extends Job {
   next_runs: string[]
+  /** Median duration of the last 20 finished runs. */
+  median_duration_ms?: number
+}
+
+export interface PushCheckInput {
+  name?: string
+  period_seconds?: number | null
+  schedule?: string
+  timezone?: string
+  grace_minutes?: number
+}
+
+export interface JobSettingsInput {
+  grace_minutes?: number | null
+  muted?: boolean
+  max_runtime_minutes?: number | null
+  slow_factor?: number | null
 }
 
 export interface Host {
@@ -104,6 +140,10 @@ export interface Host {
   missed_count?: number
   spool_size?: number
   heartbeat_interval?: number
+  /** The agent is older than the server. */
+  agent_outdated?: boolean
+  /** Set when the agent is outdated: reruns the installer on the host. */
+  upgrade_command?: string
 }
 
 export interface HostDetail extends Host {
@@ -130,9 +170,13 @@ export interface Alert {
   resolved_at: string | null
   title?: string
   run_id?: number | null
+  /** Raised during a silence: recorded, not sent. */
+  silenced?: boolean
+  /** The alert is about a push check; its host is the virtual one. */
+  push?: boolean
 }
 
-export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered'
+export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 export interface Channel {
   id: number
@@ -174,9 +218,107 @@ export interface Settings {
   public_url: string
   /** Read only: whether the server has SMTP settings, needed by email channels. */
   smtp_configured?: boolean
+  /** Default factor of unusually slow runs; 0: off. */
+  slow_factor?: number
 }
 
-export type SettingsInput = Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url'>
+export type SettingsInput = Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url'> & { slow_factor?: number }
+
+export type SilenceScope = 'all' | 'host' | 'job'
+
+export interface WeeklyWindow {
+  /** 0 = Sunday … 6 = Saturday. */
+  days: number[]
+  /** HH:MM */
+  start: string
+  duration_minutes: number
+  timezone: string
+}
+
+export interface Silence {
+  id: number
+  scope: SilenceScope
+  host_id: number | null
+  hostname?: string
+  job_id: number | null
+  job_label?: string
+  reason: string
+  starts_at: string
+  ends_at: string | null
+  weekly: WeeklyWindow | null
+  active: boolean
+  ended: boolean
+  window_start: string | null
+  window_end: string | null
+  created_at: string
+}
+
+export interface SilenceInput {
+  scope: SilenceScope
+  host_id?: number
+  job_id?: number
+  reason?: string
+  starts_at?: string
+  ends_at?: string
+  duration_minutes?: number
+  weekly?: WeeklyWindow
+}
+
+export interface CalendarJob {
+  id: number
+  label: string
+  type: JobType
+  schedule: string
+  status: JobStatus
+  frequent: boolean
+  next_only: boolean
+  count: number
+  runs: string[]
+}
+
+export interface CalendarHost {
+  id: number
+  hostname: string
+  timezone: string
+  offline: boolean
+  push: boolean
+  jobs: CalendarJob[]
+  collisions: { at: string; jobs: number[] }[]
+}
+
+export interface Calendar {
+  from: string
+  to: string
+  truncated: boolean
+  hosts: CalendarHost[]
+}
+
+export interface ApiToken {
+  id: number
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+  /** Only in the answer to its creation. */
+  token?: string
+}
+
+export interface StatsBody {
+  project: string
+  instance: string
+  version: string
+  [field: string]: string | boolean
+}
+
+export interface StatsState {
+  source: 'env' | 'owner' | 'default'
+  enabled: boolean
+  notice: boolean
+  url: string
+  user_agent: string
+  body: StatsBody | null
+  last: { at: string; ok: boolean; body: StatsBody } | null
+}
 
 export interface JobFilters {
   host?: number

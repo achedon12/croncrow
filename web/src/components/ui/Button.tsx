@@ -1,4 +1,4 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { forwardRef, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { Link, type LinkProps } from 'react-router'
 import { cn } from '../../lib/cn'
 import { Spinner } from './Spinner'
@@ -66,6 +66,22 @@ export function ButtonLink({ variant = 'secondary', size = 'md', icon, className
       {icon}
       {children}
     </Link>
+  )
+}
+
+interface ButtonAnchorProps extends AnchorHTMLAttributes<HTMLAnchorElement> {
+  variant?: Variant
+  size?: Size
+  icon?: ReactNode
+}
+
+/** A plain link styled as a button, for downloads and other non-route addresses. */
+export function ButtonAnchor({ variant = 'secondary', size = 'md', icon, className, children, ...props }: ButtonAnchorProps) {
+  return (
+    <a className={buttonClasses(variant, size, className)} {...props}>
+      {icon}
+      {children}
+    </a>
   )
 }
 

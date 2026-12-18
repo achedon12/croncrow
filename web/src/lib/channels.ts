@@ -1,9 +1,9 @@
-import { BellRing, Hash, Mail, MessageSquare, Webhook, type LucideIcon } from 'lucide-react'
+import { BellRing, Hash, Mail, Megaphone, MessageSquare, MessagesSquare, Send, Smartphone, Webhook, type LucideIcon } from 'lucide-react'
 import type { MessageKey } from '../i18n/en'
 import type { AlertEvent, Channel, ChannelType } from './types'
 
-export const CHANNEL_TYPES: ChannelType[] = ['email', 'webhook', 'discord', 'slack', 'ntfy']
-export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'host_offline', 'recovered']
+export const CHANNEL_TYPES: ChannelType[] = ['email', 'webhook', 'discord', 'slack', 'ntfy', 'telegram', 'gotify', 'matrix', 'pushover']
+export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'duration', 'host_offline', 'recovered']
 export const SECRET_MASK = '••••'
 
 interface ConfigField {
@@ -56,6 +56,23 @@ export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
     { key: 'topic', label: 'channels.topic', type: 'text', required: true, placeholder: 'croncrow-alerts' },
     { key: 'token', label: 'channels.token', type: 'password', required: false, secret: true },
   ],
+  telegram: [
+    { key: 'token', label: 'channels.botToken', help: 'channels.telegramTokenHelp', type: 'password', required: true, secret: true, placeholder: '123456:ABC-DEF…' },
+    { key: 'chat_id', label: 'channels.chatId', help: 'channels.chatIdHelp', type: 'text', required: true, placeholder: '-1001234567890' },
+  ],
+  gotify: [
+    { key: 'url', label: 'channels.gotifyServer', type: 'url', required: true, placeholder: 'https://gotify.example.com' },
+    { key: 'token', label: 'channels.appToken', help: 'channels.gotifyTokenHelp', type: 'password', required: true, secret: true },
+  ],
+  matrix: [
+    { key: 'url', label: 'channels.homeserver', type: 'url', required: true, placeholder: 'https://matrix.example.org' },
+    { key: 'room_id', label: 'channels.roomId', help: 'channels.roomIdHelp', type: 'text', required: true, placeholder: '!abcdef:example.org' },
+    { key: 'token', label: 'channels.accessToken', help: 'channels.matrixTokenHelp', type: 'password', required: true, secret: true },
+  ],
+  pushover: [
+    { key: 'token', label: 'channels.appToken', help: 'channels.pushoverTokenHelp', type: 'password', required: true, secret: true },
+    { key: 'user_key', label: 'channels.userKey', help: 'channels.userKeyHelp', type: 'password', required: true, secret: true },
+  ],
 }
 
 export function isHttpUrl(value: string) {
@@ -73,15 +90,22 @@ export const CHANNEL_ICON: Record<ChannelType, LucideIcon> = {
   discord: MessageSquare,
   slack: Hash,
   ntfy: BellRing,
+  telegram: Send,
+  gotify: Megaphone,
+  matrix: MessagesSquare,
+  pushover: Smartphone,
 }
 
 /** What the channel points at, without secrets. */
 export function channelTarget(channel: Channel): string {
   const { config } = channel
   if (channel.type === 'email') return config.to ?? ''
+  if (channel.type === 'telegram') return config.chat_id ?? ''
+  if (channel.type === 'pushover') return 'api.pushover.net'
   try {
     const url = new URL(config.url ?? '')
     if (channel.type === 'ntfy') return `${url.host}/${config.topic ?? ''}`
+    if (channel.type === 'matrix') return `${config.room_id ?? ''} · ${url.host}`
     // The server masks the secret part of webhook URLs; the query string is left out.
     let path = url.pathname
     try {
