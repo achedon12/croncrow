@@ -120,13 +120,13 @@ func value(v any) string {
 func (c *client) printDiff(res *importResult) {
 	for _, ch := range res.Changes {
 		sign := map[string]string{"create": "+", "update": "~", "delete": "-"}[ch.Action]
-		fmt.Fprintf(c.out, "%s %s %s\n", sign, strings.ReplaceAll(ch.Kind, "_", " "), ch.Key)
+		fmt.Fprintf(c.out, "%s %s %s\n", sign, cell(strings.ReplaceAll(ch.Kind, "_", " ")), cell(ch.Key))
 		for _, f := range ch.Fields {
 			if f.Secret {
-				fmt.Fprintf(c.out, "    %s: (secret, changed)\n", f.Field)
+				fmt.Fprintf(c.out, "    %s: (secret, changed)\n", cell(f.Field))
 				continue
 			}
-			fmt.Fprintf(c.out, "    %s: %s -> %s\n", f.Field, value(f.Old), value(f.New))
+			fmt.Fprintf(c.out, "    %s: %s -> %s\n", cell(f.Field), cell(value(f.Old)), cell(value(f.New)))
 		}
 	}
 	fmt.Fprintf(c.out, "%d to create, %d to update, %d to delete, %d unchanged.\n", res.Created, res.Updated, res.Deleted, res.Unchanged)

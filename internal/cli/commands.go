@@ -39,7 +39,11 @@ func (c *client) table(header string, rows [][]string) error {
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, header)
 	for _, r := range rows {
-		fmt.Fprintln(w, strings.Join(r, "\t"))
+		cells := make([]string, len(r))
+		for i, v := range r {
+			cells[i] = cell(v)
+		}
+		fmt.Fprintln(w, strings.Join(cells, "\t"))
 	}
 	return w.Flush()
 }
@@ -235,14 +239,15 @@ func runRuns(ctx context.Context, c *client, flags any, args []string) error {
 // --- logs ---------------------------------------------------------------------------
 
 type logsOptions struct {
-	follow bool
-	wait   time.Duration
+	follow, raw bool
+	wait        time.Duration
 }
 
 func logsFlags(fs *flag.FlagSet) any {
 	o := &logsOptions{}
 	fs.BoolVar(&o.follow, "follow", false, "wait for a running run to end, showing its output")
 	fs.BoolVar(&o.follow, "f", false, "short for --follow")
+	fs.BoolVar(&o.raw, "raw", false, "print the output's exact bytes, control characters included, even on a terminal")
 	fs.DurationVar(&o.wait, "max-wait", time.Hour, "how long --follow waits at most")
 	return o
 }
@@ -269,6 +274,12 @@ func runLogs(ctx context.Context, c *client, flags any, args []string) error {
 	if err != nil {
 		return err
 	}
+	// On a terminal the output's control characters are escaped, unless
+	// --raw; through a pipe or into a file it is written as it is.
+	write := func(s string) { _, _ = io.WriteString(c.out, s) }
+	if c.tty && !o.raw {
+		write = func(s string) { _, _ = io.WriteString(c.out, escape(s, true)) }
+	}
 	shown := ""
 	show := func(r *jobRun) {
 		out := ""
@@ -276,9 +287,9 @@ func runLogs(ctx context.Context, c *client, flags any, args []string) error {
 			out = *r.Output
 		}
 		if strings.HasPrefix(out, shown) {
-			_, _ = io.WriteString(c.out, out[len(shown):])
+			write(out[len(shown):])
 		} else {
-			_, _ = io.WriteString(c.out, out)
+			write(out)
 		}
 		shown = out
 	}
@@ -405,6 +416,6 @@ func runAck(ctx context.Context, c *client, flags any, args []string) error {
 	if err := json.Unmarshal(body, &i); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "Incident %d (%s): %s.\n", i.ID, i.Title, i.Status)
+	fmt.Fprintf(c.out, "Incident %d (%s): %s.\n", i.ID, cell(i.Title), cell(i.Status))
 	return nil
 }

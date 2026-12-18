@@ -24,6 +24,8 @@ type client struct {
 	json        bool
 	loc         *time.Location
 	poll        time.Duration
+	// tty: stdout is a terminal.
+	tty bool
 }
 
 // apiError is an answer of the server that is not a success.

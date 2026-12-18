@@ -58,6 +58,9 @@ type Env struct {
 	// Location shows times; PollInterval paces logs --follow.
 	Location     *time.Location
 	PollInterval time.Duration
+	// IsTerminal reports whether a writer is a terminal: logs escapes the
+	// control characters of run output there (nil: never a terminal).
+	IsTerminal func(io.Writer) bool
 }
 
 // Main runs the client with the process's environment, stops cleanly on
@@ -66,7 +69,7 @@ func Main(args []string, defaultURL string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return Run(ctx, args, &Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Getenv: os.Getenv, DefaultURL: defaultURL,
-		HTTP: &http.Client{Timeout: 60 * time.Second}, Location: time.Local, PollInterval: 2 * time.Second})
+		HTTP: &http.Client{Timeout: 60 * time.Second}, Location: time.Local, PollInterval: 2 * time.Second, IsTerminal: isTerminal})
 }
 
 const usage = `croncrow: command-line client of a Croncrow server
@@ -129,6 +132,11 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // Run runs the client and returns the exit code.
 func Run(ctx context.Context, args []string, env *Env) int {
+	// Error messages come from the server: shown with their control
+	// characters escaped.
+	e := *env
+	e.Stderr = escaper{env.Stderr}
+	env = &e
 	err := run(ctx, args, env)
 	switch {
 	case err == nil:
@@ -367,5 +375,6 @@ func newClient(env *Env, o *options) (*client, error) {
 	if poll <= 0 {
 		poll = 2 * time.Second
 	}
-	return &client{base: u.String(), token: token, http: hc, out: env.Stdout, errOut: env.Stderr, in: env.Stdin, loc: loc, poll: poll}, nil
+	tty := env.IsTerminal != nil && env.IsTerminal(env.Stdout)
+	return &client{base: u.String(), token: token, http: hc, out: env.Stdout, errOut: env.Stderr, in: env.Stdin, loc: loc, poll: poll, tty: tty}, nil
 }
