@@ -86,7 +86,7 @@ func (s *Server) sameOrigin(r *http.Request) bool {
 	if strings.EqualFold(u.Host, r.Host) {
 		return true
 	}
-	if s.Config.TrustProxy && strings.EqualFold(u.Host, r.Header.Get("X-Forwarded-Host")) {
+	if s.viaTrustedProxy(r) && strings.EqualFold(u.Host, r.Header.Get("X-Forwarded-Host")) {
 		return true
 	}
 	if pub := s.Monitor.Settings(r.Context()).PublicURL; pub != "" {
@@ -143,6 +143,7 @@ func (s *Server) secureCookie(r *http.Request) bool {
 	case "false":
 		return false
 	}
+	// Marking a cookie Secure on a client's word only costs that client.
 	return s.isHTTPS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
@@ -362,25 +363,40 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 4096, &c) {
 		return
 	}
-	ipKey := "ip:" + s.clientIP(r)
-	emailKey := "email:" + strings.ToLower(strings.TrimSpace(c.Email))
-	if s.rateLimited(w, ipKey, emailKey) {
+	ip := s.clientIP(r)
+	email := strings.ToLower(strings.TrimSpace(c.Email))
+	ipKey, ipEmailKey := "ip:"+ip, "ip-email:"+ip+"\x00"+email
+	if s.rateLimited(w, ipKey, ipEmailKey) {
 		return
 	}
 	u, err := s.Store.UserByEmail(r.Context(), strings.TrimSpace(c.Email))
 	if err != nil {
+		u = nil
+	}
+	now := time.Now()
+	if !s.knownDevice(r, u) {
+		if ok, wait := s.loginGuard.allow(email, now); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			writeError(w, http.StatusTooManyRequests, "too many attempts on this account, try again in a few seconds")
+			return
+		}
+	}
+	if u == nil {
 		auth.SpendHashTime(c.Password)
+		s.loginGuard.fail(email, now)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
 	ok, err := auth.VerifyPassword(c.Password, u.PasswordHash)
 	if err != nil || !ok {
-		s.Log.Warn("failed login", "ip", s.clientIP(r))
+		s.Log.Warn("failed login", "ip", ip)
+		s.loginGuard.fail(email, now)
 		writeError(w, http.StatusUnauthorized, "wrong email or password")
 		return
 	}
 	s.loginLimiter.Reset(ipKey)
-	s.loginLimiter.Reset(emailKey)
+	s.loginLimiter.Reset(ipEmailKey)
+	s.setDeviceCookie(w, r, u)
 	if _, err := s.startSession(w, r, u); err != nil {
 		s.internalError(w, r, err)
 		return

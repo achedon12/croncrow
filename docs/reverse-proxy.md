@@ -12,6 +12,21 @@ In every example below, replace `croncrow.example.com` with your own domain,
 whose DNS record points at the machine running the proxy. Agents must be able
 to reach that address.
 
+Tell Croncrow which address the proxy connects from, with
+`CRONCROW_TRUSTED_PROXIES` (addresses or CIDR ranges, separated by commas). Only
+requests coming straight from one of them have their `X-Forwarded-For`,
+`X-Forwarded-Proto` and `X-Forwarded-Host` headers read; the client's address
+is then the rightmost address of `X-Forwarded-For` that is not a trusted proxy
+(the entries further left were written by the client and prove nothing).
+Without it, the headers are ignored and every request seems to come from the
+proxy: the login limits then count all your users together, and the install
+command uses the address the proxy forwards in `Host`.
+
+A proxy in a Docker network, or on the host in front of a published port,
+connects from a Docker network address: `172.16.0.0/12` covers Docker's default
+networks (add `192.168.0.0/16` if your Docker uses that range). A proxy on
+another machine: its own address.
+
 ## Caddy
 
 Caddy gets and renews a Let's Encrypt certificate on its own.
@@ -30,6 +45,8 @@ services:
   croncrow:
     image: achedon12/croncrow:latest
     restart: unless-stopped
+    environment:
+      CRONCROW_TRUSTED_PROXIES: 172.16.0.0/12
     volumes:
       - croncrow-data:/data
 
@@ -49,7 +66,8 @@ volumes:
 ```
 
 and in the `Caddyfile`, `reverse_proxy croncrow:8080` instead of
-`127.0.0.1:8080`.
+`127.0.0.1:8080`. Caddy sets `X-Forwarded-For`, `X-Forwarded-Proto` and
+`X-Forwarded-Host` itself, and replaces the ones a client sends.
 
 ## nginx
 
@@ -71,9 +89,10 @@ server {
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Replace, not append to, what the client sent.
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
     }
 }
 
@@ -85,8 +104,9 @@ server {
 }
 ```
 
-Run the server with its port published on the loopback interface only:
-`-p 127.0.0.1:8080:8080`.
+Run the server with its port published on the loopback interface only, and
+trust the Docker network nginx's connections arrive from:
+`-p 127.0.0.1:8080:8080 -e CRONCROW_TRUSTED_PROXIES=172.16.0.0/12`.
 
 ## Traefik
 
@@ -98,6 +118,9 @@ services:
   croncrow:
     image: achedon12/croncrow:latest
     restart: unless-stopped
+    environment:
+      # The address range of the traefik network.
+      CRONCROW_TRUSTED_PROXIES: 172.16.0.0/12
     volumes:
       - croncrow-data:/data
     networks:
@@ -118,6 +141,8 @@ volumes:
 ```
 
 No port is published: Traefik reaches the container over the shared network.
+Traefik sets the `X-Forwarded-*` headers and, unless its entry point lists the
+client in `forwardedHeaders.trustedIPs`, drops the ones a client sends.
 
 ## Checking it
 

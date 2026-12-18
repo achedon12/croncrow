@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -19,12 +20,14 @@ type Config struct {
 	HeartbeatInterval int // seconds, sent to agents
 	OutputLimitKB     int
 	SecureCookies     string // auto, true, false
-	TrustProxy        bool
-	SessionDays       int
-	LogLevel          string
-	AgentDownloadURL  string
-	SMTP              notify.SMTPConfig
-	Notify            notify.Policy
+	// TrustedProxies are the reverse proxies whose X-Forwarded-* headers
+	// are believed (CRONCROW_TRUSTED_PROXIES); empty: none.
+	TrustedProxies   []netip.Prefix
+	SessionDays      int
+	LogLevel         string
+	AgentDownloadURL string
+	SMTP             notify.SMTPConfig
+	Notify           notify.Policy
 
 	// Volume limits on what agents may store (0: no limit).
 	MaxRunsPerJobHour     int
@@ -86,7 +89,6 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		key string
 		dst *bool
 	}{
-		{"CRONCROW_TRUST_PROXY", &c.TrustProxy},
 		{"CRONCROW_NOTIFY_ALLOW_LOOPBACK", &c.Notify.AllowLoopback},
 		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
 	}
@@ -96,6 +98,12 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 				return nil, fmt.Errorf("%s: %q is not a boolean", b.key, v)
 			}
 		}
+	}
+	if getenv("CRONCROW_TRUST_PROXY") != "" {
+		return nil, fmt.Errorf("CRONCROW_TRUST_PROXY is replaced by CRONCROW_TRUSTED_PROXIES: set it to the address or CIDR range of your reverse proxy (for example 172.16.0.0/12 for a proxy in a Docker network)")
+	}
+	if c.TrustedProxies, err = ParseTrustedProxies(getenv("CRONCROW_TRUSTED_PROXIES")); err != nil {
+		return nil, err
 	}
 	switch c.SecureCookies {
 	case "auto", "true", "false":

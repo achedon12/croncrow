@@ -304,6 +304,95 @@ func TestSetupTokenAnnouncedFiledAndSingleUse(t *testing.T) {
 	}
 }
 
+func TestClientIPOnlyTrustsConfiguredProxies(t *testing.T) {
+	proxies, err := ParseTrustedProxies("10.0.0.0/8, 192.168.1.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseTrustedProxies("10.0.0.0/8,nope"); err == nil {
+		t.Fatal("bad entry accepted")
+	}
+	s := &Server{Config: &Config{TrustedProxies: proxies}}
+	req := func(remote string, xff ...string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = remote
+		for _, v := range xff {
+			r.Header.Add("X-Forwarded-For", v)
+		}
+		r.Header.Set("X-Forwarded-Proto", "https")
+		return r
+	}
+	cases := []struct {
+		r    *http.Request
+		want string
+	}{
+		{req("203.0.113.9:1234", "1.2.3.4"), "203.0.113.9"},                  // not a proxy: header ignored
+		{req("10.0.0.2:1234", "1.2.3.4"), "1.2.3.4"},                         // one trusted proxy
+		{req("10.0.0.2:1234", "6.6.6.6, 1.2.3.4"), "1.2.3.4"},                // client-written entries on the left
+		{req("10.0.0.2:1234", "6.6.6.6", "1.2.3.4, 192.168.1.5"), "1.2.3.4"}, // two proxies, two headers
+		{req("10.0.0.2:1234", "1.2.3.4, garbage"), "10.0.0.2"},               // garbage stops the walk
+		{req("10.0.0.2:1234"), "10.0.0.2"},                                   // no header
+		{req("[::ffff:10.0.0.2]:1234", "1.2.3.4"), "1.2.3.4"},                // IPv4-mapped proxy
+	}
+	for i, c := range cases {
+		if got := s.clientIP(c.r); got != c.want {
+			t.Errorf("case %d: %s, want %s", i, got, c.want)
+		}
+	}
+	if s.isHTTPS(req("203.0.113.9:1", "")) || !s.isHTTPS(req("10.1.1.1:1", "")) {
+		t.Error("X-Forwarded-Proto trusted from the wrong peer")
+	}
+	if _, err := ConfigFromEnv(func(k string) string {
+		return map[string]string{"CRONCROW_TRUST_PROXY": "true"}[k]
+	}); err == nil {
+		t.Error("CRONCROW_TRUST_PROXY still accepted")
+	}
+}
+
+func TestLoginFailuresSlowDownButNeverLockOut(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	e.csrf = ""
+	// The admin logs in once from their browser: it gets a device cookie.
+	r := e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"})
+	expect(t, r, 204)
+	var device *http.Cookie
+	for _, c := range r.header.Values("Set-Cookie") {
+		if strings.HasPrefix(c, deviceCookie+"=") {
+			device, _ = http.ParseSetCookie(c)
+		}
+	}
+	if device == nil {
+		t.Fatal("no device cookie")
+	}
+	e.client = &http.Client{} // no cookie jar: cookies only where the test sends them
+	// An attacker spreads guesses on the admin's email over many addresses
+	// (each under its own limit, so the server sees them all).
+	e.server.Config.TrustedProxies, _ = ParseTrustedProxies("127.0.0.0/8")
+	limited := 0
+	for i := 0; i < loginSoftCap+5; i++ {
+		r := e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "guess"}, "X-Forwarded-For", "198.51.100."+strconv.Itoa(i))
+		if r.status == 429 {
+			limited++
+		}
+	}
+	// Past the soft cap, unknown browsers are slowed down to one attempt
+	// per loginBackoff on that email...
+	if limited < 3 {
+		t.Fatalf("only %d attempts slowed down", limited)
+	}
+	r = e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.200")
+	expect(t, r, 429)
+	if r.header.Get("Retry-After") == "" {
+		t.Error("Retry-After missing")
+	}
+	// ...while the admin's own browser still gets in at once.
+	r = e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.201", "Cookie", device.Name+"="+device.Value)
+	expect(t, r, 204)
+	// A forged or other user's device cookie does not help.
+	expect(t, e.do("POST", "/api/login", map[string]string{"email": "admin@example.com", "password": "correct horse battery"}, "X-Forwarded-For", "198.51.100.202", "Cookie", device.Name+"=1.9999999999.forged"), 429)
+}
+
 func TestLoginRateLimit(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
@@ -864,7 +953,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if cfg.Addr != ":9000" || cfg.RetentionDays != 7 || !cfg.Notify.BlockPrivate || cfg.Notify.AllowLoopback || cfg.SMTP.Port != 2525 || cfg.PublicURL != "https://c.example.com" || cfg.DataDir != "/data" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	for k, v := range map[string]string{"CRONCROW_RETENTION_DAYS": "0", "CRONCROW_TRUST_PROXY": "maybe", "CRONCROW_SECURE_COOKIES": "sometimes", "CRONCROW_PUBLIC_URL": "ftp://x", "CRONCROW_SMTP_TLS": "ssl", "CRONCROW_SETUP_TOKEN": "short"} {
+	for k, v := range map[string]string{"CRONCROW_RETENTION_DAYS": "0", "CRONCROW_TRUSTED_PROXIES": "10.0.0.0/33", "CRONCROW_SECURE_COOKIES": "sometimes", "CRONCROW_PUBLIC_URL": "ftp://x", "CRONCROW_SMTP_TLS": "ssl", "CRONCROW_SETUP_TOKEN": "short"} {
 		if _, err := ConfigFromEnv(func(key string) string {
 			if key == k {
 				return v

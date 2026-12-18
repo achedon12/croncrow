@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -35,7 +34,11 @@ type Server struct {
 
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
-	budgets         budgets
+	loginGuard      loginGuard
+
+	deviceMu       sync.Mutex
+	deviceKeyCache []byte
+	budgets        budgets
 
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
@@ -48,7 +51,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 	}
 	return &Server{
 		Config: cfg, Store: st, Monitor: mon, Log: log,
-		loginLimiter:    auth.NewLimiter(10, 15*time.Minute),
+		loginLimiter:    auth.NewLimiter(10, loginWindow),
 		registerLimiter: auth.NewLimiter(20, 15*time.Minute),
 	}
 }
@@ -204,27 +207,11 @@ type paged[T any] struct {
 	Total int `json:"total"`
 }
 
-func (s *Server) clientIP(r *http.Request) string {
-	if s.Config.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := net.ParseIP(strings.TrimSpace(first)); ip != nil {
-				return ip.String()
-			}
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 func (s *Server) isHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
-	return s.Config.TrustProxy && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return s.viaTrustedProxy(r) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // baseURL is the public URL: the setting, else the request's origin.
@@ -237,7 +224,7 @@ func (s *Server) baseURL(r *http.Request) string {
 		scheme = "https"
 	}
 	host := r.Host
-	if s.Config.TrustProxy {
+	if s.viaTrustedProxy(r) {
 		if fh := r.Header.Get("X-Forwarded-Host"); fh != "" {
 			host = fh
 		}

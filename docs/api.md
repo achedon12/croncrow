@@ -32,8 +32,16 @@ croncrow`), and writes it to `<data dir>/setup-token` (mode 0600). With
 nor written to a file. The token is compared in constant time and stops working
 (its file is deleted) once the admin account exists.
 
-Passwords need at least 10 characters. Login is rate limited (10 attempts per 15
-minutes per IP and per email). The session cookie is `croncrow_session`
+Passwords need at least 10 characters. Login attempts are limited to 10 per 15
+minutes per client address, and per client address and email (`429` with
+`Retry-After`). Failures on one email from all addresses together only slow
+down: past 20 in 15 minutes, that email accepts one attempt every 10 seconds
+from a browser it does not know (`429`, `Retry-After`), while a browser that
+logged in to the account before is not slowed down. A successful login sets
+that browser's `croncrow_device` cookie (HttpOnly, SameSite=Strict, path
+`/api/login`, one year, signed with a key kept in the database). The client
+address is the connection's, or the one `X-Forwarded-For` gives when the
+request comes from one of `CRONCROW_TRUSTED_PROXIES`. The session cookie is `croncrow_session`
 (HttpOnly, SameSite=Lax, Secure behind HTTPS). Besides the CSRF header, state
 changing requests sent by a browser must be same-origin (`Origin` /
 `Sec-Fetch-Site`).
@@ -316,7 +324,7 @@ The server is configured with environment variables.
 | `CRONCROW_ALERT_THROTTLE_MINUTES` | `15` | Window in which a job gets at most one failure or missed-run alert and its recovery; further changes are summed up when it ends. `0` notifies every change. |
 | `CRONCROW_SESSION_DAYS` | `30` | Session lifetime. |
 | `CRONCROW_SECURE_COOKIES` | `auto` | `auto` (Secure when the request is HTTPS), `true` or `false`. |
-| `CRONCROW_TRUST_PROXY` | `false` | Trust `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (set it behind a reverse proxy). |
+| `CRONCROW_TRUSTED_PROXIES` | (none) | Addresses or CIDR ranges of reverse proxies, comma-separated (e.g. `172.16.0.0/12`). Only requests coming straight from one of them have `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` read; the client address is the rightmost `X-Forwarded-For` entry that is not a trusted proxy. Empty: the headers are ignored. (`CRONCROW_TRUST_PROXY` is no longer accepted: the server refuses to start with it.) |
 | `CRONCROW_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `CRONCROW_AGENT_DOWNLOAD_URL` | `https://github.com/achedon12/croncrow/releases` | Where `/install.sh` downloads agent binaries (`<url>/download/vX.Y.Z/croncrow-agent-linux-<arch>` and `checksums.txt`, or `<url>/latest/download/...` for development builds). |
 | `CRONCROW_SMTP_HOST` | | SMTP server; email channels need it and `CRONCROW_SMTP_FROM`. |

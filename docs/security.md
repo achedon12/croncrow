@@ -62,6 +62,16 @@ exposes the token that way.
 
 ## The admin account
 
+Logins are limited per client address, and per client address and email, so
+one machine cannot guess passwords quickly. Guesses spread over many addresses
+on the admin's email do not lock the admin out: past 20 failures in 15 minutes
+they only slow down to one attempt every 10 seconds for browsers the account
+has not logged in from, and the admin's own browser, which carries a signed
+device cookie from its last login, is not slowed down at all. Behind a reverse
+proxy, set `CRONCROW_TRUSTED_PROXIES` (see the
+[reverse proxy guide](./reverse-proxy.md)) so that limits apply to the real
+client addresses; `X-Forwarded-*` headers from any other peer are ignored.
+
 The first-run setup, which creates the admin account, needs a **setup token**.
 While no admin account exists, the server generates a new one at every start,
 prints the setup address with it (`docker logs croncrow`) and writes it to
