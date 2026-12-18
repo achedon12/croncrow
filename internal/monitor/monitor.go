@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -462,8 +461,9 @@ const maxMissedPerSweep = 3
 
 // CheckMissed records runs that should have started and did not.
 //
-// Cron schedules are evaluated in the job's time zone (CRON_TZ, else the
-// host's). Systemd timers use the next elapse time reported by the agent.
+// Cron schedules are evaluated in the job's time zone (CRON_TZ or the
+// CronJob's spec.timeZone, else the host's). Systemd timers use the next
+// elapse time reported by the agent. Suspended CronJobs are skipped.
 // Detection only starts once a job has been seen running at least once
 // (or is fully tracked): if the cron daemon does not log its starts, a
 // job would otherwise look missed forever. The window never goes past the
@@ -491,7 +491,7 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 			// Pings come straight to the server: nothing can sit in a spool.
 			grace := m.Grace(ctx, j)
 			if j.PeriodSeconds != nil {
-				m.checkPeriod(ctx, j, now, grace)
+				m.checkPeriod(ctx, j, j.Period(), now, grace)
 			} else {
 				m.checkCron(ctx, j, now, now, grace)
 			}
@@ -505,27 +505,39 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
+		case protocol.JobK8sCronJob, protocol.JobOfelia:
+			switch {
+			case j.Suspended:
+				// Nothing is expected while a CronJob is suspended, nor
+				// for the time it was: the check resumes from now.
+				until := minTime(now, seen).Add(-grace)
+				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
+			case j.Period() > 0:
+				m.checkPeriod(ctx, j, j.Period(), minTime(now, seen), grace)
+			default:
+				m.checkCron(ctx, j, now, seen, grace)
+			}
 		case protocol.JobTimer:
 			m.checkTimer(ctx, j, now, seen, grace)
 		}
 	}
 }
 
-// checkPeriod records the runs missed by a push check expected every
-// period: a slot is due one period after the latest ping (and every period
-// after it) and missed once its grace period is over. Detection starts
-// with the first ping.
-func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, now time.Time, grace time.Duration) {
-	if j.LastRunAt == nil || *j.PeriodSeconds <= 0 {
+// checkPeriod records the runs missed by a job expected every period (a
+// push check with a period, an "@every" schedule): a slot is due one
+// period after the latest run (and every period after it) and missed once
+// its grace period is over, up to end. Detection starts with the first
+// run.
+func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, period time.Duration, end time.Time, grace time.Duration) {
+	if j.LastRunAt == nil || period <= 0 {
 		return
 	}
-	period := time.Duration(*j.PeriodSeconds) * time.Second
 	anchor := *j.LastRunAt
 	from := anchor
 	if j.CheckedUntil != nil && j.CheckedUntil.After(from) {
 		from = *j.CheckedUntil
 	}
-	until := now.Add(-grace)
+	until := end.Add(-grace)
 	if !until.After(from) {
 		return
 	}
@@ -554,7 +566,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Time, grace time.Duration) {
-	sched, err := cronexpr.Parse(j.Schedule)
+	sched, err := j.ParseSchedule()
 	if err != nil || sched.IsReboot() {
 		return
 	}

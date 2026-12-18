@@ -132,3 +132,92 @@ func TestBetween(t *testing.T) {
 		t.Fatalf("cap ignored: %d", n)
 	}
 }
+
+func TestParseExtendedKeepsFiveFields(t *testing.T) {
+	// A 5-field expression means the same for both parsers, whatever the
+	// starting time (seconds included).
+	exprs := []string{"* * * * *", "*/5 * * * *", "25 6 * * *", "0 9 * * mon-fri", "0 12 1 * 1", "@daily", "@hourly", "30 2 29 2 *"}
+	base := time.Date(2026, 12, 18, 10, 17, 30, 500, time.UTC)
+	for _, expr := range exprs {
+		a, b := MustParse(expr), mustExtended(t, expr)
+		for i, ta, tb := 0, base, base; i < 50; i++ {
+			ta, tb = a.Next(ta), b.Next(tb)
+			if !ta.Equal(tb) {
+				t.Fatalf("%q: Parse gives %v, ParseExtended %v", expr, ta, tb)
+			}
+		}
+	}
+	// Parse itself still refuses the extensions.
+	for _, expr := range []string{"0 * * * * *", "@every 1h", "0 0 ? * *", "CRON_TZ=UTC 0 * * * *"} {
+		if _, err := Parse(expr); err == nil {
+			t.Errorf("Parse(%q) succeeded, want error", expr)
+		}
+	}
+}
+
+func mustExtended(t *testing.T, expr string) *Schedule {
+	t.Helper()
+	s, err := ParseExtended(expr)
+	if err != nil {
+		t.Fatalf("ParseExtended(%q): %v", expr, err)
+	}
+	return s
+}
+
+func TestParseExtendedSeconds(t *testing.T) {
+	utc := time.UTC
+	base := time.Date(2026, 12, 18, 10, 17, 30, 0, utc)
+	cases := []struct {
+		expr string
+		want time.Time
+	}{
+		{"*/10 * * * * *", time.Date(2026, 12, 18, 10, 17, 40, 0, utc)},
+		{"0 * * * * *", time.Date(2026, 12, 18, 10, 18, 0, 0, utc)},
+		{"45 17 10 * * *", time.Date(2026, 12, 18, 10, 17, 45, 0, utc)},
+		{"15 17 10 * * *", time.Date(2026, 12, 19, 10, 17, 15, 0, utc)},
+		{"0 0 1 * * *", time.Date(2026, 12, 19, 1, 0, 0, 0, utc)},
+		{"0 30 2 * * ?", time.Date(2026, 12, 19, 2, 30, 0, 0, utc)},
+		{"0 0 9 ? * mon", time.Date(2026, 12, 21, 9, 0, 0, 0, utc)},
+		{"CRON_TZ=Europe/Paris 0 3 * * *", time.Date(2026, 12, 19, 3, 0, 0, 0, utc)},
+		{"TZ=UTC @hourly", time.Date(2026, 12, 18, 11, 0, 0, 0, utc)},
+	}
+	for _, c := range cases {
+		if got := mustExtended(t, c.expr).Next(base); !got.Equal(c.want) {
+			t.Errorf("Next(%q) = %v, want %v", c.expr, got, c.want)
+		}
+	}
+	got := mustExtended(t, "*/20 * * * * *").Between(base, base.Add(time.Minute), 100)
+	if len(got) != 3 || got[0].Second() != 40 || got[2].Second() != 20 {
+		t.Fatalf("Between = %v", got)
+	}
+}
+
+func TestParseExtendedEvery(t *testing.T) {
+	cases := map[string]time.Duration{
+		"@every 1h":     time.Hour,
+		"@every 1h30m":  90 * time.Minute,
+		"@every 10s":    10 * time.Second,
+		"@every 1500ms": time.Second,
+		"@every 100ms":  time.Second,
+		"@EVERY 5m":     5 * time.Minute,
+		"@every   2m  ": 2 * time.Minute,
+	}
+	for expr, want := range cases {
+		s := mustExtended(t, expr)
+		if s.Every() != want {
+			t.Errorf("%q: every %v, want %v", expr, s.Every(), want)
+		}
+		from := time.Date(2026, 12, 18, 10, 0, 0, 300, time.UTC)
+		if got := s.Next(from); !got.Equal(from.Truncate(time.Second).Add(want)) {
+			t.Errorf("%q: Next = %v", expr, got)
+		}
+	}
+	if MustParse("@daily").Every() != 0 {
+		t.Fatal("a calendar schedule has no interval")
+	}
+	for _, expr := range []string{"@every", "@every x", "@every -5m", "@every 0s", "* * * * * * *", "60 * * * * *", "@sometimes", "0 0 ? * * x"} {
+		if _, err := ParseExtended(expr); err == nil {
+			t.Errorf("ParseExtended(%q) succeeded, want error", expr)
+		}
+	}
+}

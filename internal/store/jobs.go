@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/protocol"
 )
 
@@ -81,10 +82,48 @@ type Job struct {
 	// setting, 0: off).
 	MaxRuntimeSeconds *int     `json:"-"`
 	SlowFactor        *float64 `json:"-"`
+	// Kubernetes CronJobs and Ofelia jobs.
+	Suspended bool   `json:"suspended"`
+	Container string `json:"container"`
+	Image     string `json:"image"`
 }
 
 // IsPush reports whether the job is a push check.
 func (j *Job) IsPush() bool { return j.Type == JobPush }
+
+// ParseSchedule parses the job's schedule: the go-cron syntax (seconds,
+// "@every") for Kubernetes CronJobs and Ofelia jobs, classic cron for the
+// others.
+func (j *Job) ParseSchedule() (*cronexpr.Schedule, error) {
+	if j.HasGoCronSchedule() {
+		return cronexpr.ParseExtended(j.Schedule)
+	}
+	return cronexpr.Parse(j.Schedule)
+}
+
+// HasGoCronSchedule reports whether the job's schedule uses the go-cron
+// syntax (Kubernetes CronJobs and Ofelia jobs).
+func (j *Job) HasGoCronSchedule() bool {
+	return j.Type == protocol.JobK8sCronJob || j.Type == protocol.JobOfelia
+}
+
+// Period returns the fixed interval between two runs: a push check's
+// period, or an "@every" schedule. 0 for calendar schedules.
+func (j *Job) Period() time.Duration {
+	if j.IsPush() {
+		if j.PeriodSeconds != nil && *j.PeriodSeconds > 0 {
+			return time.Duration(*j.PeriodSeconds) * time.Second
+		}
+		return 0
+	}
+	if !j.HasGoCronSchedule() {
+		return 0
+	}
+	if s, err := j.ParseSchedule(); err == nil {
+		return s.Every()
+	}
+	return 0
+}
 
 // Zone returns the job's schedule time zone (CRON_TZ, else the host's).
 func (j *Job) Zone() *time.Location {
@@ -108,21 +147,23 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
-	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, '')`
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable, muted int
+	var hostOff, full, trackable, muted, suspended int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
-		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID); err != nil {
+		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
+		&suspended, &j.Container, &j.Image); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
+	j.Suspended = suspended != 0
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
@@ -152,18 +193,20 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 		}
 		keys = append(keys, j.Key)
 		_, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, source, line, user, schedule, timezone, command, unit, service,
-			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until, suspended, container, image)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (host_id, key) DO UPDATE SET type = excluded.type, source = excluded.source, line = excluded.line,
 				user = excluded.user, schedule = excluded.schedule, timezone = excluded.timezone, command = excluded.command,
 				unit = excluded.unit, service = excluded.service, description = excluded.description,
 				next_run_at = excluded.next_run_at, last_trigger_at = excluded.last_trigger_at,
 				full_tracking = excluded.full_tracking, trackable = excluded.trackable,
+				suspended = excluded.suspended, container = excluded.container, image = excluded.image,
 				tracking_pending = CASE WHEN jobs.tracking_pending = excluded.full_tracking THEN NULL ELSE jobs.tracking_pending END,
 				checked_until = CASE WHEN jobs.removed_at IS NOT NULL THEN excluded.checked_until ELSE jobs.checked_until END,
 				removed_at = NULL`,
 			hostID, j.Key, j.Type, j.Source, j.Line, j.User, j.Schedule, j.Timezone, j.Command, j.Unit, j.Service,
-			j.Description, nullTime(j.NextRunAt), nullTime(j.LastRunAt), b2i(j.FullTracking), b2i(j.Trackable), now, now)
+			j.Description, nullTime(j.NextRunAt), nullTime(j.LastRunAt), b2i(j.FullTracking), b2i(j.Trackable), now, now,
+			b2i(j.Suspended), j.Container, j.Image)
 		if err != nil {
 			return err
 		}

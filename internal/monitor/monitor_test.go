@@ -619,3 +619,87 @@ func TestSilencedAlertsAreRecordedNotSent(t *testing.T) {
 		t.Fatalf("after the silence: %v", k)
 	}
 }
+
+func countMissed(runs []store.Run) (n int, slots []time.Time) {
+	for _, r := range runs {
+		if r.Status == store.StatusMissed {
+			n++
+			if r.ScheduledAt != nil {
+				slots = append(slots, *r.ScheduledAt)
+			}
+		}
+	}
+	return n, slots
+}
+
+func TestMissedKubernetesAndOfeliaRuns(t *testing.T) {
+	e := setup(t)
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		// Every hour at minute 0 in Kolkata (UTC+05:30): minute 30 in UTC.
+		{Key: "k8s", Type: protocol.JobK8sCronJob, Source: "batch/sync", Schedule: "0 * * * *", Timezone: "Asia/Kolkata"},
+		{Key: "suspended", Type: protocol.JobK8sCronJob, Source: "batch/paused", Schedule: "0 * * * *", Suspended: true},
+		{Key: "every", Type: protocol.JobOfelia, Source: "app:ofelia.job-exec.every", Schedule: "@every 1h"},
+		{Key: "seconds", Type: protocol.JobOfelia, Source: "app:ofelia.job-exec.seconds", Schedule: "0 0 * * * *"},
+	})
+	start := e.now.Add(-6 * time.Hour)
+	e.exec(t, `UPDATE jobs SET first_seen_at = ?, checked_until = ?`, start.Unix(), start.Unix())
+	e.exec(t, `UPDATE hosts SET last_seen_at = ?`, e.now.Unix())
+	ran := func(key string, at time.Time) {
+		t.Helper()
+		j := e.job(t, key)
+		code := 0
+		end := at.Add(time.Second)
+		if _, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: key + at.String(), Source: protocol.SourceOfelia,
+			StartedAt: at, EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 1000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstHalf := start.Truncate(time.Hour).Add(30 * time.Minute)
+	if !firstHalf.After(start) {
+		firstHalf = firstHalf.Add(time.Hour)
+	}
+	ran("k8s", firstHalf.Add(time.Second))
+	ran("suspended", start.Add(time.Minute))
+	ran("every", start.Add(time.Minute))
+	ran("seconds", start.Truncate(time.Hour).Add(time.Hour))
+
+	e.m.CheckMissed(ctx)
+
+	n, slots := countMissed(e.runs(t, e.job(t, "k8s")))
+	if n != maxMissedPerSweep {
+		t.Fatalf("k8s missed = %d", n)
+	}
+	for _, s := range slots {
+		if s.UTC().Minute() != 30 {
+			t.Errorf("slot %v is not in the CronJob's zone", s)
+		}
+	}
+	if n, _ := countMissed(e.runs(t, e.job(t, "suspended"))); n != 0 {
+		t.Fatalf("suspended CronJob has %d missed runs", n)
+	}
+	// @every: one interval after the last run, and every interval after.
+	n, slots = countMissed(e.runs(t, e.job(t, "every")))
+	if n != maxMissedPerSweep {
+		t.Fatalf("@every missed = %d", n)
+	}
+	for _, s := range slots {
+		if (s.Sub(start.Add(time.Minute)) % time.Hour) != 0 {
+			t.Errorf("@every slot %v not anchored on the last run", s)
+		}
+	}
+	if n, _ := countMissed(e.runs(t, e.job(t, "seconds"))); n != maxMissedPerSweep {
+		t.Fatalf("6-field schedule missed = %d", n)
+	}
+
+	// Resumed: the time it was suspended is not judged.
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{
+		{Key: "k8s", Type: protocol.JobK8sCronJob, Source: "batch/sync", Schedule: "0 * * * *", Timezone: "Asia/Kolkata"},
+		{Key: "suspended", Type: protocol.JobK8sCronJob, Source: "batch/paused", Schedule: "0 * * * *"},
+		{Key: "every", Type: protocol.JobOfelia, Source: "app:ofelia.job-exec.every", Schedule: "@every 1h"},
+		{Key: "seconds", Type: protocol.JobOfelia, Source: "app:ofelia.job-exec.seconds", Schedule: "0 0 * * * *"},
+	})
+	e.m.CheckMissed(ctx)
+	if n, _ := countMissed(e.runs(t, e.job(t, "suspended"))); n != 0 {
+		t.Fatalf("resumed CronJob has %d missed runs", n)
+	}
+}

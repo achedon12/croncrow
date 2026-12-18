@@ -121,6 +121,11 @@ func cleanJob(j *protocol.Job) {
 	j.Unit = cleanText(j.Unit, 256)
 	j.Service = cleanText(j.Service, 256)
 	j.Description = cleanText(j.Description, 512)
+	j.Container = cleanText(j.Container, 256)
+	j.Image = cleanText(j.Image, 512)
+	if j.Type != protocol.JobK8sCronJob {
+		j.Suspended = false
+	}
 }
 
 func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +197,8 @@ func (s *Server) agentInventory(w http.ResponseWriter, r *http.Request) {
 	jobs := inv.Jobs[:0]
 	for _, j := range inv.Jobs {
 		switch j.Type {
-		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer:
+		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer,
+			protocol.JobK8sCronJob, protocol.JobOfelia:
 		default:
 			continue
 		}
@@ -236,7 +242,8 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		switch ev.Source {
-		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog:
+		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog,
+			protocol.SourceKubernetes, protocol.SourceOfelia:
 		default:
 			resp.Ignored++
 			continue
