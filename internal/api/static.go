@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"regexp"
 	"io/fs"
 	"net/http"
 	"path"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/achedon12/croncrow/internal/version"
 )
+
+var releaseVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 const placeholderPage = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -61,8 +64,10 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 // installScript serves the agent installer with this server's version
 // and download location filled in.
 func (s *Server) installScript(w http.ResponseWriter, r *http.Request) {
-	v := version.Version
-	if v == "" || v == "dev" {
+	// Only release versions exist on the download site; development
+	// builds install the latest release.
+	v := strings.TrimPrefix(version.Version, "v")
+	if !releaseVersion.MatchString(v) {
 		v = "latest"
 	}
 	body := bytes.ReplaceAll(s.InstallScript, []byte("__CRONCROW_VERSION__"), []byte(v))
