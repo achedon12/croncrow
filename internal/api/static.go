@@ -2,10 +2,10 @@ package api
 
 import (
 	"bytes"
-	"regexp"
 	"io/fs"
 	"net/http"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/achedon12/croncrow/internal/version"
