@@ -14,7 +14,21 @@ export const setupQuery = { queryKey: keys.setup, queryFn: api.setupStatus, retr
 export const useSession = (enabled = true) => useQuery({ ...sessionQuery, enabled })
 export const useSetupStatus = () => useQuery(setupQuery)
 
-/** Only same-site paths, so the login page can't be used as an open redirect. */
-export function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/'
+/**
+ * Where to go after signing in: only a path of this app. It must start with a
+ * single "/" (not "//" or "/\", which browsers read as another host), and hold
+ * no backslash, scheme or control character; anything else goes to "/".
+ */
+export function safeNext(next: string | null | undefined): string {
+  if (!next || !next.startsWith('/')) return '/'
+  if (next.startsWith('//') || next.includes('\\')) return '/'
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(next)) return '/'
+  try {
+    const url = new URL(next, 'http://croncrow.invalid')
+    if (url.origin !== 'http://croncrow.invalid') return '/'
+    return url.pathname + url.search + url.hash
+  } catch {
+    return '/'
+  }
 }

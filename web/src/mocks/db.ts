@@ -14,6 +14,7 @@ import type {
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
+  DEMO_SETUP_TOKEN,
   HOSTS,
   INITIAL_CHANNELS,
   INITIAL_SETTINGS,
@@ -40,6 +41,7 @@ interface JobPatch {
 
 export interface MockState {
   setupDone: boolean
+  setupToken: string
   email: string
   password: string
   signedIn: boolean
@@ -62,6 +64,7 @@ function randomToken(length: number) {
 export function freshState(now: Date, ready = false): MockState {
   return {
     setupDone: ready,
+    setupToken: DEMO_SETUP_TOKEN,
     email: ready ? DEMO_ACCOUNT.email : '',
     password: ready ? DEMO_ACCOUNT.password : '',
     signedIn: ready,

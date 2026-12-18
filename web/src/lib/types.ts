@@ -155,6 +155,8 @@ export interface EnrollmentToken {
   created_at: string
   expires_at: string | null
   used_count: number
+  /** How many hosts may enroll with it (1: single use). */
+  uses?: number
   revoked: boolean
   last_used_at?: string | null
   expired?: boolean

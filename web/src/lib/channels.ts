@@ -81,7 +81,15 @@ export function channelTarget(channel: Channel): string {
   if (channel.type === 'email') return config.to ?? ''
   try {
     const url = new URL(config.url ?? '')
-    return channel.type === 'ntfy' ? `${url.host}/${config.topic ?? ''}` : url.host + (url.pathname.length > 1 ? '/…' : '')
+    if (channel.type === 'ntfy') return `${url.host}/${config.topic ?? ''}`
+    // The server masks the secret part of webhook URLs; the query string is left out.
+    let path = url.pathname
+    try {
+      path = decodeURIComponent(path)
+    } catch {
+      // Keep it encoded.
+    }
+    return url.host + (path.length > 1 ? path : '')
   } catch {
     return config.url ?? ''
   }

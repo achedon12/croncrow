@@ -497,18 +497,21 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
 
 export const INITIAL_CHANNELS: Channel[] = [
   { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline'], enabled: true },
-  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/••••' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true },
+  { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true },
   { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false },
 ]
 
 export function initialTokens(now: Date): EnrollmentToken[] {
   return [
-    { id: 3, name: 'New web servers', token_prefix: 'ccen_Wm4d', created_at: new Date(now.getTime() - 2 * HOUR).toISOString(), expires_at: new Date(now.getTime() + 22 * HOUR).toISOString(), last_used_at: null, used_count: 0, revoked: false },
-    { id: 2, name: 'Raspberry Pi', token_prefix: 'ccen_7Hq2', created_at: new Date(now.getTime() - 9 * DAY).toISOString(), expires_at: new Date(now.getTime() - 8 * DAY).toISOString(), last_used_at: new Date(now.getTime() - 9 * DAY + 25 * MIN).toISOString(), used_count: 1, revoked: false },
-    { id: 1, name: 'Production servers', token_prefix: 'ccen_K3vP', created_at: new Date(now.getTime() - 21 * DAY).toISOString(), expires_at: null, last_used_at: new Date(now.getTime() - 20 * DAY).toISOString(), used_count: 3, revoked: true },
+    { id: 3, name: 'New web servers', token_prefix: 'ccen_Wm4d', created_at: new Date(now.getTime() - 2 * HOUR).toISOString(), expires_at: new Date(now.getTime() + 22 * HOUR).toISOString(), last_used_at: null, used_count: 0, uses: 5, revoked: false },
+    { id: 2, name: 'Raspberry Pi', token_prefix: 'ccen_7Hq2', created_at: new Date(now.getTime() - 9 * DAY).toISOString(), expires_at: new Date(now.getTime() - 8 * DAY).toISOString(), last_used_at: new Date(now.getTime() - 9 * DAY + 25 * MIN).toISOString(), used_count: 1, uses: 1, revoked: false },
+    { id: 1, name: 'Production servers', token_prefix: 'ccen_K3vP', created_at: new Date(now.getTime() - 21 * DAY).toISOString(), expires_at: null, last_used_at: new Date(now.getTime() - 20 * DAY).toISOString(), used_count: 3, uses: 10, revoked: true },
   ]
 }
 
 export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true }
+
+/** The setup token of the demo; a real server prints its own in the log at first start. */
+export const DEMO_SETUP_TOKEN = 'cc-setup-demo-4f7a9c'
 
 export const DEMO_ACCOUNT = { email: 'admin@example.com', password: 'correct-horse-battery' }

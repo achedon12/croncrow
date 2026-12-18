@@ -126,7 +126,8 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 export const api = {
   health: () => request<Health>('GET', '/api/health'),
   setupStatus: () => request<{ needed: boolean }>('GET', '/api/setup'),
-  setup: (email: string, password: string) => request<Session>('POST', '/api/setup', { email, password }),
+  setup: (setupToken: string, email: string, password: string) =>
+    request<Session>('POST', '/api/setup', { setup_token: setupToken, email, password }),
   login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
   logout: () => request<undefined>('POST', '/api/logout'),
   session: () => request<Session>('GET', '/api/session'),
@@ -167,7 +168,7 @@ export const api = {
   testChannel: (id: number) => request<undefined>('POST', `/api/channels/${id}/test`),
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
-  createEnrollmentToken: (body: { name: string; expires_in_hours?: number }) =>
+  createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>
     request<CreatedEnrollmentToken>('POST', '/api/enrollment-tokens', body),
   revokeEnrollmentToken: (id: number) => request<undefined>('DELETE', `/api/enrollment-tokens/${id}`),
 

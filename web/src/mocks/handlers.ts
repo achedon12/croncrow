@@ -14,9 +14,23 @@ function paginate<T>(items: T[], url: URL) {
   return { items: items.slice((page - 1) * perPage, page * perPage), total: items.length }
 }
 
+/** Webhook URLs carry their secret in the path: the last segment is masked, like the server does. */
+export function maskUrl(value: string): string {
+  try {
+    const url = new URL(value)
+    const parts = url.pathname.split('/')
+    if (parts.length < 3 || !parts.at(-1)) return value
+    parts[parts.length - 1] = MASK
+    return `${url.origin}${parts.join('/')}`
+  } catch {
+    return value
+  }
+}
+
 function maskChannel(channel: Channel): Channel {
   const config = { ...channel.config }
   for (const key of SECRET_KEYS) if (config[key]) config[key] = MASK
+  if (config.url) config.url = maskUrl(config.url)
   return { ...channel, config }
 }
 
@@ -44,7 +58,8 @@ export function createHandlers(db: MockDb) {
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
     http.post('/api/setup', async ({ request }) => {
       if (db.state.setupDone) return error(409, 'setup is already done')
-      const body = (await request.json()) as { email?: string; password?: string }
+      const body = (await request.json()) as { setup_token?: string; email?: string; password?: string }
+      if (body.setup_token !== db.state.setupToken) return error(403, 'invalid setup token')
       if (!body.email?.includes('@')) return error(400, 'a valid email is required')
       if (!body.password || body.password.length < 10) return error(400, 'the password needs at least 10 characters')
       Object.assign(db.state, { setupDone: true, email: body.email, password: body.password, signedIn: true })
@@ -217,6 +232,8 @@ export function createHandlers(db: MockDb) {
         const previous = db.state.channels[index]!
         const config = { ...body.config }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
+        // Left out or still masked: the stored URL stays.
+        if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
         const channel = { ...previous, ...body, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel
         db.save()
@@ -258,7 +275,7 @@ export function createHandlers(db: MockDb) {
     http.post(
       '/api/enrollment-tokens',
       authed(async ({ request }) => {
-        const body = (await request.json()) as { name?: string; expires_in_hours?: number }
+        const body = (await request.json()) as { name?: string; expires_in_hours?: number; uses?: number }
         if (!body.name?.trim()) return error(400, 'name is required')
         const token = db.newEnrollmentToken()
         const now = db.now()
@@ -269,6 +286,7 @@ export function createHandlers(db: MockDb) {
           created_at: now.toISOString(),
           expires_at: body.expires_in_hours ? new Date(now.getTime() + body.expires_in_hours * 3600_000).toISOString() : null,
           used_count: 0,
+          uses: body.uses ?? 1,
           revoked: false,
           last_used_at: null,
         }
@@ -276,7 +294,7 @@ export function createHandlers(db: MockDb) {
         db.save()
         const server = db.state.settings.public_url || window.location.origin
         return HttpResponse.json(
-          { id: record.id, token, install_command: `curl -fsSL ${server}/install.sh | sudo sh -s -- --server ${server} --token ${token}` },
+          { id: record.id, token, install_command: `curl -fsSL '${server}/install.sh' | sudo CRONCROW_TOKEN='${token}' sh` },
           { status: 201 },
         )
       }),
