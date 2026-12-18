@@ -729,6 +729,8 @@ export const en = {
   'users.removeTitle': 'Remove {email}?',
   'users.removeBody': 'They are signed out at once and can no longer sign in. Jobs, runs and alerts are not affected.',
   'users.roles': 'The owner, the account created at setup, always stays an admin. Viewers never see ping URLs, agent tokens, API tokens or users, and the server refuses any change they try.',
+
+  'users.confirmPassword': 'Confirm the password',
 } as const
 
 export type MessageKey = keyof typeof en

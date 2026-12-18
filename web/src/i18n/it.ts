@@ -731,4 +731,6 @@ export const it: Messages = {
   'users.removeTitle': 'Rimuovere {email}?',
   'users.removeBody': 'Viene disconnesso subito e non può più accedere. Job, esecuzioni e avvisi non cambiano.',
   'users.roles': 'Il proprietario, l’account creato all’installazione, resta sempre amministratore. I lettori non vedono mai URL di ping, token degli agent, token API o utenti, e il server rifiuta qualsiasi loro modifica.',
+
+  'users.confirmPassword': 'Conferma la password',
 }

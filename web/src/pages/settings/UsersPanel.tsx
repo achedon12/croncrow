@@ -96,7 +96,7 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
           <Field label={t('users.password')} help={t('users.passwordHelp')} error={errors.password}>
             <Input name="password" type="password" autoComplete="new-password" required />
           </Field>
-          <Field label={t('settings.confirmPassword')} error={errors.confirm}>
+          <Field label={t('users.confirmPassword')} error={errors.confirm}>
             <Input name="confirm" type="password" autoComplete="new-password" required />
           </Field>
         </div>

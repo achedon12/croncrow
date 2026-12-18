@@ -120,6 +120,7 @@ const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise
   { name: 'settings', path: '/settings' },
   { name: 'settings-server', path: '/settings?tab=server' },
   { name: 'settings-tokens', path: '/settings?tab=tokens' },
+  { name: 'settings-users', path: '/settings?tab=users' },
   { name: 'not-found', path: '/missing' },
   {
     name: 'palette',

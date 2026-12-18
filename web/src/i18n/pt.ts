@@ -731,4 +731,6 @@ export const pt: Messages = {
   'users.removeTitle': 'Remover {email}?',
   'users.removeBody': 'A sessão termina de imediato e deixa de poder entrar. Tarefas, execuções e alertas não mudam.',
   'users.roles': 'O proprietário, a conta criada na instalação, continua sempre administrador. Os leitores nunca veem URL de ping, tokens de agentes, tokens de API nem utilizadores, e o servidor recusa qualquer alteração que tentem.',
+
+  'users.confirmPassword': 'Confirmar a palavra-passe',
 }

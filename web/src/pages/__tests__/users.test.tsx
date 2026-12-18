@@ -24,7 +24,7 @@ describe('users', () => {
     await user.type(within(dialog).getByLabelText('Email'), 'new@example.com')
     await user.clear(within(dialog).getByLabelText('Password'))
     await user.type(within(dialog).getByLabelText('Password'), 'a long password')
-    await user.type(within(dialog).getByLabelText('Confirm new password'), 'a long password')
+    await user.type(within(dialog).getByLabelText('Confirm the password'), 'a long password')
     await user.click(within(dialog).getByRole('button', { name: 'Add a user' }))
     expect(await screen.findByText('new@example.com')).toBeInTheDocument()
     expect(db.state.users.at(-1)).toMatchObject({ email: 'new@example.com', role: 'viewer' })

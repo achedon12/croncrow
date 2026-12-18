@@ -28,11 +28,11 @@ test.describe('against the mock API', () => {
     await expect(page).toHaveURL(/\/login$/)
 
     await page.getByLabel('Email').fill(ADMIN.email)
-    await page.getByLabel('Password').fill('wrong password')
+    await page.getByLabel('Password', { exact: true }).fill('wrong password')
     await page.getByRole('button', { name: 'Sign In' }).click()
     await expect(page.getByRole('alert')).toContainText('Wrong email or password.')
 
-    await page.getByLabel('Password').fill(ADMIN.password)
+    await page.getByLabel('Password', { exact: true }).fill(ADMIN.password)
     await page.getByRole('button', { name: 'Sign In' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible()
   })
@@ -235,6 +235,30 @@ test.describe('against the mock API', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Calendar' })).toBeVisible()
     await page.getByRole('radio', { name: 'Next 7 days' }).click()
     await expect(page.getByRole('region', { name: 'db-1' }).getByRole('link', { name: 'vacuumdb' })).toBeVisible()
+  })
+
+  test('add a viewer in Settings, Users', async ({ page }) => {
+    await useReadyMock(page)
+    await page.goto('/settings?tab=users')
+    await page.getByRole('button', { name: 'Add a user' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a user' })
+    await dialog.getByLabel('Email').fill('reader@example.com')
+    await dialog.getByLabel('Password', { exact: true }).fill('a long password')
+    await dialog.getByLabel('Confirm the password').fill('a long password')
+    await dialog.getByRole('button', { name: 'Add a user' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(page.getByRole('listitem').filter({ hasText: 'reader@example.com' })).toContainText('Viewer')
+  })
+
+  test('a viewer reads everything and changes nothing', async ({ page }) => {
+    await useReadyMock(page, 'viewer')
+    await page.goto('/jobs/2')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Silence' })).toHaveCount(0)
+    await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Agents' })).toHaveCount(0)
+    await page.goto('/settings')
+    await expect(page.getByRole('tab', { name: 'Users' })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: 'Account' })).toBeVisible()
   })
 
   test('unknown pages show a 404', async ({ page }) => {

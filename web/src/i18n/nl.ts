@@ -731,4 +731,6 @@ export const nl: Messages = {
   'users.removeTitle': '{email} verwijderen?',
   'users.removeBody': 'Wordt meteen uitgelogd en kan niet meer inloggen. Taken, runs en meldingen blijven ongewijzigd.',
   'users.roles': 'De eigenaar, het account dat bij de installatie is gemaakt, blijft altijd beheerder. Kijkers zien nooit ping-URL’s, agent-tokens, API-tokens of gebruikers, en de server weigert elke wijziging die ze proberen.',
+
+  'users.confirmPassword': 'Wachtwoord bevestigen',
 }

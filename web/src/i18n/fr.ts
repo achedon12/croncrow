@@ -731,4 +731,6 @@ export const fr: Messages = {
   'users.removeTitle': 'Retirer {email} ?',
   'users.removeBody': 'Il est déconnecté immédiatement et ne peut plus se connecter. Les tâches, exécutions et alertes ne changent pas.',
   'users.roles': 'Le propriétaire, le compte créé à l’installation, reste toujours administrateur. Les lecteurs ne voient jamais les URL de ping, les jetons d’agents, les jetons d’API ni les utilisateurs, et le serveur refuse toute modification de leur part.',
+
+  'users.confirmPassword': 'Confirmer le mot de passe',
 }

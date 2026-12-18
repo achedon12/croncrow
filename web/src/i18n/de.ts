@@ -731,4 +731,6 @@ export const de: Messages = {
   'users.removeTitle': '{email} entfernen?',
   'users.removeBody': 'Die Sitzung endet sofort, eine Anmeldung ist nicht mehr möglich. Jobs, Läufe und Warnungen bleiben unverändert.',
   'users.roles': 'Der Eigentümer, das bei der Einrichtung angelegte Konto, bleibt immer Admin. Leser sehen nie Ping-URLs, Agent-Tokens, API-Tokens oder Benutzer, und der Server lehnt jede Änderung von ihnen ab.',
+
+  'users.confirmPassword': 'Passwort bestätigen',
 }
