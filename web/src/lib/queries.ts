@@ -35,6 +35,7 @@ export const keys = {
   apiTokens: ['api-tokens'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
+  scheduleWarnings: (schedule: string, timezone: string) => ['schedule-warnings', schedule, timezone] as const,
 }
 
 const LIVE = 30_000
@@ -89,6 +90,15 @@ export const useCalendar = (hours: 24 | 168) =>
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = () => useQuery({ queryKey: keys.users, queryFn: api.users })
+/** The hints about a cron schedule being typed (`schedule` empty: none). */
+export const useScheduleWarnings = (schedule: string, timezone: string) =>
+  useQuery({
+    queryKey: keys.scheduleWarnings(schedule, timezone),
+    queryFn: async () => (await api.scheduleWarnings(schedule, timezone)).schedule_warnings,
+    enabled: schedule !== '',
+    retry: false,
+    staleTime: Infinity,
+  })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

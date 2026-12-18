@@ -21,6 +21,7 @@ import { Button, ButtonLink } from '../../components/ui/Button'
 import { Countdown } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
 import { RunChart } from '../../components/runs/RunChart'
+import { ScheduleHints } from '../../components/jobs/ScheduleHints'
 import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
@@ -168,6 +169,7 @@ function SchedulePanel({ job }: { job: JobDetail }) {
           {job.timezone ? <span className="text-xs text-fg-3">{job.timezone}</span> : null}
         </div>
       )}
+      <ScheduleHints warnings={job.schedule_warnings} className="mt-3" />
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.next_runs.length ? (

@@ -21,6 +21,7 @@ import type {
   Paginated,
   Run,
   RunWithOutput,
+  ScheduleWarning,
   Session,
   Settings,
   User,
@@ -193,6 +194,8 @@ export const api = {
   updateCheck: (id: number, body: PushCheckInput) => request<JobDetail>('PATCH', `/api/checks/${id}`, body),
   rotateCheck: (id: number) => request<JobDetail>('POST', `/api/checks/${id}/rotate`),
   deleteCheck: (id: number) => request<undefined>('DELETE', `/api/checks/${id}`),
+  scheduleWarnings: (schedule: string, timezone: string) =>
+    request<{ schedule_warnings: ScheduleWarning[] }>('GET', '/api/schedule-warnings', undefined, { schedule, timezone }),
 
   silences: () => request<Silence[]>('GET', '/api/silences'),
   createSilence: (body: SilenceInput) => request<Silence>('POST', '/api/silences', body),

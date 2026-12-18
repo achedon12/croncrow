@@ -729,6 +729,27 @@ export const en = {
   'users.removeTitle': 'Remove {email}?',
   'users.removeBody': 'They are signed out at once and can no longer sign in. Jobs, runs and alerts are not affected.',
   'users.roles': 'The owner, the account created at setup, always stays an admin. Viewers never see ping URLs, agent tokens, API tokens or users, and the server refuses any change they try.',
+
+  'lint.title': 'Worth knowing about this schedule',
+  'lint.reboot': 'Runs when the machine starts (@reboot): there is no schedule to check, so a run can’t be reported missed.',
+  'lint.dom_dow_or': 'Both a day of the month ({dom}) and a day of the week ({dow}) are set: cron runs the job when either one matches, not only when both do.',
+  'lint.step_too_large.minute': 'A step of {step} minutes is longer than an hour: steps restart every hour, so this only runs at minute 0.',
+  'lint.step_too_large.hour': 'A step of {step} hours is longer than a day: steps restart every day, so this only runs in hour 0, once a day.',
+  'lint.step_too_large.day_of_month': 'A step of {step} days is longer than a month: steps restart every month, so this only runs on the 1st.',
+  'lint.step_too_large.month': 'A step of {step} months is longer than a year: steps restart every year, so this only runs in January.',
+  'lint.step_too_large.day_of_week': 'A step of {step} days of the week is longer than a week: steps restart every week, so this only runs on Sundays.',
+  'lint.step_uneven.minute': 'Every {step} minutes doesn’t divide the hour evenly: steps restart every hour, so after the run at minute {last} the next one comes {gap} later, at minute 0.',
+  'lint.step_uneven.hour': 'Every {step} hours doesn’t divide the day evenly: steps restart every day, so after the run in hour {last} the next one comes {gap} later, in hour 0.',
+  'lint.step_uneven.day_of_month': 'Every {step} days doesn’t fit the months evenly: steps restart on the 1st of every month, so around the end of the month two runs come closer together than {step} days.',
+  'lint.step_uneven.month': 'Every {step} months doesn’t divide the year evenly: steps restart every January, so after {month} the next run comes sooner than {step} months later.',
+  'lint.step_uneven.day_of_week': 'Every {step} days of the week doesn’t divide the week evenly: steps restart every Sunday, so after {day} the next run comes sooner than {step} days later.',
+  'lint.every_minute_in_hour': 'The minute is *, so this runs every minute of the hours it names: {runs} times on each day it runs, not once an hour. Set a minute (0, for example) to run it once.',
+  'lint.date_never': 'These dates never happen (day {dom}, month {month}): this schedule never runs.',
+  'lint.date_leap_year': 'Only 29 February matches: this runs once every four years, in leap years.',
+  'lint.date_skips_months': 'Some of these days don’t exist in every month: it doesn’t run in {months}.',
+  'lint.dst_skipped': '{time} in {timezone} falls in the hour skipped when the clocks go forward (next on {date}): that day, cron may skip this run or start it late, depending on the daemon.',
+  'lint.dst_repeated': '{time} in {timezone} falls in the hour that happens twice when the clocks go back (next on {date}): that day, cron may run it twice, depending on the daemon.',
+  'lint.overlap': 'Its runs usually take {median}, longer than the {interval} between two starts: runs overlap unless the job prevents it (with flock, for example).',
 } as const
 
 export type MessageKey = keyof typeof en

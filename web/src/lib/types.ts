@@ -116,6 +116,14 @@ export interface Job {
   check?: PushCheckInfo
   /** The public status badge, while it is on. */
   badge_url?: string
+  /** Possible mistakes in a cron schedule: hints, never errors. */
+  schedule_warnings?: ScheduleWarning[]
+}
+
+/** A lint hint about a schedule: a stable code and its parameters (docs/api.md). */
+export interface ScheduleWarning {
+  code: string
+  [param: string]: string | number | number[]
 }
 
 export interface PushCheckInfo {

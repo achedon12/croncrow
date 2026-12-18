@@ -41,6 +41,7 @@ import {
   type MockCheck,
   type MockSilence,
 } from './extras'
+import { lintSchedule } from './lint'
 
 const STORAGE_KEY = 'croncrow.mock'
 /** Set this key to "ready" (e.g. from a test) to start signed in with the demo account, or "viewer" to sign in as a viewer. */
@@ -208,7 +209,14 @@ export class MockDb {
       slow_factor_is_default: slowDefault,
       overrunning: false,
       badge_url: patch.badge_id ? `${origin}/badge/${patch.badge_id}.svg` : undefined,
+      schedule_warnings: this.warnings(job),
     }
+  }
+
+  /** Schedule hints of cron jobs and push checks with a schedule; with the median, overlaps too. */
+  private warnings(job: Job, medianMs?: number) {
+    const linted = job.type === 'cron' || (job.type === 'push' && !job.check?.period_seconds)
+    return linted ? lintSchedule(job.schedule, job.timezone, this.now(), medianMs) : []
   }
 
   /** Median duration of the last 20 finished runs. */
@@ -314,7 +322,9 @@ export class MockDb {
     if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
     const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
-    return { ...job, next_runs: next, median_duration_ms: this.median(id) }
+    const median = this.median(id)
+    const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
+    return { ...job, next_runs: next, median_duration_ms: median, schedule_warnings: this.warnings(job, finished >= 5 ? median : undefined) }
   }
 
   patchJob(id: number, patch: JobPatch) {

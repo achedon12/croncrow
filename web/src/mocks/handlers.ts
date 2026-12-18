@@ -4,6 +4,7 @@ import type { AlertEvent, Channel, ChannelType, JobSettingsInput, JobStatus, Job
 import { MockDb, type MockState } from './db'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
+import { lintSchedule } from './lint'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -386,6 +387,18 @@ export function createHandlers(db: MockDb) {
         if (body.grace_minutes !== undefined) check.grace_minutes = body.grace_minutes
         db.save()
         return HttpResponse.json(db.job(check.id))
+      }),
+    ),
+    http.get(
+      '/api/schedule-warnings',
+      authed(({ request }) => {
+        const url = new URL(request.url)
+        const schedule = (url.searchParams.get('schedule') ?? '').trim()
+        const timezone = (url.searchParams.get('timezone') ?? '').trim() || 'UTC'
+        if (!schedule || schedule.toLowerCase() === '@reboot' || (!schedule.startsWith('@') && schedule.split(/\s+/).length !== 5)) {
+          return error(400, 'schedule must be a cron expression (five fields or a @daily-style shortcut)')
+        }
+        return HttpResponse.json({ schedule_warnings: lintSchedule(schedule, timezone, db.now()) })
       }),
     ),
     http.post(

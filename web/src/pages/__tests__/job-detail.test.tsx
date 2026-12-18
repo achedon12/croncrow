@@ -12,7 +12,7 @@ describe('job detail', () => {
     expect(screen.getByText('/usr/local/bin/sitemap-generate.sh --push')).toBeInTheDocument()
     expect(screen.getByText('/etc/cron.d/shop:6')).toBeInTheDocument()
     expect(screen.getByText('Every day at 02:30')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Schedule' })).getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.getByRole('region', { name: 'Schedule' }).querySelectorAll('ol > li')).toHaveLength(5)
 
     const output = await screen.findByRole('region', { name: 'Run output' })
     const error = within(output).getByText(/403 Forbidden/)
