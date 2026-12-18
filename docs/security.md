@@ -76,13 +76,16 @@ the admin turns it on in the interface, the agent:
 1. checks that `allow_crontab_edits` is true in its configuration, and refuses
    otherwise;
 2. saves a backup copy of the whole crontab file;
-3. rewrites the one line of that job, prefixing its command with
-   `/usr/local/bin/croncrow-agent run --job <id> --`. The schedule, the user
-   field (in `/etc/crontab` and `/etc/cron.d`), and every other line, comment
-   and variable are left as they are.
+3. rewrites the one line of that job: its command, quoted whole, becomes the
+   argument of `/usr/local/bin/croncrow-agent run --job <key> -- /bin/sh -c`.
+   The schedule, the user field (in `/etc/crontab` and `/etc/cron.d`), any
+   `%` standard input, and every other line, comment and variable are left as
+   they are.
 
-The wrapped command runs exactly as before: the agent starts it, passes its
-output through unchanged and exits with its exit code.
+The wrapped command runs exactly as before, through `/bin/sh` like cron runs it:
+the agent starts it, passes its output through unchanged and exits with its
+exit code. The job key is restricted to letters, digits, `.`, `_` and `-`, so
+nothing but the original command reaches the shell.
 
 Things to know:
 
@@ -101,9 +104,19 @@ In the interface: turn full tracking off on the job's page. The agent puts the
 line back as it was.
 
 By hand, if the server is gone: edit the crontab (`crontab -e -u <user>`, or the
-file in `/etc/cron.d`) and remove the prefix from the line:
-`/usr/local/bin/croncrow-agent run --job <id> --`. Nothing else was changed. The backups the agent
-made are in its data folder, under `/var/lib/croncrow-agent`.
+file in `/etc/cron.d`) and turn the wrapped line back into the original:
+
+```txt
+# wrapped
+30 2 * * * /usr/local/bin/croncrow-agent run --job 3f9c2a -- /bin/sh -c '/usr/local/bin/backup.sh --all'
+# original
+30 2 * * * /usr/local/bin/backup.sh --all
+```
+
+Remove `/usr/local/bin/croncrow-agent run --job … -- /bin/sh -c ` and the
+single quotes around the command (a `'\''` inside it stands for one `'`).
+Nothing else was changed. The agent also keeps a copy of each crontab as it was
+before every edit, in `/var/lib/croncrow/backups/`.
 
 To make sure the server can never edit anything on a host, set
 `allow_crontab_edits: false` in `/etc/croncrow/agent.yml` and restart the agent.

@@ -36,7 +36,7 @@ How much Croncrow knows about each run depends on the kind of job.
 | Kind of job | Start time | Duration | Exit status | Output |
 |---|---|---|---|---|
 | systemd timer | yes | yes | yes | yes, from journald |
-| cron job | yes, if the cron daemon logs it ([see below](#cron-and-the-system-log)) | depends on the daemon | no | no |
+| cron job | yes, if the cron daemon logs it ([see below](#cron-and-the-system-log)) | if the daemon also logs job ends | no | no |
 | cron job with [full tracking](#full-tracking) | yes | yes | yes | yes |
 
 **systemd timers** are the easy case: systemd records everything. The agent
@@ -65,10 +65,10 @@ What it means in practice:
 - **Debian cron** logs the start of each job by default (`-L 1`). Its `-L`
   option can also log the end of each job (`2`) and failed jobs (`4`); the
   values add up, `-L 15` logs everything. On Debian and Ubuntu, set it in
-  `/etc/default/cron` with `EXTRA_OPTS='-L 15'` and restart `cron`. Croncrow
-  0.1 uses the start lines.
+  `/etc/default/cron` with `EXTRA_OPTS='-L 15'` and restart `cron`. The agent
+  reads the start lines and, when present, the end lines.
 - **cronie** logs a start line and, in versions from 1.5.6, an end line, but
-  never the exit status.
+  never the exit status. The agent reads both.
 - **BusyBox crond** logs the start of each job at its default log level (8).
   A lower level logs more; a level above 8 (some systems use `-l 9`) hides the
   start lines, and Croncrow then sees no runs at all. It never logs the end of
@@ -97,19 +97,23 @@ its next heartbeat reply, to wrap that one crontab line. The agent then:
 
    ```txt
    # before
-   30 2 * * * /usr/local/bin/backup.sh --all
+   30 2 * * * /usr/local/bin/backup.sh --all > /var/log/backup.log 2>&1
    # after
-   30 2 * * * /usr/local/bin/croncrow-agent run --job 3f9c2a -- /usr/local/bin/backup.sh --all
+   30 2 * * * /usr/local/bin/croncrow-agent run --job 3f9c2a -- /bin/sh -c '/usr/local/bin/backup.sh --all > /var/log/backup.log 2>&1'
    ```
 
 3. reports back, and the job's page shows full tracking as on.
+
+The original command is kept whole, in single quotes, and run by `/bin/sh` as
+cron would: pipes, `&&`, `;` and redirections apply to it exactly as before.
+Anything after a `%` (cron's standard input for the job) stays outside the
+quotes, where cron still handles it.
 
 `croncrow-agent run` starts the command, copies its output to the server and,
 unchanged, to its own output, and exits with the command's exit code. So:
 
 - cron's mail (`MAILTO`) still receives the same output;
-- redirections on the line (`> /var/log/backup.log 2>&1`) still write the same
-  content;
+- redirections written on the line still apply to the job's own output;
 - anything that checks the exit code still sees the job's own.
 
 If the server cannot be reached when the job ends, the agent keeps the result in
@@ -144,32 +148,38 @@ full tracking, which it only makes when `allow_crontab_edits` is true.
 
 ## Configuration file
 
-The install script writes `/etc/croncrow/agent.yml`. Restart the agent after a
-change: `sudo systemctl restart croncrow-agent`.
+Enrollment writes `/etc/croncrow/agent.yml`, readable by root only (mode
+`0600`, it holds the host's key). Restart the agent after a change:
+`sudo systemctl restart croncrow-agent`.
 
 ```yaml
-# The server's address. HTTPS is required unless insecure is true.
-server_url: https://croncrow.example.com
-
-# This host's API key, received at enrollment. Keep this file readable by root only.
+# croncrow-agent configuration
+server_url: "https://croncrow.example.com"
 api_key: "…"
-
-# Allow the server to wrap crontab lines for full tracking (and to unwrap them).
+interval: 1m0s
+# Lets the server switch full tracking on and off for a cron job.
+# Only the targeted line is changed and a backup is kept.
 allow_crontab_edits: true
-
-# Allow plain HTTP to the server. Only for a test on a private network.
+# Allow a plain http:// server_url (not recommended).
 insecure: false
+state_dir: "/var/lib/croncrow"
 ```
+
+The file is flat: one `key: value` per line, `#` comments, optional quotes.
+Unknown keys are ignored.
 
 | Key | Default | Description |
 |---|---|---|
-| `server_url` | (set at install) | The server's address, as seen from this host. |
+| `server_url` | (required) | The server's address, as seen from this host. `https://`, or `http://` with `insecure: true`. |
 | `api_key` | (set at enrollment) | This host's own key. The server stores only its hash. |
+| `interval` | `60s` | How often discovery runs: a Go duration (`90s`, `2m`) or a number of seconds. At least `10s`. |
 | `allow_crontab_edits` | `true` | `false` forbids every crontab edit, including turning full tracking on or off. |
-| `insecure` | `false` | `true` allows `http://` server URLs. The key and the logs then travel unencrypted. |
+| `insecure` | `false` | `true` allows an `http://` server URL. The key and the logs then travel unencrypted. |
+| `state_dir` | `/var/lib/croncrow` | Absolute path where the agent keeps its state: journal cursor, offline spool, and crontab backups (in `backups/`). |
+| `hostname` | the machine's hostname | The name the host is shown under in the interface. |
 
-The agent keeps its state (journal cursor, crontab backups, offline spool) in
-its data folder under `/var/lib/croncrow-agent`.
+The `register` command, which the install script runs, takes `--insecure` and
+`--no-crontab-edits` to write those two settings at enrollment.
 
 ## Resources
 
