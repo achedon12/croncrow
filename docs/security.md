@@ -161,7 +161,9 @@ Things to know:
   tracking off on the host's jobs first; otherwise the wrapped lines fail with
   "command not found".
 - **Edits made by hand are respected.** If you edit or remove the line, the
-  agent sees it on its next discovery.
+  agent sees it on its next discovery. Just before writing, the agent reads the
+  crontab again: if anyone changed it since it was read, nothing is written and
+  the job's page shows the error (turn full tracking on again to retry).
 - **Results of jobs running as other users go through the inbox.** Such a
   job cannot read the agent's API key, so the wrapper writes its result into
   `/var/lib/croncrow/inbox/<uid>/`, a directory of that user (mode 0700) inside

@@ -268,6 +268,32 @@ func TestSetTrackingKeepsTheCrontabShell(t *testing.T) {
 	}
 }
 
+func TestSetTrackingDetectsAConcurrentChange(t *testing.T) {
+	ed, root := editorFixture(t)
+	path := filepath.Join(root, "etc/cron.d/backup")
+	changed := cronD + "0 5 * * * root  added-by-someone\n"
+	ed.beforeWrite = func() { _ = os.WriteFile(path, []byte(changed), 0o640) }
+	if err := ed.SetTracking(keysOf(t, root)[0].Key, true); !errors.Is(err, ErrCrontabChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != changed {
+		t.Fatal("the other change was overwritten")
+	}
+
+	// Same for a user crontab, through crontab -l.
+	root2 := t.TempDir()
+	spool := filepath.Join(root2, "var/spool/cron/crontabs")
+	_ = os.MkdirAll(spool, 0o755)
+	tab := "0 * * * * /home/alice/sync.sh\n"
+	_ = os.WriteFile(filepath.Join(spool, "alice"), []byte(tab), 0o600)
+	ct := &fakeCrontab{tabs: map[string]string{"alice": tab}, installed: map[string]string{}}
+	ed2 := &Editor{Root: root2, StateDir: filepath.Join(root2, "state"), Binary: "/usr/local/bin/croncrow-agent", Crontab: ct}
+	ed2.beforeWrite = func() { ct.tabs["alice"] = tab + "30 * * * * /home/alice/other.sh\n" }
+	if err := ed2.SetTracking(keysOf(t, root2)[0].Key, true); !errors.Is(err, ErrCrontabChanged) || len(ct.installed) != 0 {
+		t.Fatalf("err = %v, installed = %v", err, ct.installed)
+	}
+}
+
 func TestSetTrackingListsOnlyTheMatchingUser(t *testing.T) {
 	root := t.TempDir()
 	spool := filepath.Join(root, "var/spool/cron/crontabs")
@@ -288,7 +314,8 @@ func TestSetTrackingListsOnlyTheMatchingUser(t *testing.T) {
 	if err := ed.SetTracking(key, true); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(ct.listed, ",") != "carol" {
+	// Once to edit, once more to check nobody changed it meanwhile.
+	if strings.Join(ct.listed, ",") != "carol,carol" {
 		t.Fatalf("crontab -l run for %v", ct.listed)
 	}
 	// A key matching the file but no longer what crontab -l returns.

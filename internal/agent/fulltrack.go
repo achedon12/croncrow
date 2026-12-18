@@ -51,7 +51,13 @@ type Editor struct {
 	Binary   string // absolute path of croncrow-agent
 	Crontab  CrontabTool
 	Now      func() time.Time
+
+	beforeWrite func() // tests: runs just before the concurrent-change check
 }
+
+// ErrCrontabChanged is returned when a crontab changed between the agent
+// reading it and writing it back: nothing is written.
+var ErrCrontabChanged = errors.New("the crontab was changed by someone else meanwhile: nothing written, try again")
 
 // ErrJobNotFound is returned when no crontab line has the requested key.
 var ErrJobNotFound = errors.New("no crontab line matches this job (it may have changed since the last inventory)")
@@ -201,6 +207,28 @@ func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, ke
 
 	if err := ed.backup(src.path, content); err != nil {
 		return fmt.Errorf("backup: %w", err)
+	}
+	if ed.beforeWrite != nil {
+		ed.beforeWrite()
+	}
+	// Someone (crontab -e, a deployment) may have changed the crontab since
+	// it was read: never overwrite their change with an older copy.
+	var current string
+	if src.user != "" && ed.Crontab != nil {
+		c, err := ed.Crontab.List(src.user)
+		if err != nil {
+			return fmt.Errorf("crontab -u %s -l: %w", src.user, err)
+		}
+		current = c
+	} else {
+		b, err := readNoFollow(ed.path(src.path), maxCrontabSize)
+		if err != nil {
+			return err
+		}
+		current = string(b)
+	}
+	if current != content {
+		return ErrCrontabChanged
 	}
 	if src.user != "" && ed.Crontab != nil {
 		return ed.Crontab.Install(src.user, updated)
