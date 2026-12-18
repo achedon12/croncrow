@@ -1,0 +1,2 @@
+MAILTO=""
+45 23 * * 1-5 /opt/report/generate --weekly

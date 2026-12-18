@@ -1,0 +1,4 @@
+# do daily/weekly/monthly maintenance
+# min	hour	day	month	weekday	command
+*/15	*	*	*	*	run-parts /etc/periodic/15min
+0	2	*	*	6	run-parts /etc/periodic/weekly

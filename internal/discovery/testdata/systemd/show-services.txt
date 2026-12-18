@@ -1,0 +1,14 @@
+Id=certbot.service
+Description=Certbot
+ExecStart={ path=/usr/bin/certbot ; argv[]=/usr/bin/certbot -q renew --no-random-sleep-on-renew ; ignore_errors=no ; start_time=[Fri 2026-12-18 10:00:00 CET] ; stop_time=[Fri 2026-12-18 10:00:04 CET] ; pid=4121 ; code=exited ; status=0 }
+User=
+
+Id=logrotate.service
+Description=Rotate log files
+ExecStart={ path=/usr/sbin/logrotate ; argv[]=/usr/sbin/logrotate /etc/logrotate.conf ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+User=
+
+Id=fstrim.service
+Description=Discard unused blocks on filesystems from /etc/fstab
+ExecStart={ path=/sbin/fstrim ; argv[]=/sbin/fstrim --listed-in /etc/fstab:/proc/self/mountinfo --verbose --quiet-unsupported ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }
+User=backup

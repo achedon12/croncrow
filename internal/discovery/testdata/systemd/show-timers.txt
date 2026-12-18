@@ -1,0 +1,24 @@
+Id=certbot.timer
+Description=Run certbot twice daily
+TimersCalendar={ OnCalendar=*-*-* 00,12:00:00 ; next_elapse=Fri 2026-12-18 12:00:00 CET }
+NextElapseUSecRealtime=Fri 2026-12-18 12:00:00 CET
+LastTriggerUSec=Fri 2026-12-18 10:00:00 CET
+Unit=certbot.service
+ActiveState=active
+
+Id=logrotate.timer
+Description=Daily rotation of log files
+TimersCalendar={ OnCalendar=*-*-* 00:00:00 ; next_elapse=Sat 2026-12-19 00:00:00 CET }
+NextElapseUSecRealtime=Sat 2026-12-19 00:00:00 CET
+LastTriggerUSec=Fri 2026-12-18 00:00:03 CET
+Unit=logrotate.service
+ActiveState=active
+
+Id=fstrim.timer
+Description=Discard unused blocks once a week
+TimersMonotonic={ OnBootUSec=15min ; next_elapse=0 }
+TimersMonotonic={ OnUnitActiveUSec=1w ; next_elapse=0 }
+NextElapseUSecRealtime=
+LastTriggerUSec=n/a
+Unit=fstrim.service
+ActiveState=inactive

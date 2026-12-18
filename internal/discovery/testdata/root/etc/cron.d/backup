@@ -1,0 +1,7 @@
+MAILTO=ops@example.com
+CRON_TZ=Europe/Paris
+# nightly database dump
+0 2 * * *   postgres   pg_dumpall | gzip > /var/backups/pg-$(date +\%F).sql.gz
+*/5 * * * * www-data  /usr/local/bin/queue-worker --once >> /var/log/queue.log 2>&1
+@reboot root /usr/local/bin/warmup
+this line is not valid
