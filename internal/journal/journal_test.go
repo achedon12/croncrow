@@ -325,7 +325,7 @@ func TestTrackerBoundsStartsAndOpenRuns(t *testing.T) {
 	tr := NewTracker(NewIndex(jobsFixture()))
 	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
 	pid := 0
-	feed := func(n int) int {
+	forged := func(n int) {
 		for i := 0; i < n; i++ {
 			pid++
 			e, ok := ParseSyslogLine(fmt.Sprintf("Dec 18 11:00:01 h CRON[%d]: (alice) CMD (/home/alice/bin/sync.sh)", pid), now, time.UTC)
@@ -333,21 +333,40 @@ func TestTrackerBoundsStartsAndOpenRuns(t *testing.T) {
 				t.Fatal("fixture line not parsed")
 			}
 			e.ID = strconv.Itoa(pid)
+			e.Time = now.Add(time.Duration(pid) * time.Second)
 			tr.Feed(e)
 		}
-		return len(tr.Drain())
 	}
 	// A forged flood of starts for one job: a bounded number per Drain.
-	if got := feed(MaxStartsPerKey + 50); got != MaxStartsPerKey {
+	forged(MaxUntrustedStartsPerKey + 50)
+	if got := len(tr.Drain()); got != MaxUntrustedStartsPerKey {
 		t.Fatalf("starts kept = %d", got)
 	}
-	if got := feed(10); got != 10 {
+	forged(10)
+	if got := len(tr.Drain()); got != 10 {
 		t.Fatalf("limit not reset by Drain: %d", got)
 	}
-	for i := 0; i < MaxOpenRuns/MaxStartsPerKey+5; i++ {
-		feed(MaxStartsPerKey)
+	for i := 0; i < MaxOpenUntrusted/MaxUntrustedStartsPerKey+5; i++ {
+		forged(MaxUntrustedStartsPerKey)
+		tr.Drain()
 	}
-	if len(tr.open) > MaxOpenRuns {
-		t.Fatalf("open runs = %d", len(tr.open))
+	if tr.untrusted > MaxOpenUntrusted || len(tr.open) > MaxOpenUntrusted {
+		t.Fatalf("untrusted open runs = %d (%d in all)", tr.untrusted, len(tr.open))
+	}
+	// The newest forged runs are the ones kept.
+	if _, ok := tr.open["u:cron:"+strconv.Itoa(pid)]; !ok {
+		t.Fatal("new untrusted run refused instead of evicting the oldest")
+	}
+	// Real cron starts from the journal still go through, and a forged
+	// end line with the same pid does not end them.
+	real := Entry{ID: "j1", Time: now, Trusted: true, UID: "0", Comm: "cron", Identifier: "CRON", PID: "4242", Message: "(alice) CMD (/home/alice/bin/sync.sh)"}
+	tr.Feed(real)
+	if runs := tr.Drain(); len(runs) != 1 || runs[0].RunID != runID("c", "j1") {
+		t.Fatalf("trusted start = %+v", runs)
+	}
+	end, _ := ParseSyslogLine("Dec 18 11:00:09 h CRON[4242]: (alice) END (/home/alice/bin/sync.sh)", now, time.UTC)
+	tr.Feed(end)
+	if _, ok := tr.open["cron:4242"]; !ok {
+		t.Fatal("forged line ended a trusted run")
 	}
 }

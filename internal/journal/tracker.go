@@ -92,6 +92,7 @@ func (ix *Index) cronKey(user, cmd string) string {
 }
 
 type openRun struct {
+	trusted   bool
 	ev        protocol.RunEvent
 	pending   strings.Builder
 	sent      int
@@ -99,14 +100,22 @@ type openRun struct {
 	exit      *int
 }
 
-// Tracker memory bounds: whatever the logs hold, a tracker keeps at most
-// MaxOpenRuns runs open and MaxPendingBytes of output waiting for Drain,
-// and accepts at most MaxStartsPerKey cron-log starts per job between two
-// Drains (cron log lines from syslog can be forged by any local user).
+// Tracker memory bounds. Entries the journal vouches for (trusted) and
+// the others (syslog lines, which any local user can write with logger)
+// have separate limits, so that a flood of forged lines cannot crowd out
+// real runs: at most MaxOpenRuns trusted and MaxOpenUntrusted untrusted
+// runs stay open (beyond that, the oldest untrusted run is dropped for a
+// new one; trusted runs are never dropped for untrusted ones), at most
+// MaxPendingBytes of output waits for Drain, and between two Drains a job
+// accepts at most MaxStartsPerKey trusted and MaxUntrustedStartsPerKey
+// untrusted starts. Untrusted entries can neither end nor feed a run that
+// a trusted entry started: they use their own slots.
 const (
-	MaxOpenRuns     = 1000
-	MaxPendingBytes = 16 << 20
-	MaxStartsPerKey = 60
+	MaxOpenRuns              = 1000
+	MaxOpenUntrusted         = 200
+	MaxPendingBytes          = 16 << 20
+	MaxStartsPerKey          = 600
+	MaxUntrustedStartsPerKey = 60
 )
 
 // Tracker turns classified events into run events.
@@ -116,7 +125,8 @@ type Tracker struct {
 	open      map[string]*openRun // unit / script / anacron id / cron pid -> run
 	out       []protocol.RunEvent
 	pending   int            // output bytes held by open runs
-	starts    map[string]int // cron-log starts per job since the last Drain
+	starts    map[string]int // starts per job and trust since the last Drain
+	untrusted int            // open untrusted runs
 }
 
 // NewTracker returns a tracker using ix.
@@ -131,61 +141,59 @@ func runID(prefix, id string) string {
 // Feed processes one entry.
 func (t *Tracker) Feed(e Entry) {
 	ev := Classify(e)
+	ns := ""
+	if !e.Trusted {
+		ns = "u:"
+	}
 	switch ev.Kind {
 	case KindCronStart:
 		key := t.Index.cronKey(ev.User, ev.Command)
 		if key == "" {
 			return
 		}
-		if !t.allowStart(key) {
+		run := protocol.RunEvent{RunID: runID("c", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time}
+		if e.PID == "" {
+			if t.allowStart(key, e.Trusted) {
+				t.out = append(t.out, run)
+			}
 			return
 		}
-		run := protocol.RunEvent{RunID: runID("c", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time}
-		t.out = append(t.out, run)
-		if e.PID != "" && (len(t.open) < MaxOpenRuns || t.open["cron:"+e.PID] != nil) {
-			t.open["cron:"+e.PID] = &openRun{ev: run}
-		}
+		t.start(ns+"cron:"+e.PID, run, e.Trusted)
 	case KindCronEnd:
-		if r, ok := t.open["cron:"+e.PID]; ok {
+		if r, ok := t.open[ns+"cron:"+e.PID]; ok {
 			end := e.Time
 			r.ev.EndedAt = &end
 			t.out = append(t.out, r.ev)
-			delete(t.open, "cron:"+e.PID)
+			t.remove(ns + "cron:" + e.PID)
 		}
 	case KindRunPartsStart:
 		key := t.Index.runParts[ev.Dir+"/"+ev.Command]
 		if key == "" {
 			return
 		}
-		if !t.allowStart(key) {
-			return
-		}
-		t.start("rp:"+ev.Dir+"/"+ev.Command, protocol.RunEvent{RunID: runID("r", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time})
+		t.start(ns+"rp:"+ev.Dir+"/"+ev.Command, protocol.RunEvent{RunID: runID("r", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time}, e.Trusted)
 	case KindRunPartsEnd:
-		t.finish("rp:"+ev.Dir+"/"+ev.Command, e.Time, nil)
+		t.finish(ns+"rp:"+ev.Dir+"/"+ev.Command, e.Time, nil)
 	case KindAnacronStart:
 		key := t.Index.anacron[ev.Command]
 		if key == "" {
 			return
 		}
-		if !t.allowStart(key) {
-			return
-		}
-		t.start("ana:"+ev.Command, protocol.RunEvent{RunID: runID("a", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time})
+		t.start(ns+"ana:"+ev.Command, protocol.RunEvent{RunID: runID("a", e.ID), JobKey: key, Source: protocol.SourceCronLog, StartedAt: e.Time}, e.Trusted)
 	case KindAnacronEnd:
-		t.finish("ana:"+ev.Command, e.Time, ev.Exit)
+		t.finish(ns+"ana:"+ev.Command, e.Time, ev.Exit)
 	case KindUnitStart:
 		key := t.Index.units[ev.Unit]
 		if key == "" {
 			return
 		}
-		t.start("unit:"+ev.Unit, protocol.RunEvent{RunID: runID("u", e.ID), JobKey: key, Source: protocol.SourceJournal, StartedAt: e.Time})
+		t.start(ns+"unit:"+ev.Unit, protocol.RunEvent{RunID: runID("u", e.ID), JobKey: key, Source: protocol.SourceJournal, StartedAt: e.Time}, e.Trusted)
 	case KindUnitExit:
-		if r, ok := t.open["unit:"+ev.Unit]; ok {
+		if r, ok := t.open[ns+"unit:"+ev.Unit]; ok {
 			r.exit = ev.Exit
 		}
 	case KindUnitSuccess:
-		r, ok := t.open["unit:"+ev.Unit]
+		r, ok := t.open[ns+"unit:"+ev.Unit]
 		if !ok {
 			return
 		}
@@ -193,9 +201,9 @@ func (t *Tracker) Feed(e Entry) {
 		if r.exit != nil {
 			code = *r.exit
 		}
-		t.finish("unit:"+ev.Unit, e.Time, &code)
+		t.finish(ns+"unit:"+ev.Unit, e.Time, &code)
 	case KindUnitFailed:
-		r, ok := t.open["unit:"+ev.Unit]
+		r, ok := t.open[ns+"unit:"+ev.Unit]
 		if !ok {
 			return
 		}
@@ -203,34 +211,77 @@ func (t *Tracker) Feed(e Entry) {
 		if r.exit != nil && *r.exit != 0 {
 			code = *r.exit
 		}
-		t.finish("unit:"+ev.Unit, e.Time, &code)
+		t.finish(ns+"unit:"+ev.Unit, e.Time, &code)
 	case KindUnitOutput:
-		if r, ok := t.open["unit:"+ev.Unit]; ok {
+		if r, ok := t.open[ns+"unit:"+ev.Unit]; ok {
 			t.appendOutput(r, e.Message)
 		}
 	}
 }
 
-func (t *Tracker) allowStart(key string) bool {
+func (t *Tracker) allowStart(key string, trusted bool) bool {
 	if t.starts == nil {
 		t.starts = map[string]int{}
 	}
-	if t.starts[key] >= MaxStartsPerKey {
+	limit := MaxStartsPerKey
+	if !trusted {
+		key, limit = "u:"+key, MaxUntrustedStartsPerKey
+	}
+	if t.starts[key] >= limit {
 		return false
 	}
 	t.starts[key]++
 	return true
 }
 
-func (t *Tracker) start(slot string, ev protocol.RunEvent) {
-	if old, ok := t.open[slot]; ok {
-		t.pending -= old.pending.Len()
-	} else if len(t.open) >= MaxOpenRuns {
+func (t *Tracker) start(slot string, ev protocol.RunEvent, trusted bool) {
+	if !t.allowStart(ev.JobKey, trusted) {
 		return
 	}
-	r := &openRun{ev: ev}
+	if _, ok := t.open[slot]; ok {
+		t.remove(slot)
+	}
+	if trusted {
+		if t.trustedOpen() >= MaxOpenRuns {
+			t.out = append(t.out, ev) // reported as started, not followed
+			return
+		}
+	} else if t.untrusted >= MaxOpenUntrusted {
+		t.evictOldestUntrusted()
+	}
+	r := &openRun{ev: ev, trusted: trusted}
 	t.open[slot] = r
+	if !trusted {
+		t.untrusted++
+	}
 	t.out = append(t.out, ev)
+}
+
+func (t *Tracker) trustedOpen() int { return len(t.open) - t.untrusted }
+
+func (t *Tracker) evictOldestUntrusted() {
+	oldest := ""
+	for k, r := range t.open {
+		if !r.trusted && (oldest == "" || r.ev.StartedAt.Before(t.open[oldest].ev.StartedAt)) {
+			oldest = k
+		}
+	}
+	if oldest != "" {
+		t.remove(oldest)
+	}
+}
+
+// remove forgets an open run.
+func (t *Tracker) remove(slot string) {
+	r, ok := t.open[slot]
+	if !ok {
+		return
+	}
+	t.pending -= r.pending.Len()
+	if !r.trusted {
+		t.untrusted--
+	}
+	delete(t.open, slot)
 }
 
 func (t *Tracker) finish(slot string, at time.Time, exit *int) {
@@ -238,8 +289,7 @@ func (t *Tracker) finish(slot string, at time.Time, exit *int) {
 	if !ok {
 		return
 	}
-	delete(t.open, slot)
-	t.pending -= r.pending.Len()
+	t.remove(slot)
 	ev := r.ev
 	ev.EndedAt = &at
 	ev.ExitCode = exit
@@ -291,8 +341,7 @@ func (t *Tracker) Drain() []protocol.RunEvent {
 func (t *Tracker) Forget(now time.Time, maxAge time.Duration) {
 	for k, r := range t.open {
 		if now.Sub(r.ev.StartedAt) > maxAge {
-			t.pending -= r.pending.Len()
-			delete(t.open, k)
+			t.remove(k)
 		}
 	}
 }
