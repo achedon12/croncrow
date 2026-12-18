@@ -44,7 +44,7 @@ test.describe('against the mock API', () => {
     await expect(main.getByRole('region', { name: /2 jobs failing/ })).toContainText('25 jobs on 4 hosts')
     await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText(/\d+ runs/)
     await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('sitemap-generate.sh')
-    await expect(main.getByRole('region', { name: 'Missed runs' })).toContainText('vacuumdb')
+    await expect(main.getByRole('region', { name: 'Missed runs', exact: true })).toContainText('vacuumdb')
     await expect(main.getByRole('region', { name: 'Offline hosts' })).toContainText('pi-garage')
   })
 
@@ -59,7 +59,7 @@ test.describe('against the mock API', () => {
     await expect(main.getByText('2 jobs')).toBeVisible()
     await expect(main.getByRole('link', { name: 'artisan schedule:run' })).toHaveCount(0)
 
-    await page.getByLabel('Search jobs').fill('sitemap')
+    await page.getByRole('searchbox', { name: 'Search jobs' }).fill('sitemap')
     await expect(page).toHaveURL(/q=sitemap/)
     await expect(main.getByText('1 job', { exact: true })).toBeVisible()
 
@@ -186,7 +186,7 @@ test.describe('against the mock API', () => {
     await page.getByRole('radio', { name: /Fjord/ }).click()
     await page.getByRole('radio', { name: 'Dark' }).click()
     await page.getByRole('combobox', { name: 'Language' }).selectOption('fr')
-    await expect(page.getByRole('heading', { level: 1, name: 'Paramètres' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Réglages' })).toBeVisible()
     const html = page.locator('html')
     await expect(html).toHaveAttribute('data-theme', 'fjord')
     await expect(html).toHaveAttribute('data-mode', 'dark')
@@ -199,7 +199,7 @@ test.describe('against the mock API', () => {
     await expect(html).toHaveAttribute('lang', 'fr')
     await page.unroute('**/src/main.tsx')
     await page.reload()
-    await expect(page.getByRole('heading', { level: 1, name: 'Paramètres' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: 'Réglages' })).toBeVisible()
   })
 
   test('unknown pages show a 404', async ({ page }) => {
