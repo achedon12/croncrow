@@ -140,6 +140,9 @@ type Monitor struct {
 	HostQueueSize int
 	// Backups makes the scheduled database backups; nil: none.
 	Backups *backup.Manager
+	// Telemetry gets every finished or missed run (the OpenTelemetry
+	// export); nil: none.
+	Telemetry RunObserver
 
 	wg        sync.WaitGroup
 	startOnce sync.Once
@@ -508,11 +511,19 @@ func jobContext(j *store.Job) string {
 	return strings.Join(parts, "\n")
 }
 
+// RunObserver is told about every finished or missed run.
+type RunObserver interface {
+	ObserveRun(j *store.Job, r *store.Run)
+}
+
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
 	if up.Finished {
 		m.checkFinishedDuration(ctx, job, run)
+		if m.Telemetry != nil {
+			m.Telemetry.ObserveRun(job, run)
+		}
 	}
 	switch run.Status {
 	case store.StatusFailed:
@@ -788,6 +799,9 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	if err != nil {
 		m.log().Error("missed run not recorded", "job", j.ID, "err", err)
 		return
+	}
+	if m.Telemetry != nil {
+		m.Telemetry.ObserveRun(j, run)
 	}
 	inc := m.recordIncident(ctx, j, store.EventMissed, run.ID)
 	if j.AlertState == "missed" {

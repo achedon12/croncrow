@@ -19,6 +19,7 @@ import (
 	"github.com/achedon12/croncrow/internal/cli"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/otel"
 	"github.com/achedon12/croncrow/internal/store"
 	"github.com/achedon12/croncrow/internal/version"
 	"github.com/achedon12/croncrow/scripts"
@@ -83,6 +84,11 @@ func run() error {
 	}
 	defer st.Close()
 
+	otelCfg, err := otel.FromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+
 	sender := notify.NewSender(cfg.Notify)
 	sender.SMTP = cfg.SMTP
 	sender.Log = log
@@ -114,6 +120,17 @@ func run() error {
 	if needed {
 		srv.AnnounceSetup(ctx, os.Stderr, token)
 	}
+	var exporterDone chan struct{}
+	if otelCfg != nil {
+		exp := otel.New(*otelCfg, nil, log)
+		mon.Telemetry = exp
+		exporterDone = make(chan struct{})
+		go func() {
+			defer close(exporterDone)
+			exp.Run(ctx)
+		}()
+		log.Info("OpenTelemetry export on", "endpoint", otelCfg.Endpoint, "interval", otelCfg.Interval)
+	}
 	go mon.Run(ctx)
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
@@ -142,5 +159,9 @@ func run() error {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
 	mon.Wait()
+	if exporterDone != nil {
+		stop()
+		<-exporterDone
+	}
 	return nil
 }
