@@ -1,0 +1,176 @@
+import type {
+  Alert,
+  Channel,
+  ChannelInput,
+  CreatedEnrollmentToken,
+  EnrollmentToken,
+  Health,
+  Host,
+  HostDetail,
+  Job,
+  JobDetail,
+  JobFilters,
+  Overview,
+  Paginated,
+  Run,
+  RunWithOutput,
+  Session,
+  Settings,
+  SettingsInput,
+} from './types'
+
+/** An error answered by the server (`{"error": "message"}` with a 4xx/5xx status). */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+/** The request never got an answer (server down, offline, CORS…). */
+export class NetworkError extends Error {
+  constructor(cause: unknown) {
+    super('network', { cause })
+    this.name = 'NetworkError'
+  }
+}
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+// A 401 on these is an answer ("not signed in", "wrong password"), not an expired session.
+const AUTH_PATHS = new Set(['/api/session', '/api/login', '/api/setup', '/api/account'])
+// No session exists yet when these are called, so there is no CSRF token to send.
+const CSRF_EXEMPT = new Set(['/api/login', '/api/setup'])
+
+let csrfToken: string | null = null
+let unauthorizedHandler: (() => void) | null = null
+
+export function setCsrfToken(token: string | null) {
+  csrfToken = token
+}
+
+export function getCsrfToken() {
+  return csrfToken
+}
+
+/** Called when the session expired in the middle of the app: the shell sends the user to the login page. */
+export function onUnauthorized(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
+type Query = Record<string, string | number | boolean | undefined | null>
+
+function withQuery(path: string, query?: Query) {
+  if (!query) return path
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    params.set(key, String(value))
+  }
+  const qs = params.toString()
+  return qs ? `${path}?${qs}` : path
+}
+
+async function ensureCsrf() {
+  if (csrfToken) return
+  try {
+    const session = await request<Session>('GET', '/api/session')
+    csrfToken = session.csrf_token
+  } catch {
+    // Let the real request fail with the server's answer.
+  }
+}
+
+export async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (MUTATING.has(method)) {
+    if (!CSRF_EXEMPT.has(path)) await ensureCsrf()
+    if (csrfToken) headers['X-CSRF-Token'] = csrfToken
+  }
+
+  let response: Response
+  try {
+    response = await fetch(withQuery(path, query), {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch (error) {
+    throw new NetworkError(error)
+  }
+
+  if (!response.ok) {
+    let message = response.statusText || `HTTP ${response.status}`
+    try {
+      const data = (await response.json()) as { error?: unknown }
+      if (typeof data.error === 'string' && data.error) message = data.error
+    } catch {
+      // Not JSON: keep the status text.
+    }
+    if (response.status === 401 && !AUTH_PATHS.has(path)) {
+      csrfToken = null
+      unauthorizedHandler?.()
+    }
+    throw new ApiError(response.status, message)
+  }
+
+  if (response.status === 204 || response.headers.get('Content-Length') === '0') return undefined as T
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+export const api = {
+  health: () => request<Health>('GET', '/api/health'),
+  setupStatus: () => request<{ needed: boolean }>('GET', '/api/setup'),
+  setup: (email: string, password: string) => request<Session>('POST', '/api/setup', { email, password }),
+  login: (email: string, password: string) => request<undefined>('POST', '/api/login', { email, password }),
+  logout: () => request<undefined>('POST', '/api/logout'),
+  session: () => request<Session>('GET', '/api/session'),
+  updateAccount: (body: { current_password: string; email?: string; new_password?: string }) =>
+    request<undefined>('PUT', '/api/account', body),
+
+  overview: () => request<Overview>('GET', '/api/overview'),
+
+  hosts: () => request<Host[]>('GET', '/api/hosts'),
+  host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
+  deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
+
+  jobs: (filters: JobFilters, perPage: number) =>
+    request<Paginated<Job>>('GET', '/api/jobs', undefined, {
+      host: filters.host,
+      type: filters.type,
+      status: filters.status,
+      q: filters.q,
+      page: filters.page,
+      per_page: perPage,
+    }),
+  job: (id: number) => request<JobDetail>('GET', `/api/jobs/${id}`),
+  updateJob: (id: number, body: { grace_minutes?: number | null; muted?: boolean }) =>
+    request<Job>('PATCH', `/api/jobs/${id}`, body),
+  setFullTracking: (id: number, enabled: boolean) =>
+    request<{ state: string }>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
+  jobRuns: (id: number, page: number, perPage: number) =>
+    request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
+  run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
+
+  alerts: (page: number, perPage: number) =>
+    request<Paginated<Alert>>('GET', '/api/alerts', undefined, { page, per_page: perPage }),
+
+  channels: () => request<Channel[]>('GET', '/api/channels'),
+  createChannel: (body: ChannelInput) => request<Channel>('POST', '/api/channels', body),
+  updateChannel: (channel: Channel) => request<Channel>('PUT', `/api/channels/${channel.id}`, channel),
+  deleteChannel: (id: number) => request<undefined>('DELETE', `/api/channels/${id}`),
+  testChannel: (id: number) => request<undefined>('POST', `/api/channels/${id}/test`),
+
+  enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
+  createEnrollmentToken: (body: { name: string; expires_in_hours?: number }) =>
+    request<CreatedEnrollmentToken>('POST', '/api/enrollment-tokens', body),
+  revokeEnrollmentToken: (id: number) => request<undefined>('DELETE', `/api/enrollment-tokens/${id}`),
+
+  settings: () => request<Settings>('GET', '/api/settings'),
+  updateSettings: (body: SettingsInput) => request<Settings>('PUT', '/api/settings', body),
+}
