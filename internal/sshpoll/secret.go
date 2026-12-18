@@ -7,6 +7,7 @@ package sshpoll
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -73,8 +74,9 @@ func NewSealer(key []byte) (*Sealer, error) {
 	s := &Sealer{aead: aead}
 	// The key id tells a value sealed with another key from a damaged
 	// one; it is a hash, from which nothing about the key can be learned.
-	sum := sha256.Sum256(append([]byte("croncrow key id\x00"), key...))
-	copy(s.keyID[:], sum[:4])
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("croncrow key id"))
+	copy(s.keyID[:], mac.Sum(nil)[:4])
 	return s, nil
 }
 
