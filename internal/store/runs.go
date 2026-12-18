@@ -24,6 +24,11 @@ type Run struct {
 	OutputTruncated bool       `json:"output_truncated"`
 	OutputSize      int        `json:"output_size"`
 	Output          *string    `json:"output,omitempty"`
+	// Manual: started by "Run now", not by the schedule.
+	Manual bool `json:"manual"`
+	// FailureReason: why an output assertion failed the run
+	// ("<rule>:<pattern>", see SplitReason), empty otherwise.
+	FailureReason string `json:"-"`
 	// Set by listing queries that join jobs and hosts.
 	Hostname   string `json:"hostname,omitempty"`
 	JobCommand string `json:"job_command,omitempty"`
@@ -33,14 +38,14 @@ type Run struct {
 }
 
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
-	r.duration_ms, r.output_truncated, length(r.output)`
+	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason`
 
 func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var r Run
 	var sched, ended, exit, dur sql.NullInt64
 	var started int64
-	var trunc int
-	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize}
+	var trunc, manual int
+	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err
@@ -48,7 +53,7 @@ func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	r.ScheduledAt, r.EndedAt = timePtr(sched), timePtr(ended)
 	r.StartedAt = time.Unix(started, 0).UTC()
 	r.ExitCode, r.DurationMs = intPtr(exit), int64Ptr(dur)
-	r.OutputTruncated = trunc != 0
+	r.OutputTruncated, r.Manual = trunc != 0, manual != 0
 	return &r, nil
 }
 
@@ -103,6 +108,9 @@ type RunOptions struct {
 	// dropped and the run marked truncated.
 	LimitOutput  bool
 	OutputBudget int
+	// Assert holds the job's output rules: a run that would succeed but
+	// breaks one fails, with the reason stored.
+	Assert *Assertions
 }
 
 // ApplyRunEvent creates or updates the run identified by the agent's run
@@ -193,6 +201,12 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 		truncated = true
 	}
 	status := runStatus(source, endedAt, exitCode)
+	reason := ""
+	if status == StatusSuccess {
+		if reason = opts.Assert.Check(output); reason != "" {
+			status = StatusFailed
+		}
+	}
 	var dur any
 	if endedAt != nil {
 		d := endedAt.Sub(startedAt).Milliseconds()
@@ -208,24 +222,24 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 		exitArg = *exitCode
 	}
 	if created {
-		res, err := tx.ExecContext(ctx, `INSERT INTO runs (job_id, host_id, agent_run_id, source, status, started_at, ended_at, exit_code, duration_ms, output, output_truncated)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			jobID, hostID, ev.RunID, source, status, started, nullTime(endedAt), exitArg, dur, output, b2i(truncated))
+		res, err := tx.ExecContext(ctx, `INSERT INTO runs (job_id, host_id, agent_run_id, source, status, started_at, ended_at, exit_code, duration_ms, output, output_truncated, manual, failure_reason)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			jobID, hostID, ev.RunID, source, status, started, nullTime(endedAt), exitArg, dur, output, b2i(truncated), b2i(ev.Manual), reason)
 		if err != nil {
 			return nil, err
 		}
 		id, _ = res.LastInsertId()
 		// A run that arrives late (spooled while offline) cancels the
 		// missed run recorded for the same slot.
-		if opts.Grace > 0 {
+		if opts.Grace > 0 && !ev.Manual {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE job_id = ? AND status = 'missed' AND scheduled_at BETWEEN ? AND ?`,
 				jobID, started-int64(opts.Grace.Seconds()), started+60); err != nil {
 				return nil, err
 			}
 		}
 	} else {
-		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status = ?, ended_at = ?, exit_code = ?, duration_ms = ?, output = ?, output_truncated = ? WHERE id = ?`,
-			status, nullTime(endedAt), exitArg, dur, output, b2i(truncated), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET status = ?, ended_at = ?, exit_code = ?, duration_ms = ?, output = ?, output_truncated = ?, failure_reason = ? WHERE id = ?`,
+			status, nullTime(endedAt), exitArg, dur, output, b2i(truncated), reason, id); err != nil {
 			return nil, err
 		}
 	}
@@ -262,13 +276,13 @@ func (s *Store) RecordMissed(ctx context.Context, job *Job, scheduled time.Time)
 // after t.
 func (s *Store) HasRunSince(ctx context.Context, jobID int64, t time.Time) (bool, error) {
 	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE job_id = ? AND status != 'missed' AND started_at >= ?`, jobID, t.Unix()).Scan(&n)
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE job_id = ? AND status != 'missed' AND manual = 0 AND started_at >= ?`, jobID, t.Unix()).Scan(&n)
 	return n > 0, err
 }
 
 // RunStartsBetween returns the start times of non-missed runs in [from, to].
 func (s *Store) RunStartsBetween(ctx context.Context, jobID int64, from, to time.Time) ([]time.Time, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT started_at FROM runs WHERE job_id = ? AND status != 'missed' AND started_at BETWEEN ? AND ? ORDER BY started_at`,
+	rows, err := s.DB.QueryContext(ctx, `SELECT started_at FROM runs WHERE job_id = ? AND status != 'missed' AND manual = 0 AND started_at BETWEEN ? AND ? ORDER BY started_at`,
 		jobID, from.Unix(), to.Unix())
 	if err != nil {
 		return nil, err
@@ -402,17 +416,28 @@ func (s *Store) RunCountsSince(ctx context.Context, t time.Time) (map[string]int
 }
 
 // Prune deletes runs and alerts older than before, and jobs removed from
-// their host before that date. Runs still flagged running are deleted too
-// once they are that old (their end was lost), and so is any run dated
-// more than a day in the future (none is stored since run times are
-// capped at the time of receipt, but older databases may hold some). It
-// returns the number of runs deleted.
+// their host before that date. The runs of jobs a retention rule covers
+// keep their own number of days instead. Runs still flagged running are
+// deleted too once they are that old (their end was lost), and so is any
+// run dated more than a day in the future (none is stored since run times
+// are capped at the time of receipt, but older databases may hold some).
+// Resolved incidents go with the alerts. It returns the number of runs
+// deleted.
 func (s *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM runs WHERE started_at < ? OR started_at > ?`, before.Unix(), time.Now().Add(24*time.Hour).Unix())
+	now := time.Now()
+	n, err := s.pruneRuns(ctx, before, now)
 	if err != nil {
-		return 0, err
+		return n, err
 	}
-	n, _ := res.RowsAffected()
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM runs WHERE started_at > ?`, now.Add(24*time.Hour).Unix())
+	if err != nil {
+		return n, err
+	}
+	m, _ := res.RowsAffected()
+	n += m
+	if err := s.PruneIncidents(ctx, before, now); err != nil {
+		return n, err
+	}
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM alerts WHERE created_at < ?`, before.Unix()); err != nil {
 		return n, err
 	}
