@@ -341,7 +341,7 @@ The server is configured with environment variables.
 | `CRONCROW_HEARTBEAT_INTERVAL` | `60` | Seconds between agent heartbeats, sent to agents. |
 | `CRONCROW_OUTPUT_LIMIT_KB` | `256` | Output kept per run. |
 | `CRONCROW_MAX_RUNS_PER_JOB_HOUR` | `240` | Runs of one job that may start in the same clock hour; more are ignored. `0` for no limit. |
-| `CRONCROW_MAX_RUNS_PER_HOST_DAY` | `20000` | New runs one host may create per 24 hours; more are ignored. `0` for no limit. |
+| `CRONCROW_MAX_RUNS_PER_HOST_DAY` | `20000` | New runs one host may create per 24 hours; more are ignored. Runs its local users forward through the inbox may use half of it together and a tenth per user (same shares for the output limit below). `0` for no limit. |
 | `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` | `512` | Output (MB) one host may store per 24 hours; more is dropped. `0` for no limit. |
 | `CRONCROW_ALERT_THROTTLE_MINUTES` | `15` | Window in which a job gets at most one failure or missed-run alert and its recovery; further changes are summed up when it ends. `0` notifies every change. |
 | `CRONCROW_SESSION_DAYS` | `30` | Session lifetime. |

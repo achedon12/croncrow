@@ -53,3 +53,15 @@ re-implemented.
 The server expects TLS to be handled by a reverse proxy. Agents refuse plain
 HTTP unless told otherwise. See [Reverse proxy](./reverse-proxy.md) for working
 Caddy, nginx and Traefik setups.
+
+Set `CRONCROW_TRUSTED_PROXIES` to the address or range the proxy connects from
+(for a proxy in Docker, `172.16.0.0/12`): only then does the server read the
+client's address from `X-Forwarded-For`, which the login limits rely on.
+
+## Limits
+
+Agents cannot store unbounded data: by default a job may start 240 runs per
+hour, a host may create 20000 runs and store 512 MB of output per day, and a
+job sends at most one problem notification per 15 minutes. See
+[Security model](./security.md#limits) for every limit and the variables that
+change them.

@@ -21,6 +21,29 @@ server can change on a host.
 - Every host has **its own API key**, stored hashed on the server. A key only
   gives access to that host's own data.
 
+## Threat model
+
+What Croncrow defends against, and how:
+
+| Who | Could try to | What stops it |
+|---|---|---|
+| Anyone who reaches a fresh server | claim it by creating the admin account | the one-time setup token, printed in the log and written to the data folder only |
+| Anyone on the network | guess the admin password | per-address limits and a per-account exponential backoff; the admin's own browser is never locked out |
+| Anyone on the network | read keys or job output in transit | HTTPS through the reverse proxy; agents refuse `http://` unless told otherwise, and never follow redirects |
+| A client behind your proxy | spoof its address to dodge limits | `X-Forwarded-*` only read from `CRONCROW_TRUSTED_PROXIES` |
+| Someone who reads a process list or shell history | steal an enrollment token | the token travels in the environment, registers one host and expires after an hour by default |
+| Whoever controls the download path | serve a modified agent | https-only download, mandatory `checksums.txt`, signed build provenance to check |
+| A compromised or malicious agent (a host's key) | rewrite another host's or job's runs, flood the server, fill its disk, spam notifications, inject text into the interface | runs scoped to their host and job, time window checks, per-job and per-host volume limits, notification throttling and a fair bounded queue, cleaned strings |
+| A local user on a monitored host | forge runs of root's jobs, starve the monitoring, make the root agent delete or overwrite files | per-user inbox directories checked with `fstat` and handled through directory descriptors, results only for that user's own tracked jobs, per-user shares and caps, separate limits for unauthenticated syslog lines |
+| A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
+| A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
+
+Out of scope: someone who is root on a monitored host (they own the agent and its
+key), and someone who controls the server or its data folder (they see every
+job, its command line and output, and can turn full tracking on where it is
+allowed). Set `allow_crontab_edits: false` on hosts where the server must never
+change anything.
+
 ## Agents and the server
 
 ```txt
@@ -213,6 +236,41 @@ hashed keys, every job definition (including its full command line), the run
 history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
+
+## Limits
+
+Every limit that protects the server and the agents, and how to change it:
+
+| Limit | Default | Setting |
+|---|---|---|
+| Output kept per run | 256 KB | `CRONCROW_OUTPUT_LIMIT_KB` |
+| Runs one job may start per clock hour | 240 | `CRONCROW_MAX_RUNS_PER_JOB_HOUR` (`0`: none) |
+| New runs one host may create per 24 hours | 20000 | `CRONCROW_MAX_RUNS_PER_HOST_DAY` (`0`: none) |
+| Output one host may store per 24 hours | 512 MB | `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` (`0`: none) |
+| Share of those two a host's local users (inbox) may use | half in all, a tenth per user (at most 64 users tracked per host) | fixed |
+| Accepted run start times | from the retention period ago to 1 day ahead; an end never before its start, never in the future | fixed |
+| Problem notifications per job | one per 15 minutes, then a "flapping" summary | `CRONCROW_ALERT_THROTTLE_MINUTES` (`0`: every change) |
+| Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
+| Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
+| Agent registrations | 20 per 15 minutes per address | fixed |
+| Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
+| Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
+| Instructions per heartbeat | 20 | fixed |
+| Inbox, per local user and cycle | 20 files, 100 runs; runs from the last 24 hours to 5 minutes ahead; 1000 results kept | fixed |
+| Agent log reading per cycle | 10 chunks of 2000 entries; lines over 64 KB skipped | fixed |
+| Agent tracker | 1000 trusted and 200 untrusted open runs, 16 MB of pending output, 600 trusted and 60 untrusted starts per job and chunk | fixed |
+| Agent requests | 200 runs and 2 MB (encoded) each | fixed |
+| Agent offline spool | 10000 batches, 256 MB, 8 MB per file | fixed |
+| Crontab backups | the 10 newest per crontab | fixed |
+
+Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
+`CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
+are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
+`CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
+`CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK` and `CRONCROW_NOTIFY_BLOCK_PRIVATE`. On the
+agent side: `CRONCROW_TOKEN` (or `--token-file`) for `register`. The full list
+is in the [reference](./api.md#configuration).
 
 ## Reporting a vulnerability
 
