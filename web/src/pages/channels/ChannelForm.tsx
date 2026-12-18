@@ -4,13 +4,14 @@ import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useSettings } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
-import type { AlertEvent, Channel, ChannelInput, ChannelType } from '../../lib/types'
+import type { Channel, ChannelEvent, ChannelInput, ChannelType } from '../../lib/types'
 import { Dialog } from '../../components/ui/Dialog'
 import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form'
 import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
-import { ALERT_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, isHttpUrl } from '../../lib/channels'
+import { CHANNEL_EVENTS, CHANNEL_TYPES, CONFIG_FIELDS, SECRET_MASK, WEBHOOK_BODY_KEYS, isHttpUrl } from '../../lib/channels'
+import { WebhookBodyFields } from './WebhookBodyFields'
 
 interface ChannelFormProps {
   open: boolean
@@ -28,7 +29,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
   const [type, setType] = useState<ChannelType>(channel?.type ?? 'email')
   const [name, setName] = useState(channel?.name ?? '')
   const [config, setConfig] = useState<Record<string, string>>(channel?.config ?? {})
-  const [events, setEvents] = useState<AlertEvent[]>(channel?.events ?? ['failure', 'missed', 'host_offline'])
+  const [events, setEvents] = useState<ChannelEvent[]>(channel?.events ?? ['failure', 'missed', 'host_offline'])
   const [enabled, setEnabled] = useState(channel?.enabled ?? true)
   const [errors, setErrors] = useState<Errors>({})
   const settings = useSettings()
@@ -69,6 +70,12 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       // A masked URL left as it was is not sent: the server keeps the stored one.
       if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
+    }
+    if (type === 'webhook') {
+      for (const key of WEBHOOK_BODY_KEYS) {
+        const value = (config[key] ?? '').trim()
+        if (value) cleanConfig[key] = value
+      }
     }
     save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled })
   }
@@ -156,10 +163,19 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
           )
         })}
 
+        {type === 'webhook' ? (
+          <WebhookBodyFields
+            config={config}
+            onChange={(key, value) => setConfig((c) => ({ ...c, [key]: value }))}
+            events={events}
+            errors={errors}
+          />
+        ) : null}
+
         <fieldset>
           <legend className="text-13 font-medium text-fg">{t('channels.events')}</legend>
           <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
-            {ALERT_EVENTS.map((value, index) => (
+            {CHANNEL_EVENTS.map((value, index) => (
               <Checkbox
                 key={value}
                 name={index === 0 ? 'events' : undefined}
@@ -171,6 +187,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
               />
             ))}
           </div>
+          {events.includes('digest') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.digestHelp')}</p> : null}
           {errors.events ? <p className="mt-1.5 text-[0.8125rem] font-medium text-danger">{errors.events}</p> : null}
         </fieldset>
 

@@ -497,7 +497,7 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
 }
 
 export const INITIAL_CHANNELS: Channel[] = [
-  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline'], enabled: true },
+  { id: 1, type: 'email', name: 'Ops team', config: { to: 'ops@example.com' }, events: ['failure', 'missed', 'host_offline', 'digest'], enabled: true },
   { id: 2, type: 'discord', name: '#infra-alerts', config: { url: 'https://discord.com/api/webhooks/1311/x8Jd2QmZp4' }, events: ['failure', 'missed', 'host_offline', 'recovered'], enabled: true },
   { id: 3, type: 'ntfy', name: 'Phone', config: { url: 'https://ntfy.sh', topic: 'acme-croncrow', token: '••••' }, events: ['host_offline'], enabled: false },
 ]
@@ -510,7 +510,7 @@ export function initialTokens(now: Date): EnrollmentToken[] {
   ]
 }
 
-export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0 }
+export const INITIAL_SETTINGS: Settings = { retention_days: 30, default_grace_minutes: 5, public_url: 'https://croncrow.example.com', smtp_configured: true, slow_factor: 0, digest_weekday: 1, digest_hour: 8, digest_timezone: 'UTC', digest_last_sent_at: null }
 
 /** The setup token of the demo; a real server prints its own in the log at first start. */
 export const DEMO_SETUP_TOKEN = 'cc-setup-demo-4f7a9c'

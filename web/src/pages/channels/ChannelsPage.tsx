@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
+import { CalendarRange, CircleAlert, Pencil, Plus, Send, Trash2, TriangleAlert } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useChannels, useSettings } from '../../lib/queries'
@@ -88,7 +88,7 @@ function ChannelCard({
           <p className="text-xs text-fg-3">{t('channels.events')}</p>
           <ul className="mt-1.5 flex flex-wrap gap-1.5" aria-label={t('channels.events')}>
             {channel.events.map((event) => {
-              const { icon: EventIcon } = ALERT_KIND[event]
+              const EventIcon = event === 'digest' ? CalendarRange : ALERT_KIND[event].icon
               return (
                 <li key={event} className="inline-flex items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-xs text-fg-2">
                   <EventIcon className="size-3 text-fg-3" aria-hidden="true" />

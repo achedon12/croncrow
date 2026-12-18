@@ -203,12 +203,15 @@ export interface Alert {
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
+/** What a channel can receive: alerts, and the weekly digest (opt-in). */
+export type ChannelEvent = AlertEvent | 'digest'
+
 export interface Channel {
   id: number
   type: ChannelType
   name: string
   config: Record<string, string>
-  events: AlertEvent[]
+  events: ChannelEvent[]
   enabled: boolean
   created_at?: string
   last_sent_at?: string | null
@@ -245,9 +248,36 @@ export interface Settings {
   smtp_configured?: boolean
   /** Default factor of unusually slow runs; 0: off. */
   slow_factor?: number
+  /** Weekly digest: day (0 is Sunday), hour and IANA time zone. */
+  digest_weekday?: number
+  digest_hour?: number
+  digest_timezone?: string
+  /** Read only: when the digest is sent next, and when it last was. */
+  digest_next_at?: string
+  digest_last_sent_at?: string | null
 }
 
-export type SettingsInput = Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url'> & { slow_factor?: number }
+export type SettingsInput = Partial<
+  Pick<Settings, 'retention_days' | 'default_grace_minutes' | 'public_url' | 'slow_factor' | 'digest_weekday' | 'digest_hour' | 'digest_timezone'>
+>
+
+/** POST /api/channels/preview */
+export interface TemplatePreviewInput {
+  template: string
+  content_type?: string
+  event?: ChannelEvent | 'test'
+}
+
+export interface TemplatePreview {
+  body: string
+  content_type: string
+}
+
+/** POST /api/digest/send */
+export interface DigestSendResult {
+  sent: number
+  failed: { id: number; name: string; error: string }[]
+}
 
 export type SilenceScope = 'all' | 'host' | 'job'
 

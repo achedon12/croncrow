@@ -21,6 +21,7 @@ import { LanguagePicker, ModePicker, ThemePicker } from '../../components/layout
 import { GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limits'
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
+import { DigestPanel } from './DigestPanel'
 import { StatsPanel } from './StatsPanel'
 import { UsersPanel } from './UsersPanel'
 
@@ -332,6 +333,7 @@ export function SettingsPage() {
             ) : (
               <div className="space-y-5">
                 <ServerForm settings={settings.data} />
+                <DigestPanel settings={settings.data} />
                 <StatsPanel />
               </div>
             )
