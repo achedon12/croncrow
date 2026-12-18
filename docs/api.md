@@ -144,7 +144,8 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
   "jobs": {"total": 37, "ok": 31, "failing": 2, "missed": 1, "running": 0, "unknown": 3},
   "recent_failures": [Run & {"job": JobRef}],
   "missed": [JobRef],
-  "offline_hosts": [Host]
+  "offline_hosts": [Host],
+  "incidents": {"open": 1, "acknowledged": 0}
 }
 ```
 
@@ -178,8 +179,9 @@ reruns the installer on the host to upgrade it. `tags` lists the host's
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
+| POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
@@ -247,11 +249,50 @@ means in a crontab.
 }
 ```
 
-`scheduled_at` is set on `missed` runs (the slot that was missed).
+`scheduled_at` is set on `missed` runs (the slot that was missed). `manual`
+is `true` for a run started with [run now](#run-now) (manual runs count in
+no report, uptime bar nor missed-run check). `failure_reason` is `null`, or
+`{"rule":"missing"|"matched","pattern":"…"}` when an
+[output assertion](#output-assertions) failed the run.
 
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
+
+Jobs also carry `runnable` (an admin may start it now: a crontab line,
+anacron job, run-parts script or timer, on a host whose agent allows it),
+`output_success_pattern` and `output_failure_pattern` (`""` when unset), and
+on `GET /api/jobs/{id}` only `run_now` (the latest run-now request of the
+last 10 minutes: `{"id","requested_at","requested_by","delivered_at","done_at","state":"pending"|"started"|"failed","error"}`,
+left out without one) and `active_incident` (`{"id","status"}` of the job's
+open or acknowledged [incident](#incidents), left out without one). Hosts
+carry `allow_run_now`.
+
+#### Run now
+
+`POST /api/jobs/{id}/run` (admins only; API tokens and viewers get `403`)
+queues an instruction the agent picks up with its next heartbeat. The agent
+looks the job up by its key among the jobs it found itself (the server sends
+nothing else), then runs it as the job's user with the crontab's shell and
+variables, outside its own sandbox (`systemd-run` on systemd hosts), its
+output captured like full tracking, and reports a run with `"manual": true`.
+Timers are started with `systemctl start` and show up as usual. Answers:
+`409` when the job type cannot be started, the job is gone, the host is
+offline, its agent does not allow it (`allow_run_now: false`, the default) or
+a request for the job is still pending; `429` with `Retry-After` past 10
+requests in a row (then 1 every 30 seconds) per admin. An instruction not
+delivered within 10 minutes expires. Every request is in the
+[audit log](#audit-log).
+
+#### Output assertions
+
+`output_success_pattern` (the output must match it) and
+`output_failure_pattern` (the run fails when the output matches it) are RE2
+regular expressions of at most 512 characters, checked against the captured
+output of each finished run (so only runs with output: full tracking,
+journal, Kubernetes, Ofelia, push checks with a body). A successful run that
+breaks one becomes `failed`, with its `failure_reason`. Invalid patterns get
+`400` with the parser's message.
 
 ### Schedule hints
 
@@ -619,18 +660,212 @@ curl -fsSL '<base>/install.sh' | CRONCROW_TOKEN='<token>' sudo --preserve-env=CR
 (with ` --insecure` appended when the base URL is `http://`). `<base>` is the
 public URL setting, or the request's origin.
 
+### Incidents
+
+Consecutive failures and missed runs of a job make one incident: it opens
+with the first problem, counts the next ones, and is resolved by the next
+successful run (`recovered` in its timeline) or by an admin.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/incidents?status=&q=&tag=&host=&job=&page=&per_page=` | | paginated `Incident`, newest first |
+| GET | `/api/incidents/{id}` | | `Incident` with `events` |
+| POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
+| POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
+| POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: the new event |
+
+`status`: `active` (open or acknowledged), `open`, `acknowledged`,
+`resolved`. `q` searches the title, the job and the host.
+
+```json
+{
+  "id": 7, "job_id": 12, "host_id": 3, "hostname": "db-1", "job_label": "backup", "job_type": "cron", "push": false,
+  "kind": "failure" | "missed", "status": "open" | "acknowledged" | "resolved", "title": "backup on db-1",
+  "failures": 3, "missed": 0, "opened_at": "…", "last_event_at": "…",
+  "acknowledged_at": "…" | null, "acknowledged_by": {"kind": "user" | "link", "name": "ana@example.com"} | null,
+  "resolved_at": "…" | null, "resolved_by": {"kind": "user", "name": "…"} | null, "tags": ["prod"],
+  "events": [{"id": 1, "at": "…", "kind": "opened", "run_id": 981, "actor": null, "text": ""}]
+}
+```
+
+Event kinds: `opened`, `failure`, `missed`, `acknowledged`, `note`,
+`escalated` (text: the channel and the rule), `resolved`, `recovered`. The
+timeline keeps the latest 200 events. Alerts carry `incident_id`, and their
+notifications the incident's address and, for failures and missed runs, a
+single-use acknowledgement link.
+
+#### Acknowledgement links
+
+`GET /ack/{token}` shows the incident (job, host, counts) and a button;
+`POST /ack/{token}` (same origin only) acknowledges it. A link is made per
+channel and notification, works once, for 12 hours, and only acknowledges
+that incident: it signs nobody in. Only its SHA-256 hash is stored. The
+audit log records `incident.acknowledge` by `link:<channel>`. Limited to 20
+requests then 1 every 5 seconds per address. Links are only sent when a
+public URL is set.
+
+### Escalation
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/escalations` | | `[EscalationRule]` |
+| POST | `/api/escalations` | `EscalationRule` without `id` | admin: `201` `EscalationRule` (at most 100 rules) |
+| PUT | `/api/escalations/{id}` | `EscalationRule` | admin: `EscalationRule` |
+| DELETE | `/api/escalations/{id}` | | admin: `204` |
+
+```json
+{"id": 1, "name": "Page on-call", "match": "all" | "channel" | "tag", "channel_id": 2 | null, "tag": "prod",
+ "after_minutes": 30, "target_channel_id": 5, "enabled": true, "created_at": "…"}
+```
+
+A rule covers every incident (`all`), those a channel is notified of
+(`channel`: its events and tag filter), or those of jobs carrying a tag
+(`tag`). When an incident it covers is still `open` (not acknowledged)
+`after_minutes` (1 to 1440) after it opened, its message goes to
+`target_channel_id` too, once per rule and incident, and the timeline says
+so. Muted and silenced jobs are not escalated.
+
+### Reliability reports
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/reports?days=7\|30\|90&tag=&host=` | `Report` |
+| GET | `/api/reports.csv?days=&tag=&host=&group=jobs\|hosts\|tags` | the same as CSV |
+
+```json
+{
+  "days": 30, "from": "…", "to": "…", "retention_days": 30,
+  "totals": Counts,
+  "jobs": [{"job_id": 12, "host_id": 3, "hostname": "db-1", "label": "backup", "type": "cron", "push": false,
+            "removed": false, "tags": ["prod"], …Counts, "median_ms": 1200, "p95_ms": 4100, "max_ms": 9000}],
+  "hosts": [{"key": "db-1", "host_id": 3, "jobs": 4, …Counts}],
+  "tags": [{"key": "prod", "jobs": 9, …Counts}],
+  "slowest": [Job report], "most_failing": [Job report]
+}
+```
+
+`Counts` is `{"runs","success","failed","missed","unknown","success_rate","on_time_rate"}`:
+`success_rate` is the successes among the successful, failed and missed
+runs, `on_time_rate` the started runs among the started and missed ones (both
+from 0 to 1, `null` without data). Manual runs are left out. Durations come
+from the latest 1000 finished runs of the period. `slowest` (by p95) and
+`most_failing` (by failures and missed runs) hold 10 jobs at most. Reports
+cannot reach further back than the [retention](#storage-and-retention).
+CSV cells starting with `= + - @` are prefixed with `'`.
+
+### Audit log
+
+`GET /api/audit?q=&action=&user=&from=&to=&page=&per_page=` (admins only):
+paginated, newest first:
+
+```json
+{"id": 1, "at": "…", "user_id": 1, "actor": "ana@example.com", "action": "channel.update",
+ "target_type": "channel", "target_id": 2, "target": "Ops Slack", "details": "events: failure, missed", "ip": "203.0.113.7"}
+```
+
+Every change made through the API is recorded when it succeeds: accounts,
+roles, hosts, jobs (settings, full tracking, run now, badges, assertions),
+channels and their tests, enrollment and API tokens, push checks, silences,
+settings, incidents, escalation and retention rules, status pages, backups
+(made, downloaded, deleted), the manual cleanup. `action` filters by prefix
+when it ends with `.` (`channel.`), exactly otherwise; `from` and `to` are
+RFC 3339 times; `q` searches the actor, target and details. No secret is
+written (channel settings, tokens and passwords never appear). Entries are
+kept `audit_retention_days` (365 by default).
+
+### Search
+
+`GET /api/search?q=&scope=all|jobs|hosts|tags|output&limit=` (signed-in
+users; not API tokens, as for run output):
+
+```json
+{"query": "disk full", "jobs": [JobRef], "hosts": [{"id","hostname","status","tags"}],
+ "tags": [{"tag","jobs","hosts"}], "runs": [{"run_id","job": JobRef,"started_at","status","snippet"}]}
+```
+
+At most 10 jobs, hosts and tags, and `limit` runs (20 by default, 50 at
+most), newest first. Output is searched in a full-text index of the first
+64 KB of each run's output: words, a trailing word of 4 letters or more
+matching as a prefix. The snippet marks the matched words between the
+characters U+0002 and U+0003. `q` is 200 characters at most; 30 output
+searches then 1 per second per account.
+
+### Storage and retention
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/storage` | | `Storage` |
+| POST | `/api/storage/clean` | `{"vacuum": false}` | admin: `{"deleted_runs": 120, "vacuumed": false}`; `409` while another runs |
+| POST | `/api/retention-rules` | `{"scope":"job","job_id":12,"days":365}` or `{"scope":"tag","tag":"prod","days":90}` | admin: `201` the rule (replaces the job's or tag's rule; at most 500) |
+| DELETE | `/api/retention-rules/{id}` | | admin: `204` |
+
+`Storage`: `database_bytes`, `free_bytes` (reusable pages), `wal_bytes`,
+`backups` and `backups_bytes`, `runs`, `output_bytes`, `oldest_run_at`,
+`alerts`, `oldest_alert_at`, `incidents`, `audit_entries`,
+`oldest_audit_at`, `retention_days` (the global one), `hosts` (per host:
+`host_id`, `hostname`, `runs`, `output_bytes`, `oldest_run_at`), `jobs` (the
+50 jobs with the most output, same fields plus `job_id` and `label`) and
+`rules` (`id`, `scope`, `job_id`, `job` (JobRef), `tag`, `days`,
+`created_at`).
+
+A job's runs are kept for its own rule's days, else the longest of its tags'
+rules, else the global retention. The cleanup runs every hour; `clean`
+runs it now, then checkpoints the write-ahead log, or with `vacuum: true`
+rebuilds the database file to give the space back (it locks the database
+while it runs).
+
+### Backups
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/backups` | admin: `[{"name":"croncrow-20261218-030000.db","size":1048576,"created_at":"…"}]`, newest first |
+| POST | `/api/backups` | admin: `201` the new backup; `409` while one is being made |
+| GET | `/api/backups/{name}` | admin: the file (`application/vnd.sqlite3`), recorded in the audit log |
+| DELETE | `/api/backups/{name}` | admin: `204` |
+
+Backups are consistent copies of the live database (`VACUUM INTO`) in
+`<data dir>/backups`, mode `0600`. They hold everything, secrets included:
+keep them as safe as the data directory. Scheduled every
+`backup_interval_hours` (`0`: off), keeping the `backup_keep` newest ones.
+See [restoring a backup](./backups.md).
+
+### Status pages
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/status-pages` | | `[StatusPage]` |
+| POST | `/api/status-pages` | `{"title","items":[{"kind":"job","job_id":12,"label":"Nightly backup"},{"kind":"tag","tag":"web","label":"Website jobs"}]}` | admin: `201` `StatusPage` (at most 50 pages of 50 items) |
+| PUT | `/api/status-pages/{id}` | the same | admin: `StatusPage` |
+| POST | `/api/status-pages/{id}/rotate` | | admin: `StatusPage` with a new address; the old one stops working |
+| DELETE | `/api/status-pages/{id}` | | admin: `204` |
+
+`StatusPage`: `id`, `public_id`, `path` (`/status/<public_id>`), `url` (with
+the public URL, when set), `title`, `items`, `created_at`, `updated_at`.
+
+`GET /status/{public_id}` is public: a server-rendered page, without
+script, showing the title and, for each item, its label, its state
+(running, failing, missed a run, no data; a tag shows the worst of its jobs)
+and one bar per day for the last 30 days with that day's outcome, nothing
+else (no host, command, output nor schedule). It has its own
+`Content-Security-Policy` (`default-src 'none'`, a nonce for its style
+sheet), sends no referrer, is cached 60 seconds, and is limited to 60
+requests then 1 per second per address. Unknown addresses get `404`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
 `{"retention_days":30,"default_grace_minutes":5,"public_url":"https://croncrow.example.com","slow_factor":0,
-"digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC"}`.
+"digest_weekday":1,"digest_hour":8,"digest_timezone":"UTC","audit_retention_days":365,
+"backup_interval_hours":24,"backup_keep":3}`.
 `slow_factor` is the default factor of unusually slow runs (`0`: off, the
 default; or 1.5 to 100). The weekly digest is sent on `digest_weekday` (`0`
 Sunday to `6` Saturday; Monday by default) at `digest_hour` (0 to 23; 8 by
 default) in `digest_timezone` (an IANA zone; UTC by default).
 Fields left out of `PUT` are unchanged. `GET` also returns `smtp_configured`,
-`digest_next_at` and `digest_last_sent_at` (`null` before the first one), read
-only. Defaults come from the environment (see Configuration);
+`digest_next_at` and `digest_last_sent_at` (`null` before the first one),
+`backup_last_at`, `backup_next_at` (`null` when off) and `backup_error`, read
+only. `audit_retention_days`: 1 to 3650. `backup_interval_hours`: 0 (off) to
+168. `backup_keep`: 1 to 100. Defaults come from the environment (see Configuration);
 `public_url` is used in install commands and alert links, otherwise the
 request's own address is used.
 
@@ -649,7 +884,8 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
-"log_source","allow_crontab_edits"}`.
+"log_source","allow_crontab_edits"}`, and since 0.4.0 `allow_run_now` (left
+out when false).
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
@@ -706,6 +942,12 @@ is the same as the newest one), and reports the result. A heartbeat response
 carries at most 20 instructions, oldest first, and the agent carries out at most
 20 per heartbeat; the rest come with the next ones. Instructions delivered
 without a result are sent again after 10 minutes.
+
+Since 0.4.0, `{"id","type":"run_now","job_key"}` starts a job (see
+[run now](#run-now)); it is only sent to hosts reporting `allow_run_now`,
+never sent again, and expires after 10 minutes. Its result says whether the
+job started; the run itself comes as a `RunEvent` with `"manual": true` (left
+out otherwise). Older agents never report `allow_run_now`, so never get one.
 
 A host is offline after three heartbeat intervals without a heartbeat.
 
@@ -764,6 +1006,9 @@ The server is configured with environment variables.
 | `CRONCROW_PUBLIC_URL` | | Public URL, e.g. `https://croncrow.example.com`. Default for the `public_url` setting (install commands, alert links). Letters, digits and `. - _ ~ : / %` only (also for the setting). |
 | `CRONCROW_RETENTION_DAYS` | `30` | Default number of days runs and alerts are kept (setting `retention_days`). |
 | `CRONCROW_DEFAULT_GRACE_MINUTES` | `5` | Default grace period before a run is missed (setting `default_grace_minutes`). |
+| `CRONCROW_AUDIT_RETENTION_DAYS` | `365` | Default number of days the [audit log](#audit-log) is kept (setting `audit_retention_days`, 1 to 3650). |
+| `CRONCROW_BACKUP_INTERVAL_HOURS` | `24` | Default hours between [backups](./backups.md) of the database (setting `backup_interval_hours`, 0 to 168; `0` turns them off). |
+| `CRONCROW_BACKUP_KEEP` | `3` | Default number of backups kept (setting `backup_keep`, 1 to 100). |
 | `CRONCROW_HEARTBEAT_INTERVAL` | `60` | Seconds between agent heartbeats, sent to agents. |
 | `CRONCROW_OUTPUT_LIMIT_KB` | `256` | Output kept per run. |
 | `CRONCROW_MAX_RUNS_PER_JOB_HOUR` | `240` | Runs of one job that may start in the same clock hour; more are ignored. `0` for no limit. |
@@ -808,6 +1053,7 @@ The server is configured with environment variables.
 | `api_key` | | Key returned at registration. |
 | `interval` | `60s` | Heartbeat interval (the server's value wins). |
 | `allow_crontab_edits` | `true` | Lets the server switch full tracking on and off for a cron line. `false` keeps every crontab untouched. |
+| `allow_run_now` | `false` | Lets admins start a job now from Croncrow ([run now](./agent.md#run-now)). The agent must run as root. |
 | `insecure` | `false` | Allow a plain `http://` server URL. |
 | `state_dir` | `/var/lib/croncrow` | Journal cursor, spools and crontab backups. |
 | `hostname` | system hostname | Name reported to the server. |
@@ -816,4 +1062,5 @@ Agent commands: `croncrow-agent daemon`, `register --server URL
 [--token-file PATH|-] [--insecure] [--no-crontab-edits] [--hostname NAME]` (the
 token comes from `CRONCROW_TOKEN`, `--token-file`, `-` for standard input, or
 `--token TOKEN`, which other local users can read in the process list), `run --job KEY -- CMD...`,
-`discover` (prints the jobs found, as JSON) and `version`.
+`discover` (prints the jobs found, as JSON) and `version`. `run-now --spec PATH`
+is what the agent itself starts for [run now](./agent.md#run-now).

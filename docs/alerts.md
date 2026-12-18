@@ -148,6 +148,10 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.duration_ms` | The run's duration in milliseconds, or null |
 | `.duration` | The same, readable: `1m35s` (empty without one) |
 | `.digest` | The [weekly digest](#weekly-digest)'s figures, null for other events |
+| `.incident_id` | The [incident](./incidents) a failure or a missed run belongs to, or null |
+| `.incident_url` | The incident's page (empty when no public URL is set) |
+| `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
+| `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
 `silenced`, and three lists: `top_failing` (`job_id`, `job_label`, `host`,
