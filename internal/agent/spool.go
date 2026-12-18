@@ -36,6 +36,9 @@ type Spool struct {
 type SpoolFile struct {
 	Path    string
 	ModTime time.Time
+	// UID owns the entry when it was listed (lstat). Read checks the owner
+	// again on the open file; this one only groups files by writer.
+	UID uint32
 }
 
 const spoolExt = ".json"
@@ -93,7 +96,11 @@ func (s *Spool) Files() ([]SpoolFile, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime()})
+		f := SpoolFile{Path: filepath.Join(s.Dir, e.Name()), ModTime: info.ModTime()}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			f.UID = st.Uid
+		}
+		out = append(out, f)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if !out[i].ModTime.Equal(out[j].ModTime) {

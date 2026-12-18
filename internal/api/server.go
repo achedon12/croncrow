@@ -34,6 +34,7 @@ type Server struct {
 
 	loginLimiter    *auth.Limiter
 	registerLimiter *auth.Limiter
+	budgets         budgets
 }
 
 // New returns a server.

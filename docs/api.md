@@ -132,6 +132,16 @@ changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
 
+A job that keeps changing state is throttled: within
+`CRONCROW_ALERT_THROTTLE_MINUTES` (15 by default) of a failure or missed-run
+alert, a job gets that alert and the recovery that follows it, and nothing
+more. Further changes are neither recorded nor notified one by one; when the
+window ends, one summary alert ("… is flapping on …") says how many changes
+there were and the state the job is in, with the kind of that state
+(`failure`, `missed` or `recovered`). Notifications are sent by a small pool of
+workers from a bounded queue; when the queue is full, a notification is dropped
+and logged.
+
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"ntfy","name",
 "config":{…},"events":["failure","missed","host_offline","recovered"],"enabled"}`.
 `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
@@ -206,6 +216,13 @@ unknown job keys are ignored, and so are events dated more than 24 hours in the
 future, older than the retention, or ending before they start. Times later than
 the moment the server receives the event are stored as that moment.
 
+Volume limits keep one host from filling the server's disk: a job keeps at most
+`CRONCROW_MAX_RUNS_PER_JOB_HOUR` runs starting in the same clock hour, a host
+creates at most `CRONCROW_MAX_RUNS_PER_HOST_DAY` runs per 24 hours, and stores
+at most `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` of output per 24 hours (output
+beyond it is dropped and the run marked `output_truncated`). Runs over a limit
+are counted in `ignored`; updates of runs that already exist still apply.
+
 `Instruction`: `{"id","type":"full_tracking","job_key","enabled"}`. The agent
 applies it only when `allow_crontab_edits` is true, edits only the matching
 line (keys recomputed locally), keeps a timestamped backup of the file in
@@ -231,7 +248,11 @@ A host is offline after three heartbeat intervals without a heartbeat.
   their result in `/var/lib/croncrow/inbox` (sticky, write-only); the daemon
   forwards it only if the file's owner is the job's user, and only run ids in
   the wrapper's own format (`w-` and 24 hex digits): the run ids of journal and
-  syslog runs can be computed by anyone who reads the logs.
+  syslog runs can be computed by anyone who reads the logs. A file not owned by
+  root may only report fully tracked jobs. Each local user gets a share of every
+  cycle (20 files and 100 runs), runs that started more than 24 hours ago or
+  are dated more than 5 minutes ahead are dropped, and a user's files beyond
+  the 1000 most recent are deleted.
 
 Missed runs: a cron slot is missed when no run starts between one minute before
 it and the grace period after it; a timer is missed when its reported next
@@ -252,6 +273,10 @@ The server is configured with environment variables.
 | `CRONCROW_DEFAULT_GRACE_MINUTES` | `5` | Default grace period before a run is missed (setting `default_grace_minutes`). |
 | `CRONCROW_HEARTBEAT_INTERVAL` | `60` | Seconds between agent heartbeats, sent to agents. |
 | `CRONCROW_OUTPUT_LIMIT_KB` | `256` | Output kept per run. |
+| `CRONCROW_MAX_RUNS_PER_JOB_HOUR` | `240` | Runs of one job that may start in the same clock hour; more are ignored. `0` for no limit. |
+| `CRONCROW_MAX_RUNS_PER_HOST_DAY` | `20000` | New runs one host may create per 24 hours; more are ignored. `0` for no limit. |
+| `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` | `512` | Output (MB) one host may store per 24 hours; more is dropped. `0` for no limit. |
+| `CRONCROW_ALERT_THROTTLE_MINUTES` | `15` | Window in which a job gets at most one failure or missed-run alert and its recovery; further changes are summed up when it ends. `0` notifies every change. |
 | `CRONCROW_SESSION_DAYS` | `30` | Session lifetime. |
 | `CRONCROW_SECURE_COOKIES` | `auto` | `auto` (Secure when the request is HTTPS), `true` or `false`. |
 | `CRONCROW_TRUST_PROXY` | `false` | Trust `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` (set it behind a reverse proxy). |

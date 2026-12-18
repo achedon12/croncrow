@@ -65,8 +65,35 @@ type Monitor struct {
 	Now func() time.Time
 	// Sync makes notification delivery synchronous (tests).
 	Sync bool
+	// Throttle is the window during which a job gets at most one problem
+	// notification (failure or missed run) and the recovery that follows
+	// it. State changes beyond that are not notified one by one: when the
+	// window ends, one summary says how often the job flapped and where it
+	// stands. 0 notifies every change.
+	Throttle time.Duration
+	// Workers deliver notifications from a queue of QueueSize messages
+	// (defaults 4 and 256). When the queue is full, messages are dropped
+	// and logged rather than piling up.
+	Workers   int
+	QueueSize int
 
-	wg sync.WaitGroup
+	wg        sync.WaitGroup
+	startOnce sync.Once
+	queue     chan delivery
+	mu        sync.Mutex
+	flaps     map[int64]*flapState
+}
+
+type delivery struct {
+	channel store.Channel
+	msg     notify.Message
+}
+
+// flapState tracks a job's notifications during a throttle window.
+type flapState struct {
+	until      time.Time // end of the window
+	last       string    // kind of the last notified alert
+	suppressed int       // state changes not notified in the window
 }
 
 func (m *Monitor) now() time.Time {
@@ -105,6 +132,7 @@ func (m *Monitor) Run(ctx context.Context) {
 	for {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
+		m.FlushThrottled(ctx)
 		if time.Since(lastPrune) > time.Hour {
 			m.Prune(ctx)
 			lastPrune = time.Now()
@@ -168,24 +196,128 @@ func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
 		if !c.Enabled || !c.Wants(msg.Type) {
 			continue
 		}
-		send := func() {
-			sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			err := m.Sender.Send(sctx, &c, msg)
-			if err != nil {
-				m.log().Warn("notification failed", "channel", c.Name, "err", err)
-			}
-			_ = m.Store.ChannelDelivered(sctx, c.ID, err)
-		}
+		d := delivery{channel: c, msg: msg}
 		if m.Sync {
-			send()
+			m.deliver(d)
 			continue
 		}
+		m.startWorkers()
 		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
-			send()
-		}()
+		select {
+		case m.queue <- d:
+		default:
+			m.wg.Done()
+			m.log().Warn("notification queue full: notification dropped", "channel", c.Name, "title", msg.Title)
+		}
+	}
+}
+
+func (m *Monitor) startWorkers() {
+	m.startOnce.Do(func() {
+		workers, size := m.Workers, m.QueueSize
+		if workers <= 0 {
+			workers = 4
+		}
+		if size <= 0 {
+			size = 256
+		}
+		m.queue = make(chan delivery, size)
+		for range workers {
+			go func() {
+				for d := range m.queue {
+					m.deliver(d)
+					m.wg.Done()
+				}
+			}()
+		}
+	})
+}
+
+func (m *Monitor) deliver(d delivery) {
+	sctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := m.Sender.Send(sctx, &d.channel, d.msg)
+	if err != nil {
+		m.log().Warn("notification failed", "channel", d.channel.Name, "err", err)
+	}
+	_ = m.Store.ChannelDelivered(sctx, d.channel.ID, err)
+}
+
+// raiseJob raises a job alert, within the throttle: see Monitor.Throttle.
+func (m *Monitor) raiseJob(ctx context.Context, j *store.Job, a *store.Alert) {
+	if m.Throttle > 0 {
+		now := m.now()
+		m.mu.Lock()
+		if m.flaps == nil {
+			m.flaps = map[int64]*flapState{}
+		}
+		st := m.flaps[j.ID]
+		if st != nil && !now.Before(st.until) {
+			st = nil // the window is over; FlushThrottled sends its summary
+		}
+		send := true
+		switch {
+		case st == nil:
+			if a.Type != store.AlertRecovered {
+				m.flaps[j.ID] = &flapState{until: now.Add(m.Throttle), last: a.Type}
+			}
+		case a.Type == store.AlertRecovered && st.last != store.AlertRecovered:
+			st.last = a.Type // the recovery of the problem that was notified
+		default:
+			st.suppressed++
+			send = false
+		}
+		m.mu.Unlock()
+		if !send {
+			m.log().Debug("alert throttled", "kind", a.Type, "job", j.ID)
+			return
+		}
+	}
+	m.raise(ctx, a, !j.Muted, jobLink(j))
+}
+
+// FlushThrottled ends the throttle windows that are over, with one summary
+// alert for each job whose changes were not all notified.
+func (m *Monitor) FlushThrottled(ctx context.Context) {
+	now := m.now()
+	type due struct {
+		jobID int64
+		n     int
+	}
+	var list []due
+	m.mu.Lock()
+	for id, st := range m.flaps {
+		if now.Before(st.until) {
+			continue
+		}
+		if st.suppressed > 0 {
+			list = append(list, due{id, st.suppressed})
+		}
+		delete(m.flaps, id)
+	}
+	m.mu.Unlock()
+	for _, d := range list {
+		j, err := m.Store.JobByID(ctx, d.jobID)
+		if err != nil {
+			continue
+		}
+		kind, state := store.AlertRecovered, "it is OK now"
+		switch j.AlertState {
+		case "failing":
+			kind, state = store.AlertFailure, "it is failing now"
+		case "missed":
+			kind, state = store.AlertMissed, "its last run was missed"
+		}
+		changes := "1 more state change"
+		if d.n > 1 {
+			changes = fmt.Sprintf("%d more state changes", d.n)
+		}
+		a := &store.Alert{
+			Type: kind, HostID: ptr(j.HostID), JobID: ptr(j.ID), Hostname: j.Hostname,
+			Title:   fmt.Sprintf("%s is flapping on %s", j.Label(), j.Hostname),
+			Message: fmt.Sprintf("%s had %s within %s, not notified one by one: %s.\n%s", j.Label(), changes, m.Throttle, state, jobContext(j)),
+		}
+		m.raise(ctx, a, !j.Muted, jobLink(j))
 	}
 }
 
@@ -220,22 +352,22 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		if run.ExitCode != nil {
 			code = fmt.Sprintf(" with exit code %d", *run.ExitCode)
 		}
-		m.raise(ctx, &store.Alert{
+		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertFailure, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
 			Title:   fmt.Sprintf("%s failed on %s", job.Label(), job.Hostname),
 			Message: fmt.Sprintf("%s failed%s at %s.\n%s", job.Label(), code, run.StartedAt.Format(time.RFC3339), jobContext(job)),
-		}, !job.Muted, jobLink(job))
+		})
 	case store.StatusSuccess, store.StatusUnknown:
 		if job.AlertState == "ok" || job.AlertState == "" {
 			return
 		}
 		_ = m.Store.SetJobAlertState(ctx, job.ID, "ok")
 		_ = m.Store.ResolveJobAlerts(ctx, job.ID)
-		m.raise(ctx, &store.Alert{
+		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
 			Title:   fmt.Sprintf("%s recovered on %s", job.Label(), job.Hostname),
 			Message: fmt.Sprintf("%s ran again at %s.\n%s", job.Label(), run.StartedAt.Format(time.RFC3339), jobContext(job)),
-		}, !job.Muted, jobLink(job))
+		})
 	}
 }
 
@@ -415,9 +547,9 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	}
 	j.AlertState = "missed"
 	_ = m.Store.SetJobAlertState(ctx, j.ID, "missed")
-	m.raise(ctx, &store.Alert{
+	m.raiseJob(ctx, j, &store.Alert{
 		Type: store.AlertMissed, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
 		Title:   fmt.Sprintf("%s missed a run on %s", j.Label(), j.Hostname),
 		Message: fmt.Sprintf("%s was expected at %s and did not start.\n%s", j.Label(), slot.In(j.Zone()).Format("2006-01-02 15:04 MST"), jobContext(j)),
-	}, !j.Muted, jobLink(j))
+	})
 }

@@ -68,11 +68,16 @@ func runStatus(source string, ended *time.Time, exit *int) string {
 
 // RunUpdate is the result of applying a run event.
 type RunUpdate struct {
-	Run       *Run
-	Created   bool
-	Finished  bool   // the event moved the run to a final state
-	PrevState string // previous run status ("" when created)
+	Run         *Run
+	Created     bool
+	Finished    bool   // the event moved the run to a final state
+	PrevState   string // previous run status ("" when created)
+	OutputAdded int    // bytes of output stored by this event
 }
+
+// ErrRunLimit is returned when an event would create a run beyond a limit
+// (RunOptions.MaxRunsPerHour, RunOptions.NoNewRuns). Nothing is stored.
+var ErrRunLimit = errors.New("run limit reached")
 
 // RunOptions bound what a run event may store.
 type RunOptions struct {
@@ -85,6 +90,18 @@ type RunOptions struct {
 	// time later than Now is ever stored, so a run dated in the future can
 	// neither stay on top of the job's history nor outlive the retention.
 	Now time.Time
+	// MaxRunsPerHour caps the runs of one job that start in the same
+	// clock hour (0: no cap). Runs spooled while a host was offline keep
+	// their own start times, so they count against their own hours.
+	MaxRunsPerHour int
+	// NoNewRuns refuses to create runs; updates of existing runs still
+	// apply (the host used up its daily budget).
+	NoNewRuns bool
+	// LimitOutput caps the output this event may add at OutputBudget
+	// bytes (the host's daily output budget); what does not fit is
+	// dropped and the run marked truncated.
+	LimitOutput  bool
+	OutputBudget int
 }
 
 // ApplyRunEvent creates or updates the run identified by the agent's run
@@ -125,6 +142,20 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 		source = ev.Source
 		started = startedAt.Unix()
 		output = ""
+		if opts.NoNewRuns {
+			return nil, ErrRunLimit
+		}
+		if opts.MaxRunsPerHour > 0 {
+			hour := started - started%3600
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE job_id = ? AND status != 'missed' AND started_at >= ? AND started_at < ?`,
+				jobID, hour, hour+3600).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n >= opts.MaxRunsPerHour {
+				return nil, ErrRunLimit
+			}
+		}
 	}
 	startedAt := time.Unix(started, 0).UTC()
 	endedAt := timePtr(ended)
@@ -143,8 +174,12 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 		exitCode = ev.ExitCode
 	}
 	truncated := trunc != 0 || ev.OutputTruncated
+	before := len(output)
 	if ev.Output != "" && !truncated {
 		room := opts.MaxOutput - len(output)
+		if opts.LimitOutput && opts.OutputBudget < room {
+			room = opts.OutputBudget
+		}
 		if len(ev.Output) > room {
 			if room > 0 {
 				output += ev.Output[:room]
@@ -205,7 +240,7 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 	}
 	final := status == StatusSuccess || status == StatusFailed
 	prevFinal := prevStatus == StatusSuccess || prevStatus == StatusFailed
-	return &RunUpdate{Run: run, Created: created, Finished: final && !prevFinal, PrevState: prevStatus}, nil
+	return &RunUpdate{Run: run, Created: created, Finished: final && !prevFinal, PrevState: prevStatus, OutputAdded: len(output) - before}, nil
 }
 
 // RecordMissed stores a missed run for a scheduled time.

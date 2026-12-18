@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -442,6 +443,71 @@ func TestEventsRefuseImplausibleTimes(t *testing.T) {
 	e.do("GET", "/api/jobs", nil).json(t, &jobs)
 	if jobs.Items[0].LastRun == nil || jobs.Items[0].LastRun.StartedAt.After(time.Now()) {
 		t.Fatalf("a run is dated in the future: %+v", jobs.Items[0].LastRun)
+	}
+}
+
+func TestRunVolumeLimits(t *testing.T) {
+	e := newEnv(t)
+	e.server.Config.MaxRunsPerJobHour = 3
+	e.server.Config.MaxRunsPerHostDay = 5
+	e.server.Config.MaxOutputMBPerHostDay = 1
+	e.setup()
+	_, key := e.enroll()
+	expect(t, e.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "a"},
+		{Key: "b", Type: protocol.JobCron, Schedule: "* * * * *", Command: "b"},
+	}}), 204)
+	send := func(runs ...protocol.RunEvent) protocol.EventsResponse {
+		t.Helper()
+		r := e.agent(key, "/events", protocol.EventsRequest{Runs: runs})
+		expect(t, r, 200)
+		var er protocol.EventsResponse
+		r.json(t, &er)
+		return er
+	}
+	hour := time.Now().UTC().Truncate(time.Hour)
+	if hour.Add(10 * time.Minute).After(time.Now()) {
+		hour = hour.Add(-time.Hour)
+	}
+	ev := func(job, id string, at time.Time) protocol.RunEvent {
+		return protocol.RunEvent{RunID: id, JobKey: job, Source: protocol.SourceWrapper, StartedAt: at}
+	}
+	// Per job: 3 runs starting in the same hour, the next hour is new.
+	er := send(ev("a", "1", hour), ev("a", "2", hour.Add(time.Minute)), ev("a", "3", hour.Add(2*time.Minute)), ev("a", "4", hour.Add(3*time.Minute)),
+		ev("a", "5", hour.Add(-time.Minute)))
+	if er.Accepted != 4 || er.Ignored != 1 {
+		t.Fatalf("per job: %+v", er)
+	}
+	// Updates of existing runs still go through.
+	code := 0
+	end := hour.Add(5 * time.Minute)
+	if er := send(protocol.RunEvent{RunID: "1", JobKey: "a", Source: protocol.SourceWrapper, StartedAt: hour, EndedAt: &end, ExitCode: &code}); er.Accepted != 1 {
+		t.Fatalf("update: %+v", er)
+	}
+	// Per host and day: 5 new runs in all.
+	if er := send(ev("b", "1", hour), ev("b", "2", hour)); er.Accepted != 1 || er.Ignored != 1 {
+		t.Fatalf("per host: %+v", er)
+	}
+	// Output: 1 MB per host and day, the rest is dropped and the run
+	// marked truncated.
+	big := strings.Repeat("x", 200*1024)
+	e.server.Config.MaxRunsPerHostDay = 0
+	var last protocol.RunEvent
+	for i := 0; i < 8; i++ {
+		last = protocol.RunEvent{RunID: "o" + strconv.Itoa(i), JobKey: "b", Source: protocol.SourceWrapper, StartedAt: hour.Add(-time.Duration(i+2) * time.Hour), Output: big}
+		send(last)
+	}
+	var total int
+	if err := e.server.Store.DB.QueryRow(`SELECT SUM(length(output)) FROM runs`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total > 1<<20 || total < 1<<20-200*1024 {
+		t.Fatalf("output stored = %d", total)
+	}
+	var trunc int
+	_ = e.server.Store.DB.QueryRow(`SELECT output_truncated FROM runs WHERE agent_run_id = ?`, last.RunID).Scan(&trunc)
+	if trunc != 1 {
+		t.Error("run over the budget not marked truncated")
 	}
 }
 

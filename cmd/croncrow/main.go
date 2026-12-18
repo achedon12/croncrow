@@ -64,6 +64,7 @@ func run() error {
 	mon := &monitor.Monitor{
 		Store: st, Sender: sender, Log: log,
 		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL},
+		Throttle: time.Duration(cfg.AlertThrottleMinutes) * time.Minute,
 	}
 	srv := api.New(cfg, st, mon, log)
 	srv.InstallScript = scripts.InstallSh

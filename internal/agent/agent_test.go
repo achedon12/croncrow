@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -449,7 +450,6 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 	srv := httptest.NewServer(fs.handler(t))
 	defer srv.Close()
 	a, root := newTestAgent(t, srv.URL)
-	jobs := keysOf(t, root)
 	a.Logs = &staticLogs{entries: []journal.Entry{{ID: "c1", Time: time.Now(), Identifier: "CRON", PID: "42", Message: "(root) CMD (echo \"same\" %stdin)"}}}
 	a.Cycle(context.Background())
 	if a.Outbox.Len() != 1 {
@@ -458,7 +458,7 @@ func TestCycleSpoolsWhenDownThenFlushes(t *testing.T) {
 
 	// A result dropped by a wrapper running as the job's user is accepted,
 	// one written by another user is not.
-	pgKey := jobs[0].Key
+	pgKey := trackedKey(t, a, root)
 	if err := a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("1"), JobKey: pgKey, Source: protocol.SourceWrapper, StartedAt: time.Now()}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -591,13 +591,13 @@ func TestJobUsersCollisions(t *testing.T) {
 		{Key: "t1", Type: protocol.JobTimer, User: "root"},
 	}
 	u := jobUsers(jobs)
-	if u["k1"] != "root" {
-		t.Errorf("k1 = %q, the system source must win", u["k1"])
+	if u["k1"].user != "root" {
+		t.Errorf("k1 = %q, the system source must win", u["k1"].user)
 	}
 	if _, ok := u["k2"]; ok {
 		t.Error("ambiguous key k2 must be dropped")
 	}
-	if u["k3"] != "bob" || len(u) != 2 {
+	if u["k3"].user != "bob" || len(u) != 2 {
 		t.Errorf("users = %v", u)
 	}
 }
@@ -643,8 +643,19 @@ func writeInbox(t *testing.T, dir, name string, body string, mtime time.Time) st
 func wid(name string) string { return "w-" + discovery.JobKey(name) + "00000000" }
 
 func inboxRun(key, id string) string {
-	b, _ := json.Marshal(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: time.Unix(1797588000, 0)}}})
+	b, _ := json.Marshal(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: id, JobKey: key, Source: protocol.SourceWrapper, StartedAt: time.Now().Add(-time.Minute)}}})
 	return string(b)
+}
+
+// trackedKey switches full tracking on for the postgres job of the
+// fixture: only fully tracked jobs report through the inbox.
+func trackedKey(t *testing.T, a *Agent, root string) string {
+	t.Helper()
+	key := keysOf(t, root)[0].Key
+	if err := a.Editor.SetTracking(key, true); err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
 
 func TestSpoolReadRejectsUnsafeFiles(t *testing.T) {
@@ -694,7 +705,7 @@ func TestInboxBadFilesDoNotBlockOthers(t *testing.T) {
 	defer srv.Close()
 	a, root := newTestAgent(t, srv.URL)
 	a.LookupUser = func(uint32) string { return "postgres" }
-	key := keysOf(t, root)[0].Key
+	key := trackedKey(t, a, root)
 	a.Cycle(context.Background()) // sends the inventory, fills a.jobs
 
 	base := time.Now().Add(-time.Hour)
@@ -742,7 +753,7 @@ func TestInboxOnlyAcceptsWrapperRunIDs(t *testing.T) {
 	defer srv.Close()
 	a, root := newTestAgent(t, srv.URL)
 	a.LookupUser = func(uint32) string { return "postgres" }
-	key := keysOf(t, root)[0].Key
+	key := trackedKey(t, a, root)
 	a.Cycle(context.Background())
 	// Journal and syslog run ids can be computed by anyone who reads the
 	// logs: a local user must not be able to reuse them to rewrite a run.
@@ -761,6 +772,75 @@ func TestInboxOnlyAcceptsWrapperRunIDs(t *testing.T) {
 	defer fs.mu.Unlock()
 	if len(fs.runs) != 1 || fs.runs[0].RunID != wid("ok") {
 		t.Fatalf("forwarded = %+v", fs.runs)
+	}
+}
+
+func TestInboxLimitsPerUser(t *testing.T) {
+	fs := &fakeServer{}
+	srv := httptest.NewServer(fs.handler(t))
+	defer srv.Close()
+	a, root := newTestAgent(t, srv.URL)
+	key := trackedKey(t, a, root)
+	a.Cycle(context.Background())
+	if os.Geteuid() == 0 {
+		a.LookupUser = func(uint32) string { return "root" }
+	} else {
+		a.LookupUser = func(uint32) string { return "postgres" }
+	}
+	now := time.Now()
+	// Runs outside [now - 24h, now + 5 min] are dropped.
+	old, future := now.Add(-25*time.Hour), now.Add(time.Hour)
+	_ = a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{
+		{RunID: wid("old"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: old},
+		{RunID: wid("future"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: future},
+		{RunID: wid("ends-later"), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now, EndedAt: &future},
+	}})
+	// One user writing many files gets a bounded share of a cycle.
+	var many []protocol.RunEvent
+	for i := 0; i < inboxRunsPerUser+50; i++ {
+		many = append(many, protocol.RunEvent{RunID: wid("many" + strconv.Itoa(i)), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now})
+	}
+	_ = a.Inbox.Put(protocol.EventsRequest{Runs: many})
+	for i := 0; i < inboxFilesPerUser+5; i++ {
+		_ = a.Inbox.Put(protocol.EventsRequest{Runs: []protocol.RunEvent{{RunID: wid("f" + strconv.Itoa(i)), JobKey: key, Source: protocol.SourceWrapper, StartedAt: now}}})
+	}
+	a.processInbox(context.Background(), slogDiscard())
+	fs.mu.Lock()
+	n := len(fs.runs)
+	for _, r := range fs.runs {
+		if r.RunID == wid("old") || r.RunID == wid("future") || r.RunID == wid("ends-later") {
+			t.Errorf("run out of range forwarded: %s", r.RunID)
+		}
+	}
+	fs.mu.Unlock()
+	if n != inboxRunsPerUser {
+		t.Fatalf("forwarded %d runs in one cycle, want %d", n, inboxRunsPerUser)
+	}
+	// The other files wait for the next cycle.
+	if left := a.Inbox.Len(); left != inboxFilesPerUser+5 {
+		t.Fatalf("files left for the next cycle = %d", left)
+	}
+}
+
+func TestInboxOrderSharesCyclesAndBoundsBacklog(t *testing.T) {
+	dir := t.TempDir()
+	a := &Agent{Inbox: &Spool{Dir: dir}}
+	var files []SpoolFile
+	for i := 0; i < inboxBacklogPerUser+10; i++ {
+		p := filepath.Join(dir, strconv.Itoa(i)+".json")
+		_ = os.WriteFile(p, []byte("{}"), 0o600)
+		files = append(files, SpoolFile{Path: p, UID: 1001})
+	}
+	files = append(files, SpoolFile{Path: filepath.Join(dir, "root.json"), UID: 0})
+	order := a.inboxOrder(files, slogDiscard())
+	if len(order) != inboxFilesPerUser+1 || order[0].UID != 0 {
+		t.Fatalf("order: %d files, first uid %d", len(order), order[0].UID)
+	}
+	if order[1].Path != filepath.Join(dir, "10.json") {
+		t.Errorf("oldest kept file = %s", order[1].Path)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "9.json")); !os.IsNotExist(err) {
+		t.Error("backlog beyond the limit not deleted")
 	}
 }
 

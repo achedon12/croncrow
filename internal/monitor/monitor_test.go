@@ -292,3 +292,91 @@ func TestSettingsAndPrune(t *testing.T) {
 		t.Fatal("grace override ignored")
 	}
 }
+
+func TestFlappingJobIsThrottled(t *testing.T) {
+	e := setup(t)
+	e.m.Throttle = 15 * time.Minute
+	_ = e.s.SyncInventory(ctx, e.host.ID, []protocol.Job{{Key: "a", Type: protocol.JobCron, Schedule: "* * * * *", Command: "/opt/flaky.sh"}})
+	j := e.job(t, "a")
+	n := 0
+	run := func(code int) {
+		n++
+		end := e.now
+		up, err := e.s.ApplyRunEvent(ctx, e.host.ID, j.ID, protocol.RunEvent{RunID: "r" + itoa(int64(n)), Source: protocol.SourceWrapper, StartedAt: e.now.Add(-time.Second), EndedAt: &end, ExitCode: &code}, store.RunOptions{MaxOutput: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.m.OnRun(ctx, e.job(t, "a"), up)
+	}
+	// Failure and recovery are notified, then the flapping is not.
+	for i := 0; i < 10; i++ {
+		run(1)
+		run(0)
+		e.now = e.now.Add(time.Minute)
+	}
+	run(1)
+	if k := e.hook.kinds(); len(k) != 2 || k[0] != store.AlertFailure || k[1] != store.AlertRecovered {
+		t.Fatalf("notifications during the window = %v", k)
+	}
+	if _, total, _ := e.s.Alerts(ctx, 100, 0); total != 2 {
+		t.Fatalf("alerts recorded during the window = %d", total)
+	}
+	// Before the end of the window, nothing more.
+	e.m.FlushThrottled(ctx)
+	if len(e.hook.kinds()) != 2 {
+		t.Fatal("summary sent before the end of the window")
+	}
+	// At its end, one summary with the state the job is in.
+	e.now = e.now.Add(15 * time.Minute)
+	e.m.FlushThrottled(ctx)
+	k := e.hook.kinds()
+	if len(k) != 3 || k[2] != store.AlertFailure {
+		t.Fatalf("notifications = %v", k)
+	}
+	last := e.hook.msgs[2]
+	if !strings.Contains(last.Title, "flapping") || !strings.Contains(last.Text, "19 more state changes") || !strings.Contains(last.Text, "failing now") {
+		t.Errorf("summary = %q / %q", last.Title, last.Text)
+	}
+	e.m.FlushThrottled(ctx)
+	if len(e.hook.kinds()) != 3 {
+		t.Fatal("summary sent twice")
+	}
+	// A new window starts with the next change.
+	run(0)
+	run(1)
+	if k := e.hook.kinds(); len(k) != 5 {
+		t.Fatalf("notifications after the window = %v", k)
+	}
+}
+
+func TestNotificationsUseABoundedQueue(t *testing.T) {
+	e := setup(t)
+	block := make(chan struct{})
+	var mu sync.Mutex
+	got := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-block
+		mu.Lock()
+		got++
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	e.exec(t, `DELETE FROM channels`)
+	if err := e.s.SaveChannel(ctx, &store.Channel{Name: "slow", Type: notify.TypeWebhook, Config: map[string]string{"url": srv.URL}, Events: store.AlertTypes, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.m.Sync = false
+	e.m.Workers, e.m.QueueSize = 2, 3
+	for i := 0; i < 20; i++ {
+		e.m.Dispatch(ctx, notify.Message{Type: store.AlertFailure, Title: "x"})
+	}
+	close(block)
+	e.m.Wait()
+	mu.Lock()
+	defer mu.Unlock()
+	// Two in flight plus three queued: the rest is dropped, not piled up
+	// in goroutines.
+	if got < 3 || got > 5 {
+		t.Fatalf("delivered = %d", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,11 +258,60 @@ func (a *Agent) flushOutbox(ctx context.Context, log *slog.Logger) {
 	}
 }
 
+// Inbox limits. Every local user who owns a crontab line can write to the
+// inbox: one user's results must not crowd out the others', nor make the
+// daemon forward an unbounded volume to the server.
+const (
+	inboxFilesPerUser   = 20              // files forwarded per user and cycle
+	inboxRunsPerUser    = 100             // runs forwarded per user and cycle
+	inboxBacklogPerUser = 1000            // older files beyond this are deleted
+	inboxMaxAge         = 24 * time.Hour  // runs that started earlier are dropped
+	inboxMaxSkew        = 5 * time.Minute // runs dated later than now + this are dropped
+)
+
+// inboxOrder groups files by owner (oldest first within an owner), deletes
+// each owner's backlog beyond inboxBacklogPerUser, and returns up to
+// inboxFilesPerUser files per owner taken in turn, so that a user who
+// writes many files cannot delay the results of the others.
+func (a *Agent) inboxOrder(files []SpoolFile, log *slog.Logger) []SpoolFile {
+	byUID := map[uint32][]SpoolFile{}
+	var uids []uint32
+	for _, f := range files {
+		if _, ok := byUID[f.UID]; !ok {
+			uids = append(uids, f.UID)
+		}
+		byUID[f.UID] = append(byUID[f.UID], f)
+	}
+	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
+	for _, uid := range uids {
+		if fs := byUID[uid]; len(fs) > inboxBacklogPerUser {
+			drop := len(fs) - inboxBacklogPerUser
+			log.Warn("too many inbox files from one user: dropping the oldest", "uid", uid, "dropped", drop)
+			for _, f := range fs[:drop] {
+				a.Inbox.Remove(f)
+			}
+			byUID[uid] = fs[drop:]
+		}
+	}
+	var out []SpoolFile
+	for i := 0; i < inboxFilesPerUser; i++ {
+		for _, uid := range uids {
+			if fs := byUID[uid]; i < len(fs) {
+				out = append(out, fs[i])
+			}
+		}
+	}
+	return out
+}
+
 // processInbox forwards results written by `croncrow-agent run`. Each run
-// must be for a known cron job whose user owns the file (or root). The
-// owner comes from fstat on the opened file. A bad file never blocks the
-// others: unusable or rejected files are removed, and a transient server
-// error keeps the remaining files for the next cycle.
+// must be for a known cron job whose user owns the file (or root), and a
+// file not owned by root may only report fully tracked jobs: only wrapped
+// lines write to the inbox. The owner comes from fstat on the opened file.
+// Run ids must have the wrapper's format, start times must be recent, and
+// each user gets a share of every cycle (see the inbox limits). A bad file
+// never blocks the others: unusable or rejected files are removed, and a
+// transient server error keeps the remaining files for the next cycle.
 func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	files, err := a.Inbox.Files()
 	if err != nil {
@@ -274,7 +324,12 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 	if lookup == nil {
 		lookup = defaultLookupUser
 	}
-	for _, f := range files {
+	now := time.Now()
+	budget := map[uint32]int{}
+	for _, f := range a.inboxOrder(files, log) {
+		if budget[f.UID] >= inboxRunsPerUser {
+			continue // this user's share of the cycle is used: next cycle
+		}
 		req, uid, err := a.Inbox.Read(f)
 		if err != nil {
 			if errors.Is(err, ErrBadSpoolFile) {
@@ -288,18 +343,32 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 			owner = lookup(uid)
 		}
 		var ok []protocol.RunEvent
+		dropped := 0
 		for _, r := range req.Runs {
-			u, known := users[r.JobKey]
+			o, known := users[r.JobKey]
 			// Only run ids made by the wrapper: journal and syslog run ids
 			// can be computed by anyone who reads the logs.
 			if !known || r.Source != protocol.SourceWrapper || !wrapperRunID.MatchString(r.RunID) {
 				continue
 			}
-			if uid != 0 && (owner == "" || owner != u) {
+			if uid != 0 && (owner == "" || owner != o.user || !o.tracked) {
 				log.Warn("dropping run from a file not owned by the job's user", "job", r.JobKey, "uid", uid)
 				continue
 			}
+			if r.StartedAt.Before(now.Add(-inboxMaxAge)) || r.StartedAt.After(now.Add(inboxMaxSkew)) ||
+				(r.EndedAt != nil && r.EndedAt.After(now.Add(inboxMaxSkew))) {
+				dropped++
+				continue
+			}
+			if budget[f.UID] >= inboxRunsPerUser {
+				dropped++
+				continue
+			}
+			budget[f.UID]++
 			ok = append(ok, r)
+		}
+		if dropped > 0 {
+			log.Warn("dropping inbox runs out of the accepted time range or beyond the per-user limit", "uid", uid, "dropped", dropped)
 		}
 		if len(ok) > 0 {
 			if _, err := a.Client.Events(ctx, protocol.EventsRequest{Runs: ok}); err != nil {
@@ -327,13 +396,20 @@ func sourceRank(src string) int {
 	}
 }
 
+// jobOwner is the user of a cron job and whether the job is fully tracked.
+type jobOwner struct {
+	user    string
+	tracked bool
+}
+
 // jobUsers maps the key of each cron job to its user. Keys are computed
 // by the agent from each line's definition; should two jobs still share a
 // key, the most privileged source wins and same-rank collisions drop the
 // key altogether.
-func jobUsers(jobs []protocol.Job) map[string]string {
+func jobUsers(jobs []protocol.Job) map[string]jobOwner {
 	type owner struct {
 		user, source string
+		tracked      bool
 		ambiguous    bool
 	}
 	m := map[string]*owner{}
@@ -344,17 +420,17 @@ func jobUsers(jobs []protocol.Job) map[string]string {
 		cur, ok := m[j.Key]
 		switch {
 		case !ok:
-			m[j.Key] = &owner{user: j.User, source: j.Source}
+			m[j.Key] = &owner{user: j.User, source: j.Source, tracked: j.FullTracking}
 		case sourceRank(j.Source) < sourceRank(cur.source):
-			*cur = owner{user: j.User, source: j.Source}
+			*cur = owner{user: j.User, source: j.Source, tracked: j.FullTracking}
 		case sourceRank(j.Source) == sourceRank(cur.source):
 			cur.ambiguous = true
 		}
 	}
-	out := map[string]string{}
+	out := map[string]jobOwner{}
 	for k, o := range m {
 		if !o.ambiguous {
-			out[k] = o.user
+			out[k] = jobOwner{user: o.user, tracked: o.tracked}
 		}
 	}
 	return out

@@ -25,6 +25,14 @@ type Config struct {
 	AgentDownloadURL  string
 	SMTP              notify.SMTPConfig
 	Notify            notify.Policy
+
+	// Volume limits on what agents may store (0: no limit).
+	MaxRunsPerJobHour     int
+	MaxRunsPerHostDay     int
+	MaxOutputMBPerHostDay int
+	// AlertThrottleMinutes: at most one problem notification per job in
+	// this window; further changes are summed up when it ends (0: off).
+	AlertThrottleMinutes int
 }
 
 // ConfigFromEnv reads the configuration with getenv (os.Getenv).
@@ -55,6 +63,10 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_DEFAULT_GRACE_MINUTES", 5, 0, 1440, &c.GraceMinutes},
 		{"CRONCROW_HEARTBEAT_INTERVAL", 60, 10, 3600, &c.HeartbeatInterval},
 		{"CRONCROW_OUTPUT_LIMIT_KB", 256, 1, 10240, &c.OutputLimitKB},
+		{"CRONCROW_MAX_RUNS_PER_JOB_HOUR", 240, 0, 1000000, &c.MaxRunsPerJobHour},
+		{"CRONCROW_MAX_RUNS_PER_HOST_DAY", 20000, 0, 100000000, &c.MaxRunsPerHostDay},
+		{"CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY", 512, 0, 1000000, &c.MaxOutputMBPerHostDay},
+		{"CRONCROW_ALERT_THROTTLE_MINUTES", 15, 0, 1440, &c.AlertThrottleMinutes},
 		{"CRONCROW_SESSION_DAYS", 30, 1, 365, &c.SessionDays},
 		{"CRONCROW_SMTP_PORT", 0, 0, 65535, &c.SMTP.Port},
 	}

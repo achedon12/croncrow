@@ -211,10 +211,35 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 			resp.Ignored++
 			continue
 		}
-		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now})
+		opts := store.RunOptions{MaxOutput: limit, Grace: s.Monitor.Grace(ctx, job), Now: now, MaxRunsPerHour: s.Config.MaxRunsPerJobHour}
+		s.budgets.mu.Lock()
+		hb := s.budgets.current(id, now)
+		if n := s.Config.MaxRunsPerHostDay; n > 0 && hb.runs >= n {
+			opts.NoNewRuns = true
+		}
+		if mb := s.Config.MaxOutputMBPerHostDay; mb > 0 {
+			opts.LimitOutput = true
+			opts.OutputBudget = int(max(int64(mb)<<20-hb.bytes, 0))
+		}
+		s.budgets.mu.Unlock()
+		up, err := s.Store.ApplyRunEvent(ctx, id, job.ID, ev, opts)
+		if errors.Is(err, store.ErrRunLimit) {
+			resp.Ignored++
+			s.warnLimit(id, "run limit reached: runs ignored (see CRONCROW_MAX_RUNS_PER_JOB_HOUR and CRONCROW_MAX_RUNS_PER_HOST_DAY)", "job", job.ID)
+			continue
+		}
 		if err != nil {
 			s.internalError(w, r, err)
 			return
+		}
+		s.budgets.mu.Lock()
+		if up.Created {
+			hb.runs++
+		}
+		hb.bytes += int64(up.OutputAdded)
+		s.budgets.mu.Unlock()
+		if opts.LimitOutput && up.OutputAdded < len(ev.Output) && opts.OutputBudget < len(ev.Output) {
+			s.warnLimit(id, "daily output budget used up: output dropped (see CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY)")
 		}
 		resp.Accepted++
 		// Reload the job: its alert state may have changed with this run.
@@ -223,6 +248,19 @@ func (s *Server) agentEvents(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// warnLimit logs a limit reached by a host, once per host and budget
+// window.
+func (s *Server) warnLimit(hostID int64, msg string, args ...any) {
+	s.budgets.mu.Lock()
+	hb := s.budgets.current(hostID, time.Now())
+	warned := hb.warned
+	hb.warned = true
+	s.budgets.mu.Unlock()
+	if !warned {
+		s.Log.Warn(msg, append([]any{"host_id", hostID}, args...)...)
+	}
 }
 
 func (s *Server) agentInstructionResult(w http.ResponseWriter, r *http.Request) {
