@@ -10,8 +10,6 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
-
 ### Added
 
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
@@ -90,6 +88,28 @@ always run on their own at startup; back up the data folder first all the same.
   unless the public URL is `https://`: Safari needs a contact. The app's
   service worker caches static files only, never API data. See
   [App and push notifications](https://achedon12.github.io/croncrow/pwa).
+- **`.deb` and `.rpm` packages of the agent** for amd64, arm64 and armv7,
+  attached to every release, listed in `checksums.txt` and attested like the
+  binaries, for hosts managed with apt, dnf or configuration management. They
+  install the agent in `/usr/bin` (with a link in `/usr/local/bin`, so lines
+  already wrapped for full tracking keep working) and the same hardened
+  systemd unit as the install script, and start the service only once the
+  agent is registered. An upgrade restarts it if it was running; removing the
+  package stops it and lists the crontabs that still have wrapped lines.
+  Tested in Debian 12, Ubuntu 24.04 and Rocky Linux 9. The install script
+  stops on a host where the agent comes from a package.
+
+### Upgrading
+
+- Upgrade the server before turning on the Kubernetes or Docker sources of an
+  agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
+  still come through). Agents without them send exactly what they sent
+  before.
+
+## [0.2.0] - 2026-12-18
+
+### Added
+
 - The server image is also published on the GitHub Container Registry, as
   `ghcr.io/achedon12/croncrow`, with the same tags as on Docker Hub.
 - **Push checks** for the jobs an agent cannot discover: other machines,
@@ -133,16 +153,6 @@ always run on their own at startup; back up the data folder first all the same.
 - **Telegram, Gotify, Matrix and Pushover** notification channels, with the
   same address checks as webhooks, their tokens masked once saved, and a test
   button.
-- **`.deb` and `.rpm` packages of the agent** for amd64, arm64 and armv7,
-  attached to every release, listed in `checksums.txt` and attested like the
-  binaries, for hosts managed with apt, dnf or configuration management. They
-  install the agent in `/usr/bin` (with a link in `/usr/local/bin`, so lines
-  already wrapped for full tracking keep working) and the same hardened
-  systemd unit as the install script, and start the service only once the
-  agent is registered. An upgrade restarts it if it was running; removing the
-  package stops it and lists the crontabs that still have wrapped lines.
-  Tested in Debian 12, Ubuntu 24.04 and Rocky Linux 9. The install script
-  stops on a host where the agent comes from a package.
 
 ### Upgrading
 
@@ -150,10 +160,6 @@ always run on their own at startup; back up the data folder first all the same.
   alerts (they only fire for jobs given a maximum runtime, or once slow-run
   detection is on). Untick **Slow or overrunning runs** on a channel to opt
   out.
-- Upgrade the server before turning on the Kubernetes or Docker sources of an
-  agent: a 0.2 server leaves those jobs out (the host's crontabs and timers
-  still come through). Agents without them send exactly what they sent
-  before.
 
 ## [0.1.0] - 2026-12-18
 
