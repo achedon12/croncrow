@@ -10,6 +10,8 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 
 - **Single sign-on** with OpenID Connect: sign in with Authelia, Authentik,
@@ -249,5 +251,6 @@ The first release.
 - **Secrets stay hidden**: channel URLs are returned with their tokens masked,
   and the agent never follows a redirect away from its server.
 
-[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.1.0...develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.2.0...develop
+[0.2.0]: https://github.com/achedon12/croncrow/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/achedon12/croncrow/releases/tag/v0.1.0
