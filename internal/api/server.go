@@ -146,6 +146,8 @@ func (s *Server) routes() []route {
 		{"PUT /api/account", accessUser, s.putAccount},
 		{"POST /api/account/sso", accessUser, s.linkOIDC},
 		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+		{"GET /api/account/notifications", accessUser, s.getNotifyPrefs},
+		{"PUT /api/account/notifications", accessUser, s.putNotifyPrefs},
 		{"GET /api/account/2fa", accessUser, s.getTwoFactor},
 		{"POST /api/account/2fa/totp", accessUser, s.setupTOTP},
 		{"POST /api/account/2fa/totp/confirm", accessUser, s.confirmTOTP},

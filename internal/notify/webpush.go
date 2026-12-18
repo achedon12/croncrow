@@ -384,9 +384,19 @@ func (s *Sender) sendWebPush(ctx context.Context, c *store.Channel, m Message) e
 	if err != nil {
 		return &DeliveryError{Public: "delivery failed (invalid configuration)", Detail: err}
 	}
-	subs, err := w.Store.PushTargets(ctx, ids)
+	all, err := w.Store.PushTargets(ctx, ids)
 	if err != nil {
 		return err
+	}
+	subs := all[:0]
+	for _, sub := range all {
+		if !m.SkipUsers[sub.UserID] {
+			subs = append(subs, sub)
+		}
+	}
+	if len(subs) == 0 && len(all) > 0 {
+		// Everyone's preferences turned it down: nothing failed.
+		return nil
 	}
 	if len(subs) == 0 {
 		return &DeliveryError{Public: "no device has turned notifications on for this channel", Detail: errors.New("no subscription")}

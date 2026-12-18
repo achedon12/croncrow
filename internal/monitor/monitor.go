@@ -326,6 +326,8 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		m.log().Error("channels", "err", err)
 		return
 	}
+	deliveries := make([]delivery, 0, len(channels))
+	personal := m.personal(ctx, &msg, tags)
 	for i := range channels {
 		c := channels[i]
 		// The weekly digest is about the whole fleet: a channel that asked
@@ -333,7 +335,13 @@ func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int6
 		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
 			continue
 		}
-		d := delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID}
+		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
+	}
+	for _, p := range personal {
+		deliveries = append(deliveries, delivery{channel: p, msg: msg, hostID: hostID})
+	}
+	for _, d := range deliveries {
+		c := d.channel
 		if m.Sync {
 			m.deliver(d)
 			continue
@@ -380,7 +388,10 @@ func (m *Monitor) deliver(d delivery) {
 	if err != nil {
 		m.log().Warn("notification failed", "channel", d.channel.Name, "err", err)
 	}
-	_ = m.Store.ChannelDelivered(sctx, d.channel.ID, err)
+	// Personal email routes are not channels.
+	if d.channel.ID != 0 {
+		_ = m.Store.ChannelDelivered(sctx, d.channel.ID, err)
+	}
 }
 
 // raiseJob raises a job alert, within the throttle: see Monitor.Throttle.

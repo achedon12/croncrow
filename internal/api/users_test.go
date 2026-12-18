@@ -103,6 +103,9 @@ var selfServiceRoutes = map[string]bool{
 	// Two-factor authentication of the caller's own account: every
 	// change needs the current password or a code from the factor being
 	// set up, and touches only the caller's own factors.
+	// The caller's own notification preferences: what reaches them, by
+	// email at their own address and on their own browsers.
+	"PUT /api/account/notifications":         true,
 	"POST /api/account/2fa/totp":             true,
 	"POST /api/account/2fa/totp/confirm":     true,
 	"DELETE /api/account/2fa/totp":           true,

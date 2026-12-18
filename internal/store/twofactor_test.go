@@ -67,3 +67,28 @@ func TestUpgradeFrom040TwoFactor(t *testing.T) {
 		t.Fatalf("after reset = %+v", tf)
 	}
 }
+
+func TestUpgradeFrom040NotifyPrefs(t *testing.T) {
+	s, err := Open(openV040(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	p, err := s.NotifyPrefsOf(ctx, 2)
+	if err != nil || p.Set || len(p.Severities) != 3 || !p.QuietCritical {
+		t.Fatalf("defaults = %+v %v", p, err)
+	}
+	if err := s.SetNotifyPrefs(ctx, NotifyPrefs{UserID: 2, Email: true, Tags: []string{"db"}, Severities: []string{SeverityCritical}}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.AllNotifyPrefs(ctx)
+	if err != nil || len(all) != 1 || all[0].Address != "viewer@example.com" || !all[0].Email || all[0].Tags[0] != "db" {
+		t.Fatalf("all = %+v %v", all, err)
+	}
+	if err := s.DeleteUser(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ = s.AllNotifyPrefs(ctx); len(all) != 0 {
+		t.Fatal("preferences outlived their account")
+	}
+}
