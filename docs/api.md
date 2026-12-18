@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?s
 ```
 
 A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
-`/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs`, `/api/alerts`,
+`/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
 `/api/checks` (without their ping URLs), `/api/calendar` and `/api/silences`,
 and nothing else: never a route that changes something, nor run output,
 settings, channels, enrollment or API tokens, statistics, or the agent API.
@@ -119,6 +119,7 @@ reruns the installer on the host to upgrade it.
 | PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?}` | `Job`; `grace_minutes: null` goes back to the default |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `push`. `status` filter: `ok`,

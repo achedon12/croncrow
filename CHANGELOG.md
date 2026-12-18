@@ -47,6 +47,7 @@ always run on their own at startup; back up the data folder first all the same.
 - **Status badges**, opt-in per job: a public SVG with the job's name and
   status for a README or a status page, at a random address that can be
   replaced or turned off.
+- **CSV export** of a job's runs, from its page.
 - **Anonymous statistics**, on by default with an off switch: once a day, a
   random id, the version, the system and coarse usage ranges (no host name,
   command or address). `CRONCROW_ANONYMOUS_STATS=false` or Settings turns them
