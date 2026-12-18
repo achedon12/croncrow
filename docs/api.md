@@ -179,7 +179,9 @@ effect, `0` when off), `slow_factor_is_default` (true when it comes from the
 server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
 the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
-(of the last 20 finished runs). `next_run_at` is computed
+(of the last 20 finished runs). `schedule_warnings` lists the
+[schedule hints](#schedule-hints) of a cron job or a push check with a cron
+schedule (`[]` for everything else). `next_run_at` is computed
 from the cron expression in the job's time zone (`timezone` is `CRON_TZ` or the
 host's zone); for timers it is the next elapse reported by systemd. Only
 `GET /api/jobs/{id}` (and `PATCH`) include `next_runs`.
@@ -201,6 +203,40 @@ host's zone); for timers it is the next elapse reported by systemd. Only
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
+
+### Schedule hints
+
+`schedule_warnings` points out the usual traps of a cron expression. They are
+hints, never errors: nothing is refused or changed because of them. Each one is
+`{"code", …parameters}`, so that a client can word it in its own language; a
+client should skip codes it does not know (later versions may add some).
+
+| `code` | When | Parameters |
+|---|---|---|
+| `reboot` | `@reboot`: no schedule to check, a run can't be missed | |
+| `dom_dow_or` | Both the day of the month and the day of the week are restricted: cron runs when **either** matches | `day_of_month`, `day_of_week` (as written) |
+| `step_too_large` | `*/n` with `n` at least the field's range (`*/25` hours, `*/60` minutes): only the first value ever matches | `field`, `step`, `size`, `value` |
+| `step_uneven` | `*/n` that does not divide the field's range (`*/7` minutes, `*/5` hours, `*/2` days of the month): steps restart every hour, day, month…, so the last interval is shorter | `field`, `step`, `size`, `last` (last value before the restart), `gap` (from it to the first value) |
+| `every_minute_in_hour` | `*` minutes with fixed hours (`* 3 * * *` runs 60 times, not once) | `hours`, `runs` (per day it runs) |
+| `date_never` | The days never exist in the months (30 February, 31 April) | `day_of_month`, `month` |
+| `date_leap_year` | Only 29 February matches: every four years | |
+| `date_skips_months` | Some of the days do not exist in some of the months (the 31st, 30 February counts with 28 days) | `months` (numbers, 1 = January) |
+| `dst_skipped` | A start in the hour skipped when the clocks go forward in the job's time zone (02:30 in Europe/Paris): depending on the cron daemon, that run is skipped or late | `time` (`HH:MM`), `date` (the next such day, `YYYY-MM-DD`), `timezone` |
+| `dst_repeated` | A start in the hour that happens twice when the clocks go back: depending on the cron daemon, it may run twice | the same |
+| `overlap` | The median duration of the last 20 finished runs (with 5 at least) is longer than the shortest interval between two of the next 100 starts: runs overlap | `median_seconds`, `interval_seconds` |
+
+`field` is `minute`, `hour`, `day_of_month`, `month` or `day_of_week`. Only
+`*/n` steps are checked (a range with a step, `10-50/7`, is taken as meant).
+The daylight-saving rules look at the next 366 days and leave out hours written
+with `*` (`*`, `*/2`), which cron daemons run normally across the change.
+`overlap` needs the run history: it is only on `GET /api/jobs/{id}` (and the
+answers of `PATCH` and of the push check routes), not in the lists.
+
+`GET /api/schedule-warnings?schedule=&timezone=` (any signed-in user) returns
+`{"schedule_warnings": [...]}` for an expression being typed, without
+`overlap`; `400` for an expression that is not a cron one (five fields or a
+`@daily`-style shortcut, not `@reboot`, at most 200 characters) or an unknown
+time zone (UTC by default).
 
 ### Badges
 

@@ -62,6 +62,30 @@ alert needs them. Tokens and keys are never shown again once saved.
   starts, every run of its cron jobs would look missed: check the job's run
   history after installing the agent, and use full tracking on such a host.
 
+## Schedule hints
+
+Cron has a few traps, and a schedule that looks right can run at other times
+than you think. The page of a cron job (and of a push check with a cron
+schedule) points them out under its schedule, one sentence each:
+
+- a day of the month **and** a day of the week (`0 0 13 * fri`): cron runs the
+  job on either, every 13th and every Friday;
+- a step that does not fit its range: `*/7` minutes runs at :56 and again at
+  :00, `*/25` hours only at midnight;
+- `* 3 * * *`, which runs every minute from 03:00 to 03:59, not once;
+- dates that never or rarely come: 30 February, 29 February (leap years only),
+  the 31st (seven months a year);
+- `@reboot`: it runs when the machine starts, so Croncrow can't know a run was
+  missed;
+- a time inside the daylight-saving change of the job's time zone (02:30 in
+  Europe/Paris): once a year that hour is skipped, and once it happens twice;
+- runs that usually last longer than the interval between two starts (from
+  the median of the last 20 runs, once there are 5): cron starts the next one
+  anyway, and they overlap unless the job takes a lock (`flock`).
+
+They are hints only: nothing is blocked or changed. The push check form shows
+them while you type the expression.
+
 ## Durations
 
 A job that hangs, or slowly takes longer and longer, has not failed yet.
