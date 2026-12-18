@@ -207,8 +207,13 @@ func TestDiscoverFixtureRoot(t *testing.T) {
 	if sources["/var/spool/cron/bob"] != 1 || sources["/var/spool/cron/crontabs/alice"] != 5 || sources["/etc/crontabs/root"] != 2 {
 		t.Errorf("sources = %v", sources)
 	}
-	if !keys["0123456789abcdef"] {
-		t.Error("tracked job must keep its wrapper key")
+	if keys["0123456789abcdef"] {
+		t.Error("a key written in a wrapped line must not be trusted")
+	}
+	for _, j := range kinds[protocol.JobCron] {
+		if j.FullTracking {
+			t.Errorf("line wrapped with a foreign key reported as tracked: %+v", j)
+		}
 	}
 
 	anacron := kinds[protocol.JobAnacron]
@@ -402,5 +407,35 @@ func TestWrapRejectsUnsafeInput(t *testing.T) {
 	}
 	if !ValidKey("0123456789abcdef") || ValidKey("x y") {
 		t.Error("ValidKey mismatch")
+	}
+}
+
+func TestWrappedKeyMustMatchDefinition(t *testing.T) {
+	src := "/var/spool/cron/crontabs/alice"
+	plain := ParseCrontab("15 4 * * * /home/alice/backup.sh\n", false, "alice")
+	key := KeyForEntry(src, plain, 0)
+	good, err := Wrap("/home/alice/backup.sh", "/usr/local/bin/croncrow-agent", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Alice claims the key of root's job in her own crontab.
+	rootEntries := ParseCrontab("0 2 * * * root /usr/local/sbin/dump\n", true, "")
+	rootKey := KeyForEntry("/etc/crontab", rootEntries, 0)
+	forged, _ := Wrap("/home/alice/evil.sh", "/usr/local/bin/croncrow-agent", rootKey)
+	content := "15 4 * * * " + good + "\n30 4 * * * " + forged + "\n"
+	entries := ParseCrontab(content, false, "alice")
+	var list []sourced
+	for _, e := range entries {
+		list = append(list, sourced{src, e})
+	}
+	jobs := cronJobs(list)
+	if jobs[0].Key != key || !jobs[0].FullTracking {
+		t.Errorf("correctly wrapped job = %+v", jobs[0])
+	}
+	if jobs[1].Key == rootKey || jobs[1].FullTracking {
+		t.Errorf("forged wrapped job = %+v", jobs[1])
+	}
+	if KeyForEntry(src, entries, 1) != jobs[1].Key {
+		t.Error("KeyForEntry disagrees with discovery")
 	}
 }

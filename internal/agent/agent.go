@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -241,12 +242,7 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 		return
 	}
 	a.mu.Lock()
-	users := map[string]string{}
-	for _, j := range a.jobs {
-		if j.Type == protocol.JobCron {
-			users[j.Key] = j.User
-		}
-	}
+	users := jobUsers(a.jobs)
 	a.mu.Unlock()
 	lookup := a.LookupUser
 	if lookup == nil {
@@ -281,6 +277,51 @@ func (a *Agent) processInbox(ctx context.Context, log *slog.Logger) {
 		}
 		a.Inbox.Remove(f)
 	}
+}
+
+// sourceRank orders crontab sources by privilege: system files first.
+func sourceRank(src string) int {
+	switch {
+	case src == discovery.SystemCrontab:
+		return 0
+	case strings.HasPrefix(src, discovery.CronD+"/"):
+		return 1
+	default:
+		return 2
+	}
+}
+
+// jobUsers maps the key of each cron job to its user. Keys are computed
+// by the agent from each line's definition; should two jobs still share a
+// key, the most privileged source wins and same-rank collisions drop the
+// key altogether.
+func jobUsers(jobs []protocol.Job) map[string]string {
+	type owner struct {
+		user, source string
+		ambiguous    bool
+	}
+	m := map[string]*owner{}
+	for _, j := range jobs {
+		if j.Type != protocol.JobCron {
+			continue
+		}
+		cur, ok := m[j.Key]
+		switch {
+		case !ok:
+			m[j.Key] = &owner{user: j.User, source: j.Source}
+		case sourceRank(j.Source) < sourceRank(cur.source):
+			*cur = owner{user: j.User, source: j.Source}
+		case sourceRank(j.Source) == sourceRank(cur.source):
+			cur.ambiguous = true
+		}
+	}
+	out := map[string]string{}
+	for k, o := range m {
+		if !o.ambiguous {
+			out[k] = o.user
+		}
+	}
+	return out
 }
 
 // Apply runs one instruction.

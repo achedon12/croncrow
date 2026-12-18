@@ -125,17 +125,12 @@ func cronJobs(entries []sourced) []protocol.Job {
 	for _, s := range entries {
 		e := s.entry
 		cmd := e.EffectiveCommand()
-		var key string
-		if e.Tracked {
-			key = e.TrackedKey
-		} else {
-			base := JobKey("cron", s.source, e.User, e.Schedule, cmd)
-			seen[base]++
-			key = base
-			if seen[base] > 1 {
-				key = JobKey("cron", s.source, e.User, e.Schedule, cmd, strconv.Itoa(seen[base]))
-			}
-		}
+		// The key is always derived from the definition, never taken from
+		// the --job argument written in the line: anyone who can edit a
+		// crontab could otherwise claim another job's key.
+		base := JobKey("cron", s.source, e.User, e.Schedule, cmd)
+		seen[base]++
+		key := occurrenceKey(base, s.source, e, cmd, seen[base])
 		jobs = append(jobs, protocol.Job{
 			Key:          key,
 			Type:         protocol.JobCron,
@@ -145,33 +140,39 @@ func cronJobs(entries []sourced) []protocol.Job {
 			Schedule:     e.Schedule,
 			Timezone:     e.Timezone,
 			Command:      cmd,
-			FullTracking: e.Tracked,
+			FullTracking: e.Tracked && e.TrackedKey == key,
 			Trackable:    true,
 		})
 	}
 	return jobs
 }
 
+func occurrenceKey(base, source string, e Entry, cmd string, n int) string {
+	if n > 1 {
+		return JobKey("cron", source, e.User, e.Schedule, cmd, strconv.Itoa(n))
+	}
+	return base
+}
+
 // KeyForEntry recomputes the key of an entry within the list of entries of
 // the same source, the same way Discover does.
 func KeyForEntry(source string, entries []Entry, index int) string {
 	e := entries[index]
-	if e.Tracked {
-		return e.TrackedKey
-	}
 	cmd := e.EffectiveCommand()
 	base := JobKey("cron", source, e.User, e.Schedule, cmd)
 	count := 0
 	for i := 0; i <= index; i++ {
 		o := entries[i]
-		if !o.Tracked && JobKey("cron", source, o.User, o.Schedule, o.EffectiveCommand()) == base {
+		if JobKey("cron", source, o.User, o.Schedule, o.EffectiveCommand()) == base {
 			count++
 		}
 	}
-	if count > 1 {
-		return JobKey("cron", source, e.User, e.Schedule, cmd, strconv.Itoa(count))
-	}
-	return base
+	return occurrenceKey(base, source, e, cmd, count)
+}
+
+// TrackedWithKey reports whether an entry is wrapped with exactly key.
+func TrackedWithKey(e Entry, key string) bool {
+	return e.Tracked && e.TrackedKey == key
 }
 
 func (d *Discoverer) listFiles(dir string, valid func(string) bool) []string {

@@ -570,3 +570,48 @@ func TestSpoolTrim(t *testing.T) {
 		t.Fatalf("oldest kept = %s", req.Runs[0].RunID)
 	}
 }
+
+func TestJobUsersCollisions(t *testing.T) {
+	jobs := []protocol.Job{
+		{Key: "k1", Type: protocol.JobCron, User: "alice", Source: "/var/spool/cron/crontabs/alice"},
+		{Key: "k1", Type: protocol.JobCron, User: "root", Source: "/etc/cron.d/backup"},
+		{Key: "k2", Type: protocol.JobCron, User: "alice", Source: "/var/spool/cron/crontabs/alice"},
+		{Key: "k2", Type: protocol.JobCron, User: "bob", Source: "/var/spool/cron/crontabs/bob"},
+		{Key: "k3", Type: protocol.JobCron, User: "bob", Source: "/var/spool/cron/crontabs/bob"},
+		{Key: "t1", Type: protocol.JobTimer, User: "root"},
+	}
+	u := jobUsers(jobs)
+	if u["k1"] != "root" {
+		t.Errorf("k1 = %q, the system source must win", u["k1"])
+	}
+	if _, ok := u["k2"]; ok {
+		t.Error("ambiguous key k2 must be dropped")
+	}
+	if u["k3"] != "bob" || len(u) != 2 {
+		t.Errorf("users = %v", u)
+	}
+}
+
+func TestSetTrackingRewrapsWrongKey(t *testing.T) {
+	ed, root := editorFixture(t)
+	jobs := keysOf(t, root)
+	wrong, err := discovery.Wrap("pg_dumpall | gzip > /var/backups/pg.sql.gz", ed.Binary, "0000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := strings.Replace(cronD, "pg_dumpall | gzip > /var/backups/pg.sql.gz", wrong, 1)
+	if err := os.WriteFile(filepath.Join(root, "etc/cron.d/backup"), []byte(content), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	after := keysOf(t, root)
+	if after[0].Key != jobs[0].Key || after[0].FullTracking {
+		t.Fatalf("wrong-key line = %+v", after[0])
+	}
+	if err := ed.SetTracking(jobs[0].Key, true); err != nil {
+		t.Fatal(err)
+	}
+	fixed := keysOf(t, root)
+	if !fixed[0].FullTracking || fixed[0].Key != jobs[0].Key {
+		t.Fatalf("not re-wrapped: %+v", fixed[0])
+	}
+}

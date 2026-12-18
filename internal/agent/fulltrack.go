@@ -121,12 +121,14 @@ func (ed *Editor) read(src crontabSource) (string, error) {
 }
 
 func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, key string, enable bool) error {
-	if e.Tracked == enable {
+	tracked := discovery.TrackedWithKey(e, key)
+	if enable && tracked || !enable && !e.Tracked {
 		return nil // already in the requested state
 	}
 	var newCmd string
 	if enable {
-		w, err := discovery.Wrap(e.Command, ed.Binary, key)
+		// A line wrapped with a wrong key is wrapped again, correctly.
+		w, err := discovery.Wrap(e.EffectiveCommand(), ed.Binary, key)
 		if err != nil {
 			return err
 		}
@@ -151,7 +153,7 @@ func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, ke
 	check := discovery.ParseCrontab(updated, src.system, src.user)
 	ok := false
 	for _, c := range check {
-		if c.Line == e.Line && c.Tracked == enable && c.EffectiveCommand() == e.EffectiveCommand() {
+		if c.Line == e.Line && c.Tracked == enable && c.EffectiveCommand() == e.EffectiveCommand() && (!enable || c.TrackedKey == key) {
 			ok = true
 		}
 	}
