@@ -1,0 +1,300 @@
+/*
+ * Design tokens for the five colour themes, each in a light and a dark mode.
+ * <html> carries data-theme (crow, fjord, forest, dusk, mono) and data-mode
+ * (light, dark); public/theme-init.js sets both before the first paint. Any
+ * element can carry both attributes to preview another theme (the picker does).
+ *
+ * Every text pair used by the interface meets WCAG AA in every theme and mode:
+ * src/theme/contrast.test.ts reads this file and checks them.
+ *
+ * Blocks are flat `--name: value;` lists so the test can read them; keep them so.
+ */
+
+/* Status colours, shared by the themes of one mode. */
+:root,
+[data-mode='light'] {
+  --success: #157a3b;
+  --success-soft: #e6f5eb;
+  --warning: #a6500a;
+  --warning-soft: #fcf0e1;
+  --danger: #c2281b;
+  --danger-soft: #fdebe9;
+  --info: #1f5ed1;
+  --info-soft: #e7eefc;
+  --overlay: rgb(16 17 20 / 0.42);
+  --shadow-color: 220 15% 20%;
+  --shadow-strength: 0.07;
+  color-scheme: light;
+}
+
+[data-mode='dark'] {
+  --success: #4fd98a;
+  --success-soft: #10271a;
+  --warning: #f8b85a;
+  --warning-soft: #2e2210;
+  --danger: #ff8277;
+  --danger-soft: #361715;
+  --info: #84b4ff;
+  --info-soft: #13213b;
+  --overlay: rgb(0 0 0 / 0.62);
+  --shadow-color: 0 0% 0%;
+  --shadow-strength: 0.42;
+  color-scheme: dark;
+}
+
+/* Crow: ink and amber, the brand. */
+:root,
+[data-theme='crow'] {
+  --mark: var(--accent);
+  --code-bg: #111215;
+  --code-bar: #18191d;
+  --code-border: #2a2b31;
+  --code-fg: #e6e5e0;
+  --code-muted: #8d8f96;
+  --code-gutter: #6f7179;
+  --code-mark: #f5a524;
+  --code-mark-fg: #17181c;
+}
+
+:root,
+[data-theme='crow'][data-mode='light'] {
+  --canvas: #f4f4f1;
+  --surface: #ffffff;
+  --surface-2: #efefeb;
+  --surface-3: #e5e5e0;
+  --border: #e1e1dc;
+  --border-strong: #c7c7c0;
+  --fg: #17181c;
+  --fg-2: #3c3e45;
+  --fg-3: #60636b;
+  --accent: #f4a21b;
+  --accent-hover: #e8940a;
+  --accent-fg: #17181c;
+  --accent-soft: #fcefd9;
+  --accent-text: #8b5000;
+  --focus: #b06800;
+  --nav: #fafaf8;
+}
+
+[data-theme='crow'][data-mode='dark'] {
+  --canvas: #0c0d10;
+  --surface: #141519;
+  --surface-2: #1b1c21;
+  --surface-3: #24262c;
+  --border: #25272d;
+  --border-strong: #3b3e46;
+  --fg: #eeede9;
+  --fg-2: #c5c6ca;
+  --fg-3: #9497a0;
+  --accent: #f5a524;
+  --accent-hover: #ffb640;
+  --accent-fg: #17181c;
+  --accent-soft: #2d2311;
+  --accent-text: #f7b246;
+  --focus: #f5a524;
+  --nav: #101114;
+}
+
+/* Fjord: cold slate and glacier blue. */
+[data-theme='fjord'] {
+  --mark: var(--accent);
+  --code-bg: #0c121c;
+  --code-bar: #121a26;
+  --code-border: #233042;
+  --code-fg: #e2e9f3;
+  --code-muted: #8796ab;
+  --code-gutter: #687890;
+  --code-mark: #5b9bff;
+  --code-mark-fg: #07111f;
+}
+
+[data-theme='fjord'][data-mode='light'] {
+  --canvas: #f2f5f9;
+  --surface: #ffffff;
+  --surface-2: #edf1f6;
+  --surface-3: #e1e7ef;
+  --border: #dde3eb;
+  --border-strong: #c1cad6;
+  --fg: #0f1729;
+  --fg-2: #334056;
+  --fg-3: #59657a;
+  --accent: #2462e8;
+  --accent-hover: #1c53cc;
+  --accent-fg: #ffffff;
+  --accent-soft: #e5edfd;
+  --accent-text: #1c53cc;
+  --focus: #2462e8;
+  --nav: #f8fafc;
+}
+
+[data-theme='fjord'][data-mode='dark'] {
+  --canvas: #090e16;
+  --surface: #0f1621;
+  --surface-2: #151e2b;
+  --surface-3: #1d2938;
+  --border: #1e2937;
+  --border-strong: #334359;
+  --fg: #e8eef7;
+  --fg-2: #b9c5d5;
+  --fg-3: #8594a9;
+  --accent: #5b9bff;
+  --accent-hover: #7cafff;
+  --accent-fg: #07111f;
+  --accent-soft: #13233c;
+  --accent-text: #80b2ff;
+  --focus: #6ca6ff;
+  --nav: #0c121b;
+}
+
+/* Forest: moss, bark and a clear green. */
+[data-theme='forest'] {
+  --mark: var(--accent);
+  --code-bg: #0c120e;
+  --code-bar: #121a15;
+  --code-border: #233127;
+  --code-fg: #e1ebe3;
+  --code-muted: #879a8b;
+  --code-gutter: #69796c;
+  --code-mark: #45d391;
+  --code-mark-fg: #06140c;
+}
+
+[data-theme='forest'][data-mode='light'] {
+  --canvas: #f2f5f1;
+  --surface: #ffffff;
+  --surface-2: #edf1eb;
+  --surface-3: #e1e7de;
+  --border: #dde3d9;
+  --border-strong: #c2cbbd;
+  --fg: #121a14;
+  --fg-2: #344036;
+  --fg-3: #58655a;
+  --accent: #1c7a4a;
+  --accent-hover: #166a3f;
+  --accent-fg: #ffffff;
+  --accent-soft: #e2f1e7;
+  --accent-text: #16683e;
+  --focus: #1c7a4a;
+  --nav: #f8faf7;
+}
+
+[data-theme='forest'][data-mode='dark'] {
+  --canvas: #090e0b;
+  --surface: #0f1611;
+  --surface-2: #151f18;
+  --surface-3: #1d2a20;
+  --border: #1e2b21;
+  --border-strong: #344537;
+  --fg: #e6efe8;
+  --fg-2: #b8c7bb;
+  --fg-3: #879a8b;
+  --accent: #45d391;
+  --accent-hover: #66dea6;
+  --accent-fg: #06140c;
+  --accent-soft: #12281b;
+  --accent-text: #5edb9f;
+  --focus: #52d898;
+  --nav: #0c120e;
+}
+
+/* Dusk: late-evening violet over a cool grey. */
+[data-theme='dusk'] {
+  --mark: var(--accent);
+  --code-bg: #110f1a;
+  --code-bar: #171422;
+  --code-border: #2a2540;
+  --code-fg: #e8e5f2;
+  --code-muted: #938cae;
+  --code-gutter: #736c8f;
+  --code-mark: #a58fff;
+  --code-mark-fg: #120d24;
+}
+
+[data-theme='dusk'][data-mode='light'] {
+  --canvas: #f5f4f8;
+  --surface: #ffffff;
+  --surface-2: #f0eef5;
+  --surface-3: #e5e2ee;
+  --border: #e1dee9;
+  --border-strong: #c8c3d7;
+  --fg: #17142a;
+  --fg-2: #3c3753;
+  --fg-3: #615b77;
+  --accent: #6844e3;
+  --accent-hover: #5936cc;
+  --accent-fg: #ffffff;
+  --accent-soft: #eeeafd;
+  --accent-text: #5936cc;
+  --focus: #6844e3;
+  --nav: #faf9fc;
+}
+
+[data-theme='dusk'][data-mode='dark'] {
+  --canvas: #0d0b15;
+  --surface: #14111e;
+  --surface-2: #1b1728;
+  --surface-3: #252035;
+  --border: #252034;
+  --border-strong: #3d3652;
+  --fg: #ece9f5;
+  --fg-2: #c3bdd6;
+  --fg-3: #958eae;
+  --accent: #a08aff;
+  --accent-hover: #b4a3ff;
+  --accent-fg: #120d24;
+  --accent-soft: #231c3c;
+  --accent-text: #b5a4ff;
+  --focus: #ab97ff;
+  --nav: #110e1a;
+}
+
+/* Mono: greyscale at its highest contrast; only statuses keep a colour. */
+[data-theme='mono'] {
+  --mark: var(--canvas);
+  --code-bg: #0a0a0a;
+  --code-bar: #121212;
+  --code-border: #2a2a2a;
+  --code-fg: #ededed;
+  --code-muted: #9a9a9a;
+  --code-gutter: #7a7a7a;
+  --code-mark: #ededed;
+  --code-mark-fg: #0a0a0a;
+}
+
+[data-theme='mono'][data-mode='light'] {
+  --canvas: #f4f4f4;
+  --surface: #ffffff;
+  --surface-2: #efefef;
+  --surface-3: #e3e3e3;
+  --border: #dcdcdc;
+  --border-strong: #b8b8b8;
+  --fg: #0a0a0a;
+  --fg-2: #2e2e2e;
+  --fg-3: #575757;
+  --accent: #0a0a0a;
+  --accent-hover: #2e2e2e;
+  --accent-fg: #ffffff;
+  --accent-soft: #e9e9e9;
+  --accent-text: #0a0a0a;
+  --focus: #0a0a0a;
+  --nav: #fafafa;
+}
+
+[data-theme='mono'][data-mode='dark'] {
+  --canvas: #000000;
+  --surface: #0c0c0c;
+  --surface-2: #151515;
+  --surface-3: #1f1f1f;
+  --border: #252525;
+  --border-strong: #404040;
+  --fg: #fafafa;
+  --fg-2: #d0d0d0;
+  --fg-3: #a0a0a0;
+  --accent: #fafafa;
+  --accent-hover: #dedede;
+  --accent-fg: #0a0a0a;
+  --accent-soft: #222222;
+  --accent-text: #fafafa;
+  --focus: #fafafa;
+  --nav: #070707;
+}

@@ -1,48 +1,57 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { THEME_COLORS, THEME_STORAGE_KEY, ThemeContext, type ResolvedTheme, type ThemeChoice } from './context'
+import { ThemeContext } from './context'
+import {
+  MODE_STORAGE_KEY,
+  applyAppearance,
+  THEME_STORAGE_KEY,
+  readSavedAppearance,
+  type Mode,
+  type ModeChoice,
+  type ThemeName,
+} from './themes'
 
-function savedTheme(): ThemeChoice {
+const storage = () => (typeof localStorage === 'undefined' ? null : localStorage)
+const darkQuery = () => (typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null)
+
+function persist(key: string, value: string) {
   try {
-    const value = localStorage.getItem(THEME_STORAGE_KEY)
-    if (value === 'light' || value === 'dark' || value === 'system') return value
+    localStorage.setItem(key, value)
   } catch {
-    // Storage blocked.
+    // Not persisted; the choice still applies to this visit.
   }
-  return 'system'
 }
 
-const query = () => (typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null)
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<ThemeChoice>(savedTheme)
-  const [systemDark, setSystemDark] = useState(() => query()?.matches ?? false)
+  const [saved] = useState(() => readSavedAppearance(storage()))
+  const [theme, setThemeState] = useState<ThemeName>(saved.theme)
+  const [mode, setModeState] = useState<ModeChoice>(saved.mode)
+  const [systemDark, setSystemDark] = useState(() => darkQuery()?.matches ?? false)
 
   useEffect(() => {
-    const mql = query()
+    const mql = darkQuery()
     if (!mql) return
     const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches)
     mql.addEventListener('change', onChange)
     return () => mql.removeEventListener('change', onChange)
   }, [])
 
-  const resolved: ResolvedTheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme
+  const resolved: Mode = mode === 'system' ? (systemDark ? 'dark' : 'light') : mode
 
   useEffect(() => {
-    const root = document.documentElement
-    root.classList.toggle('dark', resolved === 'dark')
-    root.style.colorScheme = resolved
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[resolved])
-  }, [resolved])
+    applyAppearance(theme, resolved)
+  }, [theme, resolved])
 
-  const setTheme = useCallback((next: ThemeChoice) => {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next)
-    } catch {
-      // Not persisted.
-    }
+  const setTheme = useCallback((next: ThemeName) => {
+    persist(THEME_STORAGE_KEY, next)
     setThemeState(next)
   }, [])
 
-  const value = useMemo(() => ({ theme, resolved, setTheme }), [theme, resolved, setTheme])
+  const setMode = useCallback((next: ModeChoice) => {
+    persist(MODE_STORAGE_KEY, next)
+    setModeState(next)
+  }, [])
+
+  const value = useMemo(() => ({ theme, mode, resolved, setTheme, setMode }), [theme, mode, resolved, setTheme, setMode])
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }

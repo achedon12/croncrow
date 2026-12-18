@@ -1,14 +1,13 @@
 import { createContext } from 'react'
-
-export type ThemeChoice = 'light' | 'dark' | 'system'
-export type ResolvedTheme = 'light' | 'dark'
+import type { Mode, ModeChoice, ThemeName } from './themes'
 
 export interface ThemeState {
-  theme: ThemeChoice
-  resolved: ResolvedTheme
-  setTheme: (theme: ThemeChoice) => void
+  theme: ThemeName
+  mode: ModeChoice
+  /** The mode actually shown: "system" resolved against the OS setting. */
+  resolved: Mode
+  setTheme: (theme: ThemeName) => void
+  setMode: (mode: ModeChoice) => void
 }
 
 export const ThemeContext = createContext<ThemeState | null>(null)
-export const THEME_STORAGE_KEY = 'croncrow.theme'
-export const THEME_COLORS: Record<ResolvedTheme, string> = { light: '#f5f5f3', dark: '#0f1013' }

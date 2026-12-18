@@ -1,104 +1,66 @@
 @import 'tailwindcss';
+@import './styles/themes.css';
 
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where([data-mode='dark'], [data-mode='dark'] *));
 
 @theme {
-  --font-sans:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif;
-  --font-mono:
-    ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas, 'Liberation Mono', monospace;
+  --font-sans: 'IBM Plex Sans Variable', 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
 
-  --color-ink: #16171b;
-  --color-paper: #f6f4ef;
-  --color-amber: #f5a524;
-  --color-amber-deep: #9a5b00;
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-13: 0.8125rem;
+  --text-13--line-height: 1.25rem;
 
   --breakpoint-xs: 26rem;
+  --breakpoint-3xl: 100rem;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Semantic colours. Every pair used for text meets WCAG AA in its theme. */
-:root {
-  --c-bg: #f5f5f3;
-  --c-surface: #ffffff;
-  --c-subtle: #f0f0ed;
-  --c-line: #e3e3df;
-  --c-line-strong: #cdcdc7;
-  --c-fg: #16171b;
-  --c-muted: #565961;
-  --c-link: #9a5b00;
-  --c-accent: #f5a524;
-  --c-accent-hover: #e8961a;
-  --c-accent-soft: #fdf0d8;
-  --c-on-accent: #16171b;
-  --c-focus: #9a5b00;
-
-  --c-ok: #157038;
-  --c-ok-soft: #e3f5e8;
-  --c-danger: #b42318;
-  --c-danger-soft: #fdeceb;
-  --c-warn: #b54708;
-  --c-warn-soft: #fef0e4;
-  --c-info: #1f4fd1;
-  --c-info-soft: #e7eefd;
-  --c-neutral: #565961;
-  --c-neutral-soft: #eeeeeb;
-
-  color-scheme: light;
-}
-
-.dark {
-  --c-bg: #0f1013;
-  --c-surface: #16171b;
-  --c-subtle: #1d1f24;
-  --c-line: #292b31;
-  --c-line-strong: #3a3d45;
-  --c-fg: #f6f4ef;
-  --c-muted: #a9abb0;
-  --c-link: #f5a524;
-  --c-accent: #f5a524;
-  --c-accent-hover: #ffb43d;
-  --c-accent-soft: #33280f;
-  --c-on-accent: #16171b;
-  --c-focus: #f5a524;
-
-  --c-ok: #5fd38d;
-  --c-ok-soft: #13291c;
-  --c-danger: #ff8a80;
-  --c-danger-soft: #3a1714;
-  --c-warn: #ffab6b;
-  --c-warn-soft: #36210f;
-  --c-info: #8db4ff;
-  --c-info-soft: #16233f;
-  --c-neutral: #a9abb0;
-  --c-neutral-soft: #24262b;
-
-  color-scheme: dark;
-}
-
+/* Tokens as Tailwind colours: bg-surface, text-fg-3, border-border-strong… */
 @theme inline {
-  --color-bg: var(--c-bg);
-  --color-surface: var(--c-surface);
-  --color-subtle: var(--c-subtle);
-  --color-line: var(--c-line);
-  --color-line-strong: var(--c-line-strong);
-  --color-fg: var(--c-fg);
-  --color-muted: var(--c-muted);
-  --color-link: var(--c-link);
-  --color-accent: var(--c-accent);
-  --color-accent-hover: var(--c-accent-hover);
-  --color-accent-soft: var(--c-accent-soft);
-  --color-on-accent: var(--c-on-accent);
-  --color-focus: var(--c-focus);
-  --color-ok: var(--c-ok);
-  --color-ok-soft: var(--c-ok-soft);
-  --color-danger: var(--c-danger);
-  --color-danger-soft: var(--c-danger-soft);
-  --color-warn: var(--c-warn);
-  --color-warn-soft: var(--c-warn-soft);
-  --color-info: var(--c-info);
-  --color-info-soft: var(--c-info-soft);
-  --color-neutral: var(--c-neutral);
-  --color-neutral-soft: var(--c-neutral-soft);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-nav: var(--nav);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-text: var(--accent-text);
+  --color-focus: var(--focus);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-code: var(--code-bg);
+  --color-code-bar: var(--code-bar);
+  --color-code-border: var(--code-border);
+  --color-code-fg: var(--code-fg);
+  --color-code-muted: var(--code-muted);
+  --color-code-gutter: var(--code-gutter);
+  --color-code-mark: var(--code-mark);
+  --color-code-mark-fg: var(--code-mark-fg);
+
+  /* Elevation: hairline borders carry the structure, shadows only lift. */
+  --shadow-xs: 0 1px 2px hsl(var(--shadow-color) / calc(var(--shadow-strength) * 0.8));
+  --shadow-sm: 0 1px 2px hsl(var(--shadow-color) / var(--shadow-strength)),
+    0 1px 3px hsl(var(--shadow-color) / calc(var(--shadow-strength) * 0.6));
+  --shadow-md: 0 2px 4px hsl(var(--shadow-color) / calc(var(--shadow-strength) * 0.8)),
+    0 6px 16px -4px hsl(var(--shadow-color) / calc(var(--shadow-strength) * 1.2));
+  --shadow-lg: 0 4px 8px hsl(var(--shadow-color) / var(--shadow-strength)),
+    0 20px 48px -12px hsl(var(--shadow-color) / calc(var(--shadow-strength) * 2.4));
 }
 
 @layer base {
@@ -106,13 +68,13 @@
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
-    scrollbar-gutter: stable;
+    background: var(--canvas);
   }
 
   body {
-    @apply bg-bg font-sans text-fg antialiased;
-    font-feature-settings: 'cv11', 'ss01';
+    @apply bg-canvas font-sans text-sm text-fg antialiased;
     min-height: 100dvh;
+    font-optical-sizing: auto;
   }
 
   a,
@@ -121,12 +83,20 @@
   select,
   textarea,
   label,
-  summary {
+  summary,
+  [role='button'] {
     touch-action: manipulation;
   }
 
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  summary,
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
   :focus-visible {
-    outline: 2px solid var(--c-focus);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 
@@ -136,17 +106,49 @@
     text-wrap: balance;
   }
 
+  p {
+    text-wrap: pretty;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-feature-settings: 'calt' 0, 'liga' 0;
+  }
+
   select {
-    background-color: var(--c-surface);
-    color: var(--c-fg);
+    background-color: var(--surface);
+    color: var(--fg);
   }
 
   ::selection {
-    background: color-mix(in srgb, var(--c-accent) 35%, transparent);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
   }
 
   dialog::backdrop {
-    background: rgb(10 10 12 / 0.55);
+    background: var(--overlay);
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+}
+
+@layer utilities {
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Thin, theme-coloured scrollbars inside panels. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+
+  .scroll-code {
+    scrollbar-width: thin;
+    scrollbar-color: var(--code-border) transparent;
   }
 }
 
@@ -167,8 +169,8 @@
   }
 }
 
-/* Terminal colours for the log viewer; the viewer is always dark. */
-.ansi-black-fg { color: #5c5f66; }
+/* Terminal colours for the log viewer, which is dark in every theme. */
+.ansi-black-fg { color: #6b6e76; }
 .ansi-red-fg { color: #ff7b72; }
 .ansi-green-fg { color: #7ee787; }
 .ansi-yellow-fg { color: #f5c451; }
@@ -201,14 +203,29 @@
 .ansi-bright-cyan-bg { background-color: #1f6e76; }
 .ansi-bright-white-bg { background-color: #8b8e95; }
 
-@keyframes toast-in {
+@keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
   }
-  to {
-    opacity: 1;
-    transform: none;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
   }
 }
 
@@ -216,7 +233,14 @@
   from {
     transform: translateX(-100%);
   }
-  to {
-    transform: none;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
   }
 }

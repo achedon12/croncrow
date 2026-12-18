@@ -4,6 +4,9 @@ import { createBrowserRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { Providers } from './Providers'
 import { routes } from './routes'
+import { detectLocale, loadLocale } from './i18n/messages'
+import '@fontsource-variable/ibm-plex-sans/wght.css'
+import '@fontsource-variable/jetbrains-mono/wght.css'
 import './index.css'
 
 async function start() {
@@ -12,6 +15,8 @@ async function start() {
     const { startMockWorker } = await import('./mocks/browser')
     await startMockWorker()
   }
+  // Load the reader's language before the first render, so English never flashes.
+  await loadLocale(detectLocale()).catch(() => undefined)
   const router = createBrowserRouter(routes)
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
