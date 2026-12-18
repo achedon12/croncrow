@@ -59,12 +59,12 @@ export function HeatmapPanel({ hostId }: { hostId: number }) {
         <ErrorState error={map.error} onRetry={() => map.refetch()} />
       ) : (
         <div className="scroll-thin overflow-x-auto">
-          <table className="w-full min-w-[34rem] border-separate border-spacing-0.5 text-xs" aria-label={tn('heatmap.summary', totalFailed)}>
+          <table className="w-full min-w-[19rem] table-fixed border-separate border-spacing-px text-xs sm:border-spacing-0.5" aria-label={tn('heatmap.summary', totalFailed)}>
             <thead>
               <tr>
-                <th scope="col" className="w-10" />
+                <th scope="col" className="w-9 sm:w-11" />
                 {HOURS.map((h) => (
-                  <th key={h} scope="col" className="tabular font-normal text-fg-3">
+                  <th key={h} scope="col" className="tabular overflow-visible text-left text-[10px] font-normal whitespace-nowrap text-fg-3 sm:text-xs">
                     <span className={h % 3 ? 'sr-only' : undefined}>{String(h).padStart(2, '0')}</span>
                   </th>
                 ))}
@@ -83,7 +83,7 @@ export function HeatmapPanel({ hostId }: { hostId: number }) {
                       <td
                         key={hour}
                         title={`${days[day]} ${String(hour).padStart(2, '0')}:00 · ${label}`}
-                        className="h-5 rounded-[3px] bg-surface-2"
+                        className="h-5 rounded-[2px] bg-surface-2 sm:rounded-[3px]"
                         style={n ? { background: `color-mix(in oklab, var(--danger) ${20 + Math.round((n / maxFailed) * 80)}%, transparent)` } : runs ? { background: 'color-mix(in oklab, var(--success) 18%, transparent)' } : undefined}
                       >
                         <span className="sr-only">{label}</span>
