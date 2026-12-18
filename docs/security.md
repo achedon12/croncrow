@@ -38,6 +38,7 @@ What Croncrow defends against, and how:
 | A local user editing their crontab | lose their change to a concurrent full tracking edit | the agent writes nothing if the crontab changed since it read it |
 | A bug or a compromise of the agent | do damage as root | the hardened systemd unit (read-only system, few capabilities, filtered system calls) |
 | A script or dashboard given an API token, or whoever steals it | change anything, or read secrets | tokens are read-only, limited to listing routes (no run output, settings, channels or tokens), stored hashed, shown once, and revoked in one click |
+| Anyone on the internet | learn about jobs from a status badge, or find other badges | badges are opt-in per job and show only its name and status; their ids are random (128 bits) and replaced or revoked in one click; the SVG is escaped and served with its own strict CSP |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its

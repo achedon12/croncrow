@@ -170,6 +170,16 @@ A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
 
+### Badges
+
+| Method | Path | Response |
+|---|---|---|
+| POST | `/api/jobs/{id}/badge` | `Job` with `badge_url`; a new random id each time (the previous URL stops working) |
+| DELETE | `/api/jobs/{id}/badge` | `Job`, the badge turned off |
+| GET | `/badge/{id}.svg` | public: the SVG badge (label and status only), `404` for an unknown or revoked id; limited per address |
+
+`badge_url` is on `Job` (session only) while the badge is on.
+
 ### Calendar
 
 | Method | Path | Response |

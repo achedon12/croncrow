@@ -105,3 +105,18 @@ shows a banner, and the pages of a silenced job or host say so. Create one
 under **Alerts → Silences**, or from a job's or host's page; delete it to end
 it early. A one-off silence is removed a day after it ends; a server holds at
 most 200 silences.
+
+## Status badges
+
+A job can have a public **status badge**, an SVG image to put in a README, a
+wiki or a status page: turn it on in the **Badge** panel of the job's page,
+then copy its Markdown or HTML.
+
+![backup: passing](/badge-example.svg)
+
+The badge shows the job's name and its status (`passing`, `failing`,
+`missed`, `running` or `unknown`), and nothing else: no host, command or time.
+Its address holds a random identifier (128 bits) that tells nothing about the
+job; **New address** replaces it (the old one stops working at once) and
+**Turn off** removes it. Badges are served without a session, with
+`Cache-Control: no-cache` so they stay current, and a limit per address.
