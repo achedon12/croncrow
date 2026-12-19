@@ -154,35 +154,75 @@ answer `404` when single sign-on is off, and share a limit of 30 requests per
 
 Every account has a role:
 
-- `admin`: everything.
-- `viewer`: reads what the interface shows (overview, hosts, jobs, runs and
-  their output, alerts, checks without their ping URLs, calendar, silences,
-  channels with their secrets masked, settings) and changes nothing but their
-  own account (`PUT /api/account`, `POST /api/logout`). Every other
-  `POST`, `PUT`, `PATCH` and `DELETE` answers `403`, and so do the reads of
-  credentials and accounts: `/api/users`, `/api/api-tokens`,
-  `/api/enrollment-tokens` and `/api/stats`.
+- `admin`: a server administrator, everything in every team.
+- `member`: sees only the [teams](./teams.md) it belongs to, with a role in
+  each: `viewer` (reads), `editor` (also silences, runs now, acknowledges
+  incidents, changes job settings and push checks) or `admin` (also the
+  team's hosts, enrollment tokens, status pages and members). The rest
+  answers `403`: users, API tokens, settings, storage, backups, the audit log,
+  notification channels other than reading them.
+
+Asking for an object of a team one doesn't belong to answers `404`, as if it
+didn't exist; one's role being too low there answers `403`. Lists only hold
+what the caller sees. Earlier versions' `viewer` role is accepted on input and
+stored as `member`.
 
 The account created at setup is the **owner**: it stays an admin and cannot
 be removed. The server checks the role on every request, from a route table
-in which each route declares who may call it.
+in which each route declares who may call it, then the team role in the
+handler.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
-| POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
+| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
-Admins only. `User` is `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed","two_factor"}` (`has_password`
+Admins only. `teams` is a member's memberships, `[{"team_id","role"}]`
+(replaced as a whole; ignored for an admin; at most 100); a member created
+without it is a viewer of the Default team. `User` is
+`{"id","email","role","created_at","last_login_at",
+"has_password","owner","self","sso_linked","sso_link_allowed","two_factor","teams"}`
+(`teams`: a member's `[{"team_id","team_name","role","since"}]`; `has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
 sign-on with its email links it). An admin changes their own account in
 `PUT /api/account`, not here (`409`), and the owner cannot be demoted or
 removed (`409`). Passwords need at least 10 characters; a server holds at most
 200 accounts.
+
+### Teams and owners
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/teams` | | `[Team]`: the caller's teams (every team for a server admin) |
+| POST | `/api/teams` | `{"name"}` | `201` `Team`; server admins; `409` when the name is taken; at most 200 teams |
+| PATCH | `/api/teams/{id}` | `{"name"}` | `Team`; the team's admins |
+| DELETE | `/api/teams/{id}` | | `204`; server admins; `409` for the Default team (id 1) or a team that still has hosts, jobs, status pages or channels |
+| GET | `/api/teams/{id}/members` | | `[{"team_id","user_id","email","role","since"}]`; the team's members |
+| PUT | `/api/teams/{id}/members` | `{"email","role"}` | the membership; adds an existing account or changes its role; the team's admins; `409` for a server admin, who is in every team already |
+| DELETE | `/api/teams/{id}/members/{user}` | | `204`; the team's admins |
+| GET | `/api/tag-owners` | | `[{"tag","user_id","team_id","email","team_name","created_at"}]`, those the caller may see |
+| PUT | `/api/tag-owners/{tag}` | `{"user_id"}`, `{"team_id"}` or `null` | `204`; server admins; `null` removes it; at most 500 |
+
+`Team` is `{"id","name","created_at","members","hosts","jobs","my_role"}`
+(`my_role`: the caller's role, `admin` for a server admin). Names have 1 to 60
+characters.
+
+Objects that belong to a team carry `team_id`: hosts, jobs (their own team,
+else their host's; `own_team` tells which), push checks, SSH hosts,
+enrollment tokens, status pages, incidents, alerts, silences and channels
+(`null`: every team). Creating one takes an optional `team_id`, required when
+the caller may create it in several teams (`400`). `PATCH /api/jobs/{id}`
+takes `"team_id"` (a team, or `null` for the host's team again; admin rights
+in both teams) and `"owner"` (`{"user_id"}`, `{"team_id"}` with the job's
+team, or `null`; editors). `PATCH /api/hosts/{id}` takes `"team_id"` (admin
+rights in both teams). A job's `owner` is
+`{"user_id","team_id","tag"?,"email"?,"team_name"?}` (`tag`: it comes from
+that tag's owner). `GET /api/session` gives the caller's `teams`
+(`[{"id","name","role"}]`).
 
 ### Overview
 
@@ -698,7 +738,7 @@ address checks. Web push channels send to the [subscribed browsers](#web-push)
 | Method | Path | Access | Body | Response |
 |---|---|---|---|---|
 | GET | `/api/account/notifications` | any user | | `NotifyPrefs`, the caller's |
-| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical"}` | `NotifyPrefs` |
+| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical","owner_channels"?}` | `NotifyPrefs` |
 | POST | `/api/account/notifications/verify` | any user | | `202`; `409` already confirmed, no SMTP or no public URL; `429` |
 | GET, POST | `/verify-email/{token}` | the link | | a server-rendered page; the POST (same origin) confirms |
 
@@ -715,7 +755,9 @@ day per account, 3 a day per address). Changing the account's email turns
 personal email off until the new address is confirmed, and is limited to 5
 changes a day. A personal email carries the title, job, host, status and a
 link, never the run's output. `email` true is refused (`409`) when the
-server has no SMTP.
+server has no SMTP. `owner_channels` (left out: unchanged) are the channel ids,
+at most 10 among those the caller sees, that also get the alerts of the jobs
+the account [owns](./teams.md#owners).
 
 ### Web push
 

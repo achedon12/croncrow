@@ -41,6 +41,35 @@ always run on their own at startup; back up the data folder first all the same.
   in its Alerting card: a run that ends above one raises an alert, sent like
   duration alerts. Needs agents 0.7.0; the documentation has a page on what
   each number means and its limits.
+- **Teams**: group hosts and jobs into teams, and give each member a role
+  in each team: **viewer** (reads), **editor** (also silences, runs now,
+  acknowledges incidents, changes job settings and push checks) or
+  **admin** (also the team's hosts, agent tokens, status pages and members).
+  Members only ever see their teams: every list, search, report, calendar,
+  alert, notification and status page follows them, and the server refuses
+  the rest, whatever the request. Server admins manage teams on the new
+  **Teams** page and people's teams in Settings → Users; team admins manage
+  their members. Hosts join the team of their enrollment token and can be
+  moved, and a job can be moved to a team of its own. Channels, silences
+  and API tokens can be limited to a team. Teams are part of configuration
+  as code.
+- **Job owners and on-call routing**: give a job, or every job with a tag, an
+  owner: a person or a whole team. Its alerts and incidents reach the owners
+  through their personal notification preferences, and the channels they
+  pick for the jobs they own, even when their filters would leave the job
+  out. When no owner can be reached, the team's admins are told instead.
+  The owner shows on the job, its alerts and incidents.
+
+### Upgrading
+
+- **Teams**: the upgrade puts every host, job, check, channel, status page,
+  silence and agent token in a **Default** team. Admins stay admins. Every
+  **viewer** becomes a **member** who is a **viewer of the Default team**:
+  they see what they saw before, nothing more. In the API, `role` is now
+  `admin` or `member` (`viewer` is still accepted when creating an account,
+  and gives a member). API tokens made by admins keep their access.
+- A silence of a host now mutes only the jobs of the host's team: a job
+  moved to another team keeps alerting.
 
 ## [0.6.0] - 2026-12-19
 

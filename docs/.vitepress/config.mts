@@ -95,7 +95,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|push-checks|alerts|live-output|resource-usage|cli|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -150,6 +150,7 @@ export default defineConfig({
           { text: 'Two-factor authentication', link: '/two-factor' },
           { text: 'Backups and restore', link: '/backups' },
           { text: 'Storage and retention', link: '/storage' },
+          { text: 'Teams and owners', link: '/teams' },
           { text: 'Audit log', link: '/audit-log' },
           { text: 'Configuration as code', link: '/config-as-code' },
           { text: 'Prometheus metrics', link: '/metrics' },

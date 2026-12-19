@@ -86,6 +86,16 @@ status_pages:
         label: Database backups
       - tag: web
         label: Website
+teams:
+  - name: Data
+    members:
+      alice@example.com: editor
+      bob@example.com: viewer
+owners:
+  jobs:
+    db-1/backup: alice@example.com
+  tags:
+    nightly: team:Data
 ```
 
 Every section is optional. **A section left out of the file is not touched**:
@@ -120,6 +130,15 @@ to must exist; otherwise the file is refused.
 
 Escalation rules refer to channels by name (`channel:`, `target:`), so a file
 can create a channel and the rules that use it at once.
+
+[Teams](./teams.md) are matched by name, their members by email (the accounts
+must exist). An owner is an account's email or `team:Name`. Channels, tag
+and "all" silences, and status pages take an optional `team: Name`: left out,
+a channel or a silence is for every team and a status page is in the Default
+team. A file can create a team and give it channels and owners at once.
+A team that lists `members` gets exactly those members, prune or not; one
+without `members` keeps its own. Teams are never deleted by an import, even
+with prune: their hosts and jobs would have nowhere to go.
 
 ### Merge and prune
 
