@@ -2,9 +2,9 @@ name: Release
 
 # A version tag (v1.2.3), pushed from main, publishes the release:
 #
-# 1. the agent binaries (linux amd64, arm64, armv7 and windows amd64), the
-#    files scripts/install.sh and scripts/install-windows.ps1 download, and
-#    agents with self_update on; the agent's .deb and .rpm packages, built
+# 1. the agent binaries (linux amd64, arm64, armv7, windows amd64, macOS
+#    arm64 and amd64, freebsd amd64), the files scripts/install.sh and
+#    scripts/install-windows.ps1 download, and agents with self_update on; the agent's .deb and .rpm packages, built
 #    from those binaries; and checksums.txt for all of them, with a signed
 #    build provenance attestation for each file (keyless, through GitHub's
 #    OIDC token and Sigstore:
@@ -63,6 +63,9 @@ jobs:
           build linux arm64 "" croncrow-agent-linux-arm64
           build linux arm 7 croncrow-agent-linux-armv7
           build windows amd64 "" croncrow-agent-windows-amd64.exe
+          build darwin arm64 "" croncrow-agent-darwin-arm64
+          build darwin amd64 "" croncrow-agent-darwin-amd64
+          build freebsd amd64 "" croncrow-agent-freebsd-amd64
 
       # .deb and .rpm for each architecture, around the binaries built above
       # (nfpm from its official image, pinned by digest in packaging/build.sh).
@@ -74,7 +77,8 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
-          sha256sum croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm > checksums.txt
+          sha256sum croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent-darwin-* croncrow-agent-freebsd-* \
+            croncrow-agent*.deb croncrow-agent*.rpm > checksums.txt
           cat checksums.txt
 
       # The command-line client on its own (the server binary has it too, as
@@ -105,6 +109,8 @@ jobs:
           subject-path: |
             dist/croncrow-agent-linux-*
             dist/croncrow-agent-windows-amd64.exe
+            dist/croncrow-agent-darwin-*
+            dist/croncrow-agent-freebsd-*
             dist/croncrow-agent*.deb
             dist/croncrow-agent*.rpm
             dist/croncrow-cli-*
@@ -245,10 +251,12 @@ jobs:
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
           if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
+            gh release upload "$TAG" --repo "$REPO" --clobber croncrow-agent-linux-* croncrow-agent-windows-amd64.exe \
+              croncrow-agent-darwin-* croncrow-agent-freebsd-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           else
             gh release create "$TAG" --repo "$REPO" --verify-tag --title "$TAG" \
-              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
+              --notes-file ../notes.md "${prerelease[@]}" croncrow-agent-linux-* croncrow-agent-windows-amd64.exe \
+              croncrow-agent-darwin-* croncrow-agent-freebsd-* croncrow-agent*.deb croncrow-agent*.rpm checksums.txt
           fi
 
       - name: Attach the command-line client

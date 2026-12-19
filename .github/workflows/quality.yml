@@ -49,6 +49,17 @@ jobs:
           GOOS: windows
         run: golangci-lint run ./...
 
+      # And for macOS and FreeBSD.
+      - name: golangci-lint (macOS)
+        env:
+          GOOS: darwin
+        run: golangci-lint run ./...
+
+      - name: golangci-lint (FreeBSD)
+        env:
+          GOOS: freebsd
+        run: golangci-lint run ./...
+
   eslint:
     name: ESLint
     runs-on: ubuntu-latest

@@ -65,6 +65,18 @@ jobs:
           go build -o /dev/null ./cmd/croncrow-agent
           go test -c -o /dev/null ./internal/agent ./internal/schtasks ./internal/selfupdate
 
+      # And on macOS and FreeBSD.
+      - name: macOS and FreeBSD (cross-compile, go vet)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for target in darwin/arm64 darwin/amd64 freebsd/amd64; do
+            echo "== $target"
+            GOOS="${target%/*}" GOARCH="${target#*/}" go vet ./...
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build -o /dev/null ./cmd/croncrow-agent
+            GOOS="${target%/*}" GOARCH="${target#*/}" go test -c -o /dev/null ./internal/agent ./internal/launchd ./internal/plist ./internal/discovery
+          done
+
       - name: go test (race detector, coverage)
         run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
 
