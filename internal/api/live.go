@@ -383,6 +383,9 @@ func (s *Server) runLive(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if !s.runVisible(w, r, run) {
+		return
+	}
 	var lr *liveRun
 	if run.Status == store.StatusRunning {
 		var release func()
