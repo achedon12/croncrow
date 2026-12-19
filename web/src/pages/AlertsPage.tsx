@@ -1,6 +1,7 @@
 import { Link, useSearchParams } from 'react-router'
 import { BellOff, BookOpen, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
 import { GitHubMark } from '../components/ui/GitHubMark'
+import { GitLabMark } from '../components/ui/GitLabMark'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -64,6 +65,11 @@ function AlertRow({ alert }: { alert: Alert }) {
             <Link to="/github" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
               <GitHubMark className="size-3.5" aria-hidden="true" />
               GitHub
+            </Link>
+          ) : alert.gitlab ? (
+            <Link to="/gitlab" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <GitLabMark className="size-3.5" aria-hidden="true" />
+              GitLab
             </Link>
           ) : (
             <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">

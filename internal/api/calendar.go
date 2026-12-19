@@ -46,6 +46,7 @@ type calendarHostDTO struct {
 	Offline    bool             `json:"offline"`
 	Push       bool             `json:"push"`
 	GitHub     bool             `json:"github,omitempty"`
+	GitLab     bool             `json:"gitlab,omitempty"`
 	Jobs       []calendarJobDTO `json:"jobs"`
 	Collisions []collisionDTO   `json:"collisions"`
 }
@@ -140,15 +141,20 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		j := &jobs[i]
 		hi, ok := byHost[j.HostID]
 		if !ok {
-			// The virtual hosts of push checks and GitHub workflows.
-			if !j.IsPush() && !j.IsGitHub() {
+			// The virtual hosts of push checks, GitHub workflows and
+			// GitLab schedules.
+			if !j.IsPush() && !j.IsCI() {
 				continue
 			}
 			hi = len(out.Hosts)
 			byHost[j.HostID] = hi
-			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), Timezone: "UTC", Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}}
-			if j.IsGitHub() {
+			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), GitLab: j.IsGitLab(), Timezone: "UTC",
+				Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}}
+			switch {
+			case j.IsGitHub():
 				h.Hostname = "GitHub"
+			case j.IsGitLab():
+				h.Hostname = "GitLab"
 			}
 			out.Hosts = append(out.Hosts, h)
 		}
@@ -174,11 +180,12 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	for i := range out.Hosts {
 		h := &out.Hosts[i]
 		sort.SliceStable(h.Jobs, func(a, b int) bool { return h.Jobs[a].Label < h.Jobs[b].Label })
-		if !h.Push && !h.GitHub {
+		if !h.Push && !h.GitHub && !h.GitLab {
 			h.Collisions = collisions(h.Jobs)
 		}
 	}
-	// Hosts without upcoming runs are left out, GitHub then push checks last.
+	// Hosts without upcoming runs are left out, GitHub, GitLab then push
+	// checks last.
 	kept := out.Hosts[:0]
 	for _, h := range out.Hosts {
 		if len(h.Jobs) > 0 {
@@ -188,6 +195,8 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	rank := func(h calendarHostDTO) int {
 		switch {
 		case h.Push:
+			return 3
+		case h.GitLab:
 			return 2
 		case h.GitHub:
 			return 1

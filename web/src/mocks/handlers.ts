@@ -14,6 +14,7 @@ import { v05CliHandlers } from './v05cli'
 import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { githubHandlers } from './github'
+import { gitlabHandlers } from './gitlab'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
@@ -180,6 +181,7 @@ export function createHandlers(db: MockDb) {
     // Before the hosts' own routes: SSH hosts join the host list and pages.
     ...sshHostHandlers(db, authed, adminOnly),
     ...githubHandlers(db, authed, adminOnly),
+    ...gitlabHandlers(db, authed, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

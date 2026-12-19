@@ -3,6 +3,7 @@
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type { MockSshHost } from './sshHosts'
 import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
+import { gitlabJobs, gitlabRuns, type MockGitLabProject } from './gitlab'
 import type {
   Alert,
   AuditEntry,
@@ -165,6 +166,8 @@ export interface MockState {
   sshHosts?: MockSshHost[]
   /** GitHub repositories (mocks/github.ts); seeded on first use. */
   githubRepos?: MockGitHubRepo[]
+  /** GitLab projects (mocks/gitlab.ts); seeded on first use. */
+  gitlabProjects?: MockGitLabProject[]
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
 }
@@ -308,6 +311,7 @@ export class MockDb {
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
     for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
+    for (const [jobId, runs] of gitlabRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -615,7 +619,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now())]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {

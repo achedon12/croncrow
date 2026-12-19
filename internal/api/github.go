@@ -459,7 +459,7 @@ func (k githubSink) Apply(ctx context.Context, g *store.GitHubRepo, res *github.
 		// The runs of the first poll are history: nothing to report.
 		// After that, a run that started or ended since the last
 		// successful poll is news.
-		if g.LastSuccessAt == nil || (!up.Created && !up.Finished) || !recent(run, *g.LastSuccessAt) {
+		if g.LastSuccessAt == nil || (!up.Created && !up.Finished) || !recentRun(run.StartedAt, run.EndedAt, *g.LastSuccessAt) {
 			continue
 		}
 		if fresh, err := s.Store.JobByID(ctx, job.ID); err == nil {
@@ -467,11 +467,4 @@ func (k githubSink) Apply(ctx context.Context, g *store.GitHubRepo, res *github.
 		}
 	}
 	return nil
-}
-
-// recent reports whether a run started or ended after since (a minute of
-// slack for the clocks).
-func recent(run github.Run, since time.Time) bool {
-	since = since.Add(-time.Minute)
-	return run.StartedAt.After(since) || (run.EndedAt != nil && run.EndedAt.After(since))
 }

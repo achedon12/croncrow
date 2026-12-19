@@ -23,6 +23,16 @@ always run on their own at startup; back up the data folder first all the same.
   the event, or is fixed per channel. Keys are masked like every channel
   secret and only ever sent to the services' public addresses. The test
   button opens an alert and resolves it at once.
+- **GitLab CI**: watch the pipeline schedules of your GitLab projects, on
+  gitlab.com or your own GitLab, from the new **GitLab** page. Each schedule
+  becomes a job of the GitLab host, in the schedule's time zone, with its
+  scheduled pipelines as runs linked to GitLab: a pipeline that fails or
+  never starts raises an alert like any job (30 minutes of grace by
+  default), an inactive schedule expects nothing, a deleted one is marked
+  removed. It needs `CRONCROW_SECRET_KEY` and a read-only token (`read_api`)
+  per project, encrypted, never shown again and only ever sent to the GitLab
+  it was given for: changing the address or the project asks for a new one.
+  A GitLab on a private address needs `CRONCROW_GITLAB_ALLOW_PRIVATE=true`.
 
 ## [0.7.0] - 2026-12-19
 

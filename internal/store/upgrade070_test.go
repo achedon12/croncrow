@@ -84,3 +84,43 @@ func TestUpgradeFrom070IncidentServices(t *testing.T) {
 		t.Fatalf("after the channel's deletion = %v %v", ids, err)
 	}
 }
+
+// TestUpgradeFrom070GitLab checks a 0.7 database gets the virtual GitLab
+// host, in the default team and out of the host lists, and the tables of
+// GitLab projects and schedules, the 0.7 jobs untouched.
+func TestUpgradeFrom070GitLab(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, err := s.GitLabHostID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name, kind string
+	var team int64
+	if err := s.DB.QueryRow(`SELECT hostname, kind, team_id FROM hosts WHERE id = ?`, id).Scan(&name, &kind, &team); err != nil ||
+		name != "GitLab" || kind != "gitlab" || team != DefaultTeamID {
+		t.Fatalf("gitlab host = %q %q %d %v", name, kind, team, err)
+	}
+	if _, err := s.HostByID(ctx, id); err == nil {
+		t.Fatal("the GitLab host reads as an agent host")
+	}
+	if hosts, err := s.Hosts(ctx); err != nil || len(hosts) != 1 || hosts[0].ID != 5 {
+		t.Fatalf("hosts = %+v %v", hosts, err)
+	}
+	p, err := s.CreateGitLabProject(ctx, &GitLabProject{BaseURL: "https://gitlab.com", Path: "acme/ops", Token: []byte("sealed"), TokenHint: "glpat-…abcd", IntervalSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncGitLabJobs(ctx, p.ID, []GitLabJob{{ScheduleID: 1, Description: "Nightly", Ref: "main", Cron: "0 3 * * *", Timezone: "UTC"}}); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := s.JobByID(ctx, 1); err != nil || j.Type != "cron" || j.RemovedAt != nil {
+		t.Fatalf("0.7 job = %+v %v", j, err)
+	}
+	if jobs, err := s.Jobs(ctx, JobFilter{}); err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs = %d %v", len(jobs), err)
+	}
+}

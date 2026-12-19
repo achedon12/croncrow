@@ -91,6 +91,10 @@ var auditActions = map[string]string{
 	"PATCH /api/github/repos/{id}":              "github_repo.update",
 	"DELETE /api/github/repos/{id}":             "github_repo.delete",
 	"POST /api/github/repos/{id}/test":          "github_repo.test",
+	"POST /api/gitlab/projects":                 "gitlab_project.create",
+	"PATCH /api/gitlab/projects/{id}":           "gitlab_project.update",
+	"DELETE /api/gitlab/projects/{id}":          "gitlab_project.delete",
+	"POST /api/gitlab/projects/{id}/test":       "gitlab_project.test",
 
 	// Teams and owners.
 	"POST /api/teams":                       "team.create",

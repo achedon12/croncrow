@@ -130,6 +130,10 @@
       "description": "Scheduled workflows of GitHub repositories (0.7.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
     },
     {
+      "name": "GitLab CI",
+      "description": "Pipeline schedules of GitLab projects, on gitlab.com or a self-hosted GitLab (0.8.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
+    },
+    {
       "name": "Agent",
       "description": "The API agents talk to, under `/api/agent/v1`."
     },
@@ -2766,7 +2770,8 @@
                 "schtask",
                 "launchd",
                 "push",
-                "github"
+                "github",
+                "gitlab"
               ]
             }
           },
@@ -9536,6 +9541,360 @@
           }
         ]
       }
+    },
+    "/api/gitlab/projects": {
+      "get": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "List GitLab projects",
+        "description": "Those of the caller's teams.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listGitLabProjects",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProjectPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Monitor a GitLab project",
+        "description": "Needs the admin role in the team. The first poll starts at once; the test route checks the token.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createGitLabProject",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitLabProjectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off (no `CRONCROW_SECRET_KEY`), or (create) the project is monitored already or there are 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitlab/projects/{id}": {
+      "get": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "A GitLab project",
+        "description": "Its token is never returned.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getGitLabProject",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Change a GitLab project",
+        "description": "Needs the admin role in its team (and in the new one when `team_id` changes). Changing `base_url` or `path` needs a new `token` (`400`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitLabProjectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off, or the project is monitored already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Stop monitoring a GitLab project",
+        "description": "Deletes the jobs of its pipeline schedules and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitlab/projects/{id}/test": {
+      "post": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Test a GitLab project's access",
+        "description": "Reads the project, its pipeline schedules and its pipelines with the stored token; the answer says what failed.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "testGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProjectTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off, or the project is being polled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -10679,7 +11038,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           }
         }
@@ -11033,7 +11393,8 @@
               "ofelia",
               "task-scheduler",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "status": {
@@ -11302,7 +11663,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "source": {
@@ -11597,6 +11959,9 @@
               },
               "active_incident": {
                 "$ref": "#/components/schemas/IncidentRef"
+              },
+              "gitlab": {
+                "$ref": "#/components/schemas/GitLabJobInfo"
               }
             }
           }
@@ -11942,6 +12307,10 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
           },
+          "gitlab": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
@@ -12057,6 +12426,10 @@
           "github": {
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
+          },
+          "gitlab": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
           },
           "has_runbook": {
             "type": "boolean",
@@ -13499,7 +13872,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "schedule": {
@@ -13562,6 +13936,14 @@
           },
           "push": {
             "type": "boolean"
+          },
+          "github": {
+            "type": "boolean",
+            "description": "The virtual host of GitHub workflows; left out otherwise."
+          },
+          "gitlab": {
+            "type": "boolean",
+            "description": "The virtual host of GitLab pipeline schedules; left out otherwise."
           },
           "jobs": {
             "type": "array",
@@ -15898,6 +16280,236 @@
           },
           "repo": {
             "$ref": "#/components/schemas/GitHubRepo"
+          }
+        }
+      },
+      "GitLabProject": {
+        "type": "object",
+        "description": "A GitLab project whose pipeline schedules are monitored. Its token is never returned.",
+        "required": [
+          "id",
+          "base_url",
+          "path",
+          "name",
+          "web_url",
+          "token_hint",
+          "interval_seconds",
+          "status",
+          "last_poll_at",
+          "last_success_at",
+          "last_error",
+          "last_warning",
+          "last_duration_ms",
+          "next_poll_at",
+          "failures",
+          "rate_limit_remaining",
+          "rate_limit_reset_at",
+          "jobs",
+          "created_at",
+          "team_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The GitLab it lives on, like `https://gitlab.com`."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's full path, like `group/subgroup/project`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The path, preceded by the GitLab's host when it is not gitlab.com."
+          },
+          "web_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token_hint": {
+            "type": "string",
+            "description": "The token's kind and last 4 characters, like `glpat-…x7Qe`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "ok",
+              "error"
+            ],
+            "description": "`new`: never polled."
+          },
+          "last_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_warning": {
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed polls in a row."
+          },
+          "rate_limit_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rate_limit_reset_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "Jobs of its pipeline schedules."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GitLabProjectInput": {
+        "type": "object",
+        "description": "`path` and `token` are required on creation (`base_url` defaults to `https://gitlab.com`). Changing `base_url` or `path` needs a new `token` in the same request: a token is only ever sent to the GitLab it was given for.",
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "An https URL without `/api/v4`, user, query or fragment. Private addresses need `CRONCROW_GITLAB_ALLOW_PRIVATE`."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's full path; a trailing `.git` is dropped."
+          },
+          "token": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "A project, group or personal access token with the `read_api` scope (Reporter role at least). Sealed with `CRONCROW_SECRET_KEY` together with `base_url`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The project's team; changing it moves its jobs."
+          }
+        }
+      },
+      "GitLabProjectPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitLabProject"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "GitLabProjectTest": {
+        "type": "object",
+        "required": [
+          "ok",
+          "project"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/GitLabProject"
+          }
+        }
+      },
+      "GitLabJobInfo": {
+        "type": "object",
+        "description": "Where the job of a GitLab pipeline schedule comes from (job detail only).",
+        "required": [
+          "project_id",
+          "project",
+          "project_url",
+          "schedule_id",
+          "ref",
+          "schedule_url"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_url": {
+            "type": "string"
+          },
+          "schedule_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ref": {
+            "type": "string",
+            "description": "The branch or tag it runs on."
+          },
+          "schedule_url": {
+            "type": "string"
           }
         }
       }

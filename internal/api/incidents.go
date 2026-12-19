@@ -27,6 +27,7 @@ type incidentDTO struct {
 	JobType        string     `json:"job_type"`
 	Push           bool       `json:"push"`
 	GitHub         bool       `json:"github,omitempty"`
+	GitLab         bool       `json:"gitlab,omitempty"`
 	Kind           string     `json:"kind"`
 	Status         string     `json:"status"`
 	Title          string     `json:"title"`
@@ -79,7 +80,7 @@ func toActor(name string) *actorDTO {
 func toIncident(i *store.Incident) incidentDTO {
 	d := incidentDTO{
 		ID: i.ID, JobID: i.JobID, HostID: i.HostID, Hostname: i.Hostname, JobLabel: i.JobLabel(), JobType: i.JobType,
-		Push: i.JobType == store.JobPush, GitHub: i.JobType == store.JobGitHub, Kind: i.Kind, Status: i.Status, Title: i.Title, Failures: i.Failures, Missed: i.Missed,
+		Push: i.JobType == store.JobPush, GitHub: i.JobType == store.JobGitHub, GitLab: i.JobType == store.JobGitLab, Kind: i.Kind, Status: i.Status, Title: i.Title, Failures: i.Failures, Missed: i.Missed,
 		OpenedAt: i.OpenedAt, LastEventAt: i.LastEventAt, AcknowledgedAt: i.AcknowledgedAt, AcknowledgedBy: toActor(i.AcknowledgedName),
 		ResolvedAt: i.ResolvedAt, ResolvedBy: toActor(i.ResolvedName), Tags: i.EffectiveTags(), TeamID: i.TeamID,
 	}

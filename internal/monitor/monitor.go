@@ -542,6 +542,9 @@ func jobContext(j *store.Job) string {
 	if j.IsGitHub() {
 		return "GitHub Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (UTC)"
 	}
+	if j.IsGitLab() {
+		return "GitLab pipeline schedule on " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
+	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
 		parts = append(parts, "Schedule: "+j.Schedule)
@@ -671,7 +674,9 @@ const maxMissedPerSweep = 3
 //
 // GitHub workflows are checked in UTC from the start, since GitHub lists
 // every scheduled run, up to their repository's last successful poll;
-// disabled workflows are skipped.
+// disabled workflows are skipped. GitLab pipeline schedules are checked
+// the same way, in their own time zone, up to their project's last
+// successful poll; inactive schedules are skipped.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -687,17 +692,25 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	github, err := m.Store.GitHubSeen(ctx)
+	ci, err := m.Store.GitHubSeen(ctx)
 	if err != nil {
 		return
+	}
+	gitlab, err := m.Store.GitLabSeen(ctx)
+	if err != nil {
+		return
+	}
+	for id, at := range gitlab {
+		ci[id] = at
 	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
-		if j.IsGitHub() {
-			// The runs are read from GitHub: the check never goes past
-			// the repository's last successful poll.
-			seen, ok := github[j.ID]
+		if j.IsCI() {
+			// The runs are read from GitHub or GitLab: the check never
+			// goes past the repository's or project's last successful
+			// poll.
+			seen, ok := ci[j.ID]
 			if !ok {
 				continue
 			}
@@ -802,8 +815,9 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	// GitHub lists every scheduled run: no need to see one first.
-	if j.LastRunAt == nil && !j.FullTracking && !j.IsGitHub() {
+	// GitHub and GitLab list every scheduled run: no need to see one
+	// first.
+	if j.LastRunAt == nil && !j.FullTracking && !j.IsCI() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return
 	}

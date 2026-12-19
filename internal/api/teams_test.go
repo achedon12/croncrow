@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/github/githubtest"
+	"github.com/achedon12/croncrow/internal/gitlab/gitlabtest"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -61,6 +62,10 @@ var teamRoutes = map[string]bool{
 	"DELETE /api/github/repos/{id}":             true,
 	"POST /api/github/repos/{id}/test":          true,
 	"PUT /api/jobs/{id}/runbook":                true,
+	"POST /api/gitlab/projects":                 true,
+	"PATCH /api/gitlab/projects/{id}":           true,
+	"DELETE /api/gitlab/projects/{id}":          true,
+	"POST /api/gitlab/projects/{id}/test":       true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -82,19 +87,25 @@ type teamFixture struct {
 	n     int
 	// githubRepos: repositories made so far.
 	githubRepos int
+	// gitlab is the fake GitLab, gitlabProjects the projects made so far.
+	gitlab         *gitlabtest.Server
+	gitlabProjects int
 }
 
 func newTeamFixture(t *testing.T) *teamFixture {
 	t.Helper()
 	gh := githubtest.New(t, "acme", marker+"-repo", ghToken)
 	gh.SetWorkflows(githubtest.Workflow{ID: 11, Name: "Nightly " + marker, Path: ".github/workflows/nightly.yml", File: ghNightly})
+	gl := gitlabtest.New(t, "acme/"+marker+"-project", glToken)
+	gl.SetSchedules(gitlabtest.Schedule{ID: 11, Description: "Nightly " + marker, Ref: "main", Cron: "0 3 * * *"})
 	e := newEnvWith(t, func(c *Config) {
 		c.Notify.AllowLoopback = true
 		c.SecretKey = bytes.Repeat([]byte{42}, 32)
 		useFakeGitHub(c, gh)
+		useFakeGitLab(c, gl)
 	})
 	e.setup()
-	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}}
+	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}, gitlab: gl}
 	f.a = f.team("Ops " + marker)
 	f.b = f.team("Data")
 	for role, team := range map[string]int64{store.TeamViewer: f.a, store.TeamEditor: f.a, store.TeamAdmin: f.a, "outsider": f.b} {
@@ -237,6 +248,17 @@ func (f *teamFixture) newGitHubRepo() int64 {
 	}
 	f.githubRepos++
 	return f.created("/api/github/repos", map[string]any{"owner": "acme", "name": name, "token": ghToken, "team_id": f.a})
+}
+
+// newGitLabProject adds a project of team A (only the first,
+// acme/marker-project, exists on the fake GitLab).
+func (f *teamFixture) newGitLabProject() int64 {
+	path := "acme/" + marker + "-project"
+	if f.gitlabProjects > 0 {
+		path = "acme/" + f.unique()
+	}
+	f.gitlabProjects++
+	return f.created("/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": path, "token": glToken, "team_id": f.a})
 }
 
 func (f *teamFixture) newMember() int64 {
@@ -389,6 +411,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/github/repos/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/github/repos/" + itoa(f.newGitHubRepo()) + "/test", nil
 		}},
+		"POST /api/gitlab/projects": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": "acme/" + f.unique(), "token": glToken, "team_id": f.a}
+		}},
+		"PATCH /api/gitlab/projects/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()), map[string]any{"interval_seconds": 600}
+		}},
+		"DELETE /api/gitlab/projects/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()), nil
+		}},
+		"POST /api/gitlab/projects/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()) + "/test", nil
+		}},
 	}
 }
 
@@ -449,6 +483,9 @@ func TestTeamReadIsolation(t *testing.T) {
 	// A repository of A whose workflow (named after the marker) is a job.
 	repo := f.newGitHubRepo()
 	f.admin.server.githubPoller().Poll(t.Context(), repo)
+	// A project of A whose schedule (named after the marker) is a job.
+	project := f.newGitLabProject()
+	f.admin.server.gitlabPoller().Poll(t.Context(), project)
 	inc := f.newIncident()
 	f.newSilence()
 	f.newPage()
@@ -464,6 +501,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/jobs/" + itoa(f.job), "/api/jobs/" + itoa(f.job) + "/trends", "/api/jobs/" + itoa(f.job) + "/runs",
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
+		"/api/gitlab/projects/" + itoa(project),
 		"/api/jobs?team=" + itoa(f.a),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
@@ -479,7 +517,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
-		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
 		"/api/tag-runbooks",
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}

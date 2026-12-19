@@ -52,6 +52,9 @@ members on the **Teams** page, by email: the account must exist.
 - **GitHub repositories** belong to the team chosen when adding them, and
   their workflows with them; moving a repository moves its workflows. See
   [GitHub Actions](./github-actions.md).
+- **GitLab projects** belong to the team chosen when adding them, and their
+  pipeline schedules with them; moving a project moves its schedules. See
+  [GitLab CI](./gitlab-ci.md).
 - **Chains** belong to the team of the job that must follow; you see one
   when you see both jobs. See [job chains](./chains.md).
 - **Runbooks** of a job follow its team: its members read it, its editors

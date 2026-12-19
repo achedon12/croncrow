@@ -50,6 +50,7 @@ What Croncrow defends against, and how:
 | A monitored host polled over SSH, or someone in the middle | run commands of its choice through the server, impersonate the host, or reach internal addresses | only fixed, read-only commands, never built from data; host keys pinned and confirmed by an admin before anything runs, a changed key stops polling and raises an alert; time and output limits; the outbound address policy of notification channels, metadata addresses always refused ([agentless SSH hosts](./ssh.md)) |
 | Someone who gets a copy of the database or a backup | use the SSH keys or GitHub tokens it holds | private keys and tokens are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM, each kind under its own key), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
 | A team admin, or whoever takes over that account | use a GitHub token given for one repository to read another, or make the server request internal addresses | a token only ever reads the repository it was given for (changing the repository takes a new token), with `GET` requests sent only to the configured API host; the API URL is set by whoever runs the server (`CRONCROW_GITHUB_API_URL`), `https` only, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITHUB_ALLOW_PRIVATE` ([GitHub Actions](./github-actions.md)) |
+| A team admin, or whoever takes over that account | use a GitLab token given for one GitLab to send it to another, or make the server request internal addresses | the token is sealed together with the GitLab's address and only sent there, with `GET` requests (changing the GitLab or the project takes a new token); `https` only, the name resolved at each connection, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITLAB_ALLOW_PRIVATE` ([GitLab CI](./gitlab-ci.md)) |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -554,6 +555,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Crontab backups | the 10 newest per crontab | fixed |
 | SSH hosts | 200 per server, polled 4 at a time and never one twice at once, every 60 to 3600 seconds; 10 s to connect and sign in, 30 s and 4 MiB of output per command, 2 minutes per poll; a pasted key 16 KiB | per host: `interval_seconds` |
 | GitHub repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when fewer than 10 API requests are left or GitHub asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; 300 workflows and 100 jobs per repository, 20 crons and 512 KiB per workflow file, 4 MiB per API answer, 5 pages of 100 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
+| GitLab projects | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when 10 API requests or fewer are left or GitLab asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, project path 255 characters and 21 segments, token 20 to 255 characters; 100 schedules per project, 4 MiB per API answer (1 MiB for the project), 5 pages of 100 pipelines; 4 MiB of cached answers per project | per project: `interval_seconds`; the rest fixed |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -564,8 +566,8 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_IMPORT_ALLOW_PRIVATE` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
 (which encrypts the private keys of [SSH hosts](./ssh.md) and the tokens of
-[GitHub repositories](./github-actions.md)), `CRONCROW_GITHUB_API_URL` and
-`CRONCROW_GITHUB_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
+[GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md)), `CRONCROW_GITHUB_API_URL`,
+`CRONCROW_GITHUB_ALLOW_PRIVATE` and `CRONCROW_GITLAB_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to
 (the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the

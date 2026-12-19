@@ -376,7 +376,7 @@ Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
 `push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
-0.7.0). `status` filter: `ok`,
+0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -1446,6 +1446,63 @@ their runs have `source` `github` and `external_url`, the run's page on
 GitHub. Alerts and incidents about them have `"github":true`, the calendar
 groups them under a host with `"github":true`.
 
+### GitLab projects
+
+Projects whose pipeline schedules are monitored, on gitlab.com or a
+self-hosted GitLab (see [GitLab CI](./gitlab-ci.md), 0.8.0). They need
+`CRONCROW_SECRET_KEY`: without it, every route answers `409` with
+`{"error"}` saying so. A project belongs to a team, and the jobs of its
+schedules with it: reads list the projects of the teams the caller sees
+(`404` for another team's); changes are for the project team's admins (`404`
+outside the team, `403` below admin), each one recorded in the audit log
+(`gitlab_project.create`, `gitlab_project.update`, `gitlab_project.delete`,
+`gitlab_project.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/gitlab/projects` | | `{"items":[GitLabProject],"total"}` |
+| POST | `/api/gitlab/projects` | `{"base_url"?,"path","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitLabProject`; `409` if already monitored, or past 100 projects |
+| GET | `/api/gitlab/projects/{id}` | | `GitLabProject` |
+| PATCH | `/api/gitlab/projects/{id}` | any of the fields of `POST` | team admin: `GitLabProject` |
+| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs |
+| POST | `/api/gitlab/projects/{id}/test` | | team admin: `{"ok","error"?,"project":GitLabProject}`; `409` while the project is being polled |
+
+The body: `base_url` the GitLab (`https://gitlab.com` by default; an
+`https` URL of at most 200 characters, without `/api`, user, query or
+fragment; a private address is refused with `400` unless
+`CRONCROW_GITLAB_ALLOW_PRIVATE`), `path` the project's full path (2 to 21
+segments of letters, digits, `_`, `.` or `-`, at most 255 characters; a
+trailing `.git` is dropped), `token` a GitLab access token with the
+`read_api` scope (20 to 255 letters, digits, `_`, `.` or `-`),
+`interval_seconds` 120 to 3600 (300 by default), `team_id` a team the caller
+administers (the default team by default; changing it moves the schedules'
+jobs). A `PATCH` that changes `base_url` or `path` must give a new `token`
+(`400` otherwise): a token is sealed with the GitLab it was given for and
+never sent to another. Changing the project or the token polls it again soon
+and resets the backoff.
+
+`GitLabProject`: `{"id","base_url","path","name","web_url","token_hint","interval_seconds","status",
+"last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","next_poll_at","failures",
+"rate_limit_remaining","rate_limit_reset_at","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its kind and last 4 characters (`glpat-…x7Qe`). `name` is the path, preceded by the
+GitLab's host when it is not gitlab.com. `status` is `new` (never polled), `error` (`last_error` says why)
+or `ok`; `last_warning` lists what the last poll skipped (a cron or time zone it could not read...).
+`failures` counts the polls that failed in a row (each doubles the wait, 6 hours at most);
+`rate_limit_remaining` and `rate_limit_reset_at` are the token's API budget at the last request. `jobs`
+counts its pipeline schedules.
+
+`test` reads the project, its schedules and its pipelines with the token,
+within 2 minutes.
+
+The schedules' jobs are [jobs](#jobs) of type `gitlab`, of the virtual host
+named `GitLab` (not listed in `/api/hosts`): their `team_id` is their
+project's, so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's
+detail has `"gitlab":{"project_id","project","project_url","schedule_id","ref","schedule_url"}`;
+their runs have `source` `gitlab` and `external_url`, the pipeline's page on
+GitLab. Alerts and incidents about them have `"gitlab":true`, the calendar
+groups them under a host with `"gitlab":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1701,9 +1758,10 @@ The server is configured with environment variables.
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) (AES-256-GCM). Both are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository its token. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
 | `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
 | `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
+| `CRONCROW_GITLAB_ALLOW_PRIVATE` | `false` | Lets the GitLab of a [GitLab project](./gitlab-ci.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

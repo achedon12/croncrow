@@ -21,6 +21,7 @@ import (
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/github"
+	"github.com/achedon12/croncrow/internal/gitlab"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
@@ -94,6 +95,9 @@ type Server struct {
 	// gh polls the GitHub repositories; nil without CRONCROW_SECRET_KEY.
 	ghOnce sync.Once
 	gh     *github.Poller
+	// gl polls the GitLab projects; nil without CRONCROW_SECRET_KEY.
+	glOnce sync.Once
+	gl     *gitlab.Poller
 }
 
 // New returns a server.
@@ -324,6 +328,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/github/repos/{id}", accessTeam, s.patchGitHubRepo},
 		{"DELETE /api/github/repos/{id}", accessTeam, s.deleteGitHubRepo},
 		{"POST /api/github/repos/{id}/test", accessTeam, s.testGitHubRepo},
+		{"GET /api/gitlab/projects", accessRead, s.listGitLabProjects},
+		{"POST /api/gitlab/projects", accessTeam, s.createGitLabProject},
+		{"GET /api/gitlab/projects/{id}", accessRead, s.getGitLabProject},
+		{"PATCH /api/gitlab/projects/{id}", accessTeam, s.patchGitLabProject},
+		{"DELETE /api/gitlab/projects/{id}", accessTeam, s.deleteGitLabProject},
+		{"POST /api/gitlab/projects/{id}/test", accessTeam, s.testGitLabProject},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
