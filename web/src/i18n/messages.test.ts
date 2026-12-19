@@ -7,10 +7,40 @@ import { es } from './es'
 import { de } from './de'
 import { pt } from './pt'
 import { nl } from './nl'
+import { pl } from './pl'
+import { ja } from './ja'
 import { detectLocale, interpolate, loadLocale, translate, translatePlural, type Messages } from './messages'
 import type { Locale } from './context'
 
-const MESSAGES: Record<Locale, Messages> = { en, fr, it: itMessages, es, de, pt, nl }
+const MESSAGES: Record<Locale, Messages> = { en, fr, it: itMessages, es, de, pt, nl, pl, ja }
+
+// The plural forms each language writes out. Others the rules know (French
+// "many" for millions…) fall back to `_other`.
+const PLURAL_FORMS: Record<Locale, Intl.LDMLPluralRule[]> = {
+  en: ['one', 'other'],
+  fr: ['one', 'other'],
+  it: ['one', 'other'],
+  es: ['one', 'other'],
+  de: ['one', 'other'],
+  pt: ['one', 'other'],
+  nl: ['one', 'other'],
+  pl: ['one', 'few', 'many', 'other'],
+  ja: ['other'],
+}
+
+const pluralBases = Object.keys(en)
+  .filter((key) => key.endsWith('_one'))
+  .map((key) => key.slice(0, -'_one'.length))
+
+/** The keys a language must have: the English ones, with its own plural forms. */
+function expectedKeys(locale: Locale): string[] {
+  const plural = new Set(pluralBases.flatMap((base) => [`${base}_one`, `${base}_other`]))
+  const plain = Object.keys(en).filter((key) => !plural.has(key))
+  return [...plain, ...pluralBases.flatMap((base) => PLURAL_FORMS[locale].map((form) => `${base}_${form}`))].sort()
+}
+
+/** The English message a key translates: `_few` and `_many` translate `_other`. */
+const source = (key: string) => (en as Record<string, string>)[key] ?? (en as Record<string, string>)[key.replace(/_(zero|two|few|many)$/, '_other')]!
 
 beforeAll(async () => {
   await Promise.all(LOCALES.map((locale) => loadLocale(locale)))
@@ -28,8 +58,14 @@ const sources = import.meta.glob<string>(['../**/*.{ts,tsx}', '!../**/*.test.{ts
 describe('message catalogs', () => {
   const others = LOCALES.filter((locale) => locale !== 'en')
 
-  it.each(others)('%s has exactly the English keys', (locale) => {
-    expect(Object.keys(MESSAGES[locale]).sort()).toEqual(Object.keys(en).sort())
+  it.each(others)('%s has exactly the English keys, with its own plural forms', (locale) => {
+    expect(Object.keys(MESSAGES[locale]).sort()).toEqual(expectedKeys(locale))
+  })
+
+  it.each(LOCALES)('%s writes out the plural forms its rules use', (locale) => {
+    const categories = new Intl.PluralRules(locale).resolvedOptions().pluralCategories
+    for (const form of PLURAL_FORMS[locale]) expect(categories).toContain(form)
+    expect(PLURAL_FORMS[locale]).toContain('other')
   })
 
   it.each(LOCALES)('%s has no empty message', (locale) => {
@@ -37,15 +73,15 @@ describe('message catalogs', () => {
   })
 
   it.each(others)('%s uses the same placeholders as English', (locale) => {
-    for (const key of Object.keys(en) as (keyof typeof en)[]) {
-      expect(placeholders(MESSAGES[locale][key]), `${locale} ${key}`).toEqual(placeholders(en[key]))
+    for (const [key, text] of Object.entries(MESSAGES[locale])) {
+      expect(placeholders(text), `${locale} ${key}`).toEqual(placeholders(source(key)))
     }
   })
 
   it.each(others)('%s is translated, not copied from English', (locale) => {
-    const same = (Object.keys(en) as (keyof typeof en)[]).filter((key) => MESSAGES[locale][key] === en[key])
+    const same = Object.entries(MESSAGES[locale]).filter(([key, text]) => text === source(key))
     // Product names, protocol names and a few loanwords stay the same; whole sentences must not.
-    expect(same.filter((key) => en[key].split(' ').length > 3)).toEqual([])
+    expect(same.filter(([key]) => source(key).split(' ').length > 3).map(([key]) => key)).toEqual([])
   })
 
   it.each(LOCALES)('%s uses typographic apostrophes and ellipses', (locale) => {
@@ -91,12 +127,32 @@ describe('translate', () => {
     expect(translatePlural('fr', 'jobs.count', 1200)).toBe('1\u202f200 tâches')
     expect(translatePlural('de', 'jobs.count', 1200)).toBe('1.200 Jobs')
     expect(translatePlural('pt', 'hosts.count', 0)).toMatch(/^0 /)
+    // French says "1 million de tâches"; without a "many" form, the "other" one is used.
+    expect(translatePlural('fr', 'jobs.count', 1_000_000)).toBe(`1\u202f000\u202f000 tâches`)
+  })
+
+  it('uses the Polish few and many forms', () => {
+    const forms = [1, 2, 4, 5, 12, 22, 25, 1.5].map((n) => translatePlural('pl', 'jobs.count', n))
+    expect(forms[0]).toBe(translate('pl', 'jobs.count_one', { count: '1' }))
+    expect(forms[1]).toBe(pl['jobs.count_few']!.replace('{count}', '2'))
+    expect(forms[2]).toBe(pl['jobs.count_few']!.replace('{count}', '4'))
+    expect(forms[3]).toBe(pl['jobs.count_many']!.replace('{count}', '5'))
+    expect(forms[4]).toBe(pl['jobs.count_many']!.replace('{count}', '12'))
+    expect(forms[5]).toBe(pl['jobs.count_few']!.replace('{count}', '22'))
+    expect(forms[6]).toBe(pl['jobs.count_many']!.replace('{count}', '25'))
+    expect(forms[7]).toBe(pl['jobs.count_other']!.replace('{count}', '1,5'))
+  })
+
+  it('uses the single Japanese form for every count', () => {
+    expect(translatePlural('ja', 'jobs.count', 1)).toBe(ja['jobs.count_other']!.replace('{count}', '1'))
+    expect(translatePlural('ja', 'jobs.count', 3)).toBe(ja['jobs.count_other']!.replace('{count}', '3'))
   })
 })
 
 describe('language names', () => {
   it('shows each language in its own name, and in the current one', () => {
-    expect(LOCALE_NAMES).toMatchObject({ en: 'English', fr: 'Français', de: 'Deutsch', nl: 'Nederlands' })
+    expect(LOCALE_NAMES).toMatchObject({ en: 'English', fr: 'Français', de: 'Deutsch', nl: 'Nederlands', pl: 'Polski', ja: '日本語' })
+    expect(localeOptionLabel('ja', 'pl')).toBe('日本語 (japoński)')
     expect(localeOptionLabel('it', 'fr')).toBe('Italiano (italien)')
     expect(localeOptionLabel('fr', 'fr')).toBe('Français')
   })
@@ -112,9 +168,13 @@ describe('detectLocale', () => {
     expect(detectLocale()).toBe('fr')
     Object.defineProperty(navigator, 'languages', { value: ['de-DE'], configurable: true })
     expect(detectLocale()).toBe('de')
-    Object.defineProperty(navigator, 'languages', { value: ['ja-JP', 'pt-BR'], configurable: true })
+    Object.defineProperty(navigator, 'languages', { value: ['ko-KR', 'pt-BR'], configurable: true })
     expect(detectLocale()).toBe('pt')
-    Object.defineProperty(navigator, 'languages', { value: ['ja-JP'], configurable: true })
+    Object.defineProperty(navigator, 'languages', { value: ['ja-JP', 'en-US'], configurable: true })
+    expect(detectLocale()).toBe('ja')
+    Object.defineProperty(navigator, 'languages', { value: ['pl'], configurable: true })
+    expect(detectLocale()).toBe('pl')
+    Object.defineProperty(navigator, 'languages', { value: ['ko-KR'], configurable: true })
     expect(detectLocale()).toBe('en')
     if (languages) Object.defineProperty(navigator, 'languages', languages)
   })

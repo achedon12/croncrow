@@ -170,6 +170,12 @@ From now on:
 - for a cron job whose output and exit code you want, turn on
   [full tracking](./agent.md#full-tracking) on that job.
 
+On a job's page, **Compare** in the run history picks two runs and shows what
+changed between their outputs, line by line (colours aside): side by side on a
+wide screen, in one column on a phone. It is the quickest answer to "it worked
+yesterday". An output the server cut at its size limit is compared as far as
+it was kept, and the page says so.
+
 **Calendar** shows what runs when, over the next 24 hours or 7 days, as a
 timeline per host. Minutes where three jobs or more start together on the same
 host are highlighted: they compete for the disk, the CPU or the database, and

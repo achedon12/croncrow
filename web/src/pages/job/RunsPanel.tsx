@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
-import { FileDown, Hand, History, Regex } from 'lucide-react'
+import { FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
 import { api } from '../../lib/api'
-import { ButtonAnchor } from '../../components/ui/Button'
+import { Button, ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
 import { RUNS_PER_PAGE, useJobRuns, useRun } from '../../lib/queries'
 import { useFormat } from '../../lib/useFormat'
@@ -18,6 +18,7 @@ import { Pagination } from '../../components/ui/Pagination'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
+import { RunDiff } from './RunDiff'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -31,48 +32,72 @@ function ManualBadge() {
   )
 }
 
-/** One run on the timeline: a dot on the rail, its outcome, when and how long. */
-function RunRow({ run, selected, onSelect }: { run: Run; selected: boolean; onSelect: () => void }) {
+/**
+ * One run on the timeline: a dot on the rail, its outcome, when and how long.
+ * While comparing, a checkbox takes the dot's place.
+ */
+function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: boolean; onSelect: () => void; compare?: boolean }) {
   const { t } = useI18n()
   const f = useFormat()
   const reason = useFailureReason()(run)
   const { icon: Icon, tone } = RUN_STATUS[run.status]
-  return (
-    <li className="relative">
-      <button
-        type="button"
-        onClick={onSelect}
-        aria-current={selected ? 'true' : undefined}
-        className={cn(
-          'relative grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg py-2.5 pr-3 pl-2.5 text-left text-sm transition-colors duration-150',
-          selected ? 'bg-accent-soft ring-1 ring-accent/40' : 'hover:bg-surface-2',
-        )}
-      >
+  const rowClass = cn(
+    'relative grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg py-2.5 pr-3 pl-2.5 text-left text-sm transition-colors duration-150',
+    selected ? 'bg-accent-soft ring-1 ring-accent/40' : 'hover:bg-surface-2',
+  )
+  const body = (
+    <>
+      {compare ? (
+        <span className="relative z-10 grid size-5 place-items-center rounded-full bg-surface">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={onSelect}
+            data-shortcut-item=""
+            className="size-4 accent-[var(--accent)]"
+          />
+        </span>
+      ) : (
         <span className="relative z-10 grid size-5 place-items-center rounded-full bg-surface">
           <Icon className={cn('size-4', toneText[tone], run.status === 'running' && 'motion-safe:animate-spin')} aria-hidden="true" />
         </span>
-        <span className="min-w-0">
-          <span className="flex items-baseline gap-2">
-            <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
-            {run.manual ? <ManualBadge /> : null}
-            <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
-          </span>
-          {reason ? (
-            <span className="mt-0.5 block truncate font-mono text-xs text-danger" title={reason}>
-              {reason}
-            </span>
-          ) : null}
-          <span className="mt-0.5 block truncate text-xs text-fg-3">
-            {f.shortDateTime(runTime(run))} · {t(`source.${run.source}`)}
-          </span>
+      )}
+      <span className="min-w-0">
+        <span className="flex items-baseline gap-2">
+          <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
+          {run.manual ? <ManualBadge /> : null}
+          <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
         </span>
-        <span className="tabular text-right text-13">
-          <span className="block text-fg-2">{run.duration_ms !== null ? f.duration(run.duration_ms) : '—'}</span>
-          {run.exit_code !== null ? (
-            <span className={cn('block font-mono text-xs', run.exit_code === 0 ? 'text-fg-3' : 'text-danger')}>{t('job.exit', { code: run.exit_code })}</span>
-          ) : null}
+        {reason ? (
+          <span className="mt-0.5 block truncate font-mono text-xs text-danger" title={reason}>
+            {reason}
+          </span>
+        ) : null}
+        <span className="mt-0.5 block truncate text-xs text-fg-3">
+          {f.shortDateTime(runTime(run))} · {t(`source.${run.source}`)}
         </span>
-      </button>
+      </span>
+      <span className="tabular text-right text-13">
+        <span className="block text-fg-2">{run.duration_ms !== null ? f.duration(run.duration_ms) : '—'}</span>
+        {run.exit_code !== null ? (
+          <span className={cn('block font-mono text-xs', run.exit_code === 0 ? 'text-fg-3' : 'text-danger')}>{t('job.exit', { code: run.exit_code })}</span>
+        ) : null}
+      </span>
+    </>
+  )
+  return (
+    <li className="relative">
+      {compare ? (
+        // The checkbox inside is the control; the whole row is its label.
+        <label className={cn(rowClass, 'cursor-pointer')}>
+          <span className="sr-only">{t('diff.pickRun', { id: run.id })}</span>
+          {body}
+        </label>
+      ) : (
+        <button type="button" onClick={onSelect} aria-current={selected ? 'true' : undefined} data-shortcut-item="" className={rowClass}>
+          {body}
+        </button>
+      )}
     </li>
   )
 }
@@ -161,7 +186,21 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   )
 }
 
-/** Run history as a timeline, and the selected run's output; the selection lives in ?run= so it can be linked. */
+/** The runs picked for a comparison, from ?compare=12,15: at most two, in the order they were picked. */
+function parseCompare(value: string | null): number[] {
+  if (value === null) return []
+  return value
+    .split(',')
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0)
+    .slice(-2)
+}
+
+/**
+ * Run history as a timeline, and the selected run's output; the selection lives
+ * in ?run= so it can be linked. In compare mode (?compare=) two runs are picked
+ * and their outputs compared.
+ */
 export function RunsPanel({ job }: { job: JobDetail }) {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
@@ -170,6 +209,8 @@ export function RunsPanel({ job }: { job: JobDetail }) {
   const selectedParam = Number(params.get('run')) || null
   const firstRun = runs.data?.items[0]?.id ?? null
   const selected = selectedParam ?? (page === 1 ? firstRun : null)
+  const comparing = params.has('compare')
+  const picked = parseCompare(params.get('compare'))
 
   const update = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params)
@@ -180,11 +221,21 @@ export function RunsPanel({ job }: { job: JobDetail }) {
     setParams(next, { replace: true, preventScrollReset: true })
   }
 
-  // Keep the output in view on phones after picking a run.
+  // Toggles a run in the comparison; a third pick replaces the first one.
+  const togglePick = (id: number) => {
+    const next = picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id].slice(-2)
+    update({ compare: next.join(',') })
+  }
+  // Comparing starts from the run on screen, so one more pick is enough.
+  const toggleCompare = () => update({ compare: comparing ? null : selected ? String(selected) : '' })
+  const pair = picked.length === 2 ? (picked as [number, number]) : null
+
+  // Keep the output in view on phones after picking a run, or a second run to compare.
+  const pairKey = pair ? pair.join(',') : null
   useEffect(() => {
-    if (!selectedParam || window.matchMedia?.('(min-width: 64rem)').matches) return
+    if (!(selectedParam || pairKey) || window.matchMedia?.('(min-width: 64rem)').matches) return
     document.getElementById('output')?.scrollIntoView({ block: 'start' })
-  }, [selectedParam])
+  }, [selectedParam, pairKey])
 
   const emptyBody = job.type === 'cron' && !job.full_tracking ? t('job.noRunsCron') : undefined
 
@@ -195,9 +246,22 @@ export function RunsPanel({ job }: { job: JobDetail }) {
         title={t('job.history')}
         icon={<History className="size-4" aria-hidden="true" />}
         actions={
-          <ButtonAnchor href={api.runsCsvUrl(job.id)} download variant="ghost" size="xs" icon={<FileDown className="size-4" aria-hidden="true" />} title={t('job.exportCsvHelp')}>
-            {t('job.exportCsv')}
-          </ButtonAnchor>
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              aria-pressed={comparing}
+              onClick={toggleCompare}
+              title={t('diff.compareHelp')}
+              icon={<GitCompareArrows className="size-4" aria-hidden="true" />}
+              className={cn(comparing && 'bg-accent-soft text-accent-text hover:bg-accent-soft')}
+            >
+              {t('diff.compare')}
+            </Button>
+            <ButtonAnchor href={api.runsCsvUrl(job.id)} download variant="ghost" size="xs" icon={<FileDown className="size-4" aria-hidden="true" />} title={t('job.exportCsvHelp')}>
+              {t('job.exportCsv')}
+            </ButtonAnchor>
+          </div>
         }
         bodyClassName="p-0 sm:p-0"
       >
@@ -215,9 +279,13 @@ export function RunsPanel({ job }: { job: JobDetail }) {
               {/* The rail joining the runs of the timeline. */}
               <span aria-hidden="true" className="absolute top-5 bottom-5 left-[1.3rem] w-px bg-border" />
               <ul className="relative space-y-0.5">
-                {runs.data.items.map((run) => (
-                  <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id) })} />
-                ))}
+                {runs.data.items.map((run) =>
+                  comparing ? (
+                    <RunRow key={run.id} run={run} compare selected={picked.includes(run.id)} onSelect={() => togglePick(run.id)} />
+                  ) : (
+                    <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id) })} />
+                  ),
+                )}
               </ul>
             </div>
             <Pagination
@@ -234,7 +302,15 @@ export function RunsPanel({ job }: { job: JobDetail }) {
         <h2 id="output-title" className="sr-only">
           {t('log.title')}
         </h2>
-        {selected ? (
+        {comparing ? (
+          pair ? (
+            <RunDiff key={pair.join(',')} ids={pair} />
+          ) : (
+            <div role="status" className="grid min-h-48 place-items-center rounded-xl border border-dashed border-border-strong px-4 text-center text-sm text-fg-3">
+              {picked.length === 1 ? t('diff.pickOne') : t('diff.pickTwo')}
+            </div>
+          )
+        ) : selected ? (
           <Output key={selected} runId={selected} job={job} />
         ) : (
           <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-border-strong text-sm text-fg-3">

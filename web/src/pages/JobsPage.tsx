@@ -56,6 +56,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
         id={id}
         type="search"
         name="q"
+        data-shortcut-search=""
         value={text}
         onChange={(event) => setText(event.target.value)}
         placeholder={t('jobs.searchPlaceholder')}
