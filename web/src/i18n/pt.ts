@@ -1920,4 +1920,7 @@ export const pt: Messages = {
   'github.scheduleNote': 'O GitHub executa os agendamentos em UTC e muitas vezes inicia-os tarde: esta tarefa concede por omissão 30 minutos de tolerância.',
   'github.noOutput': 'O GitHub guarda os registos desta execução: abra-a no GitHub.',
   'github.openRun': 'Abrir a execução no GitHub',
+
+  'chains.newTitle': 'Nova cadeia',
+  'teams.newTitle': 'Nova equipa',
 }

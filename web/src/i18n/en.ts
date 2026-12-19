@@ -1699,9 +1699,9 @@ export const en = {
   'teams.role.admin': 'Admin',
   'teams.role.none': 'Not a member',
   'teams.rolesNote': 'Viewers see the team’s hosts, jobs, runs and incidents. Editors also silence, run, acknowledge and change job settings and push checks. Admins also manage the team’s hosts, agents, status pages and members. Server admins see and change everything.',
-  'teams.new': 'New team',
+  'teams.new': 'New Team',
   'teams.newLead': 'Then add members, and move hosts and jobs into it from their pages.',
-  'teams.create': 'Create team',
+  'teams.create': 'Create Team',
   'teams.created': 'Team {name} created',
   'teams.rename': 'Rename team',
   'teams.renameNamed': 'Rename {name}',
@@ -1833,9 +1833,9 @@ export const en = {
   'chains.state.missed': 'Didn’t follow',
   'chains.state.upstream_failed': 'Previous job failed',
   'chains.state.after_failure': 'Ran after a failure',
-  'chains.new': 'New chain',
+  'chains.new': 'New Chain',
   'chains.edit': 'Edit chain',
-  'chains.create': 'Create chain',
+  'chains.create': 'Create Chain',
   'chains.created': 'Chain created',
   'chains.saved': 'Chain saved',
   'chains.deleted': 'Chain deleted',
@@ -1918,6 +1918,9 @@ export const en = {
   'github.scheduleNote': 'GitHub runs schedules in UTC and often starts them late: this job allows 30 minutes of grace by default.',
   'github.noOutput': 'GitHub keeps the logs of this run: open it on GitHub.',
   'github.openRun': 'Open the run on GitHub',
+
+  'chains.newTitle': 'New chain',
+  'teams.newTitle': 'New team',
 } as const
 
 export type MessageKey = keyof typeof en

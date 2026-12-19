@@ -12,12 +12,12 @@ describe('teams page', () => {
     expect(await within(list).findByText('Default')).toBeInTheDocument()
     expect(within(list).getByText('Data')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'New team' }))
+    await user.click(screen.getByRole('button', { name: 'New Team' }))
     const dialog = await screen.findByRole('dialog', { name: 'New team' })
-    await user.click(within(dialog).getByRole('button', { name: 'Create team' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Create Team' }))
     expect(within(dialog).getByText('Give a name of 1 to 60 characters.')).toBeInTheDocument()
     await user.type(within(dialog).getByLabelText('Name'), 'Ops')
-    await user.click(within(dialog).getByRole('button', { name: 'Create team' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Create Team' }))
     await within(list).findByText('Ops')
     const ops = db.state.teams.find((t) => t.name === 'Ops')!
 
@@ -70,7 +70,7 @@ describe('teams page', () => {
     expect(await within(list).findByText('Default')).toBeInTheDocument()
     expect(within(list).queryByText('Data')).not.toBeInTheDocument()
     expect(within(list).getByText('Viewer')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'New team' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'New Team' })).not.toBeInTheDocument()
     const members = await screen.findByRole('region', { name: 'Members of Default' })
     expect(await within(members).findByText('dev-team@example.com')).toBeInTheDocument()
     expect(within(members).queryByLabelText(/Add a member/)).not.toBeInTheDocument()

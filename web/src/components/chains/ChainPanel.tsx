@@ -60,11 +60,14 @@ export function ChainPanel({ job }: { job: JobDetail }) {
   const before = list.filter((c) => c.downstream.id === job.id)
   const after = list.filter((c) => c.upstream.id === job.id)
   if (!list.length && !canAdd) return null
-  const arrow = (
-    <>
+  // A link: → state → on wide screens, the state then ↓ on phones.
+  const link = (chain: Chain) => (
+    <div className="flex flex-col items-center gap-1 sm:flex-row sm:gap-2">
+      <ArrowRight className="hidden size-4 shrink-0 text-fg-3 sm:block" aria-hidden="true" />
+      <Edge chain={chain} />
       <ArrowRight className="hidden size-4 shrink-0 text-fg-3 sm:block" aria-hidden="true" />
       <ArrowDown className="size-4 shrink-0 text-fg-3 sm:hidden" aria-hidden="true" />
-    </>
+    </div>
   )
   return (
     <Panel
@@ -98,11 +101,7 @@ export function ChainPanel({ job }: { job: JobDetail }) {
                   <div className="min-w-0 flex-1">
                     <Node job={c.upstream} />
                   </div>
-                  <div className="flex items-center justify-center gap-2">
-                    {arrow}
-                    <Edge chain={c} />
-                    {arrow}
-                  </div>
+                  {link(c)}
                 </li>
               ))}
             </ul>
@@ -114,11 +113,7 @@ export function ChainPanel({ job }: { job: JobDetail }) {
             <ul className="flex min-w-0 flex-1 flex-col gap-2" aria-label={t('chains.followedBy')}>
               {after.map((c) => (
                 <li key={c.id} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-                  <div className="flex items-center justify-center gap-2">
-                    {arrow}
-                    <Edge chain={c} />
-                    {arrow}
-                  </div>
+                  {link(c)}
                   <div className="min-w-0 flex-1">
                     <Node job={c.downstream} />
                   </div>

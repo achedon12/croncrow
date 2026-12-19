@@ -1920,4 +1920,7 @@ export const nl: Messages = {
   'github.scheduleNote': 'GitHub voert schema’s uit in UTC en start ze vaak te laat: deze taak heeft standaard 30 minuten speling.',
   'github.noOutput': 'GitHub bewaart de logs van deze run: open hem op GitHub.',
   'github.openRun': 'Run openen op GitHub',
+
+  'chains.newTitle': 'Nieuwe keten',
+  'teams.newTitle': 'Nieuw team',
 }

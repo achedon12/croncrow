@@ -1847,4 +1847,7 @@ export const ja: Messages = {
   'github.scheduleNote': 'GitHub はスケジュールを UTC で実行し、開始が遅れることもよくあります。このジョブの猶予時間は既定で30分です。',
   'github.noOutput': 'この実行のログは GitHub に保存されています。GitHub で開いてください。',
   'github.openRun': 'GitHub で実行を開く',
+
+  'chains.newTitle': '新しいチェーン',
+  'teams.newTitle': '新しいチーム',
 }

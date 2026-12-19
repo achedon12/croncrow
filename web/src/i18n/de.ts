@@ -1920,4 +1920,7 @@ export const de: Messages = {
   'github.scheduleNote': 'GitHub führt Zeitpläne in UTC aus und startet sie oft verspätet: Dieser Job hat standardmäßig 30 Minuten Kulanz.',
   'github.noOutput': 'GitHub bewahrt die Logs dieses Laufs auf: Öffnen Sie ihn auf GitHub.',
   'github.openRun': 'Lauf auf GitHub öffnen',
+
+  'chains.newTitle': 'Neue Kette',
+  'teams.newTitle': 'Neues Team',
 }

@@ -63,7 +63,7 @@ export function ChainDialog({ chain, upstream, downstream, onClose }: { chain?: 
     <Dialog
       open
       onClose={onClose}
-      title={chain ? t('chains.edit') : t('chains.new')}
+      title={chain ? t('chains.edit') : t('chains.newTitle')}
       description={t('chains.dialogLead')}
       icon={<Link2 className="size-5" aria-hidden="true" />}
       footer={

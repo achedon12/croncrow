@@ -2066,4 +2066,7 @@ export const pl: Messages = {
   'github.scheduleNote': 'GitHub uruchamia harmonogramy w UTC i często z opóźnieniem: to zadanie ma domyślnie 30 minut tolerancji.',
   'github.noOutput': 'GitHub przechowuje logi tego uruchomienia: otwórz je na GitHub.',
   'github.openRun': 'Otwórz uruchomienie na GitHub',
+
+  'chains.newTitle': 'Nowy łańcuch',
+  'teams.newTitle': 'Nowy zespół',
 }

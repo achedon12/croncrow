@@ -12,7 +12,7 @@ test.describe('0.7 job chains against the mock API', () => {
     await expect(dialog.getByLabel(/First job/)).toHaveValue('11')
     await dialog.getByLabel(/^Then/).selectOption({ label: 'fstrim.timer · db-1' })
     await dialog.getByLabel(/Within/).fill('30')
-    await dialog.getByRole('button', { name: 'Create chain' }).click()
+    await dialog.getByRole('button', { name: 'Create Chain' }).click()
     await expect(dialog).toBeHidden()
     await expect(panel.getByRole('list', { name: 'Followed by' }).getByRole('link', { name: /fstrim\.timer/ })).toBeVisible()
 
@@ -29,7 +29,7 @@ test.describe('0.7 job chains against the mock API', () => {
     await useReadyMock(page, 'viewer')
     await page.goto('/chains')
     await expect(page.getByRole('listitem', { name: 'pg-backup.sh → restic backup' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'New chain' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'New Chain' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Edit chain' })).toHaveCount(0)
   })
 })

@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { Host } from '../../lib/types'
 import { Panel } from '../ui/Card'
 import { Button } from '../ui/Button'
-import { Field, Select } from '../ui/Form'
+import { Field, FieldActions, Select } from '../ui/Form'
 import { useToast } from '../ui/toast-context'
 import { useTeamName } from '../../lib/teams'
 
@@ -38,7 +38,7 @@ export function HostTeamPanel({ host }: { host: Host }) {
   return (
     <Panel id="host-team" title={t('teams.team')} description={t('teams.hostLead')} icon={<Users className="size-4" aria-hidden="true" />}>
       {canMove && teams.length > 1 ? (
-        <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-wrap items-start gap-3">
           <Field label={t('teams.move')} help={t('teams.hostMoveHelp')} className="min-w-48 flex-1">
             <Select name="team" value={to} onChange={(event) => setTo(event.target.value)}>
               {teams.map((team) => (
@@ -48,9 +48,11 @@ export function HostTeamPanel({ host }: { host: Host }) {
               ))}
             </Select>
           </Field>
-          <Button onClick={() => move.mutate()} loading={move.isPending} disabled={to === String(host.team_id)}>
-            {t('teams.moveAction')}
-          </Button>
+          <FieldActions>
+            <Button onClick={() => move.mutate()} loading={move.isPending} disabled={to === String(host.team_id)}>
+              {t('teams.moveAction')}
+            </Button>
+          </FieldActions>
         </div>
       ) : (
         <p className="text-sm text-fg" translate="no">

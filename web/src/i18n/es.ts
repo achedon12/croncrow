@@ -1920,4 +1920,7 @@ export const es: Messages = {
   'github.scheduleNote': 'GitHub ejecuta las programaciones en UTC y a menudo las inicia tarde: esta tarea concede por defecto 30 minutos de gracia.',
   'github.noOutput': 'GitHub guarda los registros de esta ejecución: ábrela en GitHub.',
   'github.openRun': 'Abrir la ejecución en GitHub',
+
+  'chains.newTitle': 'Nueva cadena',
+  'teams.newTitle': 'Nuevo equipo',
 }

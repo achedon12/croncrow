@@ -15,7 +15,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button, IconButton } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { Field, Input, Select } from '../../components/ui/Form'
+import { Field, FieldActions, Input, Select } from '../../components/ui/Form'
 import { Callout, EmptyState, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
@@ -55,7 +55,7 @@ function TeamDialog({ team, onClose }: { team?: Team; onClose: () => void }) {
       open
       onClose={onClose}
       size="sm"
-      title={team ? t('teams.rename') : t('teams.new')}
+      title={team ? t('teams.rename') : t('teams.newTitle')}
       description={team ? undefined : t('teams.newLead')}
       icon={<Users className="size-5" aria-hidden="true" />}
       footer={
@@ -168,7 +168,7 @@ function MembersPanel({ team }: { team: Team }) {
         </ul>
       )}
       {canManage ? (
-        <form onSubmit={add} className="flex flex-wrap items-end gap-3 border-t border-border px-4 py-3.5 sm:px-5" noValidate>
+        <form onSubmit={add} className="flex flex-wrap items-start gap-3 border-t border-border px-4 py-3.5 sm:px-5" noValidate>
           <Field label={t('teams.addMember')} help={t('teams.addMemberHelp')} error={error} className="min-w-56 flex-1">
             <Input name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" spellCheck={false} />
           </Field>
@@ -181,9 +181,11 @@ function MembersPanel({ team }: { team: Team }) {
               ))}
             </Select>
           </Field>
-          <Button type="submit" icon={<UserPlus className="size-4" aria-hidden="true" />} loading={put.isPending}>
-            {t('teams.add')}
-          </Button>
+          <FieldActions>
+            <Button type="submit" icon={<UserPlus className="size-4" aria-hidden="true" />} loading={put.isPending}>
+              {t('teams.add')}
+            </Button>
+          </FieldActions>
         </form>
       ) : null}
       <ConfirmDialog

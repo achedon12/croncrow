@@ -1920,4 +1920,7 @@ export const it: Messages = {
   'github.scheduleNote': 'GitHub esegue le pianificazioni in UTC e spesso le avvia in ritardo: questo job concede per impostazione predefinita 30 minuti di tolleranza.',
   'github.noOutput': 'GitHub conserva i log di questa esecuzione: aprila su GitHub.',
   'github.openRun': 'Apri l’esecuzione su GitHub',
+
+  'chains.newTitle': 'Nuova catena',
+  'teams.newTitle': 'Nuovo team',
 }

@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { JobDetail, JobSettingsInput } from '../../lib/types'
 import { Panel, Detail, DetailList } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
-import { Field, Select } from '../../components/ui/Form'
+import { Field, FieldActions, Select } from '../../components/ui/Form'
 import { useToast } from '../../components/ui/toast-context'
 import { useTeamName } from '../../lib/teams'
 
@@ -65,7 +65,7 @@ export function OwnerPanel({ job }: { job: JobDetail }) {
       </DetailList>
       {canEdit ? (
         <div className="mt-4 space-y-4 border-t border-border pt-4">
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="flex flex-wrap items-start gap-3">
             <Field label={t('owners.set')} help={t('owners.setHelp')} className="min-w-48 flex-1">
               <Select name="owner" value={owner} onChange={(event) => setOwner(event.target.value)}>
                 <option value="">{t('owners.none')}</option>
@@ -77,12 +77,14 @@ export function OwnerPanel({ job }: { job: JobDetail }) {
                 ))}
               </Select>
             </Field>
-            <Button onClick={submitOwner} loading={save.isPending} disabled={owner === ownerValue(job)}>
-              {t('common.save')}
-            </Button>
+            <FieldActions>
+              <Button onClick={submitOwner} loading={save.isPending} disabled={owner === ownerValue(job)}>
+                {t('common.save')}
+              </Button>
+            </FieldActions>
           </div>
           {canMove && adminTeams.length > 1 ? (
-            <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-wrap items-start gap-3">
               <Field label={t('teams.move')} help={job.own_team ? t('teams.moveOwnHelp') : t('teams.moveHelp')} className="min-w-48 flex-1">
                 <Select name="team" value={moveTo} onChange={(event) => setMoveTo(event.target.value)}>
                   {adminTeams.map((tm) => (
@@ -92,14 +94,16 @@ export function OwnerPanel({ job }: { job: JobDetail }) {
                   ))}
                 </Select>
               </Field>
-              <Button onClick={() => save.mutate({ team_id: Number(moveTo) })} loading={save.isPending} disabled={moveTo === String(team)}>
-                {t('teams.moveAction')}
-              </Button>
-              {job.own_team && job.type !== 'push' ? (
-                <Button variant="ghost" onClick={() => save.mutate({ team_id: null })} loading={save.isPending}>
-                  {t('teams.backToHost')}
+              <FieldActions>
+                <Button onClick={() => save.mutate({ team_id: Number(moveTo) })} loading={save.isPending} disabled={moveTo === String(team)}>
+                  {t('teams.moveAction')}
                 </Button>
-              ) : null}
+                {job.own_team && job.type !== 'push' ? (
+                  <Button variant="ghost" onClick={() => save.mutate({ team_id: null })} loading={save.isPending}>
+                    {t('teams.backToHost')}
+                  </Button>
+                ) : null}
+              </FieldActions>
             </div>
           ) : null}
         </div>
