@@ -27,6 +27,8 @@ test.describe('importing push checks against the mock API', () => {
     await page.getByRole('button', { name: 'Import' }).click()
     const dialog = page.getByRole('dialog', { name: 'Import push checks' })
     await expect(dialog.getByText(/never stored or logged/)).toBeVisible()
+    // The demo's server admin edits every team: the checks join the one chosen.
+    await dialog.getByLabel('Team').selectOption({ label: 'Default' })
 
     // A wrong key: the server's answer, nothing else.
     await dialog.getByLabel('API key').fill('bad')
@@ -47,6 +49,7 @@ test.describe('importing push checks against the mock API', () => {
     // Cronitor: a file is uploaded, then imported.
     await page.getByRole('button', { name: 'Import' }).click()
     await dialog.getByRole('radio', { name: 'Cronitor' }).click()
+    await dialog.getByLabel('Team').selectOption({ label: 'Default' })
     await dialog.locator('input[type=file]').setInputFiles({ name: 'cronitor.yaml', mimeType: 'application/yaml', buffer: Buffer.from(CRONITOR_YAML) })
     await expect(dialog.getByLabel('Cronitor export')).toHaveValue(CRONITOR_YAML)
     await dialog.getByRole('button', { name: 'Preview' }).click()
