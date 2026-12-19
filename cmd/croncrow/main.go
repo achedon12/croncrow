@@ -138,6 +138,11 @@ func run() error {
 		srv.RunSSH(ctx)
 		close(sshDone)
 	}()
+	githubDone := make(chan struct{})
+	go func() {
+		srv.RunGitHub(ctx)
+		close(githubDone)
+	}()
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
 
@@ -164,8 +169,9 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
-	stop() // ends the SSH polls
+	stop() // ends the SSH and GitHub polls
 	<-sshDone
+	<-githubDone
 	mon.Wait()
 	if exporterDone != nil {
 		stop()

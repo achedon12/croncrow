@@ -496,8 +496,8 @@ func (m *Monitor) FlushThrottled(ctx context.Context) {
 
 func jobLink(j *store.Job) string { return fmt.Sprintf("/jobs/%d", j.ID) }
 
-// where says where a job runs, for alert titles: " on <host>", or that it
-// is a push check.
+// where says where a job runs, for alert titles: " on <host>" (" on
+// GitHub" for a workflow), or that it is a push check.
 func where(j *store.Job) string {
 	if j.IsPush() {
 		return " (push check)"
@@ -516,6 +516,9 @@ func jobContext(j *store.Job) string {
 			parts = append(parts, "Schedule: "+j.Schedule+" ("+j.Zone().String()+")")
 		}
 		return strings.Join(parts, "\n")
+	}
+	if j.IsGitHub() {
+		return "GitHub Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (UTC)"
 	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
@@ -641,6 +644,10 @@ const maxMissedPerSweep = 3
 // job would otherwise look missed forever. The window never goes past the
 // host's last heartbeat, so runs still sitting in an offline agent's spool
 // are not reported as missed.
+//
+// GitHub workflows are checked in UTC from the start, since GitHub lists
+// every scheduled run, up to their repository's last successful poll;
+// disabled workflows are skipped.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -656,9 +663,29 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	github, err := m.Store.GitHubSeen(ctx)
+	if err != nil {
+		return
+	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
+		if j.IsGitHub() {
+			// The runs are read from GitHub: the check never goes past
+			// the repository's last successful poll.
+			seen, ok := github[j.ID]
+			if !ok {
+				continue
+			}
+			grace := m.Grace(ctx, j)
+			if j.Suspended {
+				until := minTime(now, seen).Add(-grace)
+				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
+				continue
+			}
+			m.checkCron(ctx, j, now, seen, grace)
+			continue
+		}
 		if j.IsPush() {
 			// Pings come straight to the server: nothing can sit in a spool.
 			grace := m.Grace(ctx, j)
@@ -751,7 +778,8 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	if j.LastRunAt == nil && !j.FullTracking {
+	// GitHub lists every scheduled run: no need to see one first.
+	if j.LastRunAt == nil && !j.FullTracking && !j.IsGitHub() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return
 	}

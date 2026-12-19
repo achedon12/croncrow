@@ -161,6 +161,9 @@ type runDTO struct {
 	MaxRSSBytes  *int64 `json:"max_rss_bytes"`
 	IOReadBytes  *int64 `json:"io_read_bytes"`
 	IOWriteBytes *int64 `json:"io_write_bytes"`
+	// ExternalURL: the run's page elsewhere (a workflow run on GitHub),
+	// left out when there is none.
+	ExternalURL string `json:"external_url,omitempty"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -177,6 +180,7 @@ func toRun(r *store.Run) runDTO {
 		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
+		ExternalURL: r.ExternalURL,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -223,6 +227,8 @@ type jobDTO struct {
 	FirstSeenAt         time.Time    `json:"first_seen_at"`
 	Removed             bool         `json:"removed"`
 	Check               *checkDTO    `json:"check,omitempty"`
+	// GitHub: the repository and workflow of a GitHub job (job detail).
+	GitHub *githubInfo `json:"github,omitempty"`
 	// BadgeURL: the public status badge, when it is on (sessions only).
 	BadgeURL            string  `json:"badge_url,omitempty"`
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
@@ -381,6 +387,9 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if j.IsPush() {
 		d.Check = s.checkInfo(r, j)
 	}
+	if j.IsGitHub() && withNext {
+		d.GitHub = s.githubJobInfo(ctx, j)
+	}
 	if sessionFrom(ctx) != nil {
 		d.BadgeURL = s.badgeURL(r, j)
 	}
@@ -396,7 +405,7 @@ const overlapMinRuns = 5
 // the job's usual duration, 0 when unknown.
 func scheduleWarnings(j *store.Job, median time.Duration) []cronexpr.Warning {
 	out := []cronexpr.Warning{}
-	if j.Type != protocol.JobCron && !(j.IsPush() && j.PeriodSeconds == nil) {
+	if j.Type != protocol.JobCron && !j.IsGitHub() && !(j.IsPush() && j.PeriodSeconds == nil) {
 		return out
 	}
 	return append(out, cronexpr.Lint(j.Schedule, cronexpr.LintOptions{Location: j.Zone(), Median: median})...)
@@ -674,7 +683,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true, store.JobGitHub: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

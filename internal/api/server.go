@@ -19,6 +19,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
@@ -79,6 +80,9 @@ type Server struct {
 	// ssh polls the SSH hosts; nil without CRONCROW_SECRET_KEY.
 	sshOnce sync.Once
 	ssh     *sshpoll.Poller
+	// gh polls the GitHub repositories; nil without CRONCROW_SECRET_KEY.
+	ghOnce sync.Once
+	gh     *github.Poller
 }
 
 // New returns a server.
@@ -285,6 +289,12 @@ func (s *Server) routes() []route {
 		{"DELETE /api/ssh-hosts/{id}", accessTeam, s.deleteSSHHost},
 		{"POST /api/ssh-hosts/{id}/confirm-host-key", accessTeam, s.confirmSSHHostKey},
 		{"POST /api/ssh-hosts/{id}/test", accessTeam, s.testSSHHost},
+		{"GET /api/github/repos", accessRead, s.listGitHubRepos},
+		{"POST /api/github/repos", accessTeam, s.createGitHubRepo},
+		{"GET /api/github/repos/{id}", accessRead, s.getGitHubRepo},
+		{"PATCH /api/github/repos/{id}", accessTeam, s.patchGitHubRepo},
+		{"DELETE /api/github/repos/{id}", accessTeam, s.deleteGitHubRepo},
+		{"POST /api/github/repos/{id}/test", accessTeam, s.testGitHubRepo},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},

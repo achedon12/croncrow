@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 )
@@ -67,6 +68,10 @@ type Config struct {
 	// SecretKey seals the private keys of SSH hosts
 	// (CRONCROW_SECRET_KEY, 32 bytes); nil turns SSH hosts off.
 	SecretKey []byte
+	// GitHubAPIURL is the GitHub API the scheduled workflows are read from
+	// (CRONCROW_GITHUB_API_URL, GitHub Enterprise Server), api.github.com
+	// by default.
+	GitHubAPIURL *url.URL
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -181,6 +186,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		if c.SecretKey, err = sshpoll.ParseSecretKey(v); err != nil {
 			return nil, err
 		}
+	}
+	if c.GitHubAPIURL, err = github.ParseAPIURL(str(getenv, "CRONCROW_GITHUB_API_URL", github.DefaultAPIURL)); err != nil {
+		return nil, err
 	}
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {
