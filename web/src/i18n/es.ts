@@ -1769,4 +1769,7 @@ export const es: Messages = {
   'users.role.member': 'Miembro',
   'users.role.memberHelp': 'Ve los hosts y tareas de sus equipos, y cambia lo que su rol en cada uno permite.',
   'users.makeMember': 'Hacer miembro',
+
+  'prefs.ownerChannels': 'Canales para las tareas de las que eres responsable',
+  'prefs.ownerChannelsHelp': 'Las alertas de las tareas de las que eres responsable, tú o tu equipo, también van a estos canales, sean cuales sean sus filtros de etiquetas. Si no se puede avisar a ningún responsable, se avisa a los administradores del equipo.',
 }

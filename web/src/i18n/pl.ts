@@ -1899,4 +1899,7 @@ export const pl: Messages = {
   'users.role.member': 'Członek',
   'users.role.memberHelp': 'Widzi hosty i zadania swoich zespołów i zmienia to, na co pozwala mu rola w każdym z nich.',
   'users.makeMember': 'Nadaj rolę członka',
+
+  'prefs.ownerChannels': 'Kanały dla zadań, których jesteś właścicielem',
+  'prefs.ownerChannelsHelp': 'Alerty zadań, których jesteś właścicielem (ty lub twój zespół), trafiają też do tych kanałów, niezależnie od ich filtrów tagów. Gdy nie da się dotrzeć do żadnego właściciela, powiadamiani są administratorzy zespołu.',
 }

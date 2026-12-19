@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { SlidersHorizontal } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys, useNotifyPrefs, useTags } from '../../lib/queries'
+import { keys, useChannels, useNotifyPrefs, useTags } from '../../lib/queries'
 import { localTimeZone, timeZones } from '../../lib/timezones'
 import { useI18n } from '../../i18n/useI18n'
 import type { NotifyPrefs, Severity } from '../../lib/types'
@@ -13,6 +13,9 @@ import { Checkbox, Field, Input, Switch } from '../../components/ui/Form'
 import { Callout, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { TagInput } from '../../components/tags/TagInput'
+
+/** The server keeps at most this many owner channels. */
+const OWNER_CHANNELS_MAX = 10
 import { useToast } from '../../components/ui/toast-context'
 
 const SEVERITIES: Severity[] = ['critical', 'warning', 'info']
@@ -32,6 +35,8 @@ function PrefsForm({ prefs }: { prefs: NotifyPrefs }) {
   const [end, setEnd] = useState(prefs.quiet_end || '07:00')
   const [zone, setZone] = useState(prefs.quiet_timezone || localTimeZone())
   const [critical, setCritical] = useState(prefs.quiet_critical)
+  const channels = useChannels()
+  const [owned, setOwned] = useState<number[]>(prefs.owner_channels ?? [])
 
   const save = useMutation({
     mutationFn: () =>
@@ -43,6 +48,7 @@ function PrefsForm({ prefs }: { prefs: NotifyPrefs }) {
         quiet_end: quiet ? end : '',
         quiet_timezone: quiet ? zone.trim() : '',
         quiet_critical: critical,
+        owner_channels: owned,
       }),
     onSuccess: (data) => {
       queryClient.setQueryData(keys.notifyPrefs, data)
@@ -109,6 +115,25 @@ function PrefsForm({ prefs }: { prefs: NotifyPrefs }) {
           </>
         ) : null}
       </div>
+
+      {channels.data?.length ? (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-fg">{t('prefs.ownerChannels')}</legend>
+          <p className="text-xs text-fg-3">{t('prefs.ownerChannelsHelp')}</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {channels.data.map((channel) => (
+              <Checkbox
+                key={channel.id}
+                name={`owner-channel-${channel.id}`}
+                checked={owned.includes(channel.id)}
+                disabled={!owned.includes(channel.id) && owned.length >= OWNER_CHANNELS_MAX}
+                onChange={(event) => setOwned((cur) => (event.target.checked ? [...cur, channel.id] : cur.filter((id) => id !== channel.id)))}
+                label={<span translate="no">{channel.name}</span>}
+              />
+            ))}
+          </div>
+        </fieldset>
+      ) : null}
 
       <div className="space-y-3">
         <Switch

@@ -1704,4 +1704,7 @@ export const ja: Messages = {
   'users.role.member': 'メンバー',
   'users.role.memberHelp': '所属チームのホストとジョブを閲覧し、各チームのロールで許可された範囲を変更できます。',
   'users.makeMember': 'メンバーにする',
+
+  'prefs.ownerChannels': '担当ジョブのチャネル',
+  'prefs.ownerChannelsHelp': 'あなた（またはあなたのチーム）が担当するジョブのアラートは、タグフィルターに関係なくこれらのチャネルにも送られます。担当者に連絡できない場合は、代わりにチームの管理者に通知されます。',
 }

@@ -1769,4 +1769,7 @@ export const nl: Messages = {
   'users.role.member': 'Lid',
   'users.role.memberHelp': 'Ziet de hosts en taken van zijn teams en wijzigt wat zijn rol in elk team toestaat.',
   'users.makeMember': 'Lid maken',
+
+  'prefs.ownerChannels': 'Kanalen voor de taken waarvan je eigenaar bent',
+  'prefs.ownerChannelsHelp': 'Meldingen van de taken waarvan jij of je team eigenaar is, gaan ook naar deze kanalen, ongeacht hun tagfilters. Als geen enkele eigenaar bereikbaar is, krijgen de beheerders van het team de melding.',
 }

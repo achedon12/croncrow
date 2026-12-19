@@ -1769,4 +1769,7 @@ export const it: Messages = {
   'users.role.member': 'Membro',
   'users.role.memberHelp': 'Vede host e job dei propri team e modifica ciò che il proprio ruolo in ciascuno consente.',
   'users.makeMember': 'Rendi membro',
+
+  'prefs.ownerChannels': 'Canali per i job di cui sei responsabile',
+  'prefs.ownerChannelsHelp': 'Gli avvisi dei job di cui sei responsabile, tu o il tuo team, vanno anche a questi canali, qualunque siano i loro filtri per etichetta. Se nessun responsabile è raggiungibile, vengono avvisati gli amministratori del team.',
 }

@@ -1769,4 +1769,7 @@ export const pt: Messages = {
   'users.role.member': 'Membro',
   'users.role.memberHelp': 'Vê os hosts e tarefas das suas equipas e altera o que o seu papel em cada uma permite.',
   'users.makeMember': 'Tornar membro',
+
+  'prefs.ownerChannels': 'Canais para as tarefas de que é responsável',
+  'prefs.ownerChannelsHelp': 'Os alertas das tarefas de que é responsável, você ou a sua equipa, vão também para estes canais, sejam quais forem os filtros de etiquetas. Se nenhum responsável puder ser contactado, são avisados os administradores da equipa.',
 }

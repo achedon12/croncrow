@@ -1767,6 +1767,9 @@ export const en = {
   'users.role.member': 'Member',
   'users.role.memberHelp': 'Sees the hosts and jobs of their teams, and changes what their role in each allows.',
   'users.makeMember': 'Make member',
+
+  'prefs.ownerChannels': 'Channels for the jobs you own',
+  'prefs.ownerChannelsHelp': 'The alerts of the jobs you own, yourself or through your team, also go to these channels, whatever their tag filters. When no owner can be reached, the team’s admins are notified instead.',
 } as const
 
 export type MessageKey = keyof typeof en

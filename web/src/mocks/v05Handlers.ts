@@ -84,7 +84,13 @@ export function v05Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         const body = (await request.json()) as NotifyPrefsInput
         if (body.severities.some((s) => !['critical', 'warning', 'info'].includes(s))) return error(400, 'severities must be among critical, warning and info')
         if ((body.quiet_start === '') !== (body.quiet_end === '')) return error(400, 'quiet_start and quiet_end must both be HH:MM, or both empty')
-        db.state.notifyPrefs = { ...body, email_verified: db.state.notifyPrefs?.email_verified ?? false }
+        if ((body.owner_channels?.length ?? 0) > 10) return error(400, 'owner_channels: at most 10 channels')
+        if (body.owner_channels?.some((id) => !db.state.channels.some((c) => c.id === id))) return error(400, 'owner_channels: unknown channel')
+        db.state.notifyPrefs = {
+          ...body,
+          owner_channels: body.owner_channels ?? db.state.notifyPrefs?.owner_channels ?? [],
+          email_verified: db.state.notifyPrefs?.email_verified ?? false,
+        }
         db.save()
         return HttpResponse.json(prefs())
       }),
