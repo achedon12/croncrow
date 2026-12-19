@@ -533,3 +533,32 @@ func TestTeamMembersAPI(t *testing.T) {
 		t.Fatalf("legacy = %+v", u)
 	}
 }
+
+// TestHostDeleteSparesOtherTeams checks an admin of a host's team cannot
+// delete it, and the jobs with it, while one of its jobs belongs to a team
+// they do not administer.
+func TestHostDeleteSparesOtherTeams(t *testing.T) {
+	f := newTeamFixture(t)
+	admin := f.as[store.TeamAdmin]
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": f.b}), 200)
+	r := admin.do("DELETE", "/api/hosts/"+itoa(f.host), nil)
+	expect(t, r, 403)
+	if strings.Contains(string(r.body), "Data") {
+		t.Fatalf("names a team the caller does not see: %s", r.body)
+	}
+	// The outsider, admin of B, does not see the host.
+	expect(t, f.as["outsider"].do("DELETE", "/api/hosts/"+itoa(f.host), nil), 404)
+	expect(t, f.as["outsider"].do("GET", "/api/jobs/"+itoa(f.job), nil), 200)
+	// Admin of both teams: allowed.
+	expect(t, f.admin.do("PUT", "/api/teams/"+itoa(f.b)+"/members", map[string]any{"email": "team-admin@example.com", "role": "admin"}), 200)
+	expect(t, admin.do("DELETE", "/api/hosts/"+itoa(f.host), nil), 204)
+	expect(t, f.as["outsider"].do("GET", "/api/jobs/"+itoa(f.job), nil), 404)
+}
+
+// TestHostDeleteServerAdmin checks a server administrator deletes a host
+// whatever the teams of its jobs.
+func TestHostDeleteServerAdmin(t *testing.T) {
+	f := newTeamFixture(t)
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": f.b}), 200)
+	expect(t, f.admin.do("DELETE", "/api/hosts/"+itoa(f.host), nil), 204)
+}

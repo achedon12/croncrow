@@ -318,7 +318,7 @@ func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, ok := s.sshHost(w, r, store.TeamAdmin)
-	if !ok {
+	if !ok || !s.mayDeleteHost(w, r, h.ID) {
 		return
 	}
 	if err := s.Store.DeleteHost(r.Context(), h.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

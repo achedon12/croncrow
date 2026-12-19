@@ -283,3 +283,26 @@ func (s *Server) knownTeam(w http.ResponseWriter, r *http.Request, team *int64) 
 	}
 	return ok
 }
+
+// mayDeleteHost checks the caller administers every team with a job on
+// the host: deleting a host deletes its jobs, those moved to other teams
+// too. It answers 403 and returns false otherwise.
+func (s *Server) mayDeleteHost(w http.ResponseWriter, r *http.Request, hostID int64) bool {
+	c, err := s.callerOf(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return false
+	}
+	teams, err := s.Store.HostJobTeams(r.Context(), hostID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return false
+	}
+	for _, t := range teams {
+		if !c.can(t, store.TeamAdmin) {
+			writeError(w, http.StatusForbidden, "this host runs jobs of a team you do not administer: move them back first, or ask a server administrator")
+			return false
+		}
+	}
+	return true
+}

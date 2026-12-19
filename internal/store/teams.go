@@ -479,3 +479,22 @@ func teamOrDefault(id int64) int64 {
 	}
 	return id
 }
+
+// HostJobTeams lists the teams of a host's jobs (their own team, or the
+// host's), each once.
+func (s *Store) HostJobTeams(ctx context.Context, hostID int64) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT `+jobTeam+` FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.host_id = ? ORDER BY 1`, hostID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

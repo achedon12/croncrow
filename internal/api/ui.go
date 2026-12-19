@@ -568,7 +568,7 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	h, ok := s.hostFor(w, r, store.TeamAdmin)
-	if !ok {
+	if !ok || !s.mayDeleteHost(w, r, h.ID) {
 		return
 	}
 	id := h.ID
