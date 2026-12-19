@@ -29,6 +29,12 @@ interface LogViewerProps {
   title?: ReactNode
   /** Name of the downloaded file, without extension. */
   fileName?: string
+  /**
+   * Live output: keeps the end in view while true; scrolling up by hand
+   * calls onFollowChange(false).
+   */
+  follow?: boolean
+  onFollowChange?: (follow: boolean) => void
 }
 
 const toolButton = 'text-code-muted hover:bg-white/10 hover:text-code-fg focus-visible:outline-code-mark disabled:opacity-40'
@@ -37,7 +43,7 @@ const toolButton = 'text-code-muted hover:bg-white/10 hover:text-code-fg focus-v
  * Terminal output with ANSI colours, line numbers, search with highlights,
  * wrapping, copy, download and full screen. Dark in every theme, like a terminal.
  */
-export function LogViewer({ output, truncated, size, title, fileName = 'output' }: LogViewerProps) {
+export function LogViewer({ output, truncated, size, title, fileName = 'output', follow, onFollowChange }: LogViewerProps) {
   const { t, tn } = useI18n()
   const f = useFormat()
   const searchId = useId()
@@ -61,6 +67,18 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output' 
     const left = mark.offsetLeft - box.clientWidth / 3
     box.scrollTo({ top: Math.max(0, top), left: Math.max(0, left) })
   }, [active, count, query])
+
+  // Following: the newest lines stay in view.
+  useEffect(() => {
+    const box = scroller.current
+    if (follow && box) box.scrollTop = box.scrollHeight
+  }, [follow, output])
+
+  const onScroll = () => {
+    const box = scroller.current
+    if (!follow || !box || !onFollowChange) return
+    if (box.scrollHeight - box.scrollTop - box.clientHeight > 24) onFollowChange(false)
+  }
 
   // Full screen: Escape leaves it, and the page behind doesn't scroll.
   useEffect(() => {
@@ -190,6 +208,7 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output' 
 
       <div
         ref={scroller}
+        onScroll={onScroll}
         role="region"
         aria-label={t('log.region')}
         // Focusable so the output can be scrolled with the keyboard.

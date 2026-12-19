@@ -73,6 +73,9 @@ type Server struct {
 	setupMu    sync.Mutex
 	setupToken string // first-run setup token, empty once an admin exists
 
+	// live holds the output of the fully tracked runs going on.
+	live *liveHub
+
 	// ssh polls the SSH hosts; nil without CRONCROW_SECRET_KEY.
 	sshOnce sync.Once
 	ssh     *sshpoll.Poller
@@ -106,6 +109,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		searchLimiter: newBucketLimiter(1, 30, 10000),
 		loginFlows:    newTwoFactorFlows(),
 		passkeySetups: newTwoFactorFlows(),
+		live:          newLiveHub(),
 	}
 }
 
@@ -205,6 +209,7 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/runs", accessRead, s.listRuns},
 		{"GET /api/jobs/{id}/runs.csv", accessRead, s.runsCSV},
 		{"GET /api/runs/{id}", accessUser, s.getRun},
+		{"GET /api/runs/{id}/live", accessUser, s.runLive},
 		{"GET /api/alerts", accessRead, s.listAlerts},
 		{"GET /api/channels", accessUser, s.listChannels},
 		{"POST /api/channels", accessAdmin, s.createChannel},
@@ -286,6 +291,7 @@ func (s *Server) routes() []route {
 		{"POST /api/agent/v1/inventory", accessAgent, s.agentInventory},
 		{"POST /api/agent/v1/events", accessAgent, s.agentEvents},
 		{"POST /api/agent/v1/instructions/{id}/result", accessAgent, s.agentInstructionResult},
+		{"POST /api/agent/v1/runs/{run_id}/output", accessAgent, s.agentOutput},
 
 		{"GET /ping/{uuid}", accessPublic, s.ping},
 		{"POST /ping/{uuid}", accessPublic, s.ping},

@@ -57,6 +57,7 @@ import {
 } from './extras'
 import { lintSchedule } from './lint'
 import { initialTwoFactor, type MockTwoFactor } from './v05'
+import { withUsage } from './v07live'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -95,6 +96,8 @@ interface JobPatch {
   pending?: { enabled: boolean; since: number }
   max_runtime_minutes?: number | null
   slow_factor?: number | null
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   badge_id?: string | null
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -285,6 +288,7 @@ export class MockDb {
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
     this.decorateRuns()
+    withUsage(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
     const built = buildIncidents(this.alerts, this.jobs())
     this.baseIncidents = built.incidents
@@ -464,6 +468,8 @@ export class MockDb {
       ...job,
       muted: patch.muted ?? job.muted,
       max_runtime_minutes: patch.max_runtime_minutes ?? null,
+      max_memory_mb: patch.max_memory_mb ?? null,
+      max_cpu_seconds: patch.max_cpu_seconds ?? null,
       slow_factor: slowDefault ? (this.state.settings.slow_factor ?? 0) : patch.slow_factor!,
       slow_factor_is_default: slowDefault,
       overrunning: false,
@@ -600,6 +606,8 @@ export class MockDb {
         muted: patch.muted ?? job.muted,
         full_tracking: patch.full_tracking ?? job.full_tracking,
         full_tracking_pending: Boolean(patch.pending),
+        // The demo's running run may end (its live output stream finishes).
+        status: job.status === 'running' && job.last_run?.status !== 'running' ? 'ok' : job.status,
         first_seen_at: new Date(at.getTime() - 40 * 24 * 3600_000).toISOString(),
         removed: false,
       })

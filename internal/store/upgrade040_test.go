@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
 )
 
 // openV040 creates a database the way the 0.4.0 release left it: its
@@ -85,5 +87,33 @@ func TestUpgradeFrom040(t *testing.T) {
 	}
 	if hits, err := s.SearchOutput(ctx, "locked", 5, AllTeams()); err != nil || len(hits) != 1 {
 		t.Fatalf("search = %+v %v", hits, err)
+	}
+	// 0.7.0 (030): earlier runs have no resource usage, jobs no resource
+	// limits; both can be set.
+	if r, err := s.RunByID(ctx, 7, false); err != nil || r.CPUUserMs != nil || r.CPUSystemMs != nil || r.MaxRSSBytes != nil || r.IOReadBytes != nil || r.IOWriteBytes != nil {
+		t.Fatalf("run usage = %+v %v", r, err)
+	}
+	if j, _ := s.JobByID(ctx, 1); j.MaxMemoryMB != nil || j.MaxCPUSeconds != nil {
+		t.Fatalf("job limits = %+v", j)
+	}
+	mb, secs := 512, 60
+	if err := s.SetJobMaxMemory(ctx, 1, &mb); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetJobMaxCPU(ctx, 1, &secs); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := s.JobByID(ctx, 1); *j.MaxMemoryMB != 512 || *j.MaxCPUSeconds != 60 {
+		t.Fatalf("job limits = %+v", j)
+	}
+	cpu, rss := int64(1500), int64(64<<20)
+	end, code := time.Now().UTC(), 0
+	up, err := s.ApplyRunEvent(ctx, 5, 1, protocol.RunEvent{RunID: "r2", JobKey: "a", Source: protocol.SourceWrapper, StartedAt: end.Add(-time.Minute), EndedAt: &end, ExitCode: &code,
+		Usage: &protocol.ResourceUsage{CPUUserMs: &cpu, MaxRSSBytes: &rss}}, RunOptions{MaxOutput: 1024})
+	if err != nil || *up.Run.CPUUserMs != 1500 || *up.Run.MaxRSSBytes != 64<<20 || up.Run.CPUSystemMs != nil || up.Run.IOReadBytes != nil {
+		t.Fatalf("run with usage = %+v %v", up, err)
+	}
+	if pts, err := s.JobTrend(ctx, 1, time.Now().Add(-24*time.Hour)); err != nil || len(pts) != 2 || pts[0].MaxRSSBytes != nil || *pts[1].MaxRSSBytes != 64<<20 || pts[1].CPUMs != nil {
+		t.Fatalf("trend = %+v %v", pts, err)
 	}
 }

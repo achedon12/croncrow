@@ -32,6 +32,8 @@ import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
+import { LiveOutputPanel } from './LiveOutput'
+import { UsagePanel } from './UsagePanel'
 import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
 import { CronHelperButton } from './CronHelperButton'
 import { hasCronSchedule } from '../../lib/cron'
@@ -245,6 +247,16 @@ function JobTagsPanel({ job, editable }: { job: JobDetail; editable: boolean }) 
   return <TagsPanel kind="job" tags={job.tags ?? []} inherited={hostTagsOf(job)} onSave={editable ? save : undefined} />
 }
 
+/** A fully tracked job's running run, streamed live; it stays once finished, until closed. */
+function LiveSection({ job }: { job: JobDetail }) {
+  const running = job.full_tracking && job.last_run?.status === 'running' && job.last_run.source === 'wrapper' ? job.last_run.id : null
+  const [shown, setShown] = useState<number | null>(running)
+  const [closed, setClosed] = useState<number | null>(null)
+  if (running !== null && running !== shown && running !== closed) setShown(running)
+  if (shown === null || shown === closed) return null
+  return <LiveOutputPanel key={shown} job={job} runId={shown} onClose={() => setClosed(shown)} />
+}
+
 function JobSkeleton() {
   const { t } = useI18n()
   return (
@@ -388,12 +400,14 @@ export function JobDetailPage() {
             {push && !isAdmin && !data.tags?.length ? null : <JobTagsPanel job={data} editable={isAdmin} />}
           </div>
         </div>
+        <LiveSection key={data.id} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
+        {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             {push ? null : <TrackingCard job={data} host={host} />}
-            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
+            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}-${data.max_memory_mb ?? 0}-${data.max_cpu_seconds ?? 0}`} job={data} />
             <BadgePanel job={data} />
             <AssertionsCard key={`${data.id}-${data.output_success_pattern ?? ''}-${data.output_failure_pattern ?? ''}`} job={data} editable />
           </div>

@@ -14,6 +14,7 @@ import { v05CliHandlers } from './v05cli'
 import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { cronHelperHandlers } from './cronHelper'
+import { usageLimitError, v07LiveHandlers } from './v07live'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -404,6 +405,8 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
+        const usageError = usageLimitError(body)
+        if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
         if (invalid) return error(400, invalid)
         db.patchJob(jobId, body)
@@ -854,6 +857,7 @@ export function createHandlers(db: MockDb) {
     ...v05Handlers(db, authed, adminOnly),
     ...agentUpdateHandlers(db, authed, adminOnly),
     ...cronHelperHandlers(db, authed),
+    ...v07LiveHandlers(db, authed),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',

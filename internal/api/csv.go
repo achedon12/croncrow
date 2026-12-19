@@ -32,7 +32,14 @@ func (s *Server) runsCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="croncrow-runs-%d-%s.csv"`, j.ID, name))
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"id", "status", "source", "scheduled_at", "started_at", "ended_at", "duration_ms", "exit_code", "output_size", "output_truncated"})
+	_ = cw.Write([]string{"id", "status", "source", "scheduled_at", "started_at", "ended_at", "duration_ms", "exit_code", "output_size", "output_truncated",
+		"cpu_user_ms", "cpu_system_ms", "max_rss_bytes", "io_read_bytes", "io_write_bytes"})
+	num := func(v *int64) string {
+		if v == nil {
+			return ""
+		}
+		return strconv.FormatInt(*v, 10)
+	}
 	ts := func(t *time.Time) string {
 		if t == nil {
 			return ""
@@ -56,7 +63,8 @@ func (s *Server) runsCSV(w http.ResponseWriter, r *http.Request) {
 				code = strconv.Itoa(*run.ExitCode)
 			}
 			_ = cw.Write([]string{strconv.FormatInt(run.ID, 10), run.Status, run.Source, ts(run.ScheduledAt), ts(&run.StartedAt), ts(run.EndedAt),
-				dur, code, strconv.Itoa(run.OutputSize), strconv.FormatBool(run.OutputTruncated)})
+				dur, code, strconv.Itoa(run.OutputSize), strconv.FormatBool(run.OutputTruncated),
+				num(run.CPUUserMs), num(run.CPUSystemMs), num(run.MaxRSSBytes), num(run.IOReadBytes), num(run.IOWriteBytes)})
 		}
 		if len(runs) < csvPageSize {
 			break

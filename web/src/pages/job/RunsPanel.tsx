@@ -134,6 +134,34 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
   )
 }
 
+/** A finished fully tracked run's CPU time, largest memory and storage I/O. */
+function RunUsage({ run }: { run: RunWithOutput }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const na = <span className="text-fg-3">{t('usage.na')}</span>
+  const cpu = run.cpu_user_ms != null || run.cpu_system_ms != null ? (run.cpu_user_ms ?? 0) + (run.cpu_system_ms ?? 0) : null
+  const items: [string, React.ReactNode, string?][] = [
+    [
+      t('usage.cpu'),
+      cpu === null ? na : f.duration(cpu),
+      cpu === null ? undefined : t('usage.cpuSplit', { user: f.duration(run.cpu_user_ms ?? 0), system: f.duration(run.cpu_system_ms ?? 0) }),
+    ],
+    [t('usage.memory'), run.max_rss_bytes == null ? na : f.bytes(run.max_rss_bytes)],
+    [t('usage.ioRead'), run.io_read_bytes == null ? na : f.bytes(run.io_read_bytes)],
+    [t('usage.ioWrite'), run.io_write_bytes == null ? na : f.bytes(run.io_write_bytes)],
+  ]
+  return (
+    <dl data-testid="run-usage" aria-label={t('usage.title')} className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2/50 px-3.5 py-3 text-sm sm:grid-cols-4">
+      {items.map(([label, value, title]) => (
+        <div key={label} className="min-w-0" title={title}>
+          <dt className="text-xs text-fg-3">{label}</dt>
+          <dd className="tabular mt-0.5 truncate text-fg">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function Output({ runId, job }: { runId: number; job: JobDetail }) {
   const { t } = useI18n()
   const f = useFormat()
@@ -166,6 +194,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
         <span className="tabular text-13 text-fg-3">{f.dateTime(data.status === 'missed' ? (data.scheduled_at ?? data.started_at) : data.started_at)}</span>
       </div>
       <RunMeta run={data} timezone={job.timezone} />
+      {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}
       {reason ? (
         <Callout tone="danger" icon={Regex}>
           <span className="font-mono text-13">{reason}</span>

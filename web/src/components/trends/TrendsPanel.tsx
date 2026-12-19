@@ -20,14 +20,18 @@ const H = 120
 interface ChartProps {
   points: TrendPoint[]
   value: (p: TrendPoint) => number | null
-  anomaly: (p: TrendPoint) => '' | 'high' | 'low'
+  anomaly?: (p: TrendPoint) => '' | 'high' | 'low'
   format: (v: number) => string
-  median: number | null
+  median?: number | null
   title: string
+  /** Shown instead of the chart when no point has a value. */
+  empty?: string
 }
 
+const noAnomaly = () => '' as const
+
 /** One series over time: a line, its median dashed, unusual runs as dots. */
-function TrendChart({ points, value, anomaly, format, median, title }: ChartProps) {
+export function TrendChart({ points, value, anomaly = noAnomaly, format, median = null, title, empty }: ChartProps) {
   const { t } = useI18n()
   const f = useFormat()
   const values = points.map((p) => ({ p, v: value(p) })).filter((x): x is { p: TrendPoint; v: number } => x.v !== null)
@@ -35,7 +39,7 @@ function TrendChart({ points, value, anomaly, format, median, title }: ChartProp
     return (
       <figure className="min-w-0">
         <figcaption className="mb-1.5 text-13 font-medium text-fg">{title}</figcaption>
-        <p className="py-6 text-center text-sm text-fg-3">{t('trends.notEnough')}</p>
+        <p className="py-6 text-center text-sm text-fg-3">{values.length === 0 && empty ? empty : t('trends.notEnough')}</p>
       </figure>
     )
   }

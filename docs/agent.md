@@ -257,6 +257,19 @@ If the server cannot be reached when the job ends, the agent keeps the result in
 a local spool and sends it later. The job itself is never delayed or failed by
 Croncrow.
 
+Since 0.7.0, while the command runs, the agent also sends its new output every
+second for the [live output](./live-output.md) on the job's page, and with the
+result it reports what the run used: CPU time, peak memory and, on Linux,
+storage I/O (see [resource usage](./resource-usage.md)). Both need the agent's
+API key: a job of a regular user who cannot read the agent's configuration
+reports through the inbox at its end only, without a live view. The live
+output goes through a small buffer of its own and is never waited for: when
+the server is slow, the agent drops what does not fit (the page says how much
+was skipped), and after three failures in a row, or with a server older than
+0.7.0, it stops sending it for the rest of the run. The job's output, exit
+code and timing are the same with or without it. Run now uses the same
+wrapper, so a run started from the interface is followed live too.
+
 Turning full tracking off restores the line from the backup, in one click. See
 [Security model](./security.md#what-full-tracking-changes) for what exactly is
 edited, and how to revert by hand.

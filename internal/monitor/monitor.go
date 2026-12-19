@@ -540,6 +540,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 	run := up.Run
 	if up.Finished {
 		m.checkFinishedDuration(ctx, job, run)
+		m.checkUsage(ctx, job, run)
 		if m.Telemetry != nil {
 			m.Telemetry.ObserveRun(job, run)
 		}
@@ -924,6 +925,31 @@ func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *
 		fmt.Sprintf("%s was unusually slow%s", j.Label(), where(j)),
 		fmt.Sprintf("%s started at %s and took %s, %.1f times its usual %s (the median of its last %d runs).\n%s",
 			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), float64(took)/float64(median), roundDuration(median), n, jobContext(j)), true)
+}
+
+// checkUsage alerts on a run that ended over its job's memory or CPU time
+// limit. It is a duration alert as far as channels, preferences and the
+// throttle go: a run that took more than its job allows.
+func (m *Monitor) checkUsage(ctx context.Context, j *store.Job, run *store.Run) {
+	var what, why []string
+	if j.MaxMemoryMB != nil && run.MaxRSSBytes != nil && *run.MaxRSSBytes > int64(*j.MaxMemoryMB)<<20 {
+		what = append(what, "memory")
+		why = append(why, fmt.Sprintf("its largest process used %.1f MB of memory, more than its maximum of %d MB",
+			float64(*run.MaxRSSBytes)/(1<<20), *j.MaxMemoryMB))
+	}
+	if j.MaxCPUSeconds != nil && run.CPUUserMs != nil && run.CPUSystemMs != nil {
+		cpu, limit := time.Duration(*run.CPUUserMs+*run.CPUSystemMs)*time.Millisecond, time.Duration(*j.MaxCPUSeconds)*time.Second
+		if cpu > limit {
+			what = append(what, "CPU time")
+			why = append(why, fmt.Sprintf("it used %s of CPU time, more than its maximum of %s", roundDuration(cpu), limit))
+		}
+	}
+	if len(what) == 0 {
+		return
+	}
+	m.raiseDuration(ctx, j, run.ID,
+		fmt.Sprintf("%s used too much %s%s", j.Label(), strings.Join(what, " and "), where(j)),
+		fmt.Sprintf("%s started at %s: %s.\n%s", j.Label(), run.StartedAt.Format(time.RFC3339), strings.Join(why, "; "), jobContext(j)), true)
 }
 
 // raiseDuration records a duration alert. Within the throttle window of

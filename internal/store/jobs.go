@@ -82,6 +82,10 @@ type Job struct {
 	// setting, 0: off).
 	MaxRuntimeSeconds *int     `json:"-"`
 	SlowFactor        *float64 `json:"-"`
+	// Resource alerts (0.7.0): the most memory (MB) and CPU time
+	// (seconds) a run may use (nil: no limit).
+	MaxMemoryMB   *int `json:"-"`
+	MaxCPUSeconds *int `json:"-"`
 	// Tags: the job's own, and its host's (which apply to it too).
 	Tags     []string `json:"-"`
 	HostTags []string `json:"-"`
@@ -175,12 +179,12 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
 	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
-	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id`
+	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
 	var hostOff, full, trackable, muted, suspended, runNow, ownTeam int
-	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam sql.NullInt64
+	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam, maxMem, maxCPU sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
 	var tags, hostTags string
@@ -189,7 +193,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
 		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
-		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam); err != nil {
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -201,6 +205,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	j.CheckedUntil, j.ExpectedAt, j.RemovedAt = timePtr(checked), timePtr(expected), timePtr(removed)
 	j.LastExitCode, j.LastDurationMs = intPtr(exit), int64Ptr(dur)
 	j.PeriodSeconds, j.MaxRuntimeSeconds = intPtr(period), intPtr(maxRuntime)
+	j.MaxMemoryMB, j.MaxCPUSeconds = intPtr(maxMem), intPtr(maxCPU)
 	if slow.Valid {
 		j.SlowFactor = &slow.Float64
 	}
@@ -376,6 +381,28 @@ func (s *Store) SetJobMaxRuntime(ctx context.Context, id int64, seconds *int) er
 		v = *seconds
 	}
 	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET max_runtime_seconds = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// SetJobMaxMemory sets (or clears with nil) the most memory, in MB, a run
+// of the job may use.
+func (s *Store) SetJobMaxMemory(ctx context.Context, id int64, mb *int) error {
+	var v any
+	if mb != nil {
+		v = *mb
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET max_memory_mb = ? WHERE id = ?`, v, id)
+	return err
+}
+
+// SetJobMaxCPU sets (or clears with nil) the most CPU time, in seconds, a
+// run of the job may use.
+func (s *Store) SetJobMaxCPU(ctx context.Context, id int64, seconds *int) error {
+	var v any
+	if seconds != nil {
+		v = *seconds
+	}
+	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET max_cpu_seconds = ? WHERE id = ?`, v, id)
 	return err
 }
 

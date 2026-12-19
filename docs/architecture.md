@@ -107,6 +107,11 @@ runs were missed, and their logs. It does not schedule anything itself.
   cluster and host discovery is off.
 - `croncrow-agent run --job <id> -- <cmd>`: full tracking wrapper; passes the exit
   code through, tees output, spools the result locally if the server is down.
+  While the command runs it sends new output in small chunks for the live view
+  (never blocking the command), and its final event carries the run's resource
+  usage (`wait4` rusage). The server keeps live output in memory only (an
+  in-process hub per run, no broker) and streams it to browsers as
+  Server-Sent Events.
 - Sends batched events; keeps an on-disk spool when offline.
 - Applies crontab edits only when the server asks (full tracking on/off) and only
   if `allow_crontab_edits` is true in its config (default true, documented).

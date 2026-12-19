@@ -22,7 +22,7 @@ func (e *testEnv) createToken(name string, scopes ...string) apiTokenDTO {
 // TestTokenScopeRoutes pins the routes each scope opens: nothing else.
 func TestTokenScopeRoutes(t *testing.T) {
 	want := map[string][]string{
-		store.ScopeRunOutput:    {"GET /api/runs/{id}"},
+		store.ScopeRunOutput:    {"GET /api/runs/{id}", "GET /api/runs/{id}/live"},
 		store.ScopeIncidentsAck: {"POST /api/incidents/{id}/ack", "POST /api/incidents/{id}/notes"},
 		store.ScopeConfigWrite:  {"GET /api/config/export", "POST /api/config/import"},
 	}
@@ -42,14 +42,14 @@ func TestTokenScopeRoutes(t *testing.T) {
 		}
 	}
 	// Every scoped route is in the table, for admins only (or, for run
-	// output, signed-in users).
+	// output, stored or live, signed-in users).
 	s := &Server{}
 	for pattern := range tokenScopes {
 		found := false
 		for _, rt := range s.routes() {
 			if rt.pattern == pattern {
 				found = true
-				if rt.access != accessAdmin && rt.access != accessTeam && !(pattern == "GET /api/runs/{id}" && rt.access == accessUser) {
+				if rt.access != accessAdmin && rt.access != accessTeam && !(strings.HasPrefix(pattern, "GET /api/runs/{id}") && rt.access == accessUser) {
 					t.Errorf("%s: access %d", pattern, rt.access)
 				}
 			}

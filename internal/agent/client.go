@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -115,6 +116,12 @@ func (c *Client) Events(ctx context.Context, req protocol.EventsRequest) (*proto
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// Output sends a chunk of a running run's output (0.7.0) for the live
+// view.
+func (c *Client) Output(ctx context.Context, runID string, chunk protocol.OutputChunk) error {
+	return c.do(ctx, http.MethodPost, "/runs/"+url.PathEscape(runID)+"/output", chunk, nil)
 }
 
 // InstructionResult reports the outcome of an instruction.
