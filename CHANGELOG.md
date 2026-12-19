@@ -29,7 +29,9 @@ always run on their own at startup; back up the data folder first all the same.
   read-only one is enough; it is used once and never stored) or a Cronitor
   export (the JSON of its monitors API, or `cronitor.yaml`), see what would
   be created, what is left out and why, and what already exists in the team,
-  then import it all at once. Self-hosted Healthchecks instances work too.
+  then import it all at once. Server admins can import from a self-hosted
+  Healthchecks over HTTPS (on a private network with the new
+  `CRONCROW_IMPORT_ALLOW_PRIVATE`).
   The command-line client does the same with `croncrow import healthchecks`
   and `croncrow import cronitor`, with a token of the new `checks:import`
   scope.

@@ -25,7 +25,7 @@ func healthchecksFlags(fs *flag.FlagSet) any {
 	o := &importOptions{}
 	fs.StringVar(&o.keyEnv, "api-key-env", "", "the environment variable holding the Healthchecks.io API key")
 	fs.StringVar(&o.keyFile, "api-key-file", "", "a file holding the Healthchecks.io API key")
-	fs.StringVar(&o.baseURL, "base-url", "", "a self-hosted Healthchecks instance (default https://healthchecks.io)")
+	fs.StringVar(&o.baseURL, "base-url", "", "the https address of a self-hosted Healthchecks instance (default https://healthchecks.io; the token's owner must be a server admin)")
 	importCommonFlags(fs, o)
 	return o
 }

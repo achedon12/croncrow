@@ -3,6 +3,7 @@
 package api
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"github.com/achedon12/croncrow/internal/logsafe"
@@ -61,10 +62,15 @@ type Server struct {
 	// searchLimiter: output searches per account.
 	searchLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
-	// makes their requests.
-	importLimiter *bucketLimiter
-	importOnce    sync.Once
-	importClient  *http.Client
+	// makes their requests, to importDefaultURL unless an admin gives
+	// another address.
+	importLimiter    *bucketLimiter
+	importOnce       sync.Once
+	importClient     *http.Client
+	importDefaultURL string
+	// Tests only: reach this machine, and trust their TLS server.
+	importLoopback bool
+	importTLS      *tls.Config
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -111,9 +117,10 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		searchLimiter: newBucketLimiter(1, 30, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
 		// per account.
-		importLimiter: newBucketLimiter(1.0/12, 5, 10000),
-		loginFlows:    newTwoFactorFlows(),
-		passkeySetups: newTwoFactorFlows(),
+		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
+		importDefaultURL: defaultHealthchecksURL,
+		loginFlows:       newTwoFactorFlows(),
+		passkeySetups:    newTwoFactorFlows(),
 	}
 }
 

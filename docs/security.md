@@ -531,7 +531,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
-| Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect | fixed |
+| Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect, public addresses only | private networks: `CRONCROW_IMPORT_ALLOW_PRIVATE` |
 | Web push devices | 20 per account, 1000 per server; endpoint 2048 characters, label 100, request 8 KB; message 3 KB before encryption, kept 24 hours by the push service | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
@@ -549,7 +549,8 @@ Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_AGENT_DOWNLOAD_URL` (shell-safe characters only),
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
-`CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE`,
+`CRONCROW_IMPORT_ALLOW_PRIVATE` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
 (which encrypts the private keys of [SSH hosts](./ssh.md)), the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to

@@ -280,21 +280,19 @@ export function importerHandlers(db: MockDb, authed: Wrap) {
         }
         const base = String(body.base_url ?? '').trim()
         if (base) {
+          if (db.state.role !== 'admin') return error(403, 'only a server administrator can import from a self-hosted Healthchecks instance')
           let url: URL | null = null
           try {
             url = new URL(base)
           } catch {
             url = null
           }
-          if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) {
-            return error(400, 'base_url must be the address of a Healthchecks instance, like https://healthchecks.example.com')
-          }
-          if (url.protocol === 'http:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(url.hostname)) {
-            return error(400, 'base_url: plain http is only for an instance on this machine or the local network, as the channels’ address policy allows: use https')
+          if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+            return error(400, 'base_url must be the https address of a Healthchecks instance, like https://healthchecks.example.com')
           }
         }
         if (!team(body.team_id)) return error(404, 'team not found')
-        if (key === 'bad') return error(400, 'Healthchecks.io refused the API key (401): copy it again from the project’s settings')
+        if (key === 'bad') return error(502, 'could not read the checks from Healthchecks.io: check the API key (and the instance’s address)')
         return HttpResponse.json(run('healthchecks', SAMPLE.map(fromHealthchecks), dryRun))
       }),
     ),

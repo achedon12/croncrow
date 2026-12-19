@@ -583,14 +583,14 @@ the team's editors and admins (and server admins), or an API token with the
 - `api_key`: an API key of the Healthchecks.io project, read-only is enough
   (1 to 128 printable characters). It is sent once, in the `X-Api-Key` header
   of `GET {base_url}/api/v3/checks/`, and never stored, logged or returned.
-- `base_url`: a self-hosted instance (512 characters at most; no user,
-  query or fragment), `https://healthchecks.io` by default. `https://`, or
-  `http://` only when every address of the host is on this machine or a
-  private network the notification address policy allows
-  (`CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE`); every
-  connection is checked against that policy, link-local and metadata
-  addresses always refused. Redirects are not followed; 10 seconds and 2 MB
-  of answer at most.
+- `base_url`: a self-hosted instance, `https://` only (512 characters at
+  most; no user, query or fragment), `https://healthchecks.io` by default.
+  Only a server admin (or an admin's token) may give one: anyone else gets
+  `403`. Every connection is checked after DNS resolution: only public
+  addresses, never loopback, link-local (169.254.0.0/16, fe80::/10, so no
+  cloud metadata service), multicast or unspecified ones, nor private ranges
+  (RFC 1918, fc00::/7, 100.64.0.0/10) unless `CRONCROW_IMPORT_ALLOW_PRIVATE`
+  is set. Redirects are not followed; 10 seconds and 2 MB of answer at most.
 - `content`: the Cronitor export, the JSON of `GET /api/monitors` (an object
   with `monitors`, or the bare list) or `cronitor.yaml`; 1 MB at most (`413`
   past that), a request body of 2 MB.
@@ -645,10 +645,11 @@ limited to 5 requests at once then 1 every 12 seconds per account (`429` with
   with their tags: all of them or none. `id` and `ping_url` are then set on
   the created items; `ping_url` follows the rules of [push
   checks](#push-checks): never returned to an API token.
-- Errors from Healthchecks.io: a refused key answers `400`; `429`, other
-  statuses, a redirect, an answer over 2 MB or that is not a list of checks,
-  and an unreachable host answer `502`. Messages name the host, never the key
-  nor what the service answered.
+- Any failure to read Healthchecks.io (a refused key, an error status, a
+  redirect, an answer over 2 MB or that is not a list of checks, a refused or
+  unreachable address) answers the same `502`, so the answer tells nothing
+  about the address; the server log says why, naming the host, never the
+  key. A project of more than 500 checks answers `400`.
 
 The audit log records an applied import that created checks as
 `import.healthchecks` or `import.cronitor` (team, counts and names); dry runs
@@ -1456,6 +1457,7 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
 | `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 

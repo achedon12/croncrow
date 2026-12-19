@@ -3,9 +3,7 @@ package api
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -13,7 +11,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/importer"
 	"github.com/achedon12/croncrow/internal/logsafe"
-	"github.com/achedon12/croncrow/internal/notify"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -22,6 +20,8 @@ const (
 	defaultHealthchecksURL = "https://healthchecks.io"
 	maxImportKeyLen        = 128
 	maxImportURLLen        = 512
+	// importTimeout bounds a whole request to Healthchecks.io.
+	importTimeout = 10 * time.Second
 )
 
 // importItem is one check of the source in a preview: what becomes of it.
@@ -62,10 +62,16 @@ type importResult struct {
 	Created int `json:"created"`
 }
 
-// importHTTP is the client that reads Healthchecks.io: the notification
-// channels' guarded client, with their address policy.
+// importPolicy is where requests to Healthchecks.io may go: public
+// addresses, and private networks with CRONCROW_IMPORT_ALLOW_PRIVATE.
+func (s *Server) importPolicy() netguard.Policy {
+	return netguard.Policy{AllowPrivate: s.Config.ImportAllowPrivate, AllowLoopback: s.importLoopback}
+}
+
+// importHTTP is the client that reads Healthchecks.io: every connection
+// checked against importPolicy, no redirect followed.
 func (s *Server) importHTTP() *http.Client {
-	s.importOnce.Do(func() { s.importClient = notify.GuardedClient(s.Config.Notify) })
+	s.importOnce.Do(func() { s.importClient = netguard.Client(s.importPolicy(), importTimeout, s.importTLS) })
 	return s.importClient
 }
 
@@ -98,59 +104,22 @@ func validImportKey(k string) bool {
 	return true
 }
 
-var errImportURL = errors.New("base_url must be the address of a Healthchecks instance, like https://healthchecks.example.com")
+var errImportURL = errors.New("base_url must be the https address of a Healthchecks instance, like https://healthchecks.example.com")
 
-// healthchecksBase checks the address of a Healthchecks instance: https,
-// or plain http to an address on this machine or the local network that
-// the channels' address policy allows. The connection itself is checked
-// again by the guarded client.
-func (s *Server) healthchecksBase(ctx context.Context, raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return defaultHealthchecksURL, nil
-	}
+// healthchecksBase checks the address of a self-hosted Healthchecks
+// instance: https only. Where it may connect is up to the client's
+// policy, checked on every connection.
+func healthchecksBase(raw string) (string, error) {
 	if len(raw) > maxImportURLLen {
 		return "", errImportURL
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" ||
-		(u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
 		return "", errImportURL
-	}
-	if u.Scheme == "http" {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		ips, err := lookupHost(ctx, u.Hostname())
-		if err != nil {
-			return "", errors.New("base_url: cannot resolve " + u.Hostname())
-		}
-		for _, ip := range ips {
-			std := net.IP(ip.AsSlice())
-			if !(ip.IsLoopback() || ip.IsPrivate() || cgnat.Contains(ip)) || s.Config.Notify.CheckIP(std) != nil {
-				return "", errors.New("base_url: plain http is only for an instance on this machine or the local network, as the channels' address policy allows: use https")
-			}
-		}
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawPath = ""
 	return u.String(), nil
-}
-
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-// lookupHost returns the addresses of a host name or IP address.
-func lookupHost(ctx context.Context, host string) ([]netip.Addr, error) {
-	if ip, err := netip.ParseAddr(host); err == nil {
-		return []netip.Addr{ip.Unmap()}, nil
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return nil, err
-	}
-	for i := range ips {
-		ips[i] = ips[i].Unmap()
-	}
-	return ips, nil
 }
 
 // importHealthchecks previews or makes an import of the checks of a
@@ -175,61 +144,68 @@ func (s *Server) importHealthchecks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "api_key is required: an API key of the Healthchecks.io project (a read-only one is enough)")
 		return
 	}
-	base, err := s.healthchecksBase(r.Context(), b.BaseURL)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
+	base := s.importDefaultURL
+	if custom := strings.TrimSpace(b.BaseURL); custom != "" {
+		// Another address: server administrators only.
+		c, err := s.callerOf(r)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if !c.admin {
+			writeError(w, http.StatusForbidden, "only a server administrator can import from a self-hosted Healthchecks instance")
+			return
+		}
+		if base, err = healthchecksBase(custom); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	team, ok := s.newTeamID(w, r, b.TeamID, store.TeamEditor)
 	if !ok || !s.importAllowed(w, r) {
 		return
 	}
-	// The guarded client gives the whole request 10 seconds.
 	data, err := importer.FetchHealthchecks(r.Context(), s.importHTTP(), base, key)
+	var list []importer.Candidate
+	if err == nil {
+		list, err = importer.ParseHealthchecks(data)
+	}
 	if err != nil {
 		s.healthchecksError(w, r, base, err)
-		return
-	}
-	list, err := importer.ParseHealthchecks(data)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "Healthchecks.io: "+err.Error())
 		return
 	}
 	s.importChecks(w, r, "healthchecks", team, dryRun, list)
 }
 
+// errHealthchecks is the answer to any failure to read Healthchecks.io:
+// the same whatever went wrong (refused key, status, redirect, refused or
+// unreachable address), so the importer tells nothing about the
+// addresses it was pointed at.
+const errHealthchecks = "could not read the checks from Healthchecks.io: check the API key (and the instance's address)"
+
 // healthchecksError answers a failed request to Healthchecks.io. The
-// message names the host at most: never the key, never what the service
-// answered.
+// server log says why, naming the host at most: never the key, never
+// what the service answered.
 func (s *Server) healthchecksError(w http.ResponseWriter, r *http.Request, base string, err error) {
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		// The caller went away: nothing to answer, nothing done.
+		auditSkip(r)
+		return
+	}
+	if errors.Is(err, importer.ErrTooManyChecks) {
+		writeError(w, http.StatusBadRequest, "Healthchecks.io: "+err.Error())
+		return
+	}
 	host := base
 	if u, perr := url.Parse(base); perr == nil {
 		host = u.Host
 	}
-	var fe *importer.FetchError
-	switch {
-	case errors.As(err, &fe) && fe.Kind == "refused":
-		writeError(w, http.StatusBadRequest, "Healthchecks.io refused the API key ("+strconv.Itoa(fe.Status)+"): copy it again from the project's settings")
-	case errors.As(err, &fe) && fe.Kind == "rate_limited":
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusBadGateway, "Healthchecks.io asks to slow down (429): try again in a minute")
-	case errors.As(err, &fe) && fe.Kind == "redirect":
-		writeError(w, http.StatusBadGateway, "Healthchecks.io answered with a redirect, which is not followed: give the exact address of the instance")
-	case errors.As(err, &fe):
-		writeError(w, http.StatusBadGateway, "Healthchecks.io: "+fe.Error())
-	case errors.Is(err, notify.ErrBlockedAddress):
-		writeError(w, http.StatusBadRequest, "base_url: this address is refused (link-local, metadata, or by CRONCROW_NOTIFY_ALLOW_LOOPBACK / CRONCROW_NOTIFY_BLOCK_PRIVATE)")
-	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
-		// The caller went away: nothing to answer, nothing done.
-		auditSkip(r)
-	default:
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		s.Log.Warn("healthchecks import failed", "host", logsafe.String(host), "err", logsafe.Err(err))
-		writeError(w, http.StatusBadGateway, "cannot reach "+host)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
 	}
+	s.Log.Warn("healthchecks import failed", "host", logsafe.String(host), "err", logsafe.Err(err))
+	writeError(w, http.StatusBadGateway, errHealthchecks)
 }
 
 // importCronitor previews or makes an import of a Cronitor export.

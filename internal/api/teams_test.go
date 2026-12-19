@@ -327,8 +327,8 @@ func teamCases() map[string]teamCase {
 		}},
 		// Imports into team A: the outsider names a team it does not see.
 		"POST /api/import/healthchecks": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
-			hc := fakeHealthchecks(f.t, hcSample)
-			return "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL, "team_id": f.a, "dry_run": false}
+			useFake(f.admin.server, fakeHealthchecks(f.t, hcSample))
+			return "/api/import/healthchecks", map[string]any{"api_key": hcKey, "team_id": f.a, "dry_run": false}
 		}},
 		"POST /api/import/cronitor": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/import/cronitor", map[string]any{"content": cronitorSample, "team_id": f.a, "dry_run": false}

@@ -79,7 +79,7 @@ describe('importing push checks', () => {
     expect(await within(dialog).findByText('Give an address starting with https://')).toBeInTheDocument()
     await user.clear(within(dialog).getByLabelText(/Instance address/))
     await user.click(within(dialog).getByRole('button', { name: 'Preview' }))
-    expect(await within(dialog).findByText(/Healthchecks.io refused the API key \(401\)/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/could not read the checks from Healthchecks.io/)).toBeInTheDocument()
   })
 
   it('imports a Cronitor export', async () => {
@@ -126,6 +126,19 @@ describe('importing push checks', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Push checks' })).toBeInTheDocument()
     await screen.findByText('NAS snapshot (Synology)')
     expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument()
+  })
+
+  it('offers another instance to server administrators only', async () => {
+    withTeams([{ id: 1, name: 'Ops', role: 'editor' }])
+    server.use(
+      http.get('/api/session', () =>
+        HttpResponse.json({ id: 2, email: 'ed@example.com', role: 'member', csrf_token: db.state.csrf, teams: [{ id: 1, name: 'Ops', role: 'editor' }] }),
+      ),
+    )
+    const { dialog } = await openDialog()
+    expect(within(dialog).getByLabelText('API key')).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/Instance address/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Team')).not.toBeInTheDocument()
   })
 
   it('is hidden from viewers', async () => {

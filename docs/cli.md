@@ -88,7 +88,7 @@ command.
 | `croncrow config export` | Writes the configuration as YAML on stdout: `croncrow config export > croncrow.yml`. |
 | `croncrow config diff FILE [--prune] [--exit-code]` | Shows what applying `FILE` would change, without changing anything. `-` reads stdin. |
 | `croncrow config apply FILE [--prune] [--yes]` | Shows the changes, asks, then applies them, all or nothing. `--yes` (`-y`) does not ask; reading the file from stdin (`-`) requires it. |
-| `croncrow import healthchecks --api-key-env VAR\|--api-key-file FILE [--base-url URL] [--team ID] [--apply]` | Lists what importing the checks of a Healthchecks.io project would create, left out and already there; `--apply` creates them, all or nothing. The key is read from the variable or the file, never the command line, and never printed. `--base-url`: a self-hosted instance. |
+| `croncrow import healthchecks --api-key-env VAR\|--api-key-file FILE [--base-url URL] [--team ID] [--apply]` | Lists what importing the checks of a Healthchecks.io project would create, left out and already there; `--apply` creates them, all or nothing. The key is read from the variable or the file, never the command line, and never printed. `--base-url`: a self-hosted instance (`https://`; the token's owner must be a server admin). |
 | `croncrow import cronitor FILE [--team ID] [--apply]` | The same from a Cronitor export: the JSON of its monitors API, or `cronitor.yaml`. `-` reads stdin. |
 
 `config diff` prints one line per object (`+` created, `~` updated, `-`

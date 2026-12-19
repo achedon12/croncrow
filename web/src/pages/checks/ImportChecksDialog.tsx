@@ -7,6 +7,7 @@ import { errorMessage } from '../../lib/errors'
 import { useI18n } from '../../i18n/useI18n'
 import type { MessageKey } from '../../i18n/en'
 import { useScheduleText } from '../../lib/useScheduleText'
+import { useSession } from '../../lib/session'
 import type { ImportAction, ImportItem, ImportNote, ImportResult, ImportSource, SessionTeam } from '../../lib/types'
 import { Dialog } from '../../components/ui/Dialog'
 import { Button } from '../../components/ui/Button'
@@ -131,6 +132,8 @@ function send(request: Request, dryRun: boolean) {
  */
 export function ImportChecksDialog({ open, onClose, teams }: { open: boolean; onClose: () => void; teams: SessionTeam[] | null }) {
   const { t, tn } = useI18n()
+  // Another Healthchecks instance than healthchecks.io: server administrators only.
+  const serverAdmin = useSession().data?.role === 'admin'
   const toast = useToast()
   const queryClient = useQueryClient()
   const [source, setSource] = useState<ImportSource>('healthchecks')
@@ -180,7 +183,7 @@ export function ImportChecksDialog({ open, onClose, teams }: { open: boolean; on
     if (source === 'healthchecks') {
       if (!apiKey.trim()) found.api_key = t('channels.required')
       const url = baseUrl.trim()
-      if (url && !/^https?:\/\/[^\s/?#]+/i.test(url)) found.base_url = t('import.baseUrlInvalid')
+      if (url && !/^https:\/\/[^\s/?#]+/i.test(url)) found.base_url = t('import.baseUrlInvalid')
       request = { source, api_key: apiKey.trim(), ...(url ? { base_url: url } : {}), ...(team !== undefined ? { team_id: team } : {}) }
     } else {
       if (!content.trim()) found.content = t('channels.required')
@@ -260,20 +263,22 @@ export function ImportChecksDialog({ open, onClose, teams }: { open: boolean; on
                   translate="no"
                 />
               </Field>
-              <Field label={t('import.baseUrl')} help={t('import.baseUrlHelp')} error={errors.base_url} optional={t('common.optional')}>
-                <Input
-                  name="base_url"
-                  type="url"
-                  inputMode="url"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  placeholder="https://healthchecks.io"
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={512}
-                  translate="no"
-                />
-              </Field>
+              {serverAdmin ? (
+                <Field label={t('import.baseUrl')} help={t('import.baseUrlHelp')} error={errors.base_url} optional={t('common.optional')}>
+                  <Input
+                    name="base_url"
+                    type="url"
+                    inputMode="url"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="https://healthchecks.io"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={512}
+                    translate="no"
+                  />
+                </Field>
+              ) : null}
             </>
           ) : (
             <>

@@ -31,7 +31,7 @@ test.describe('importing push checks against the mock API', () => {
     // A wrong key: the server's answer, nothing else.
     await dialog.getByLabel('API key').fill('bad')
     await dialog.getByRole('button', { name: 'Preview' }).click()
-    await expect(dialog.getByText(/refused the API key/)).toBeVisible()
+    await expect(dialog.getByText(/could not read the checks from Healthchecks.io/)).toBeVisible()
 
     await dialog.getByLabel('API key').fill('hcro_read_only_key')
     await dialog.getByRole('button', { name: 'Preview' }).click()

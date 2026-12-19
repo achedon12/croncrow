@@ -1611,7 +1611,7 @@ export const ja: Messages = {
   'import.apiKey': 'API キー',
   'import.apiKeyHelp': 'Healthchecks.io のプロジェクト設定 → API Access で確認できます。',
   'import.baseUrl': 'インスタンスのアドレス',
-  'import.baseUrlHelp': 'セルフホストの Healthchecks の場合のみ。HTTPS、またはこのマシンかローカルネットワーク上なら HTTP も可。',
+  'import.baseUrlHelp': 'セルフホストの Healthchecks の場合のみ（HTTPS）。プライベートネットワーク上にある場合は、サーバーに CRONCROW_IMPORT_ALLOW_PRIVATE も必要です。',
   'import.baseUrlInvalid': 'https:// で始まるアドレスを入力してください',
   'import.cronitorHelp': 'エクスポートを貼り付けるかアップロードします：Cronitor の GET /api/monitors の JSON、または cronitor.yaml。ジョブとハートビートはプッシュチェックになり、HTTP チェックとサイトは対象外です。',
   'import.export': 'Cronitor のエクスポート',

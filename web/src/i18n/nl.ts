@@ -1673,7 +1673,7 @@ export const nl: Messages = {
   'import.apiKey': 'API-sleutel',
   'import.apiKeyHelp': 'In Healthchecks.io: instellingen van het project, dan API Access.',
   'import.baseUrl': 'Adres van de instantie',
-  'import.baseUrlHelp': 'Alleen voor een zelf gehoste Healthchecks. HTTPS, of gewoon HTTP op deze machine of je lokale netwerk.',
+  'import.baseUrlHelp': 'Alleen voor een zelf gehoste Healthchecks, via HTTPS. Staat die op een privénetwerk, dan heeft de server ook CRONCROW_IMPORT_ALLOW_PRIVATE nodig.',
   'import.baseUrlInvalid': 'Geef een adres dat begint met https://',
   'import.cronitorHelp': 'Plak of upload een export: de JSON van Cronitors GET /api/monitors, of je cronitor.yaml. Jobs en heartbeats worden push-checks; HTTP-checks en sites blijven buiten beschouwing.',
   'import.export': 'Cronitor-export',

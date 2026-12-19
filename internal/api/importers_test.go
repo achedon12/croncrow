@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,11 +31,11 @@ const hcSample = `{"checks": [
 	 "unique_key": "f3d9d8f45c1b6f1ad5f3e2b1c0a9e8d7c6b5a4f3"}
 ]}`
 
-// fakeHealthchecks serves the Management API: body on /api/v3/checks/
-// to a request with hcKey, 401 otherwise.
+// fakeHealthchecks serves the Management API over TLS: body on
+// /api/v3/checks/ to a request with hcKey, 401 otherwise.
 func fakeHealthchecks(t *testing.T, body string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v3/checks/" || r.Method != http.MethodGet {
 			http.NotFound(w, r)
 			return
@@ -51,6 +52,16 @@ func fakeHealthchecks(t *testing.T, body string) *httptest.Server {
 	return srv
 }
 
+// useFake points the server's Healthchecks.io at a fake: its default
+// address, and the test seams that let it reach this machine and trust
+// the fake's certificate (every httptest TLS server has the same). Call
+// it before the server's first import.
+func useFake(s *Server, srv *httptest.Server) {
+	s.importLoopback = true
+	s.importTLS = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	s.importDefaultURL = srv.URL
+}
+
 const cronitorSample = `{"monitors": [
 	{"key": "nightly-backup", "name": "Nightly backup", "type": "job", "schedule": "0 2 * * *", "timezone": "America/New_York", "tags": ["prod"], "grace_seconds": 300},
 	{"key": "queue-worker", "name": "Queue worker", "type": "heartbeat", "schedule": "every 5 minutes", "tags": []},
@@ -59,7 +70,7 @@ const cronitorSample = `{"monitors": [
 
 func newImportEnv(t *testing.T) (*testEnv, *syncBuffer) {
 	t.Helper()
-	e := newEnvWith(t, func(c *Config) { c.Notify.AllowLoopback = true })
+	e := newEnv(t)
 	logs := &syncBuffer{}
 	e.server.Log = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	// Many imports in a row: TestImportHealthchecksRateLimit checks the
@@ -79,6 +90,7 @@ func pushChecks(t *testing.T, e *testEnv) []jobDTO {
 func TestImportHealthchecks(t *testing.T) {
 	e, logs := newImportEnv(t)
 	hc := fakeHealthchecks(t, hcSample)
+	useFake(e.server, hc)
 
 	// A dry run by default: the preview, nothing created or recorded.
 	r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL + "/"})
@@ -109,7 +121,7 @@ func TestImportHealthchecks(t *testing.T) {
 	}
 
 	// Applied: the checks, their tags, ping URLs and an audit entry.
-	r = e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL, "dry_run": false})
+	r = e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "dry_run": false})
 	expect(t, r, 200)
 	res = importResult{}
 	r.json(t, &res)
@@ -139,7 +151,7 @@ func TestImportHealthchecks(t *testing.T) {
 	}
 
 	// Again: the names are taken now.
-	r = e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL, "dry_run": false})
+	r = e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "dry_run": false})
 	expect(t, r, 200)
 	res = importResult{}
 	r.json(t, &res)
@@ -162,12 +174,12 @@ func TestImportHealthchecks(t *testing.T) {
 func TestImportHealthchecksErrors(t *testing.T) {
 	e, logs := newImportEnv(t)
 	var hits atomic.Int32
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		fmt.Fprint(w, hcSample)
 	}))
 	defer elsewhere.Close()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimSuffix(r.URL.Path, "/api/v3/checks/") {
 		case "/429":
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -177,6 +189,8 @@ func TestImportHealthchecksErrors(t *testing.T) {
 			fmt.Fprint(w, `{"checks": [`+strings.Repeat(" ", 2<<20)+`]}`)
 		case "/moved":
 			http.Redirect(w, r, elsewhere.URL+"/api/v3/checks/", http.StatusFound)
+		case "/private":
+			http.Redirect(w, r, "https://10.0.0.1/api/v3/checks/", http.StatusFound)
 		case "/html":
 			fmt.Fprint(w, "<html>maintenance</html>")
 		case "/many":
@@ -186,33 +200,31 @@ func TestImportHealthchecksErrors(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	for _, c := range []struct {
-		path   string
-		status int
-		msg    string
-	}{
-		{"/401", 400, "refused the API key (401)"},
-		{"/429", 502, "slow down (429)"},
-		{"/500", 502, "unexpected answer (500)"},
-		{"/big", 502, "larger than 2 MB"},
-		{"/moved", 502, "redirect, which is not followed"},
-		{"/html", 502, "not a Healthchecks.io list"},
-		{"/many", 502, "more than 500 checks"},
-	} {
-		r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": srv.URL + c.path})
-		if r.status != c.status || !strings.Contains(string(r.body), c.msg) || strings.Contains(string(r.body), hcKey) {
-			t.Errorf("%s: %d %s", c.path, r.status, r.body)
+	useFake(e.server, srv)
+	// Whatever went wrong, the same answer: it tells nothing about the
+	// address. Redirects, here to another host or a private address, are
+	// never followed.
+	for _, path := range []string{"/401", "/429", "/500", "/big", "/moved", "/private", "/html"} {
+		r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": srv.URL + path})
+		if r.status != 502 || !strings.Contains(string(r.body), "could not read the checks from Healthchecks.io") {
+			t.Errorf("%s: %d %s", path, r.status, r.body)
 		}
 	}
 	if hits.Load() != 0 {
-		t.Errorf("the redirect was followed")
+		t.Errorf("a redirect was followed")
 	}
-	// Nothing listens there: the error names the host only.
-	r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": "http://127.0.0.1:1"})
-	if r.status != 502 || !strings.Contains(string(r.body), "cannot reach 127.0.0.1:1") {
+	r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": srv.URL + "/many"})
+	if r.status != 400 || !strings.Contains(string(r.body), "more than 500 checks") {
+		t.Errorf("many: %d %s", r.status, r.body)
+	}
+	// Nothing listens there: the same answer.
+	r = e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": "https://127.0.0.1:1"})
+	if r.status != 502 || !strings.Contains(string(r.body), "could not read the checks") {
 		t.Errorf("unreachable: %d %s", r.status, r.body)
 	}
-	if !strings.Contains(logs.String(), "healthchecks import failed") || strings.Contains(logs.String(), hcKey) {
+	// The log says why, with the host, never the key.
+	if !strings.Contains(logs.String(), "healthchecks import failed") || !strings.Contains(logs.String(), "redirected (302)") ||
+		strings.Contains(logs.String(), hcKey) {
 		t.Errorf("log = %s", logs.String())
 	}
 
@@ -223,13 +235,13 @@ func TestImportHealthchecksErrors(t *testing.T) {
 		{"api_key": "two words"},
 		{"api_key": strings.Repeat("k", 129)},
 		{"api_key": hcKey, "base_url": "ftp://example.com"},
+		// Plain http: the key would travel in clear.
+		{"api_key": hcKey, "base_url": "http://hc.example.com"},
 		{"api_key": hcKey, "base_url": "https://user:pw@example.com"},
 		{"api_key": hcKey, "base_url": "https://example.com/?x=1"},
 		{"api_key": hcKey, "base_url": "example.com"},
 		{"api_key": hcKey, "base_url": "https://" + strings.Repeat("a", 520) + ".com"},
-		// Plain http to the internet: the key would travel in clear.
-		{"api_key": hcKey, "base_url": "http://192.0.2.10"},
-		{"api_key": hcKey, "base_url": srv.URL, "team_id": 999},
+		{"api_key": hcKey, "team_id": 999},
 	} {
 		r := e.do("POST", "/api/import/healthchecks", body)
 		if r.status != 400 && r.status != 404 {
@@ -244,31 +256,69 @@ func TestImportHealthchecksErrors(t *testing.T) {
 	}
 }
 
+// TestImportHealthchecksAddressPolicy points the importer at every range
+// it must not reach: refused when connecting, before anything is sent.
 func TestImportHealthchecksAddressPolicy(t *testing.T) {
-	// Without CRONCROW_NOTIFY_ALLOW_LOOPBACK: this machine is refused,
-	// over http before any request, over https when connecting.
-	e := newEnv(t)
-	e.setup()
-	hc := fakeHealthchecks(t, hcSample)
-	r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL})
-	if r.status != 400 || !strings.Contains(string(r.body), "plain http") {
-		t.Errorf("http loopback: %d %s", r.status, r.body)
-	}
-	for _, base := range []string{"https://127.0.0.1:1", "https://169.254.169.254"} {
+	e, logs := newImportEnv(t)
+	for _, base := range []string{
+		"https://127.0.0.1:1", "https://[::1]:1", "https://localhost:1",
+		"https://10.0.0.1", "https://172.16.0.1", "https://192.168.1.1", "https://[fc00::1]", "https://[fd12:3456::1]",
+		"https://100.64.0.1", "https://169.254.169.254", "https://[fe80::1]", "https://0.0.0.0", "https://224.0.0.1",
+	} {
 		r := e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": base})
-		if r.status != 400 || !strings.Contains(string(r.body), "address is refused") {
+		if r.status != 502 || !strings.Contains(string(r.body), "could not read the checks") {
 			t.Errorf("%s: %d %s", base, r.status, r.body)
+		}
+	}
+	if n := strings.Count(logs.String(), "destination address not allowed"); n != 13 {
+		t.Errorf("%d refused: %s", n, logs.String())
+	}
+
+	// CRONCROW_IMPORT_ALLOW_PRIVATE opens private networks, never this
+	// machine nor link-local addresses.
+	cfg, err := ConfigFromEnv(func(k string) string { return map[string]string{"CRONCROW_IMPORT_ALLOW_PRIVATE": "true"}[k] })
+	if err != nil || !cfg.ImportAllowPrivate {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if _, err := ConfigFromEnv(func(k string) string { return map[string]string{"CRONCROW_IMPORT_ALLOW_PRIVATE": "maybe"}[k] }); err == nil {
+		t.Error("a wrong value passes")
+	}
+	open := newEnvWith(t, func(c *Config) { c.ImportAllowPrivate = true })
+	p := open.server.importPolicy()
+	if !p.AllowPrivate || p.AllowLoopback || e.server.importPolicy().AllowPrivate {
+		t.Fatalf("policy = %+v", p)
+	}
+	for addr, ok := range map[string]bool{"10.0.0.1": true, "192.168.1.1": true, "fd12::1": true, "100.64.0.1": true, "127.0.0.1": false, "169.254.169.254": false} {
+		if got := p.Check(netip.MustParseAddr(addr)) == nil; got != ok {
+			t.Errorf("%s with the opt-in: %v", addr, got)
 		}
 	}
 }
 
+// TestImportHealthchecksCustomURL: only server administrators choose the
+// address; others import from the default one.
+func TestImportHealthchecksCustomURL(t *testing.T) {
+	e, _ := newImportEnv(t)
+	hc := fakeHealthchecks(t, hcSample)
+	useFake(e.server, hc)
+	expect(t, e.do("POST", "/api/users", map[string]any{"email": "ed@example.com", "role": "member", "password": "long enough pw",
+		"teams": []map[string]any{{"team_id": store.DefaultTeamID, "role": store.TeamEditor}}}), 201)
+	ed := e.as("ed@example.com", "long enough pw")
+	r := ed.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL})
+	if r.status != 403 || !strings.Contains(string(r.body), "server administrator") {
+		t.Fatalf("editor with an address: %d %s", r.status, r.body)
+	}
+	expect(t, ed.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey}), 200)
+	expect(t, e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL}), 200)
+}
+
 func TestImportHealthchecksRateLimit(t *testing.T) {
-	e := newEnvWith(t, func(c *Config) { c.Notify.AllowLoopback = true })
+	e := newEnv(t)
 	e.setup()
-	hc := fakeHealthchecks(t, `{"checks": []}`)
+	useFake(e.server, fakeHealthchecks(t, `{"checks": []}`))
 	statuses := []int{}
 	for range 7 {
-		statuses = append(statuses, e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey, "base_url": hc.URL}).status)
+		statuses = append(statuses, e.do("POST", "/api/import/healthchecks", map[string]any{"api_key": hcKey}).status)
 	}
 	if fmt.Sprint(statuses) != "[200 200 200 200 200 429 429]" {
 		t.Fatalf("statuses = %v", statuses)
@@ -372,7 +422,7 @@ func TestImportWithToken(t *testing.T) {
 	if audit.Total != 1 || audit.Items[0].APIToken != "ci" {
 		t.Fatalf("audit = %+v", audit.Items)
 	}
-	hc := fakeHealthchecks(t, hcSample)
-	b, _ := json.Marshal(map[string]any{"api_key": hcKey, "base_url": hc.URL})
+	useFake(e.server, fakeHealthchecks(t, hcSample))
+	b, _ := json.Marshal(map[string]any{"api_key": hcKey})
 	expect(t, e.bearer("POST", "/api/import/healthchecks", tok.Token, string(b)), 200)
 }

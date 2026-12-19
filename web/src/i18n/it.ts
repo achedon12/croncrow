@@ -1673,7 +1673,7 @@ export const it: Messages = {
   'import.apiKey': 'Chiave API',
   'import.apiKeyHelp': 'In Healthchecks.io: impostazioni del progetto, poi API Access.',
   'import.baseUrl': 'Indirizzo dell’istanza',
-  'import.baseUrlHelp': 'Solo per un Healthchecks self-hosted. HTTPS, oppure HTTP semplice su questa macchina o sulla tua rete locale.',
+  'import.baseUrlHelp': 'Solo per un Healthchecks self-hosted, in HTTPS. Se è su una rete privata, il server deve avere anche CRONCROW_IMPORT_ALLOW_PRIVATE.',
   'import.baseUrlInvalid': 'Indica un indirizzo che inizia con https://',
   'import.cronitorHelp': 'Incolla o carica un export: il JSON di GET /api/monitors di Cronitor, oppure il tuo cronitor.yaml. Job e heartbeat diventano controlli push; i controlli HTTP e i siti restano fuori.',
   'import.export': 'Export di Cronitor',

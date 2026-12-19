@@ -41,16 +41,23 @@ returned by the API, and error messages never contain it. Imports that call
 Healthchecks.io are limited to 5 at once, then 1 every 12 seconds, per
 account.
 
-**Self-hosted Healthchecks**: give the address of your instance, such as
-`https://hc.example.com` (or a sub-path it is served under). It must be
-HTTPS, or plain HTTP to this machine or your local network only, so the key
-never crosses the internet in clear. The connection follows the same address
-policy as [notification channels](./security.md): link-local and cloud
-metadata addresses are always refused, this machine only with
-`CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`, private networks unless
-`CRONCROW_NOTIFY_BLOCK_PRIVATE=true`. Redirects are not followed (give the
-exact address), the request times out after 10 seconds and at most 2 MB of
-answer is read.
+**Self-hosted Healthchecks**: a server admin can give the address of an
+instance, such as `https://hc.example.com` (or a sub-path it is served
+under). It must be HTTPS, so the key never travels in clear. Other users
+import from healthchecks.io only.
+
+Croncrow connects to public addresses only, checked on every connection
+after DNS resolution, so neither a DNS answer nor a redirect can send the
+key elsewhere: never this machine, link-local addresses (where cloud
+metadata services answer), multicast or unspecified ones. An instance on
+your private network (RFC 1918, fc00::/7, 100.64.0.0/10 as Tailscale uses)
+needs `CRONCROW_IMPORT_ALLOW_PRIVATE=true` on the server. Redirects are not
+followed (give the exact address), the request times out after 10 seconds
+and at most 2 MB of answer is read.
+
+Whatever goes wrong (a refused key, an error, an unreachable or refused
+address), the answer is the same: *could not read the checks from
+Healthchecks.io*. The server log says why.
 
 What becomes of each check:
 
@@ -111,7 +118,8 @@ croncrow import cronitor cronitor.yaml --team 2 --apply
 
 The key is read from an environment variable (`--api-key-env`) or a file
 (`--api-key-file`), never from the command line, where other users of the
-machine could see it. `--base-url` names a self-hosted instance. `--team`
+machine could see it. `--base-url` names a self-hosted instance (the token's
+owner must be a server admin). `--team`
 picks the team, needed when the token's owner can add checks to several. The
 token needs the `checks:import` [scope](./security.md#api-token-scopes).
 

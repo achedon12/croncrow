@@ -94,6 +94,9 @@ type hcCheck struct {
 // ErrNotHealthchecks is an answer that is not a list of checks.
 var ErrNotHealthchecks = errors.New("the answer is not a Healthchecks.io list of checks")
 
+// ErrTooManyChecks is a project of more than MaxChecks checks.
+var ErrTooManyChecks = fmt.Errorf("more than %d checks: import them in several projects", MaxChecks)
+
 // ParseHealthchecks maps the answer of GET /api/v3/checks/: simple checks
 // (a timeout) get a period, cron checks their schedule and time zone;
 // OnCalendar schedules are skipped.
@@ -105,7 +108,7 @@ func ParseHealthchecks(data []byte) ([]Candidate, error) {
 		return nil, ErrNotHealthchecks
 	}
 	if len(*body.Checks) > MaxChecks {
-		return nil, fmt.Errorf("more than %d checks: import them in several projects", MaxChecks)
+		return nil, ErrTooManyChecks
 	}
 	out := make([]Candidate, 0, len(*body.Checks))
 	for _, hc := range *body.Checks {

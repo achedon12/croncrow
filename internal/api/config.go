@@ -38,6 +38,9 @@ type Config struct {
 	AgentDownloadURL string
 	SMTP             notify.SMTPConfig
 	Notify           notify.Policy
+	// ImportAllowPrivate lets push check imports reach a self-hosted
+	// Healthchecks on a private network (CRONCROW_IMPORT_ALLOW_PRIVATE).
+	ImportAllowPrivate bool
 
 	// Volume limits on what agents may store (0: no limit).
 	MaxRunsPerJobHour     int
@@ -124,6 +127,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}{
 		{"CRONCROW_NOTIFY_ALLOW_LOOPBACK", &c.Notify.AllowLoopback},
 		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
+		{"CRONCROW_IMPORT_ALLOW_PRIVATE", &c.ImportAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {
