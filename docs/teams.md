@@ -63,6 +63,9 @@ members on the **Teams** page, by email: the account must exist.
 - **Incidents** and **alerts** follow their job's team. Reports, the
   calendar and search only count what you can see.
 
+A host's job counts (and its failing and missed counts) only include the
+jobs of its own team: a job moved to another team counts in that team.
+
 Deleting a host deletes its jobs, those moved to other teams included: it
 needs admin rights in every team that has a job on it.
 

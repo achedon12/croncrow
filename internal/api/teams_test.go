@@ -531,6 +531,23 @@ func TestTeamMoves(t *testing.T) {
 	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": f.b}), 200)
 	expect(t, f.as["outsider"].do("GET", "/api/jobs/"+itoa(f.job), nil), 200)
 	expect(t, f.as[store.TeamViewer].do("GET", "/api/jobs/"+itoa(f.job), nil), 404)
+	// Its host, still in A, no longer counts it: A's members learn nothing
+	// of B, not even how many jobs it has there.
+	jobCount := func() int {
+		var h struct {
+			JobCount int `json:"job_count"`
+		}
+		r := f.as[store.TeamViewer].do("GET", "/api/hosts/"+itoa(f.host), nil)
+		expect(t, r, 200)
+		r.json(t, &h)
+		return h.JobCount
+	}
+	moved := jobCount()
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": nil}), 200)
+	if back := jobCount(); back != moved+1 {
+		t.Errorf("job counts of the host: %d while the job is in B, %d once back", moved, back)
+	}
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": f.b}), 200)
 	// Back with its host's team.
 	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": nil}), 200)
 	expect(t, f.as[store.TeamViewer].do("GET", "/api/jobs/"+itoa(f.job), nil), 200)

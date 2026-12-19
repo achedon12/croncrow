@@ -167,11 +167,16 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	return s.HostByID(ctx, id)
 }
 
+// hostTeamJob keeps the jobs of the host's own team: those moved to
+// another team are counted there, never on the host, whose readers may not
+// see that team.
+const hostTeamJob = `(j.team_id IS NULL OR j.team_id = h.team_id)`
+
 const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits, h.allow_run_now,
 	h.created_at, h.last_seen_at, h.heartbeat_interval, h.offline, h.spool_size, h.remote_addr,
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failing'),
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'missed'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + `),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'failing'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'missed'),
 	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = h.id), ''),
 	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id), h.team_id`
 
