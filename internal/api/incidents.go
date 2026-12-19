@@ -157,7 +157,7 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 	}
 	d := toIncident(inc)
 	if j, err := s.Store.JobByID(r.Context(), inc.JobID); err == nil {
-		if o, err := s.Store.OwnerOf(r.Context(), j); err == nil && !o.IsZero() {
+		if o, err := s.Store.OwnerOf(r.Context(), j); err == nil && !o.IsZero() && s.ownerVisible(r, o) {
 			d.Owner = &o
 		}
 	}

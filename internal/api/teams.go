@@ -362,7 +362,13 @@ func (s *Server) listTagOwners(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, list)
+	out := make([]store.TagOwner, 0, len(list))
+	for _, o := range list {
+		if s.ownerVisible(r, o.Owner) {
+			out = append(out, o)
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // putTagOwner gives every job carrying a tag an owner (null: none). A tag

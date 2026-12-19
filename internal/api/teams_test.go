@@ -398,6 +398,10 @@ func TestTeamReadIsolation(t *testing.T) {
 			t.Errorf("GET %s as a viewer: %d %s", path, r.status, r.body)
 		}
 	}
+	// The live output of a run of A.
+	if r := f.as["outsider"].do("GET", "/api/runs/"+itoa(f.run)+"/live", nil); r.status != http.StatusNotFound {
+		t.Errorf("live output as an outsider: %d %s", r.status, r.body)
+	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/search?q=" + marker,
@@ -615,4 +619,66 @@ func (f *teamFixture) agentJobs() resp {
 		{Key: "k2", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 2, User: "root", Schedule: "0 4 * * *", Command: "/usr/bin/report", Trackable: true},
 		{Key: "k3", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 3, User: "root", Schedule: "0 5 * * *", Command: "/usr/bin/cleanup", Trackable: true},
 	}})
+}
+
+// TestTagOwnersFollowTeams checks the owners of tags, and the owners shown
+// on jobs and incidents, are those the caller's teams let them see.
+func TestTagOwnersFollowTeams(t *testing.T) {
+	f := newTeamFixture(t)
+	var users []userDTO
+	f.admin.do("GET", "/api/users", nil).json(t, &users)
+	var outsider int64
+	for _, u := range users {
+		if u.Email == "team-outsider@example.com" {
+			outsider = u.ID
+		}
+	}
+	expect(t, f.admin.do("PUT", "/api/tag-owners/data-tag", map[string]any{"team_id": f.b}), 204)
+	expect(t, f.admin.do("PUT", "/api/tag-owners/data-person", map[string]any{"user_id": outsider}), 204)
+	expect(t, f.admin.do("PUT", "/api/tag-owners/ops-tag", map[string]any{"team_id": f.a}), 204)
+	// The job of A carries a tag owned by team B.
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"tags": []string{"data-tag"}}), 200)
+	tags := func(e *testEnv) []string {
+		var list []store.TagOwner
+		r := e.do("GET", "/api/tag-owners", nil)
+		expect(t, r, 200)
+		r.json(t, &list)
+		var out []string
+		for _, o := range list {
+			out = append(out, o.Tag)
+		}
+		return out
+	}
+	if got := strings.Join(tags(f.as[store.TeamViewer]), ","); got != "ops-tag" {
+		t.Errorf("viewer of A sees %s", got)
+	}
+	if got := strings.Join(tags(f.as["outsider"]), ","); got != "data-person,data-tag" {
+		t.Errorf("admin of B sees %s", got)
+	}
+	if got := strings.Join(tags(f.admin), ","); got != "data-person,data-tag,ops-tag" {
+		t.Errorf("server admin sees %s", got)
+	}
+	// Team B owns the job through its tag: A's viewer is not told.
+	r := f.as[store.TeamViewer].do("GET", "/api/jobs/"+itoa(f.job), nil)
+	expect(t, r, 200)
+	if strings.Contains(string(r.body), `"owner"`) || strings.Contains(string(r.body), "Data") {
+		t.Errorf("job shows an owner of another team: %s", r.body)
+	}
+	r = f.admin.do("GET", "/api/jobs/"+itoa(f.job), nil)
+	if !strings.Contains(string(r.body), `"owner"`) {
+		t.Errorf("server admin does not see the owner: %s", r.body)
+	}
+	// Incidents of the job: the same.
+	var list paged[incidentDTO]
+	f.admin.do("GET", "/api/incidents", nil).json(t, &list)
+	for _, inc := range list.Items {
+		if inc.JobID != f.job {
+			continue
+		}
+		r := f.as[store.TeamViewer].do("GET", "/api/incidents/"+itoa(inc.ID), nil)
+		expect(t, r, 200)
+		if strings.Contains(string(r.body), `"owner"`) {
+			t.Errorf("incident shows an owner of another team: %s", r.body)
+		}
+	}
 }

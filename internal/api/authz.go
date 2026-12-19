@@ -306,3 +306,38 @@ func (s *Server) mayDeleteHost(w http.ResponseWriter, r *http.Request, hostID in
 	}
 	return true
 }
+
+// ownerVisible reports whether the caller may see an owner: a team they
+// see, or an account that shares one of their teams (a server
+// administrator shares them all). Server administrators see every owner.
+func (s *Server) ownerVisible(r *http.Request, o store.Owner) bool {
+	c, err := s.callerOf(r)
+	if err != nil {
+		return false
+	}
+	switch {
+	case o.TeamID != nil:
+		return c.sees(*o.TeamID)
+	case o.UserID == nil:
+		return false
+	case c.admin && c.team == nil, c.userID != nil && *c.userID == *o.UserID:
+		return true
+	}
+	u, err := s.Store.UserByID(r.Context(), *o.UserID)
+	if err != nil {
+		return false
+	}
+	if u.IsAdmin() {
+		return true
+	}
+	roles, err := s.Store.UserTeamRoles(r.Context(), u.ID)
+	if err != nil {
+		return false
+	}
+	for team := range roles {
+		if c.sees(team) {
+			return true
+		}
+	}
+	return false
+}

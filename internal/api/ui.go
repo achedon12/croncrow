@@ -736,7 +736,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if !owner.IsZero() {
+	if !owner.IsZero() && s.ownerVisible(r, owner) {
 		d.Owner = &owner
 	}
 	writeJSON(w, http.StatusOK, d)
