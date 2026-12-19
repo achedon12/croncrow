@@ -407,9 +407,9 @@ export function JobDetailPage() {
             <OwnerPanel key={`${data.id}-${data.team_id ?? 0}-${data.owner?.user_id ?? 0}-${data.owner?.team_id ?? 0}`} job={data} />
           </div>
         </div>
-        <RunbookPanel key={data.id} job={data} />
+        <RunbookPanel key={`runbook-${data.id}`} job={data} />
         <ChainPanel job={data} />
-        <LiveSection key={data.id} job={data} />
+        <LiveSection key={`live-${data.id}`} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
         {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}

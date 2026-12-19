@@ -59,4 +59,12 @@ test.describe('0.7 runbooks against the mock API', () => {
     await expect(page).toHaveURL(/\/jobs\/\d+#runbook$/)
     await expect(page.getByRole('region', { name: 'Runbook', exact: true })).toBeVisible()
   })
+
+  test('shows the runbook panel once, beside the live output', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await useReadyMock(page)
+    await page.goto('/jobs/10')
+    await expect(page.locator('section#runbook').first().getByRole('button', { name: 'Edit runbook' })).toBeVisible()
+    await expect(page.locator('section#runbook')).toHaveCount(1)
+  })
 })
