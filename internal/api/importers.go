@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -119,8 +120,16 @@ func healthchecksBase(raw string) (string, error) {
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawPath = ""
-	return u.String(), nil
+	base := u.String()
+	if !healthchecksBaseRe.MatchString(base) {
+		return "", errImportURL
+	}
+	return base, nil
 }
+
+// healthchecksBaseRe is every address healthchecksBase gives: https, a
+// host name or a bracketed IPv6 address, a port, and a plain path.
+var healthchecksBaseRe = regexp.MustCompile(`^https://([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$`)
 
 // importHealthchecks previews or makes an import of the checks of a
 // Healthchecks.io project. The API key is used for this one request:

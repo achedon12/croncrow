@@ -426,3 +426,34 @@ func TestImportWithToken(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"api_key": hcKey})
 	expect(t, e.bearer("POST", "/api/import/healthchecks", tok.Token, string(b)), 200)
 }
+
+func TestHealthchecksBase(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://hc.example.com":          "https://hc.example.com",
+		"https://hc.example.com/":         "https://hc.example.com",
+		"https://hc.example.com:8443/hc/": "https://hc.example.com:8443/hc",
+		"https://[2001:db8::1]:8443":      "https://[2001:db8::1]:8443",
+		"http://hc.example.com":           "",
+		"https://user:pw@hc.example.com":  "",
+		"https://hc.example.com/?x=1":     "",
+		"https://hc.example.com/#top":     "",
+		"https://hc.example.com/a%20b":    "",
+		"https://hc.example.com/a;b":      "",
+		"https://hc_example.com":          "",
+		"https://hc.example.com.:443":     "",
+		"https://hc.example.com/a/../b":   "https://hc.example.com/a/../b",
+		"https://":                        "",
+		"https:///api":                    "",
+	} {
+		got, err := healthchecksBase(raw)
+		if want == "" {
+			if err == nil {
+				t.Errorf("%q: %q, want an error", raw, got)
+			}
+			continue
+		}
+		if err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", raw, got, err, want)
+		}
+	}
+}
