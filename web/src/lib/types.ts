@@ -158,6 +158,16 @@ export interface Run {
   manual?: boolean
   /** Set when an output assertion failed the run. */
   failure_reason?: FailureReason | null
+  /**
+   * Resource usage of fully tracked runs (agent 0.7+), null when not available:
+   * CPU time of the command and the children it waited for, the largest
+   * resident set of one of its processes, bytes read from and written to storage (Linux).
+   */
+  cpu_user_ms?: number | null
+  cpu_system_ms?: number | null
+  max_rss_bytes?: number | null
+  io_read_bytes?: number | null
+  io_write_bytes?: number | null
 }
 
 /** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
@@ -213,6 +223,9 @@ export interface Job {
   /** The slow-run factor in effect, 0 when off. */
   slow_factor?: number
   slow_factor_is_default?: boolean
+  /** Resource alerts: a run's largest memory in MB, its CPU time in seconds (null: none). */
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
@@ -295,6 +308,8 @@ export interface JobSettingsInput {
   muted?: boolean
   max_runtime_minutes?: number | null
   slow_factor?: number | null
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -942,6 +957,11 @@ export interface TrendPoint {
   /** How the value compares with the job's previous runs. */
   duration_anomaly: '' | 'high' | 'low'
   output_anomaly: '' | 'high' | 'low'
+  /** Resource usage (null when not available): user + system CPU time, largest memory, storage I/O. */
+  cpu_ms?: number | null
+  max_rss_bytes?: number | null
+  io_read_bytes?: number | null
+  io_write_bytes?: number | null
 }
 
 /** A job's durations and output sizes over 7, 30 or 90 days. */
@@ -982,3 +1002,11 @@ export interface NotifyPrefs {
 }
 
 export type NotifyPrefsInput = Omit<NotifyPrefs, 'set' | 'address' | 'email_verified' | 'smtp_configured'>
+
+/** The `end` event of a live output stream: how the run finished. */
+export interface LiveEnd {
+  status: RunStatus
+  exit_code: number | null
+  ended_at: string | null
+  duration_ms: number | null
+}

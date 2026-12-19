@@ -133,6 +133,10 @@ export function buildTrend(runs: Run[], days: number, now: Date): Trend {
       output_bytes: r.output_size,
       duration_anomaly: durationAnomaly,
       output_anomaly: outputAnomaly,
+      cpu_ms: r.cpu_user_ms != null || r.cpu_system_ms != null ? (r.cpu_user_ms ?? 0) + (r.cpu_system_ms ?? 0) : null,
+      max_rss_bytes: r.max_rss_bytes ?? null,
+      io_read_bytes: r.io_read_bytes ?? null,
+      io_write_bytes: r.io_write_bytes ?? null,
     }
   })
   return {

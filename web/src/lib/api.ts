@@ -268,6 +268,8 @@ export const api = {
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
+  /** The Server-Sent Events stream of a running run's output (for EventSource). */
+  runLiveUrl: (id: number) => `/api/runs/${id}/live`,
 
   alerts: (page: number, perPage: number) =>
     request<Paginated<Alert>>('GET', '/api/alerts', undefined, { page, per_page: perPage }),
