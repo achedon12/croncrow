@@ -8,6 +8,8 @@ on:
     paths:
       - docs/**
       - CHANGELOG.md
+      # The API reference page is built from it.
+      - internal/api/openapi.json
       - .github/workflows/docs-check.yml
 
 permissions: {}
