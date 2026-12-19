@@ -215,7 +215,8 @@ func (s *Store) queryHolidayCalendars(ctx context.Context, q string, args ...any
 	return out, s.holidayJobs(ctx, out)
 }
 
-// holidayJobs fills the jobs attached to calendars.
+// holidayJobs fills the jobs attached to calendars: those of the
+// calendar's team only.
 func (s *Store) holidayJobs(ctx context.Context, list []HolidayCalendar) error {
 	if len(list) == 0 {
 		return nil
@@ -227,8 +228,8 @@ func (s *Store) holidayJobs(ctx context.Context, list []HolidayCalendar) error {
 		args[i] = list[i].ID
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT a.calendar_id, j.id, j.type, j.command, j.unit, j.description, h.hostname, j.host_id
-		FROM holiday_calendar_jobs a JOIN jobs j ON j.id = a.job_id JOIN hosts h ON h.id = j.host_id
-		WHERE j.removed_at IS NULL AND a.calendar_id IN (?`+strings.Repeat(",?", len(list)-1)+`) ORDER BY h.hostname COLLATE NOCASE, j.id`, args...)
+		FROM holiday_calendar_jobs a JOIN holiday_calendars c ON c.id = a.calendar_id JOIN jobs j ON j.id = a.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE j.removed_at IS NULL AND `+jobTeam+` = c.team_id AND a.calendar_id IN (?`+strings.Repeat(",?", len(list)-1)+`) ORDER BY h.hostname COLLATE NOCASE, j.id`, args...)
 	if err != nil {
 		return err
 	}

@@ -198,3 +198,94 @@ func TestSkipHolidaysSetting(t *testing.T) {
 		t.Fatal("skip_holidays not stored")
 	}
 }
+
+// TestHolidayAttachmentsStayInTeam checks a job moved out of a calendar's
+// team (on its own, or with its host) is detached: the calendar's team no
+// longer sees it, and the calendar no longer covers it (no holiday, no
+// freeze flag).
+func TestHolidayAttachmentsStayInTeam(t *testing.T) {
+	s := newStore(t)
+	h := newHost(t, s)
+	if err := s.SyncInventory(ctx, h.ID, []protocol.Job{
+		{Key: "a", Type: protocol.JobCron, Schedule: "0 3 * * *", Command: "/a"},
+		{Key: "b", Type: protocol.JobCron, Schedule: "0 3 * * *", Command: "/b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.JobByKey(ctx, h.ID, "a")
+	b, _ := s.JobByKey(ctx, h.ID, "b")
+	other, err := s.CreateTeam(ctx, "Data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.CreateHolidayCalendar(ctx, HolidayCalendarInput{TeamID: DefaultTeamID, Name: "France", Timezone: "UTC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Minute)
+	for _, e := range []HolidayEntry{
+		{Kind: HolidayKindHoliday, Label: "Today", Start: now.Format(HolidayDateLayout), End: now.Format(HolidayDateLayout)},
+		{Kind: HolidayKindFreeze, Label: "Freeze", Start: now.Add(-time.Hour).Format(FreezeLayout), End: now.Add(time.Hour).Format(FreezeLayout)},
+	} {
+		if _, err := s.AddHolidayEntry(ctx, id, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, j := range []*Job{a, b} {
+		if err := s.AttachHolidayJob(ctx, id, j.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	covered := func(j *Job) bool {
+		t.Helper()
+		j, err := s.JobByID(ctx, j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx, err := s.HolidayCoverage(ctx, AllTeams(), now, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, holiday := HolidayAt(idx.For(j), now)
+		frozen, err := s.FreezesAt(ctx, j.ID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return holiday || len(frozen) > 0
+	}
+	if !covered(a) || !covered(b) {
+		t.Fatal("the attached jobs are not covered")
+	}
+	// The job moves to another team: detached, even if the row were back.
+	if err := s.SetJobTeam(ctx, a.ID, &other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if covered(a) {
+		t.Fatal("a job of another team is covered")
+	}
+	cal, _ := s.HolidayCalendarByID(ctx, id)
+	if len(cal.Jobs) != 1 || cal.Jobs[0].ID != b.ID {
+		t.Fatalf("attached jobs after the move %+v", cal.Jobs)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO holiday_calendar_jobs (calendar_id, job_id) VALUES (?, ?)`, id, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if cal, _ := s.HolidayCalendarByID(ctx, id); len(cal.Jobs) != 1 || covered(a) {
+		t.Fatalf("a stale attachment shows %+v", cal.Jobs)
+	}
+	up, err := s.ApplyRunEvent(ctx, h.ID, a.ID, protocol.RunEvent{RunID: "r", Source: protocol.SourceWrapper, StartedAt: now}, RunOptions{MaxOutput: 10, Now: now})
+	if err != nil || up.Run.InFreeze {
+		t.Fatalf("run of the moved job %+v %v", up, err)
+	}
+	// The host moves: its jobs that follow it leave the calendar too.
+	if err := s.SetHostTeam(ctx, h.ID, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if covered(b) {
+		t.Fatal("a job of a moved host is covered")
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM holiday_calendar_jobs WHERE job_id = ?`, b.ID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("attachments left %d %v", n, err)
+	}
+}

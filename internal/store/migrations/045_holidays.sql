@@ -45,6 +45,18 @@ CREATE TABLE holiday_calendar_jobs (
 );
 CREATE INDEX holiday_calendar_jobs_job ON holiday_calendar_jobs (job_id);
 
+-- A calendar only covers jobs of its team: a job that leaves it (moved
+-- to another team, or its host moved while the job follows its host's
+-- team) is detached from the calendars of its former team.
+CREATE TRIGGER holiday_calendar_jobs_job_team AFTER UPDATE OF team_id ON jobs BEGIN
+    DELETE FROM holiday_calendar_jobs WHERE job_id = NEW.id AND calendar_id IN (SELECT id FROM holiday_calendars
+        WHERE team_id IS NOT COALESCE(NEW.team_id, (SELECT team_id FROM hosts WHERE id = NEW.host_id)));
+END;
+CREATE TRIGGER holiday_calendar_jobs_host_team AFTER UPDATE OF team_id ON hosts BEGIN
+    DELETE FROM holiday_calendar_jobs WHERE job_id IN (SELECT id FROM jobs WHERE host_id = NEW.id AND team_id IS NULL)
+        AND calendar_id IN (SELECT id FROM holiday_calendars WHERE team_id IS NOT NEW.team_id);
+END;
+
 CREATE TABLE holiday_calendar_tags (
     calendar_id INTEGER NOT NULL REFERENCES holiday_calendars(id) ON DELETE CASCADE,
     tag         TEXT NOT NULL,
