@@ -20,66 +20,75 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
-	"POST /api/runs/{id}/notes":                     true,
-	"PATCH /api/notes/{id}":                         true,
-	"DELETE /api/notes/{id}":                        true,
-	"PATCH /api/teams/{id}":                         true,
-	"GET /api/teams/{id}/members":                   true,
-	"PUT /api/teams/{id}/members":                   true,
-	"DELETE /api/teams/{id}/members/{user}":         true,
-	"PATCH /api/hosts/{id}":                         true,
-	"DELETE /api/hosts/{id}":                        true,
-	"POST /api/hosts/{id}/agent-update":             true,
-	"PATCH /api/jobs/{id}":                          true,
-	"POST /api/jobs/{id}/full-tracking":             true,
-	"GET /api/enrollment-tokens":                    true,
-	"POST /api/enrollment-tokens":                   true,
-	"DELETE /api/enrollment-tokens/{id}":            true,
-	"POST /api/checks":                              true,
-	"PATCH /api/checks/{id}":                        true,
-	"DELETE /api/checks/{id}":                       true,
-	"POST /api/checks/{id}/rotate":                  true,
-	"POST /api/silences":                            true,
-	"DELETE /api/silences/{id}":                     true,
-	"POST /api/jobs/{id}/badge":                     true,
-	"DELETE /api/jobs/{id}/badge":                   true,
-	"POST /api/jobs/{id}/run":                       true,
-	"POST /api/incidents/{id}/ack":                  true,
-	"POST /api/incidents/{id}/resolve":              true,
-	"POST /api/incidents/{id}/notes":                true,
-	"POST /api/status-pages":                        true,
-	"PUT /api/status-pages/{id}":                    true,
-	"DELETE /api/status-pages/{id}":                 true,
-	"POST /api/status-pages/{id}/rotate":            true,
-	"POST /api/ssh-hosts":                           true,
-	"PATCH /api/ssh-hosts/{id}":                     true,
-	"DELETE /api/ssh-hosts/{id}":                    true,
-	"POST /api/ssh-hosts/{id}/confirm-host-key":     true,
-	"POST /api/ssh-hosts/{id}/test":                 true,
-	"POST /api/import/healthchecks":                 true,
-	"POST /api/import/cronitor":                     true,
-	"POST /api/chains":                              true,
-	"PATCH /api/chains/{id}":                        true,
-	"DELETE /api/chains/{id}":                       true,
-	"POST /api/github/repos":                        true,
-	"PATCH /api/github/repos/{id}":                  true,
-	"DELETE /api/github/repos/{id}":                 true,
-	"POST /api/github/repos/{id}/test":              true,
-	"PUT /api/jobs/{id}/runbook":                    true,
-	"POST /api/gitlab/projects":                     true,
-	"PATCH /api/gitlab/projects/{id}":               true,
-	"DELETE /api/gitlab/projects/{id}":              true,
-	"POST /api/gitlab/projects/{id}/test":           true,
-	"POST /api/gitea/repos":                         true,
-	"PATCH /api/gitea/repos/{id}":                   true,
-	"DELETE /api/gitea/repos/{id}":                  true,
-	"POST /api/gitea/repos/{id}/test":               true,
-	"POST /api/duplicates/{fingerprint}/intended":   true,
-	"DELETE /api/duplicates/{fingerprint}/intended": true,
-	"POST /api/jobs/bulk":                           true,
-	"POST /api/slos":                                true,
-	"PATCH /api/slos/{id}":                          true,
-	"DELETE /api/slos/{id}":                         true,
+	"POST /api/runs/{id}/notes":                          true,
+	"PATCH /api/notes/{id}":                              true,
+	"DELETE /api/notes/{id}":                             true,
+	"PATCH /api/teams/{id}":                              true,
+	"GET /api/teams/{id}/members":                        true,
+	"PUT /api/teams/{id}/members":                        true,
+	"DELETE /api/teams/{id}/members/{user}":              true,
+	"PATCH /api/hosts/{id}":                              true,
+	"DELETE /api/hosts/{id}":                             true,
+	"POST /api/hosts/{id}/agent-update":                  true,
+	"PATCH /api/jobs/{id}":                               true,
+	"POST /api/jobs/{id}/full-tracking":                  true,
+	"GET /api/enrollment-tokens":                         true,
+	"POST /api/enrollment-tokens":                        true,
+	"DELETE /api/enrollment-tokens/{id}":                 true,
+	"POST /api/checks":                                   true,
+	"PATCH /api/checks/{id}":                             true,
+	"DELETE /api/checks/{id}":                            true,
+	"POST /api/checks/{id}/rotate":                       true,
+	"POST /api/silences":                                 true,
+	"DELETE /api/silences/{id}":                          true,
+	"POST /api/jobs/{id}/badge":                          true,
+	"DELETE /api/jobs/{id}/badge":                        true,
+	"POST /api/jobs/{id}/run":                            true,
+	"POST /api/incidents/{id}/ack":                       true,
+	"POST /api/incidents/{id}/resolve":                   true,
+	"POST /api/incidents/{id}/notes":                     true,
+	"POST /api/status-pages":                             true,
+	"PUT /api/status-pages/{id}":                         true,
+	"DELETE /api/status-pages/{id}":                      true,
+	"POST /api/status-pages/{id}/rotate":                 true,
+	"POST /api/ssh-hosts":                                true,
+	"PATCH /api/ssh-hosts/{id}":                          true,
+	"DELETE /api/ssh-hosts/{id}":                         true,
+	"POST /api/ssh-hosts/{id}/confirm-host-key":          true,
+	"POST /api/ssh-hosts/{id}/test":                      true,
+	"POST /api/import/healthchecks":                      true,
+	"POST /api/import/cronitor":                          true,
+	"POST /api/chains":                                   true,
+	"PATCH /api/chains/{id}":                             true,
+	"DELETE /api/chains/{id}":                            true,
+	"POST /api/github/repos":                             true,
+	"PATCH /api/github/repos/{id}":                       true,
+	"DELETE /api/github/repos/{id}":                      true,
+	"POST /api/github/repos/{id}/test":                   true,
+	"PUT /api/jobs/{id}/runbook":                         true,
+	"POST /api/gitlab/projects":                          true,
+	"PATCH /api/gitlab/projects/{id}":                    true,
+	"DELETE /api/gitlab/projects/{id}":                   true,
+	"POST /api/gitlab/projects/{id}/test":                true,
+	"POST /api/gitea/repos":                              true,
+	"PATCH /api/gitea/repos/{id}":                        true,
+	"DELETE /api/gitea/repos/{id}":                       true,
+	"POST /api/gitea/repos/{id}/test":                    true,
+	"POST /api/duplicates/{fingerprint}/intended":        true,
+	"DELETE /api/duplicates/{fingerprint}/intended":      true,
+	"POST /api/jobs/bulk":                                true,
+	"POST /api/slos":                                     true,
+	"PATCH /api/slos/{id}":                               true,
+	"DELETE /api/slos/{id}":                              true,
+	"POST /api/holiday-calendars":                        true,
+	"PATCH /api/holiday-calendars/{id}":                  true,
+	"DELETE /api/holiday-calendars/{id}":                 true,
+	"POST /api/holiday-calendars/{id}/entries":           true,
+	"PATCH /api/holiday-calendars/{id}/entries/{entry}":  true,
+	"DELETE /api/holiday-calendars/{id}/entries/{entry}": true,
+	"POST /api/holiday-calendars/{id}/import":            true,
+	"POST /api/holiday-calendars/{id}/jobs":              true,
+	"DELETE /api/holiday-calendars/{id}/jobs/{job}":      true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -276,6 +285,17 @@ func (f *teamFixture) newSLO() int64 {
 	return f.created("/api/slos", map[string]any{"name": "Backups " + f.unique(), "target": "job", "job_id": f.job, "success_objective": 99})
 }
 
+// newHolidayCalendar adds a holiday calendar of team A, with a holiday,
+// on its tag and attached to its job; it returns the calendar and the
+// holiday.
+func (f *teamFixture) newHolidayCalendar() (int64, int64) {
+	id := f.created("/api/holiday-calendars", map[string]any{"name": "Holidays " + f.unique(), "team_id": f.a, "timezone": "Europe/Paris",
+		"tags": []string{marker}})
+	entry := f.created("/api/holiday-calendars/"+itoa(id)+"/entries", map[string]any{"kind": "holiday", "label": "Day " + marker, "start": "2027-01-01"})
+	expect(f.t, f.admin.do("POST", "/api/holiday-calendars/"+itoa(id)+"/jobs", map[string]any{"job_id": f.job}), 200)
+	return id, entry
+}
+
 // newGitHubRepo adds a repository of team A (only the first, marker-repo,
 // exists on the fake GitHub).
 func (f *teamFixture) newGitHubRepo() int64 {
@@ -389,6 +409,41 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/slos/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/slos/" + itoa(f.newSLO()), nil
+		}},
+		"POST /api/holiday-calendars": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/holiday-calendars", map[string]any{"name": "Ops", "team_id": f.a}
+		}},
+		"PATCH /api/holiday-calendars/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id), map[string]any{"alert_freeze": true}
+		}},
+		"DELETE /api/holiday-calendars/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id), nil
+		}},
+		"POST /api/holiday-calendars/{id}/entries": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/entries", map[string]any{"kind": "freeze", "label": "Freeze", "start": "2027-12-20T18:00", "end": "2028-01-03T08:00"}
+		}},
+		"PATCH /api/holiday-calendars/{id}/entries/{entry}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, entry := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/entries/" + itoa(entry), map[string]any{"label": "New Year"}
+		}},
+		"DELETE /api/holiday-calendars/{id}/entries/{entry}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, entry := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/entries/" + itoa(entry), nil
+		}},
+		"POST /api/holiday-calendars/{id}/import": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/import", map[string]any{"content": "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;VALUE=DATE:20270501\r\nSUMMARY:May Day\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"}
+		}},
+		"POST /api/holiday-calendars/{id}/jobs": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/jobs", map[string]any{"job_id": f.job}
+		}},
+		"DELETE /api/holiday-calendars/{id}/jobs/{job}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newHolidayCalendar()
+			return "/api/holiday-calendars/" + itoa(id) + "/jobs/" + itoa(f.job), nil
 		}},
 		"PATCH /api/hosts/{id}": {need: store.TeamAdmin, make: id("/api/hosts/{host}", map[string]any{"tags": []string{"web"}})},
 		"DELETE /api/hosts/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
@@ -608,6 +663,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	f.newPage()
 	f.newChain()
 	slo := f.newSLO()
+	holidays, _ := f.newHolidayCalendar()
 	expect(t, f.admin.do("POST", "/api/enrollment-tokens", map[string]any{"name": marker, "team_id": f.a}), 201)
 	// Runbooks of the job of A, and of its tag (carried by no job of B).
 	expect(t, f.admin.do("PUT", "/api/jobs/"+itoa(f.job)+"/runbook", map[string]any{"body": "Call " + marker}), 200)
@@ -622,6 +678,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
 		"/api/gitlab/projects/" + itoa(project), "/api/gitea/repos/" + itoa(gtRepo),
 		"/api/jobs?team=" + itoa(f.a), "/api/slos/" + itoa(slo), "/api/slos/" + itoa(slo) + "/history", "/api/slos?job=" + itoa(f.job),
+		"/api/holiday-calendars/" + itoa(holidays), "/api/holiday-calendars?job=" + itoa(f.job),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)
@@ -637,7 +694,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
-		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos",
+		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars",
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {

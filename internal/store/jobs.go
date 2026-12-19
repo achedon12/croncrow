@@ -89,6 +89,9 @@ type Job struct {
 	// AnomalyAlert (0.8.0): which duration anomalies of its runs are
 	// alerted (AnomalyAlert*: off, long only, long and short).
 	AnomalyAlert string `json:"-"`
+	// SkipHolidays (0.9.0): the job is not expected on the holidays of
+	// the calendars covering it.
+	SkipHolidays bool `json:"-"`
 	// Tags: the job's own, and its host's (which apply to it too).
 	Tags     []string `json:"-"`
 	HostTags []string `json:"-"`
@@ -191,11 +194,11 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
 	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
 	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds, j.anomaly_alert,
-	j.prohibit_overlap`
+	j.prohibit_overlap, j.skip_holidays`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable, muted, suspended, runNow, ownTeam, overlap int
+	var hostOff, full, trackable, muted, suspended, runNow, ownTeam, overlap, skipHolidays int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam, maxMem, maxCPU sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
@@ -205,12 +208,13 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
 		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
-		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert, &overlap); err != nil {
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert, &overlap, &skipHolidays); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
 	j.Suspended, j.HostAllowRunNow, j.OwnTeam, j.ProhibitOverlap = suspended != 0, runNow != 0, ownTeam != 0, overlap != 0
 	j.OwnerUserID, j.OwnerTeamID = int64Ptr(ownerUser), int64Ptr(ownerTeam)
+	j.SkipHolidays = skipHolidays != 0
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
 	j.FirstSeenAt = time.Unix(first, 0).UTC()

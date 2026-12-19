@@ -609,6 +609,9 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 			m.Telemetry.ObserveRun(job, run)
 		}
 	}
+	if up.Created && run.InFreeze {
+		m.checkFreeze(ctx, job, run)
+	}
 	switch run.Status {
 	case store.StatusFailed:
 		if !up.Finished {
@@ -833,10 +836,35 @@ func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, period time.Dur
 	for slot := last; !slot.Before(first) && len(missed) < maxMissedPerSweep; slot = slot.Add(-period) {
 		missed = append([]time.Time{slot}, missed...)
 	}
-	for _, slot := range missed {
+	for _, slot := range m.notOnHolidays(ctx, j, missed) {
 		m.recordMissed(ctx, j, slot)
 	}
 	_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+}
+
+// notOnHolidays leaves out, for a job that does not run on holidays, the
+// slots on a holiday of a calendar covering it (in the calendar's time
+// zone): they are not missed.
+func (m *Monitor) notOnHolidays(ctx context.Context, j *store.Job, slots []time.Time) []time.Time {
+	if !j.SkipHolidays || len(slots) == 0 {
+		return slots
+	}
+	idx, err := m.Store.HolidayCoverage(ctx, store.AllTeams(), slots[0], slots[len(slots)-1])
+	if err != nil {
+		m.log().Error("holiday calendars", "job", j.ID, "err", err)
+		return slots
+	}
+	cals := idx.For(j)
+	if len(cals) == 0 {
+		return slots
+	}
+	var out []time.Time
+	for _, slot := range slots {
+		if _, holiday := store.HolidayAt(cals, slot); !holiday {
+			out = append(out, slot)
+		}
+	}
+	return out
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -888,6 +916,7 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 			missed = append(missed, slot)
 		}
 	}
+	missed = m.notOnHolidays(ctx, j, missed)
 	if len(missed) > maxMissedPerSweep {
 		missed = missed[len(missed)-maxMissedPerSweep:]
 	}
@@ -917,7 +946,7 @@ func (m *Monitor) checkTimer(ctx context.Context, j *store.Job, now, seen time.T
 			return
 		}
 	}
-	if !ran {
+	if !ran && len(m.notOnHolidays(ctx, j, []time.Time{*expected})) > 0 {
 		m.recordMissed(ctx, j, *expected)
 	}
 	var next *time.Time

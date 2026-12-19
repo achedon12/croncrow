@@ -713,6 +713,10 @@ func SampleMessage(kind string) Message {
 		m.ExitCode = &zero
 		m.Title = "backup took much longer than usual on db-1"
 		m.Text = "backup started at " + started.Format(time.RFC3339) + " and took 9m12s, 4.1 times its usual 2m15s (the median of its last 50 runs)."
+	case store.AlertFreeze:
+		run(store.StatusRunning)
+		m.Title = "backup ran during a freeze period on db-1"
+		m.Text = "backup started at " + started.Format(time.RFC3339) + `, during the freeze period "Year-end freeze" (calendar "France").`
 	case store.AlertDiskSpace:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"

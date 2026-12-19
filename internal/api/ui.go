@@ -181,6 +181,9 @@ type runDTO struct {
 	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
 	// NoteCount: how many notes the run has.
 	NoteCount int `json:"note_count"`
+	// InFreeze: the run started during a freeze period of a holiday
+	// calendar covering its job.
+	InFreeze bool `json:"in_freeze"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -198,7 +201,7 @@ func toRun(r *store.Run) runDTO {
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
 		ExternalURL: r.ExternalURL, DurationAnomaly: r.DurationAnomaly, ExpectedDurationMs: r.ExpectedDurationMs,
-		NoteCount: r.NoteCount,
+		NoteCount: r.NoteCount, InFreeze: r.InFreeze,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -265,6 +268,9 @@ type jobDTO struct {
 	// AnomalyAlert: which duration anomalies are alerted: "" (off),
 	// "long" or "both".
 	AnomalyAlert string `json:"anomaly_alert"`
+	// SkipHolidays: the job is not expected on the holidays of the
+	// calendars covering it.
+	SkipHolidays bool `json:"skip_holidays"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -388,6 +394,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	}
 	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
 	d.MaxMemoryMB, d.MaxCPUSeconds, d.AnomalyAlert = j.MaxMemoryMB, j.MaxCPUSeconds, j.AnomalyAlert
+	d.SkipHolidays = j.SkipHolidays
 	n := 1
 	if withNext {
 		n = 5
@@ -878,7 +885,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "success must contain: %s", orNone(success))
 		auditDetail(r, "failure if contains: %s", orNone(failure))
 	}
-	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "muted"} {
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "skip_holidays", "muted"} {
 		if raw, ok := body[k]; ok && len(raw) <= 32 {
 			auditDetail(r, "%s: %s", k, raw)
 		}
@@ -948,6 +955,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.Store.SetJobAnomalyAlert(r.Context(), j.ID, v); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["skip_holidays"]; ok {
+		var v bool
+		if err := json.Unmarshal(raw, &v); err != nil {
+			writeError(w, http.StatusBadRequest, "skip_holidays must be a boolean")
+			return
+		}
+		if err := s.Store.SetJobSkipHolidays(r.Context(), j.ID, v); err != nil {
 			s.internalError(w, r, err)
 			return
 		}

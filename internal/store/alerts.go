@@ -35,10 +35,14 @@ const (
 	// it too fast, or recovered (0.9.0). Only channels subscribed to it
 	// get it.
 	AlertSLO = "slo"
+	// AlertFreeze: a run started during a freeze period of a holiday
+	// calendar covering its job, whose freeze alert is on (0.9.0). Only
+	// channels subscribed to it get it.
+	AlertFreeze = "freeze"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace, AlertDurationAnomaly, AlertSLO}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace, AlertDurationAnomaly, AlertSLO, AlertFreeze}
 
 // Alert is an event worth notifying.
 type Alert struct {

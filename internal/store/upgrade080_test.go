@@ -167,3 +167,51 @@ func TestUpgradeFrom080SLOs(t *testing.T) {
 		t.Fatal("a tag objective without a team was stored")
 	}
 }
+
+// TestUpgradeFrom080Holidays checks a 0.8 database gets the holiday
+// calendars, its jobs expected on holidays and its runs not in a freeze,
+// and that a run during a freeze period is flagged.
+func TestUpgradeFrom080Holidays(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO runs (job_id, host_id, source, status, started_at) VALUES (1, 5, 'wrapper', 'success', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	j, err := s.JobByID(ctx, 1)
+	if err != nil || j.SkipHolidays {
+		t.Fatalf("0.8 job = %+v %v", j, err)
+	}
+	runs, _, err := s.RunsForJob(ctx, 1, 10, 0)
+	if err != nil || len(runs) != 1 || runs[0].InFreeze {
+		t.Fatalf("0.8 runs = %+v %v", runs, err)
+	}
+	id, err := s.CreateHolidayCalendar(ctx, HolidayCalendarInput{TeamID: DefaultTeamID, Name: "France", Timezone: "Europe/Paris"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AttachHolidayJob(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	paris, _ := time.LoadLocation("Europe/Paris")
+	if _, err := s.AddHolidayEntry(ctx, id, HolidayEntry{Kind: HolidayKindFreeze, Label: "Freeze",
+		Start: now.Add(-time.Hour).In(paris).Format(FreezeLayout), End: now.Add(time.Hour).In(paris).Format(FreezeLayout)}); err != nil {
+		t.Fatal(err)
+	}
+	up, err := s.ApplyRunEvent(ctx, 5, 1, protocol.RunEvent{RunID: "r", Source: protocol.SourceWrapper, StartedAt: now}, RunOptions{MaxOutput: 10, Now: now})
+	if err != nil || !up.Run.InFreeze {
+		t.Fatalf("run during the freeze = %+v %v", up, err)
+	}
+	if _, err := s.DB.Exec(`INSERT INTO holiday_entries (calendar_id, kind, label, start_at, end_at, created_at) VALUES (?, 'party', 'x', '2027-01-01', '2027-01-01', 0)`, id); err == nil {
+		t.Fatal("an entry of an unknown kind was stored")
+	}
+}
