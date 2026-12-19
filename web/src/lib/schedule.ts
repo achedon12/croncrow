@@ -593,6 +593,7 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'push':
     case 'github':
     case 'gitlab':
+    case 'gitea':
       return cron(schedule.trim(), locale)
     // A Windows task has go-cron when its triggers follow one, else the
     // agent's description of them, which is shown as it is.

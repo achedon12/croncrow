@@ -20,6 +20,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/gitea"
 	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/gitlab"
 	"github.com/achedon12/croncrow/internal/monitor"
@@ -100,6 +101,10 @@ type Server struct {
 	// gl polls the GitLab projects; nil without CRONCROW_SECRET_KEY.
 	glOnce sync.Once
 	gl     *gitlab.Poller
+	// gt polls the Gitea and Forgejo repositories; nil without
+	// CRONCROW_SECRET_KEY.
+	gtOnce sync.Once
+	gt     *gitea.Poller
 }
 
 // New returns a server.
@@ -361,6 +366,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/gitlab/projects/{id}", accessTeam, s.patchGitLabProject},
 		{"DELETE /api/gitlab/projects/{id}", accessTeam, s.deleteGitLabProject},
 		{"POST /api/gitlab/projects/{id}/test", accessTeam, s.testGitLabProject},
+		{"GET /api/gitea/repos", accessRead, s.listGiteaRepos},
+		{"POST /api/gitea/repos", accessTeam, s.createGiteaRepo},
+		{"GET /api/gitea/repos/{id}", accessRead, s.getGiteaRepo},
+		{"PATCH /api/gitea/repos/{id}", accessTeam, s.patchGiteaRepo},
+		{"DELETE /api/gitea/repos/{id}", accessTeam, s.deleteGiteaRepo},
+		{"POST /api/gitea/repos/{id}/test", accessTeam, s.testGiteaRepo},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},

@@ -422,7 +422,8 @@ Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
 `launchd` (a [macOS launchd job](./macos.md), 0.6.0), `nomad` (a
 [Nomad periodic job](./nomad.md), 0.9.0), `push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
-0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0). `status` filter: `ok`,
+0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0), `gitea` (a cron of a
+[Gitea or Forgejo workflow](./gitea-actions.md), 0.9.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -1713,6 +1714,62 @@ their runs have `source` `gitlab` and `external_url`, the pipeline's page on
 GitLab. Alerts and incidents about them have `"gitlab":true`, the calendar
 groups them under a host with `"gitlab":true`.
 
+### Gitea and Forgejo repositories
+
+Repositories of a Gitea or a Forgejo whose scheduled workflows are monitored
+(see [Gitea and Forgejo Actions](./gitea-actions.md), 0.9.0). They need
+`CRONCROW_SECRET_KEY`: without it, every route answers `409` with
+`{"error"}` saying so. A repository belongs to a team, and the jobs of its
+workflows with it: reads list the repositories of the teams the caller sees
+(`404` for another team's); changes are for the repository team's admins
+(`404` outside the team, `403` below admin), each one recorded in the audit
+log (`gitea_repo.create`, `gitea_repo.update`, `gitea_repo.delete`,
+`gitea_repo.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/gitea/repos` | | `{"items":[GiteaRepo],"total"}` |
+| POST | `/api/gitea/repos` | `{"base_url","flavour"?,"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GiteaRepo`; `409` if already monitored, or past 100 repositories |
+| GET | `/api/gitea/repos/{id}` | | `GiteaRepo` |
+| PATCH | `/api/gitea/repos/{id}` | any of the fields of `POST` | team admin: `GiteaRepo` |
+| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| POST | `/api/gitea/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GiteaRepo}`; `409` while the repository is being polled |
+
+The body: `base_url` the forge (an `https` URL of at most 200 characters,
+without `/api`, user, query or fragment; a private address is refused with
+`400` unless `CRONCROW_GITEA_ALLOW_PRIVATE`), `flavour` `gitea` (the
+default) or `forgejo`, `owner` and `name` the repository's (letters, digits,
+`_`, `.` or `-`, at most 100 characters, not starting with a dot; a trailing
+`.git` is dropped), `token` an access token with the `read:repository` scope
+(20 to 255 letters, digits, `_`, `.` or `-`), `interval_seconds` 120 to 3600
+(300 by default), `team_id` a team the caller administers (the default team
+by default; changing it moves the workflows' jobs). A `PATCH` that changes
+`base_url`, `owner` or `name` must give a new `token` (`400` otherwise): a
+token is sealed with the forge it was given for and never sent to another.
+Changing the repository, the flavour or the token polls it again soon and
+resets the backoff.
+
+`GiteaRepo`: `{"id","base_url","flavour","owner","name","full_name","label","web_url","token_hint",
+"interval_seconds","default_branch","status","last_poll_at","last_success_at","last_error","last_warning",
+"last_duration_ms","next_poll_at","failures","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its last 4 characters (`…x7Qe`). `full_name` is `owner/name`, `label` the same preceded
+by the forge's host. `status` is `new` (never polled), `error` (`last_error` says why, such as a forge
+too old to list Actions runs) or `ok`; `last_warning` lists what the last poll skipped (a cron it could not
+read, Actions turned off...). `failures` counts the polls that failed in a row (each doubles the wait, 6
+hours at most). `jobs` counts the crons of its scheduled workflows.
+
+`test` reads the repository, its workflow files and its runs with the token,
+within 2 minutes.
+
+The crons' jobs are [jobs](#jobs) of type `gitea`, of the virtual host named
+`Gitea` (not listed in `/api/hosts`): their `team_id` is their repository's,
+so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's detail has
+`"gitea":{"repo_id","repo","repo_url","flavour","path","file_url","workflow"}`;
+their runs have `source` `gitea` and `external_url`, the run's page on the
+forge. Alerts and incidents about them have `"gitea":true`, the calendar
+groups them under a host with `"gitea":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1994,10 +2051,11 @@ The server is configured with environment variables.
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and [Gitea and Forgejo repositories](./gitea-actions.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
 | `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
 | `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_GITLAB_ALLOW_PRIVATE` | `false` | Lets the GitLab of a [GitLab project](./gitlab-ci.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
+| `CRONCROW_GITEA_ALLOW_PRIVATE` | `false` | Lets the forge of a [Gitea or Forgejo repository](./gitea-actions.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

@@ -15,6 +15,7 @@ import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { githubHandlers } from './github'
 import { gitlabHandlers } from './gitlab'
+import { giteaHandlers } from './v09gitea'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
 import { anomalyAlertError } from './v08anomalies'
@@ -192,6 +193,7 @@ export function createHandlers(db: MockDb) {
     ...sshHostHandlers(db, authed, adminOnly),
     ...githubHandlers(db, authed, adminOnly),
     ...gitlabHandlers(db, authed, adminOnly),
+    ...giteaHandlers(db, authed, adminOnly),
     // Before the job's own route: it adds when its definition last changed.
     ...v08ChangeHandlers(db, authed),
     ...v08DuplicateHandlers(db, authed),

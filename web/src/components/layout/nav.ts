@@ -25,6 +25,7 @@ import {
 import type { MessageKey } from '../../i18n/en'
 import { GitHubMark } from '../ui/GitHubMark'
 import { GitLabMark } from '../ui/GitLabMark'
+import { GiteaMark } from '../ui/GiteaMark'
 
 export interface NavItem {
   to: string
@@ -63,6 +64,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
       { to: '/github', label: 'nav.github', icon: GitHubMark },
       { to: '/gitlab', label: 'nav.gitlab', icon: GitLabMark },
+      { to: '/gitea', label: 'nav.gitea', icon: GiteaMark },
       { to: '/agents', label: 'nav.agents', icon: KeyRound, teamAdmin: true },
       { to: '/teams', label: 'nav.teams', icon: Users },
       { to: '/storage', label: 'nav.storage', icon: HardDrive, adminOnly: true },

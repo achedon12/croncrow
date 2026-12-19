@@ -250,6 +250,9 @@ type jobDTO struct {
 	// GitLab: the project and pipeline schedule of a GitLab job (job
 	// detail).
 	GitLab *gitlabInfo `json:"gitlab,omitempty"`
+	// Gitea: the repository and workflow of a Gitea or Forgejo job (job
+	// detail).
+	Gitea *giteaInfo `json:"gitea,omitempty"`
 	// BadgeURL: the public status badge, when it is on (sessions only).
 	BadgeURL            string  `json:"badge_url,omitempty"`
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
@@ -423,6 +426,9 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if j.IsGitLab() && withNext {
 		d.GitLab = s.gitlabJobInfo(ctx, j)
 	}
+	if j.IsGitea() && withNext {
+		d.Gitea = s.giteaJobInfo(ctx, j)
+	}
 	if sessionFrom(ctx) != nil {
 		d.BadgeURL = s.badgeURL(r, j)
 	}
@@ -463,6 +469,8 @@ type alertDTO struct {
 	GitHub bool `json:"github,omitempty"`
 	// GitLab: the alert is about a GitLab pipeline schedule.
 	GitLab bool `json:"gitlab,omitempty"`
+	// Gitea: the alert is about a Gitea or Forgejo workflow.
+	Gitea bool `json:"gitea,omitempty"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
@@ -744,7 +752,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, protocol.JobNomad: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, protocol.JobNomad: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true, store.JobGitea: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -1109,7 +1117,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, IncidentID: a.IncidentID,
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, Gitea: a.JobType == store.JobGitea, IncidentID: a.IncidentID,
 			TeamID: a.TeamID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)

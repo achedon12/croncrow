@@ -24,8 +24,9 @@ const (
 func (j *Job) IsGitLab() bool { return j.Type == JobGitLab }
 
 // IsCI reports whether the job's runs are read from a CI service (GitHub
-// Actions, GitLab CI) rather than reported by an agent.
-func (j *Job) IsCI() bool { return j.IsGitHub() || j.IsGitLab() }
+// Actions, GitLab CI, Gitea and Forgejo Actions) rather than reported by
+// an agent.
+func (j *Job) IsCI() bool { return j.IsGitHub() || j.IsGitLab() || j.IsGitea() }
 
 // ErrProjectExists: the project is already monitored.
 var ErrProjectExists = errors.New("this project is already monitored")

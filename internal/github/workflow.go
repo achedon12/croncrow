@@ -21,48 +21,94 @@ const (
 	maxCronLength = 100
 )
 
-// Schedules returns the crons of a workflow file's "on: schedule" (in
-// order, without repeats), and the entries that are not valid GitHub crons
-// (five fields, no @-macro, in UTC). A workflow that is not triggered by a
-// schedule, or only names it ("on: schedule", "on: [push, schedule]"),
-// has none.
-func Schedules(file []byte) (crons, invalid []string, err error) {
+// Workflow is what a workflow file says of its schedule.
+type Workflow struct {
+	// Name is the workflow's name ("" when it has none).
+	Name string
+	// Entries are the entries of its "on: schedule", in order.
+	Entries []ScheduleEntry
+}
+
+// ScheduleEntry is one entry of a workflow's "on: schedule": its cron with
+// the spaces collapsed, and its timezone key ("" when it has none; GitHub
+// ignores it, Forgejo reads it).
+type ScheduleEntry struct {
+	Cron     string
+	Timezone string
+	// NotCron says why an entry is not a cron entry ("": it is one).
+	NotCron string
+}
+
+// ParseWorkflow reads a workflow file's name and the entries of its
+// "on: schedule", without judging the crons: each runner has its own
+// rules. A workflow that is not
+// triggered by a schedule, or only names it ("on: schedule",
+// "on: [push, schedule]"), has none.
+func ParseWorkflow(file []byte) (*Workflow, error) {
 	if len(file) > MaxWorkflowFile {
-		return nil, nil, fmt.Errorf("the workflow file is larger than %d KiB", MaxWorkflowFile>>10)
+		return nil, fmt.Errorf("the workflow file is larger than %d KiB", MaxWorkflowFile>>10)
 	}
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(file))
 	if err := dec.Decode(&doc); err != nil {
-		return nil, nil, fmt.Errorf("the workflow file is not valid YAML: %w", yamlError(err))
+		return nil, fmt.Errorf("the workflow file is not valid YAML: %w", yamlError(err))
 	}
 	root := deref(&doc)
 	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
 		root = deref(root.Content[0])
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, nil, errors.New("the workflow file is not a mapping")
+		return nil, errors.New("the workflow file is not a mapping")
+	}
+	w := &Workflow{}
+	if n := mapValue(root, "name"); n != nil && n.Kind == yaml.ScalarNode {
+		w.Name = strings.TrimSpace(n.Value)
 	}
 	on := mapValue(root, "on")
 	if on == nil || on.Kind != yaml.MappingNode {
-		return nil, nil, nil
+		return w, nil
 	}
 	sched := mapValue(on, "schedule")
 	if sched == nil || sched.Kind != yaml.SequenceNode {
-		return nil, nil, nil
+		return w, nil
 	}
-	seen := map[string]bool{}
 	for _, item := range sched.Content {
 		item = deref(item)
 		if item.Kind != yaml.MappingNode {
-			invalid = append(invalid, "(not a cron entry)")
+			w.Entries = append(w.Entries, ScheduleEntry{NotCron: "(not a cron entry)"})
 			continue
 		}
 		v := mapValue(item, "cron")
 		if v == nil || v.Kind != yaml.ScalarNode {
-			invalid = append(invalid, "(no cron)")
+			w.Entries = append(w.Entries, ScheduleEntry{NotCron: "(no cron)"})
 			continue
 		}
-		expr := strings.Join(strings.Fields(v.Value), " ")
+		e := ScheduleEntry{Cron: strings.Join(strings.Fields(v.Value), " ")}
+		if z := mapValue(item, "timezone"); z != nil && z.Kind == yaml.ScalarNode {
+			e.Timezone = strings.TrimSpace(z.Value)
+		}
+		w.Entries = append(w.Entries, e)
+	}
+	return w, nil
+}
+
+// Schedules returns the crons of a workflow file's "on: schedule" (in
+// order, without repeats), and the entries that are not valid GitHub crons
+// (five fields, no @-macro, in UTC). A workflow that is not triggered by a
+// schedule, or only names it ("on: schedule", "on: [push, schedule]"),
+// has none.
+func Schedules(file []byte) (crons, invalid []string, err error) {
+	w, err := ParseWorkflow(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]bool{}
+	for _, e := range w.Entries {
+		if e.NotCron != "" {
+			invalid = append(invalid, e.NotCron)
+			continue
+		}
+		expr := e.Cron
 		if !ValidCron(expr) {
 			invalid = append(invalid, cut(expr, maxCronLength))
 			continue

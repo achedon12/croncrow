@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { GitHubMark } from '../../components/ui/GitHubMark'
 import { GitLabMark } from '../../components/ui/GitLabMark'
+import { GiteaMark } from '../../components/ui/GiteaMark'
 import { api } from '../../lib/api'
 import { errorMessage, isNotFound } from '../../lib/errors'
 import { keys, useIncident } from '../../lib/queries'
@@ -171,6 +172,11 @@ function Summary({ incident }: { incident: Incident }) {
             <Link to="/gitlab" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
               <GitLabMark className="size-3.5 shrink-0" aria-hidden="true" />
               GitLab
+            </Link>
+          ) : incident.gitea ? (
+            <Link to="/gitea" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
+              <GiteaMark className="size-3.5 shrink-0" aria-hidden="true" />
+              Gitea
             </Link>
           ) : (
             <Link to={`/hosts/${incident.host_id}`} className="inline-flex items-center gap-1 font-medium text-fg hover:underline" translate="no">

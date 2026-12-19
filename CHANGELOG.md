@@ -25,12 +25,29 @@ always run on their own at startup; back up the data folder first all the same.
   agent only sends GET requests, with an ACL token read from a file before
   each request and never logged; https with your CA and an optional client
   certificate, plain http to the same machine only unless allowed.
+- **Gitea and Forgejo Actions**: watch the scheduled workflows of your
+  repositories on a Gitea or a Forgejo, such as Codeberg or your own, from
+  the new **Gitea · Forgejo** page. Each cron of a workflow's `on: schedule`
+  (in `.forgejo/workflows`, `.gitea/workflows` or `.github/workflows`, as
+  the forge reads them) becomes a job of the Gitea host, in UTC unless the
+  cron names a zone, with its scheduled runs as runs linked to the forge: a
+  run that fails or never starts raises an alert like any job (30 minutes
+  of grace by default), Actions turned off expect nothing, a deleted
+  workflow is marked removed. It needs `CRONCROW_SECRET_KEY`, Gitea 1.24 or
+  Forgejo 9.0 or later for the run history, and a read-only token
+  (`read:repository`) per repository, encrypted, never shown again and only
+  ever sent to the forge it was given for: changing the address or the
+  repository asks for a new one. A forge on a private address needs
+  `CRONCROW_GITEA_ALLOW_PRIVATE=true`.
 
 ### Upgrading
 
 - Upgrade the server before turning on `nomad:` in an agent: an older server
   leaves Nomad jobs out and ignores their runs. Turn it on in one agent per
   cluster, or the jobs show up once per agent.
+- Migration 043 adds the tables of Gitea and Forgejo repositories and the
+  virtual **Gitea** host their jobs belong to (not listed with the hosts).
+  Nothing changes until a repository is added.
 
 ## [0.8.0] - 2026-12-19
 

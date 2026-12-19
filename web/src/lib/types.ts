@@ -1,5 +1,6 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 import type { GitHubJobInfo } from './github'
+import type { GiteaJobInfo } from './gitea'
 import type { GitLabJobInfo } from './gitlab'
 
 /** A chain's state, from the latest runs of its two jobs. */
@@ -107,10 +108,10 @@ export interface ChainInput {
   alert_after_failure?: boolean
 }
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 export type ChannelType =
@@ -337,7 +338,7 @@ export interface Run {
   max_rss_bytes?: number | null
   io_read_bytes?: number | null
   io_write_bytes?: number | null
-  /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab. */
+  /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab, a run on Gitea or Forgejo. */
   external_url?: string
   /**
    * Duration anomaly (0.8): long or short when the run took far more or far less than the
@@ -419,6 +420,8 @@ export interface Job {
   github?: GitHubJobInfo
   /** GitLab pipeline schedules only (job detail): the project and schedule. */
   gitlab?: GitLabJobInfo
+  /** Gitea and Forgejo workflows only (job detail): the repository and workflow file. */
+  gitea?: GiteaJobInfo
   /** The public status badge, while it is on. */
   badge_url?: string
   /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
@@ -722,6 +725,8 @@ export interface Alert {
   github?: boolean
   /** About a GitLab pipeline schedule: its host is GitLab, not a server. */
   gitlab?: boolean
+  /** About a Gitea or Forgejo workflow: its host is the forge, not a server. */
+  gitea?: boolean
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
@@ -953,6 +958,8 @@ export interface CalendarHost {
   github?: boolean
   /** The virtual host of GitLab pipeline schedules. */
   gitlab?: boolean
+  /** The virtual host of Gitea and Forgejo workflows. */
+  gitea?: boolean
   jobs: CalendarJob[]
   collisions: { at: string; jobs: number[] }[]
 }
@@ -1149,6 +1156,7 @@ export interface Incident {
   push: boolean
   github?: boolean
   gitlab?: boolean
+  gitea?: boolean
   kind: 'failure' | 'missed'
   status: IncidentStatus
   title: string

@@ -8,8 +8,8 @@ Crontabs and timers get edited by hand, by configuration management, or by a
 package upgrade, and a job that suddenly runs at another time, as another
 user or with another command is a common cause of surprises. Since 0.8.0,
 Croncrow keeps the **history of each job's definition**: every time an agent
-(or an [SSH poll](./ssh.md), a [GitHub](./github-actions.md) or
-[GitLab](./gitlab-ci.md) poll) reports that a job changed, the old and the
+(or an [SSH poll](./ssh.md), a [GitHub](./github-actions.md),
+[GitLab](./gitlab-ci.md) or [Gitea](./gitea-actions.md) poll) reports that a job changed, the old and the
 new values are recorded.
 
 ## What is recorded
@@ -47,8 +47,8 @@ the retention period; the new job's **Changed** entry keeps the old values.
 
 Systemd timers, Kubernetes CronJobs, Windows tasks, launchd jobs and GitLab
 schedules keep their key when their schedule changes: they are simply
-**Changed**. A GitHub workflow's cron is part of its key, so it is paired
-like a crontab line.
+**Changed**. A GitHub, Gitea or Forgejo workflow's cron is part of its key,
+so it is paired like a crontab line.
 
 ## On the job's page
 

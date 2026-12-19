@@ -19,7 +19,7 @@ job that is part of one says **Also on N other hosts**.
 Two jobs or more, on **at least two hosts**, with:
 
 - the **same type**: crontab line, anacron job, run-parts script or systemd
-  timer. Push checks, GitHub and GitLab schedules, Kubernetes CronJobs and
+  timer. Push checks, GitHub, GitLab, Gitea and Forgejo schedules, Kubernetes CronJobs and
   Ofelia jobs are left out: they run once whatever reports them;
 - the **same command**, with its white space collapsed (`backup.sh  --all`
   and `backup.sh --all` are the same). Fully tracked lines are compared on

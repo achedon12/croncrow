@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { GitHubMark } from './GitHubMark'
 import { GitLabMark } from './GitLabMark'
+import { GiteaMark } from './GiteaMark'
 import type { AlertKind, IncidentStatus, JobStatus, JobType, RunStatus } from '../../lib/types'
 
 export type Tone = 'success' | 'danger' | 'warning' | 'info' | 'neutral' | 'accent'
@@ -88,6 +89,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   push: RadioTower,
   github: GitHubMark,
   gitlab: GitLabMark,
+  gitea: GiteaMark,
 }
 
 export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {

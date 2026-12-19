@@ -47,6 +47,13 @@ to touch a single job:
   [FreeBSD](https://achedon12.github.io/croncrow/freebsd) and the periodic jobs
   of a [Nomad cluster](https://achedon12.github.io/croncrow/nomad).
   Nothing is modified on your servers by default.
+- 🌐 **Scheduled CI pipelines too.** The `on: schedule` workflows of
+  [GitHub Actions](https://achedon12.github.io/croncrow/github-actions), the
+  pipeline schedules of [GitLab CI](https://achedon12.github.io/croncrow/gitlab-ci)
+  and the scheduled workflows of
+  [Gitea and Forgejo](https://achedon12.github.io/croncrow/gitea-actions),
+  polled with a read-only token: a run that fails or never starts alerts like
+  any job.
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status
   or name.

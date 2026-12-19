@@ -27,6 +27,8 @@ import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
 import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
 import { GitLabMark } from '../../components/ui/GitLabMark'
+import { ForgejoMark, GiteaMark } from '../../components/ui/GiteaMark'
+import { forgeName } from '../../lib/gitea'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -210,6 +212,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
   else if (data.source === 'github') message = t('github.noOutput')
   else if (data.source === 'gitlab') message = t('gitlab.noOutput')
+  else if (data.source === 'gitea') message = t('gitea.noOutput', { forge: forgeName(job.gitea?.flavour) })
   else if (!data.output) message = t('log.empty')
 
   return (
@@ -227,10 +230,21 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
         >
-          {data.source === 'gitlab' ? <GitLabMark className="size-4" aria-hidden="true" /> : <GitHubMark className="size-4" aria-hidden="true" />}
-          {t(data.source === 'gitlab' ? 'gitlab.openRun' : 'github.openRun')}
-          <ExternalLink className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">{t(data.source === 'gitlab' ? 'gitlab.opensNewTab' : 'github.opensNewTab')}</span>
+          {data.source === 'gitea' ? (
+            <>
+              {job.gitea?.flavour === 'forgejo' ? <ForgejoMark className="size-4" aria-hidden="true" /> : <GiteaMark className="size-4" aria-hidden="true" />}
+              {t('gitea.openRun', { forge: forgeName(job.gitea?.flavour) })}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t('gitea.opensNewTab', { forge: forgeName(job.gitea?.flavour) })}</span>
+            </>
+          ) : (
+            <>
+              {data.source === 'gitlab' ? <GitLabMark className="size-4" aria-hidden="true" /> : <GitHubMark className="size-4" aria-hidden="true" />}
+              {t(data.source === 'gitlab' ? 'gitlab.openRun' : 'github.openRun')}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t(data.source === 'gitlab' ? 'gitlab.opensNewTab' : 'github.opensNewTab')}</span>
+            </>
+          )}
         </a>
       ) : null}
       {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}

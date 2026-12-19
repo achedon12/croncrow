@@ -85,3 +85,44 @@ func TestUpgradeFrom080Nomad(t *testing.T) {
 		t.Fatalf("after the change = %+v %v", j, err)
 	}
 }
+
+// TestUpgradeFrom080Gitea checks a 0.8 database gets the virtual Gitea
+// host, in the default team and out of the host lists, and the tables of
+// Gitea and Forgejo repositories and workflows, the 0.8 jobs untouched.
+func TestUpgradeFrom080Gitea(t *testing.T) {
+	s, err := Open(openV080(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, err := s.GiteaHostID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name, kind string
+	var team int64
+	if err := s.DB.QueryRow(`SELECT hostname, kind, team_id FROM hosts WHERE id = ?`, id).Scan(&name, &kind, &team); err != nil ||
+		name != "Gitea" || kind != "gitea" || team != DefaultTeamID {
+		t.Fatalf("gitea host = %q %q %d %v", name, kind, team, err)
+	}
+	if _, err := s.HostByID(ctx, id); err == nil {
+		t.Fatal("the Gitea host reads as an agent host")
+	}
+	if hosts, err := s.Hosts(ctx); err != nil || len(hosts) != 1 || hosts[0].ID != 5 {
+		t.Fatalf("hosts = %+v %v", hosts, err)
+	}
+	g, err := s.CreateGiteaRepo(ctx, &GiteaRepo{BaseURL: "https://codeberg.org", Flavour: FlavourForgejo, Owner: "acme", Name: "ops",
+		Token: []byte("sealed"), TokenHint: "…abcd", IntervalSeconds: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SyncGiteaJobs(ctx, g.ID, []GiteaJob{{File: "n.yml", Path: ".forgejo/workflows/n.yml", Name: "Nightly", Cron: "0 3 * * *"}}); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := s.JobByID(ctx, 1); err != nil || j.Type != protocol.JobCron || j.RemovedAt != nil {
+		t.Fatalf("0.8 job = %+v %v", j, err)
+	}
+	if jobs, err := s.Jobs(ctx, JobFilter{}); err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs = %d %v", len(jobs), err)
+	}
+}

@@ -148,6 +148,11 @@ func run() error {
 		srv.RunGitLab(ctx)
 		close(gitlabDone)
 	}()
+	giteaDone := make(chan struct{})
+	go func() {
+		srv.RunGitea(ctx)
+		close(giteaDone)
+	}()
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
 
@@ -174,10 +179,11 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
-	stop() // ends the SSH, GitHub and GitLab polls
+	stop() // ends the SSH, GitHub, GitLab and Gitea polls
 	<-sshDone
 	<-githubDone
 	<-gitlabDone
+	<-giteaDone
 	mon.Wait()
 	if exporterDone != nil {
 		stop()

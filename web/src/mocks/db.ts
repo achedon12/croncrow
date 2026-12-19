@@ -4,6 +4,7 @@
 import type { MockSshHost } from './sshHosts'
 import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
 import { gitlabJobs, gitlabRuns, type MockGitLabProject } from './gitlab'
+import { giteaJobs, giteaRuns, type MockGiteaRepo } from './v09gitea'
 import type {
   Alert,
   AuditEntry,
@@ -174,6 +175,8 @@ export interface MockState {
   githubRepos?: MockGitHubRepo[]
   /** GitLab projects (mocks/gitlab.ts); seeded on first use. */
   gitlabProjects?: MockGitLabProject[]
+  /** Gitea and Forgejo repositories (mocks/v09gitea.ts); seeded on first use. */
+  giteaRepos?: MockGiteaRepo[]
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
@@ -324,6 +327,7 @@ export class MockDb {
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
     for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
     for (const [jobId, runs] of gitlabRuns(at)) this.runs.set(jobId, runs)
+    for (const [jobId, runs] of giteaRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
     withDurationAnomalies(this.runs)
@@ -633,7 +637,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now())]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now()), ...giteaJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {

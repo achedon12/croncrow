@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|push-checks|importers|chains|schedule-history|duplicates|saved-views|alerts|runbooks|live-output|resource-usage|host-health|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|saved-views|alerts|runbooks|live-output|resource-usage|host-health|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -126,6 +126,7 @@ export default defineConfig({
           { text: 'Nomad periodic jobs', link: '/nomad' },
           { text: 'GitHub Actions', link: '/github-actions' },
           { text: 'GitLab CI', link: '/gitlab-ci' },
+          { text: 'Gitea and Forgejo Actions', link: '/gitea-actions' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Import from Healthchecks.io and Cronitor', link: '/importers' },
           { text: 'Job chains', link: '/chains' },

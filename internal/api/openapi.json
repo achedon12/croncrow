@@ -138,6 +138,10 @@
       "description": "Pipeline schedules of GitLab projects, on gitlab.com or a self-hosted GitLab (0.8.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
     },
     {
+      "name": "Gitea and Forgejo Actions",
+      "description": "Scheduled workflows of repositories on a Gitea or a Forgejo, such as Codeberg or a self-hosted one (0.9.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
+    },
+    {
       "name": "Agent",
       "description": "The API agents talk to, under `/api/agent/v1`."
     },
@@ -2846,7 +2850,8 @@
                 "nomad",
                 "push",
                 "github",
-                "gitlab"
+                "gitlab",
+                "gitea"
               ]
             }
           },
@@ -3914,7 +3919,8 @@
                 "nomad",
                 "push",
                 "github",
-                "gitlab"
+                "gitlab",
+                "gitea"
               ]
             }
           },
@@ -10884,6 +10890,360 @@
         ]
       }
     },
+    "/api/gitea/repos": {
+      "get": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "List Gitea and Forgejo repositories",
+        "description": "Those of the caller's teams.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listGiteaRepos",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepoPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Monitor a Gitea or Forgejo repository",
+        "description": "Needs the admin role in the team. The first poll starts at once; the test route checks the token.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createGiteaRepo",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiteaRepoInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off (no `CRONCROW_SECRET_KEY`), or (create) the repository is monitored already or there are 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitea/repos/{id}": {
+      "get": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "A Gitea or Forgejo repository",
+        "description": "Its token is never returned.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getGiteaRepo",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Change a Gitea or Forgejo repository",
+        "description": "Needs the admin role in its team (and in the new one when `team_id` changes). Changing `base_url`, `owner` or `name` needs a new `token` (`400`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiteaRepoInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off, or the repository is monitored already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Stop monitoring a Gitea or Forgejo repository",
+        "description": "Deletes the jobs of its workflows and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitea/repos/{id}/test": {
+      "post": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Test a Gitea or Forgejo repository's access",
+        "description": "Reads the repository, its workflow folder and its Actions runs with the stored token; the answer says what failed (a forge too old to list runs among others).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "testGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepoTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off, or the repository is being polled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/duplicates": {
       "get": {
         "tags": [
@@ -12208,7 +12568,8 @@
               "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           }
         }
@@ -12602,7 +12963,8 @@
               "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "status": {
@@ -12899,7 +13261,8 @@
               "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "source": {
@@ -13210,6 +13573,9 @@
               },
               "gitlab": {
                 "$ref": "#/components/schemas/GitLabJobInfo"
+              },
+              "gitea": {
+                "$ref": "#/components/schemas/GiteaJobInfo"
               },
               "schedule_changed_at": {
                 "type": "string",
@@ -13573,6 +13939,10 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
           },
+          "gitea": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a Gitea or Forgejo workflow; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
@@ -13702,6 +14072,10 @@
           "gitlab": {
             "type": "boolean",
             "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
+          },
+          "gitea": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a Gitea or Forgejo workflow; left out otherwise."
           },
           "has_runbook": {
             "type": "boolean",
@@ -15155,7 +15529,8 @@
               "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "schedule": {
@@ -15226,6 +15601,10 @@
           "gitlab": {
             "type": "boolean",
             "description": "The virtual host of GitLab pipeline schedules; left out otherwise."
+          },
+          "gitea": {
+            "type": "boolean",
+            "description": "The virtual host of Gitea and Forgejo workflows; left out otherwise."
           },
           "jobs": {
             "type": "array",
@@ -17955,6 +18334,263 @@
           },
           "schedule_url": {
             "type": "string"
+          }
+        }
+      },
+      "GiteaRepo": {
+        "type": "object",
+        "description": "A repository on a Gitea or a Forgejo whose scheduled workflows are monitored. Its token is never returned.",
+        "required": [
+          "id",
+          "base_url",
+          "flavour",
+          "owner",
+          "name",
+          "full_name",
+          "label",
+          "web_url",
+          "token_hint",
+          "interval_seconds",
+          "default_branch",
+          "status",
+          "last_poll_at",
+          "last_success_at",
+          "last_error",
+          "last_warning",
+          "last_duration_ms",
+          "next_poll_at",
+          "failures",
+          "jobs",
+          "created_at",
+          "team_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The forge it lives on, like `https://codeberg.org`."
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ],
+            "description": "Which forge it is: the workflow folders read and the names shown."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "`owner/name`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The forge's host, then `owner/name`."
+          },
+          "web_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token_hint": {
+            "type": "string",
+            "description": "The token's last 4 characters, like `…x7Qe`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "The branch whose workflows are read, as the last poll found it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "ok",
+              "error"
+            ],
+            "description": "`new`: never polled."
+          },
+          "last_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_warning": {
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed polls in a row."
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "Jobs of its workflows' crons."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GiteaRepoInput": {
+        "type": "object",
+        "description": "`base_url`, `owner`, `name` and `token` are required on creation (`flavour` defaults to `gitea`). Changing `base_url`, `owner` or `name` needs a new `token` in the same request: a token is only ever sent to the forge it was given for.",
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "An https URL without `/api/v1`, user, query or fragment. Private addresses need `CRONCROW_GITEA_ALLOW_PRIVATE`."
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "description": "A user or an organization."
+          },
+          "name": {
+            "type": "string",
+            "description": "The repository's name; a trailing `.git` is dropped."
+          },
+          "token": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "An access token with the `read:repository` scope. Sealed with `CRONCROW_SECRET_KEY` together with `base_url`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The repository's team; changing it moves its jobs."
+          }
+        }
+      },
+      "GiteaRepoPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GiteaRepo"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "GiteaRepoTest": {
+        "type": "object",
+        "required": [
+          "ok",
+          "repo"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/GiteaRepo"
+          }
+        }
+      },
+      "GiteaJobInfo": {
+        "type": "object",
+        "description": "Where the job of a Gitea or Forgejo workflow comes from (job detail only).",
+        "required": [
+          "repo_id",
+          "repo",
+          "repo_url",
+          "flavour",
+          "path",
+          "file_url",
+          "workflow"
+        ],
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo": {
+            "type": "string",
+            "description": "The repository's label (host, then owner/name)."
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "The workflow file in the repository."
+          },
+          "file_url": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The workflow's name."
           }
         }
       },

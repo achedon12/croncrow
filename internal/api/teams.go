@@ -252,6 +252,10 @@ func (s *Server) readJobTeam(w http.ResponseWriter, r *http.Request, j *store.Jo
 		writeError(w, http.StatusBadRequest, "a GitLab pipeline schedule belongs to its project's team: move the project")
 		return nil, false, false
 	}
+	if j.IsGitea() {
+		writeError(w, http.StatusBadRequest, "a Gitea or Forgejo workflow belongs to its repository's team: move the repository")
+		return nil, false, false
+	}
 	var team *int64
 	if err := json.Unmarshal(raw, &team); err != nil || team != nil && *team <= 0 {
 		writeError(w, http.StatusBadRequest, "team_id must be a team's id, or null for the host's team")

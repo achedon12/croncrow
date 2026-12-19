@@ -47,6 +47,7 @@ type calendarHostDTO struct {
 	Push       bool             `json:"push"`
 	GitHub     bool             `json:"github,omitempty"`
 	GitLab     bool             `json:"gitlab,omitempty"`
+	Gitea      bool             `json:"gitea,omitempty"`
 	Jobs       []calendarJobDTO `json:"jobs"`
 	Collisions []collisionDTO   `json:"collisions"`
 }
@@ -141,20 +142,22 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		j := &jobs[i]
 		hi, ok := byHost[j.HostID]
 		if !ok {
-			// The virtual hosts of push checks, GitHub workflows and
-			// GitLab schedules.
+			// The virtual hosts of push checks, GitHub workflows, GitLab
+			// schedules and Gitea workflows.
 			if !j.IsPush() && !j.IsCI() {
 				continue
 			}
 			hi = len(out.Hosts)
 			byHost[j.HostID] = hi
-			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), GitLab: j.IsGitLab(), Timezone: "UTC",
+			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), GitLab: j.IsGitLab(), Gitea: j.IsGitea(), Timezone: "UTC",
 				Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}}
 			switch {
 			case j.IsGitHub():
 				h.Hostname = "GitHub"
 			case j.IsGitLab():
 				h.Hostname = "GitLab"
+			case j.IsGitea():
+				h.Hostname = "Gitea"
 			}
 			out.Hosts = append(out.Hosts, h)
 		}
@@ -180,12 +183,12 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	for i := range out.Hosts {
 		h := &out.Hosts[i]
 		sort.SliceStable(h.Jobs, func(a, b int) bool { return h.Jobs[a].Label < h.Jobs[b].Label })
-		if !h.Push && !h.GitHub && !h.GitLab {
+		if !h.Push && !h.GitHub && !h.GitLab && !h.Gitea {
 			h.Collisions = collisions(h.Jobs)
 		}
 	}
-	// Hosts without upcoming runs are left out, GitHub, GitLab then push
-	// checks last.
+	// Hosts without upcoming runs are left out, GitHub, GitLab, Gitea then
+	// push checks last.
 	kept := out.Hosts[:0]
 	for _, h := range out.Hosts {
 		if len(h.Jobs) > 0 {
@@ -195,6 +198,8 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	rank := func(h calendarHostDTO) int {
 		switch {
 		case h.Push:
+			return 4
+		case h.Gitea:
 			return 3
 		case h.GitLab:
 			return 2

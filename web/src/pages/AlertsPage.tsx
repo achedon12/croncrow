@@ -2,6 +2,7 @@ import { Link, useSearchParams } from 'react-router'
 import { BellOff, BookOpen, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
 import { GitHubMark } from '../components/ui/GitHubMark'
 import { GitLabMark } from '../components/ui/GitLabMark'
+import { GiteaMark } from '../components/ui/GiteaMark'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -70,6 +71,11 @@ function AlertRow({ alert }: { alert: Alert }) {
             <Link to="/gitlab" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
               <GitLabMark className="size-3.5" aria-hidden="true" />
               GitLab
+            </Link>
+          ) : alert.gitea ? (
+            <Link to="/gitea" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <GiteaMark className="size-3.5" aria-hidden="true" />
+              Gitea
             </Link>
           ) : (
             <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">

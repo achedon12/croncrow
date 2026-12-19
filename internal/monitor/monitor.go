@@ -557,6 +557,9 @@ func jobContext(j *store.Job) string {
 	if j.IsGitLab() {
 		return "GitLab pipeline schedule on " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
 	}
+	if j.IsGitea() {
+		return "Gitea or Forgejo Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
+	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
 		parts = append(parts, "Schedule: "+j.Schedule)
@@ -691,7 +694,8 @@ const maxMissedPerSweep = 3
 // every scheduled run, up to their repository's last successful poll;
 // disabled workflows are skipped. GitLab pipeline schedules are checked
 // the same way, in their own time zone, up to their project's last
-// successful poll; inactive schedules are skipped.
+// successful poll; inactive schedules are skipped. So are Gitea and
+// Forgejo workflows, up to their repository's last successful poll.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -718,13 +722,20 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	for id, at := range gitlab {
 		ci[id] = at
 	}
+	gitea, err := m.Store.GiteaSeen(ctx)
+	if err != nil {
+		return
+	}
+	for id, at := range gitea {
+		ci[id] = at
+	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
 		if j.IsCI() {
-			// The runs are read from GitHub or GitLab: the check never
-			// goes past the repository's or project's last successful
-			// poll.
+			// The runs are read from GitHub, GitLab, Gitea or Forgejo:
+			// the check never goes past the repository's or project's
+			// last successful poll.
 			seen, ok := ci[j.ID]
 			if !ok {
 				continue
@@ -831,8 +842,8 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	// GitHub and GitLab list every scheduled run: no need to see one
-	// first.
+	// GitHub, GitLab, Gitea and Forgejo list every scheduled run: no
+	// need to see one first.
 	if j.LastRunAt == nil && !j.FullTracking && !j.IsCI() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return

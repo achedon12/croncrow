@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/gitea/giteatest"
 	"github.com/achedon12/croncrow/internal/github/githubtest"
 	"github.com/achedon12/croncrow/internal/gitlab/gitlabtest"
 	"github.com/achedon12/croncrow/internal/protocol"
@@ -69,6 +70,10 @@ var teamRoutes = map[string]bool{
 	"PATCH /api/gitlab/projects/{id}":               true,
 	"DELETE /api/gitlab/projects/{id}":              true,
 	"POST /api/gitlab/projects/{id}/test":           true,
+	"POST /api/gitea/repos":                         true,
+	"PATCH /api/gitea/repos/{id}":                   true,
+	"DELETE /api/gitea/repos/{id}":                  true,
+	"POST /api/gitea/repos/{id}/test":               true,
 	"POST /api/duplicates/{fingerprint}/intended":   true,
 	"DELETE /api/duplicates/{fingerprint}/intended": true,
 	"POST /api/jobs/bulk":                           true,
@@ -96,6 +101,9 @@ type teamFixture struct {
 	// gitlab is the fake GitLab, gitlabProjects the projects made so far.
 	gitlab         *gitlabtest.Server
 	gitlabProjects int
+	// gitea is the fake forge, giteaRepos the repositories made so far.
+	gitea      *giteatest.Server
+	giteaRepos int
 	// duplicate is the fingerprint of the job's duplicate group, once
 	// another host of team A runs it too.
 	duplicate string
@@ -107,14 +115,17 @@ func newTeamFixture(t *testing.T) *teamFixture {
 	gh.SetWorkflows(githubtest.Workflow{ID: 11, Name: "Nightly " + marker, Path: ".github/workflows/nightly.yml", File: ghNightly})
 	gl := gitlabtest.New(t, "acme/"+marker+"-project", glToken)
 	gl.SetSchedules(gitlabtest.Schedule{ID: 11, Description: "Nightly " + marker, Ref: "main", Cron: "0 3 * * *"})
+	gt := giteatest.New(t, "acme", marker+"-gitea", gtToken)
+	gt.SetWorkflows(giteatest.Workflow{Name: "nightly.yml", File: "name: Nightly " + marker + "\n" + gtNightly[strings.Index(gtNightly, "on:"):]})
 	e := newEnvWith(t, func(c *Config) {
 		c.Notify.AllowLoopback = true
 		c.SecretKey = bytes.Repeat([]byte{42}, 32)
 		useFakeGitHub(c, gh)
 		useFakeGitLab(c, gl)
+		useFakeGitea(c, gt)
 	})
 	e.setup()
-	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}, gitlab: gl}
+	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}, gitlab: gl, gitea: gt}
 	f.a = f.team("Ops " + marker)
 	f.b = f.team("Data")
 	for role, team := range map[string]int64{store.TeamViewer: f.a, store.TeamEditor: f.a, store.TeamAdmin: f.a, "outsider": f.b} {
@@ -277,6 +288,17 @@ func (f *teamFixture) newGitLabProject() int64 {
 	}
 	f.gitlabProjects++
 	return f.created("/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": path, "token": glToken, "team_id": f.a})
+}
+
+// newGiteaRepo adds a repository of team A (only the first,
+// acme/marker-gitea, exists on the fake forge).
+func (f *teamFixture) newGiteaRepo() int64 {
+	name := marker + "-gitea"
+	if f.giteaRepos > 0 {
+		name = f.unique()
+	}
+	f.giteaRepos++
+	return f.created("/api/gitea/repos", map[string]any{"base_url": f.gitea.BaseURL(), "owner": "acme", "name": name, "token": gtToken, "team_id": f.a})
 }
 
 // duplicateGroup makes a host of team A run the job of team A too, once,
@@ -485,6 +507,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/gitlab/projects/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()) + "/test", nil
 		}},
+		"POST /api/gitea/repos": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitea/repos", map[string]any{"base_url": f.gitea.BaseURL(), "owner": "acme", "name": f.unique(), "token": gtToken, "team_id": f.a}
+		}},
+		"PATCH /api/gitea/repos/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitea/repos/" + itoa(f.newGiteaRepo()), map[string]any{"interval_seconds": 600}
+		}},
+		"DELETE /api/gitea/repos/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitea/repos/" + itoa(f.newGiteaRepo()), nil
+		}},
+		"POST /api/gitea/repos/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitea/repos/" + itoa(f.newGiteaRepo()) + "/test", nil
+		}},
 	}
 }
 
@@ -548,6 +582,10 @@ func TestTeamReadIsolation(t *testing.T) {
 	// A project of A whose schedule (named after the marker) is a job.
 	project := f.newGitLabProject()
 	f.admin.server.gitlabPoller().Poll(t.Context(), project)
+	// A Gitea repository of A whose workflow (named after the marker) is a
+	// job.
+	gtRepo := f.newGiteaRepo()
+	f.admin.server.giteaPoller().Poll(t.Context(), gtRepo)
 	inc := f.newIncident()
 	f.newSilence()
 	f.newPage()
@@ -564,7 +602,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
 		"/api/runs/" + itoa(f.run) + "/notes", "/api/incidents/" + itoa(inc) + "/notes",
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
-		"/api/gitlab/projects/" + itoa(project),
+		"/api/gitlab/projects/" + itoa(project), "/api/gitea/repos/" + itoa(gtRepo),
 		"/api/jobs?team=" + itoa(f.a),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
@@ -580,7 +618,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
-		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
 		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker,
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}

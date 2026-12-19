@@ -93,6 +93,15 @@ type Config struct {
 	// their fake GitLab's certificate.
 	gitlabLoopback bool
 	gitlabTLS      *tls.Config
+	// GiteaAllowPrivate lets the Gitea and Forgejo client reach private
+	// addresses (CRONCROW_GITEA_ALLOW_PRIVATE): a self-hosted forge on a
+	// private network. Without it, their repositories are read from
+	// public addresses only, whatever address a team admin gives.
+	GiteaAllowPrivate bool
+	// Tests only: the Gitea client reaches this machine, and trusts their
+	// fake forge's certificate.
+	giteaLoopback bool
+	giteaTLS      *tls.Config
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -153,6 +162,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_IMPORT_ALLOW_PRIVATE", &c.ImportAllowPrivate},
 		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
 		{"CRONCROW_GITLAB_ALLOW_PRIVATE", &c.GitLabAllowPrivate},
+		{"CRONCROW_GITEA_ALLOW_PRIVATE", &c.GiteaAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {

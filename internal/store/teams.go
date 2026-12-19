@@ -242,7 +242,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
 		(SELECT COUNT(*) FROM status_pages WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM channels WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM github_repos WHERE team_id = ?) +
-		(SELECT COUNT(*) FROM gitlab_projects WHERE team_id = ?)`, id, id, id, id, id, id, id).Scan(&used)
+		(SELECT COUNT(*) FROM gitlab_projects WHERE team_id = ?) +
+		(SELECT COUNT(*) FROM gitea_repos WHERE team_id = ?)`, id, id, id, id, id, id, id, id).Scan(&used)
 	if err != nil {
 		return err
 	}
@@ -433,9 +434,10 @@ func (s *Store) SetHostTeam(ctx context.Context, hostID, teamID int64) error {
 // SetJobTeam gives a job a team of its own (nil: its host's team again).
 // Push checks always keep a team of their own; GitHub workflows have
 // their repository's (see UpdateGitHubRepo), GitLab schedules their
-// project's (see UpdateGitLabProject).
+// project's (see UpdateGitLabProject), Gitea and Forgejo workflows their
+// repository's (see UpdateGiteaRepo).
 func (s *Store) SetJobTeam(ctx context.Context, jobID int64, teamID *int64) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type NOT IN ('github', 'gitlab')`, nullInt64(teamID), jobID, nullInt64(teamID))
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type NOT IN ('github', 'gitlab', 'gitea')`, nullInt64(teamID), jobID, nullInt64(teamID))
 	if err != nil {
 		return err
 	}
