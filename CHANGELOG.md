@@ -23,6 +23,16 @@ always run on their own at startup; back up the data folder first all the same.
   link keeps the expression and the zone to share them. Jobs with a cron
   schedule have an **Explain** button that opens it on their expression and
   time zone. Scripts can use `GET /api/cron/explain`.
+- **Import from Healthchecks.io and Cronitor** (Push checks → Import): bring
+  your checks over as push checks, with their period or cron schedule and
+  time zone, grace period and tags. Give a Healthchecks.io API key (a
+  read-only one is enough; it is used once and never stored) or a Cronitor
+  export (the JSON of its monitors API, or `cronitor.yaml`), see what would
+  be created, what is left out and why, and what already exists in the team,
+  then import it all at once. Self-hosted Healthchecks instances work too.
+  The command-line client does the same with `croncrow import healthchecks`
+  and `croncrow import cronitor`, with a token of the new `checks:import`
+  scope.
 
 ## [0.6.0] - 2026-12-19
 

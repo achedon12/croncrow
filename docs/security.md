@@ -152,6 +152,7 @@ nothing beyond them:
 | `runs:output` | `GET /api/runs/{id}` (a run with its output, which can hold secrets a job prints) |
 | `incidents:ack` | `POST /api/incidents/{id}/ack`, `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export`, `POST /api/config/import` |
+| `checks:import` | `POST /api/import/healthchecks`, `POST /api/import/cronitor` |
 
 - Only an admin creates tokens, and a token records who created it. A scope
   works only while that account is an admin: demoting or removing it turns the
@@ -530,6 +531,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
+| Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect | fixed |
 | Web push devices | 20 per account, 1000 per server; endpoint 2048 characters, label 100, request 8 KB; message 3 KB before encryption, kept 24 hours by the push service | fixed |
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
