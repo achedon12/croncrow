@@ -10,6 +10,8 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
 ### Added
 
 - **Job chains**: say that a job must run after another one, on any host,
@@ -572,7 +574,8 @@ The first release.
 - **Secrets stay hidden**: channel URLs are returned with their tokens masked,
   and the agent never follows a redirect away from its server.
 
-[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.6.0...develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.7.0...develop
+[0.7.0]: https://github.com/achedon12/croncrow/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/achedon12/croncrow/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/achedon12/croncrow/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/achedon12/croncrow/compare/v0.3.0...v0.4.0
