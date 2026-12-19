@@ -30,7 +30,8 @@ runs were missed, and their logs. It does not schedule anything itself.
   (generic JSON, Discord, Slack, ntfy formats) and push services (Telegram,
   Gotify, Matrix, Pushover) and, since 0.8, PagerDuty and Opsgenie, which
   follow incidents, and since 0.9 an Apprise API server, which relays to
-  dozens of services.
+  dozens of services, and issue trackers (GitHub Issues, GitLab Issues,
+  Jira), which open a ticket per incident and close it.
 - **Light.** Server under ~50 MB RAM, agent under ~20 MB, one static binary each.
 
 ## Non-goals (v1)

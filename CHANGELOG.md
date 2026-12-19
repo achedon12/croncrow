@@ -129,6 +129,26 @@ always run on their own at startup; back up the data folder first all the same.
   delivery. The key, URLs, token and password are masked, exported as
   references, and only kept for the same server address. See
   [Apprise](https://achedon12.github.io/croncrow/alerts#apprise).
+- **Automatic tickets**: new **GitHub Issues**, **GitLab Issues** and
+  **Jira** (Cloud, Server and Data Center) channels open an issue when a
+  job's incident opens, comment on it when the job fails again (20 comments
+  at most, 10 minutes apart) and close it, or only comment, when the
+  incident is resolved; the next incident opens a new one. Like any channel
+  they take events, a team and tag filters, and an escalation rule can
+  target one to open issues only for the incidents nobody acknowledged. One
+  issue per incident and channel whatever happens: concurrent deliveries,
+  retries and restarts never open a second one, and a creation whose answer
+  was lost is looked up before it is tried again. Issues carry the job, the
+  host, the schedule, the run's status and links to the incident, never the
+  command line nor an acknowledgement link, and the end of the run's output
+  only when asked (secret-looking values masked). Labels, Jira issue type,
+  priority (fixed or by event) and closing transition are configurable, and
+  the test button opens a test issue and closes it. The incident's page and
+  `GET /api/incidents/{id}` list its tickets. Tokens are masked, exported as
+  references, and only ever sent to the address they were saved with; the
+  trackers must be on public `https` addresses unless
+  `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or the new
+  `CRONCROW_JIRA_ALLOW_PRIVATE` is set. See [Automatic tickets](https://achedon12.github.io/croncrow/tickets).
 
 ### Upgrading
 
@@ -162,6 +182,9 @@ always run on their own at startup; back up the data folder first all the same.
   asks for the secret again, where an ntfy token used to be dropped quietly
   on another host. The token of a Gitea, Forgejo or GitLab source follows
   the same rule, its path now compared case for case.
+- Migration 048 adds the table of the issues ticket channels open for
+  incidents. Nothing changes until a GitHub Issues, GitLab Issues or Jira
+  channel is added.
 
 ## [0.8.0] - 2026-12-19
 

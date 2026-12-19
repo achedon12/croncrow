@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, Apprise, web push to the installed app, and a weekly digest.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, Apprise, tickets in GitHub Issues, GitLab Issues and Jira, web push to the installed app, and a weekly digest.
 ---
 
 # Alerts
@@ -115,6 +115,17 @@ is never shown again once saved, never logged, never exported, and is kept
 when you edit the channel without retyping it. Requests only go to the
 services' public addresses (`events.pagerduty.com`, `events.eu.pagerduty.com`,
 `api.opsgenie.com`, `api.eu.opsgenie.com`).
+
+### GitHub Issues, GitLab Issues and Jira
+
+Since 0.9.0, a channel can open an issue in GitHub Issues, GitLab Issues or
+Jira (Cloud, Server and Data Center) for each incident of a job, comment on
+it while the incident lasts (20 comments at most, 10 minutes apart) and
+close it, or only comment, when the incident is resolved: one issue per
+incident and channel, whatever the retries. Offline hosts and the other
+events are not sent. Their tokens are masked, only ever sent to the address
+they were saved with, and the trackers must be on public addresses unless
+the server allows a private one. See [Automatic tickets](./tickets.md).
 
 ### Apprise
 

@@ -108,6 +108,10 @@ The access tokens are encrypted with `CRONCROW_SECRET_KEY` (above). Changing
 the key makes them unreadable: each repository then shows an error until its
 token is entered again.
 
+`CRONCROW_GITHUB_ALLOW_PRIVATE` also lets [GitHub Issues channels](./tickets.md)
+reach a GitHub Enterprise Server on a private address; their API address is
+set per channel, not by `CRONCROW_GITHUB_API_URL`.
+
 
 ## GitLab CI
 
@@ -121,6 +125,9 @@ with that GitLab's address, and only ever sent there. Changing the key makes
 the tokens unreadable: each project then shows an error until its token is
 entered again.
 
+`CRONCROW_GITLAB_ALLOW_PRIVATE` also lets [GitLab Issues channels](./tickets.md)
+reach a GitLab on a private address.
+
 ## Gitea and Forgejo Actions
 
 | Variable | Default | |
@@ -132,6 +139,17 @@ not here. Its access token is encrypted with `CRONCROW_SECRET_KEY` together
 with that forge's address, and only ever sent there. Changing the key makes
 the tokens unreadable: each repository then shows an error until its token
 is entered again.
+
+## Automatic tickets
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_JIRA_ALLOW_PRIVATE` | `false` | `true` lets [Jira channels](./tickets.md) reach a Jira Server or Data Center at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`). Loopback, link-local and cloud metadata addresses are always refused. |
+
+Ticket channels only reach public `https` addresses otherwise, whatever
+`CRONCROW_NOTIFY_*` say; GitHub Issues and GitLab Issues channels follow
+`CRONCROW_GITHUB_ALLOW_PRIVATE` and `CRONCROW_GITLAB_ALLOW_PRIVATE`.
+
 ## Limits
 
 Agents cannot store unbounded data: by default a job may start 240 runs per

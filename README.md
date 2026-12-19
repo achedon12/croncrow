@@ -89,7 +89,9 @@ to touch a single job:
   Microsoft Teams, Mattermost, ntfy), Telegram, Gotify, Matrix, Pushover,
   PagerDuty, Opsgenie, an [Apprise](https://achedon12.github.io/croncrow/alerts#apprise)
   server for dozens more services, or as notifications on your phone through the installable app, with
-  an opt-in weekly digest. Works with
+  an opt-in weekly digest. Incidents can open, follow and close
+  [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
+  GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,
   `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API

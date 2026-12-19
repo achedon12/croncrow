@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|runbooks|live-output|resource-usage|host-health|slo|holidays|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -141,6 +141,7 @@ export default defineConfig({
           { text: 'Resource usage', link: '/resource-usage' },
           { text: 'Host health', link: '/host-health' },
           { text: 'Incidents and escalation', link: '/incidents' },
+          { text: 'Automatic tickets', link: '/tickets' },
           { text: 'Reliability reports', link: '/reports' },
           { text: 'Reliability objectives', link: '/slo' },
           { text: 'Holidays and freeze periods', link: '/holidays' },

@@ -1133,7 +1133,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie"|"apprise","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie"|"apprise"|"github_issues"|"gitlab_issues"|"jira","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","freeze","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -1168,7 +1168,21 @@ lines, commas or spaces, 20 at most, 1024 characters each, 8 KB in all;
 `tag` with `config_key` only, tags separated by commas or spaces, 256
 characters at most; `format` `text`, the default, or `markdown`; `token`
 sent as a bearer token, or `username` and `password` for basic
-authentication, not both). Secrets (`secret`, `token`, `user_key`,
+authentication, not both); github_issues (0.9.0)
+`{"repository","token","url"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`repository` `owner/name`; `url` the API, empty for `https://api.github.com`,
+or a GitHub Enterprise Server's `https://…/api/v3`); gitlab_issues (0.9.0)
+`{"project","token","url"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`project` a path or a numeric id; `url` empty for `https://gitlab.com`); jira
+(0.9.0) `{"url","project","token","deployment"?,"email"?,"issue_type"?,"priority"?,"transition"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`deployment` `cloud`, the default, which needs `email`, or `server` without
+it; `project` a project key; `issue_type` `Task` by default; `priority` a
+name, or `failure=…,missed=…,escalated=…`; `transition` a name or an id). For
+the three: `url` `https` only, without credentials or query; `labels`
+separated by commas, 10 of 50 characters at most (no space for Jira);
+`on_resolve` `close`, the default, or `comment`; `include_output` `true` to
+add the end of the failed run's output (see [Automatic tickets](./tickets.md)).
+Secrets (`secret`, `token`, `user_key`,
 `routing_key`, `api_key`, `config_key`, `urls`, `password`) are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -1216,7 +1230,12 @@ Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 counts as delivered (`424`: some services failed; `204`: nothing to notify);
 those requests go through the same address checks. PagerDuty and Opsgenie channels follow
 [incidents](#incidents) rather than every alert: see
-[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). Web push channels send to the [subscribed browsers](#web-push)
+[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). So do the ticket
+channels (`github_issues`, `gitlab_issues`, `jira`): one issue per incident,
+commented on and closed through the trackers' REST APIs, public `https`
+addresses only unless `CRONCROW_GITHUB_ALLOW_PRIVATE`,
+`CRONCROW_GITLAB_ALLOW_PRIVATE` or `CRONCROW_JIRA_ALLOW_PRIVATE`; see
+[Automatic tickets](./tickets.md). Their test opens an issue and closes it. Web push channels send to the [subscribed browsers](#web-push)
 (see below).
 
 ### Personal notification preferences
@@ -1414,7 +1433,7 @@ successful run (`recovered` in its timeline) or by an admin.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/incidents?status=&q=&tag=&host=&job=&page=&per_page=` | | paginated `Incident`, newest first |
-| GET | `/api/incidents/{id}` | | `Incident` with `events` |
+| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes` and `tickets` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
 | GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
@@ -1438,7 +1457,13 @@ Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
 `escalated` (text: the channel and the rule), `resolved`, `recovered`
 (`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
-alerts. Alerts carry `incident_id`, and their
+alerts. A single incident (0.9.0) also lists the issues
+[ticket channels](./tickets.md) opened for it in `tickets`, left out when
+there is none: `[{"channel_id", "channel_name", "service": "github_issues" |
+"gitlab_issues" | "jira", "state": "pending" | "open" | "closed" | "failed" |
+"unknown", "key": "acme/ops#12" | "OPS-34", "url", "comments", "created_at",
+"closed_at"}]` (`key` and `url` empty until the issue is created; `url` only
+an `http(s)` URL; `channel_name` empty once the channel is gone). Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
 

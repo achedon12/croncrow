@@ -65,7 +65,8 @@ reports to this server, outbound only. You get:
 - missed runs, flagged when a run that was due didn't start;
 - alerts by email, webhooks (JSON, Discord, Slack, ntfy), Telegram, Gotify,
   Matrix, Pushover, PagerDuty, Opsgenie and Apprise on failures,
-  missed runs and hosts offline.
+  missed runs and hosts offline, and tickets in GitHub Issues, GitLab Issues
+  or Jira that follow incidents.
 
 Croncrow changes nothing on your servers unless you turn on full tracking for a
 given cron job, which is backed up and reversible in one click.
