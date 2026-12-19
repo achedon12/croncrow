@@ -225,6 +225,28 @@ func (s *Schedule) String() string { return s.expr }
 // IsReboot reports whether the schedule is @reboot.
 func (s *Schedule) IsReboot() bool { return s.reboot }
 
+// Canonical returns a form of the schedule that is the same for every
+// expression with the same activations: "@daily" and "0 0 * * *", "mon"
+// and "1", "*/15" and "0,15,30,45", whatever the spacing. The time zone
+// prefix of the go-cron syntax is not part of it.
+func (s *Schedule) Canonical() string {
+	switch {
+	case s.reboot:
+		return "@reboot"
+	case s.every > 0:
+		return "@every " + s.every.String()
+	}
+	// The stars matter: two restricted day fields match either day.
+	return fmt.Sprintf("%x %x %x %x %x %x %d", s.second, s.minute, s.hour, s.dom, s.month, s.dow, b2i(s.domStar)<<1|b2i(s.dowStar))
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // Every returns the interval of an "@every" schedule, 0 for the others.
 // Such a schedule has no calendar: its activations depend on when the
 // scheduler started, so callers anchor them on a known run.

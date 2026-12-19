@@ -488,8 +488,8 @@ func TestResourceUsage(t *testing.T) {
 		t.Fatalf("run = %s", raw.body)
 	}
 	rows, err := csv.NewReader(strings.NewReader(string(e.do("GET", path+"/runs.csv", nil).body))).ReadAll()
-	if err != nil || len(rows) != 4 || strings.Join(rows[0][10:], ",") != "cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes" ||
-		strings.Join(rows[2][10:], ",") != "1200,300,52428800,4096," || strings.Join(rows[3][10:], ",") != ",,,," {
+	if err != nil || len(rows) != 4 || strings.Join(rows[0][10:15], ",") != "cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes" ||
+		strings.Join(rows[2][10:15], ",") != "1200,300,52428800,4096," || strings.Join(rows[3][10:15], ",") != ",,,," {
 		t.Fatalf("csv = %v %v", rows, err)
 	}
 	var trend trendDTO

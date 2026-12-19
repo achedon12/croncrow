@@ -102,6 +102,10 @@
       "description": "Search jobs, hosts, tags and run output."
     },
     {
+      "name": "Saved views",
+      "description": "Named filters of the jobs and runs lists, per account, optionally shared with a team."
+    },
+    {
       "name": "Enrollment",
       "description": "Tokens that register new agents."
     },
@@ -128,6 +132,10 @@
     {
       "name": "GitHub Actions",
       "description": "Scheduled workflows of GitHub repositories (0.7.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
+    },
+    {
+      "name": "GitLab CI",
+      "description": "Pipeline schedules of GitLab projects, on gitlab.com or a self-hosted GitLab (0.8.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
     },
     {
       "name": "Agent",
@@ -2405,7 +2413,7 @@
         "tags": [
           "Hosts"
         ],
-        "summary": "Change a host's tags or team",
+        "summary": "Change a host's tags, team or disk alert",
         "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "patchHost",
         "x-croncrow-access": "team",
@@ -2549,6 +2557,76 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/hosts/{id}/health": {
+      "get": {
+        "tags": [
+          "Hosts"
+        ],
+        "summary": "A host's health",
+        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, and their samples over a range.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "hostHealth",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "24h (the default), 7d or 30d.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostHealthHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -2766,7 +2844,8 @@
                 "schtask",
                 "launchd",
                 "push",
-                "github"
+                "github",
+                "gitlab"
               ]
             }
           },
@@ -3395,6 +3474,164 @@
         ]
       }
     },
+    "/api/jobs/{id}/changes": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "A job's schedule changes",
+        "description": "The history of the job's definition, newest first: what inventories showed changed (schedule, time zone, command, user, unit…), when it appeared, was removed or came back. An edited crontab line is a new job that replaces the previous one: the list follows it through the jobs it replaced (up to 20).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "jobChanges",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobChangePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/schedule-changes": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Schedule changes of the fleet",
+        "description": "The changes of the definitions of the jobs the caller sees, newest first.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listScheduleChanges",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only this host's.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Only this job's.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only this kind.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "changed",
+                "replaced",
+                "appeared",
+                "removed",
+                "restored"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only changes since this time (RFC 3339).",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobChangePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/jobs/{id}/badge": {
       "post": {
         "tags": [
@@ -3572,6 +3809,208 @@
         ]
       }
     },
+    "/api/jobs/bulk": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Change many jobs at once",
+        "description": "Applies one action to up to 500 jobs: add or remove a tag, silence each job for a while (one silence per job), set or clear the owner, or move them to a team (null: back to each job's host's team). Each job is checked as its own route would check it: an editor of its team for tags, silences and owners, an admin of its team and of the target team to move it. Allowed jobs are changed and the others reported, one result per job: a job of a team the caller does not see is only its id and `not_found`. Every job changed gets an audit log entry of its own (`job.update`, or `silence.create`). Answers 404 when no job was found, 403 when the caller's role allowed none.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "bulkJobs",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkJobsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of each job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkJobsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A silence per job would make more than 200 silences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/runs": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "List runs across jobs",
+        "description": "The runs of the jobs the caller sees (present jobs only), across hosts, newest first, with their job.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listAllRuns",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only the runs of this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only the runs of jobs of this type.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cron",
+                "anacron",
+                "run-parts",
+                "timer",
+                "k8s-cronjob",
+                "ofelia",
+                "schtask",
+                "launchd",
+                "push",
+                "github",
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only runs with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failed",
+                "missed",
+                "running",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Searches the job's command, unit and description, and the host name (at most 200 characters).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anomaly",
+            "in": "query",
+            "description": "Only the runs marked with a duration anomaly: `any`, or only `long` or `short` ones.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "any",
+                "long",
+                "short"
+              ]
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "How far back: the last 24 hours, 7 days (default) or 30 days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Team"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/runs/{id}": {
       "get": {
         "tags": [
@@ -3625,6 +4064,231 @@
             "apiToken": [
               "runs:output"
             ]
+          }
+        ]
+      }
+    },
+    "/api/runs/{id}/notes": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "The notes of a run",
+        "description": "Oldest first, with what the caller may do with each. Reading takes seeing the team of the run's job.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listRunNotes",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Add a note to a run",
+        "description": "A note in Markdown (up to 10,000 characters). Takes the editor role in the team of the run's job.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "addRunNote",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The incident has 200 notes already."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/notes/{id}": {
+      "patch": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Change a note",
+        "description": "Only its author, while they are an editor of the team, or a server administrator.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchNote",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Note"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "Delete a note",
+        "description": "Its author (while an editor of the team), a server administrator, or an administrator of the team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteNote",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
           }
         ]
       }
@@ -3743,6 +4407,220 @@
             "apiToken": [
               "read"
             ]
+          }
+        ]
+      }
+    },
+    "/api/views": {
+      "get": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "List saved views",
+        "description": "The caller's own views and those shared with their teams, by name.\n\nAccess: Any signed-in user.",
+        "operationId": "listViews",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only the views of this list.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "jobs",
+                "runs"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Save a view",
+        "description": "Sharing it with a team needs the editor role there. At most 100 views per account.\n\nAccess: Any signed-in user.",
+        "operationId": "createView",
+        "x-croncrow-access": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The account already has 100 views.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/views/{id}": {
+      "patch": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Change a view",
+        "description": "Only its owner or a server administrator. Fields left out are kept; `unshare` makes it private.\n\nAccess: Any signed-in user.",
+        "operationId": "updateView",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Delete a view",
+        "description": "Only its owner or a server administrator.\n\nAccess: Any signed-in user.",
+        "operationId": "deleteView",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
           }
         ]
       }
@@ -5735,12 +6613,64 @@
       }
     },
     "/api/incidents/{id}/notes": {
+      "get": {
+        "tags": [
+          "Incidents"
+        ],
+        "summary": "The notes of an incident",
+        "description": "Oldest first, with what the caller may do with each. Reading takes seeing the team of the incident's job.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listIncidentNotes",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
       "post": {
         "tags": [
           "Incidents"
         ],
         "summary": "Add a note to an incident",
-        "description": "Access: Any signed-in user; the route checks the caller's role in the team of what it is about. Also API tokens with the `incidents:ack` scope.",
+        "description": "A note in Markdown (up to 10,000 characters), shown with the incident. Takes the editor role in the team of the incident's job. Answers the incident, its notes included. `text` is the field name of earlier versions; `body` is accepted too.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about. Also API tokens with the `incidents:ack` scope.",
         "operationId": "addIncidentNote",
         "x-croncrow-access": "team",
         "x-croncrow-scopes": [
@@ -5764,13 +6694,14 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "text"
-                ],
                 "properties": {
                   "text": {
                     "type": "string",
-                    "description": "1 to 2000 characters."
+                    "description": "The note, in Markdown: 1 to 10,000 characters."
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "The same as text."
                   }
                 }
               }
@@ -5799,6 +6730,12 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The incident has 200 notes already."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           }
         },
         "security": [
@@ -8846,6 +9783,60 @@
         ]
       }
     },
+    "/api/chains/graph": {
+      "get": {
+        "tags": [
+          "Chains"
+        ],
+        "summary": "Graph of the chains",
+        "description": "Every chain the caller sees (both jobs, as in the list of chains) as a graph: each job once, with the status of its latest run, and the chains between them. At most 500 chains, so 1000 jobs.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "chainGraph",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "description": "Only the chains whose two jobs are in this team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainGraph"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/chains/{id}": {
       "patch": {
         "tags": [
@@ -9527,6 +10518,540 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitlab/projects": {
+      "get": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "List GitLab projects",
+        "description": "Those of the caller's teams.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listGitLabProjects",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProjectPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Monitor a GitLab project",
+        "description": "Needs the admin role in the team. The first poll starts at once; the test route checks the token.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createGitLabProject",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitLabProjectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off (no `CRONCROW_SECRET_KEY`), or (create) the project is monitored already or there are 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitlab/projects/{id}": {
+      "get": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "A GitLab project",
+        "description": "Its token is never returned.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getGitLabProject",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Change a GitLab project",
+        "description": "Needs the admin role in its team (and in the new one when `team_id` changes). Changing `base_url` or `path` needs a new `token` (`400`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitLabProjectInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off, or the project is monitored already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Stop monitoring a GitLab project",
+        "description": "Deletes the jobs of its pipeline schedules and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitlab/projects/{id}/test": {
+      "post": {
+        "tags": [
+          "GitLab CI"
+        ],
+        "summary": "Test a GitLab project's access",
+        "description": "Reads the project, its pipeline schedules and its pipelines with the stored token; the answer says what failed.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "testGitLabProject",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitLabProjectTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "GitLab projects are off, or the project is being polled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/duplicates": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Duplicate jobs across hosts",
+        "description": "Groups of jobs that run the same command on the same schedule, in the same time zone, on at least two hosts, among the jobs the caller sees (crontab lines, anacron, run-parts and systemd timers). Commands are compared with their white space collapsed and schedules by their activations (`@daily` is `0 0 * * *`). A group only lists the jobs the caller sees, and is left out when they are on fewer than two hosts. Groups marked as intended are left out unless `include_intended` is set.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listDuplicates",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "include_intended",
+            "in": "query",
+            "description": "`1` also lists the groups marked as intended.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Only the group of this job.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/duplicates/{fingerprint}/intended": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Mark a duplicate as intended",
+        "description": "Marks the jobs of a group the caller sees as intended, with an optional note, leaving the marks of other teams' jobs as they are: the group leaves the list until a job joins it (another host, another line). The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "markDuplicateIntended",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The group's fingerprint (16 hexadecimal characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateIntentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateIntent"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "List a duplicate again",
+        "description": "Takes the jobs the caller sees out of the group's intended ones: the group is listed again. The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "unmarkDuplicateIntended",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The group's fingerprint (16 hexadecimal characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         },
         "security": [
@@ -10679,7 +12204,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           }
         }
@@ -10709,7 +12235,10 @@
           "agent_outdated",
           "tags",
           "ssh",
-          "team_id"
+          "team_id",
+          "health_at",
+          "disk_alert_percent",
+          "disk_alerting"
         ],
         "properties": {
           "id": {
@@ -10800,6 +12329,25 @@
             "type": "integer",
             "format": "int64",
             "description": "The team it belongs to."
+          },
+          "health_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the agent last reported the host's health (null: never, an agent older than 0.8.0)."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "A disk_space alert is raised when a file system is fuller than this percentage (null: off)."
+          },
+          "disk_alerting": {
+            "type": "boolean",
+            "description": "A file system is over the disk alert threshold."
           }
         }
       },
@@ -10820,6 +12368,10 @@
                 "items": {
                   "$ref": "#/components/schemas/Job"
                 }
+              },
+              "health": {
+                "$ref": "#/components/schemas/HostHealth",
+                "description": "The latest health report; left out when the host never sent one."
               }
             }
           }
@@ -10839,6 +12391,15 @@
             "type": "integer",
             "format": "int64",
             "description": "Moves the host to that team: admin rights in both teams."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 99,
+            "description": "Raise a disk_space alert when a file system is fuller than this percentage; null turns it off."
           }
         }
       },
@@ -11011,7 +12572,9 @@
           "cpu_system_ms",
           "max_rss_bytes",
           "io_read_bytes",
-          "io_write_bytes"
+          "io_write_bytes",
+          "duration_anomaly",
+          "expected_duration_ms"
         ],
         "properties": {
           "id": {
@@ -11033,7 +12596,8 @@
               "ofelia",
               "task-scheduler",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "status": {
@@ -11139,6 +12703,30 @@
             "type": "string",
             "format": "uri",
             "description": "Runs of GitHub workflows only: the run's page on GitHub, where its logs are."
+          },
+          "duration_anomaly": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "long",
+              "short",
+              null
+            ],
+            "description": "long or short when the run took far more or far less than its job's usual (compared with the median and median absolute deviation of its previous finished runs, at least 10); null when usual or not compared."
+          },
+          "expected_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job's usual duration the run was compared with (the median of up to 50 previous finished runs); null when it was not compared."
+          },
+          "note_count": {
+            "type": "integer",
+            "description": "How many notes the run has."
           }
         }
       },
@@ -11250,6 +12838,7 @@
           "slow_factor_is_default",
           "max_memory_mb",
           "max_cpu_seconds",
+          "anomaly_alert",
           "overrunning",
           "schedule_warnings",
           "tags",
@@ -11302,7 +12891,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "source": {
@@ -11431,6 +13021,15 @@
               "integer",
               "null"
             ]
+          },
+          "anomaly_alert": {
+            "type": "string",
+            "enum": [
+              "",
+              "long",
+              "both"
+            ],
+            "description": "Which duration anomalies of the job's runs raise a duration_anomaly alert: none (\"\"), much longer runs (long), or much longer and much shorter runs (both)."
           },
           "overrunning": {
             "type": "boolean",
@@ -11597,6 +13196,14 @@
               },
               "active_incident": {
                 "$ref": "#/components/schemas/IncidentRef"
+              },
+              "gitlab": {
+                "$ref": "#/components/schemas/GitLabJobInfo"
+              },
+              "schedule_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the job's definition last changed (changed or restored); left out when it never did since it is followed."
               }
             }
           }
@@ -11661,6 +13268,15 @@
               "null"
             ],
             "description": "1 to 2592000."
+          },
+          "anomaly_alert": {
+            "type": "string",
+            "enum": [
+              "",
+              "long",
+              "both"
+            ],
+            "description": "\"\" (off), long or both."
           },
           "tags": {
             "type": [
@@ -11942,9 +13558,20 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
           },
+          "gitlab": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "description": "What people wrote about the incident, oldest first; only on a single incident. Notes were `note` events of the timeline until 0.7."
           }
         }
       },
@@ -11982,7 +13609,10 @@
               "host_offline",
               "recovered",
               "duration",
-              "chain"
+              "chain",
+              "schedule_changed",
+              "disk_space",
+              "duration_anomaly"
             ]
           },
           "host_id": {
@@ -12058,6 +13688,10 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
           },
+          "gitlab": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
@@ -12104,7 +13738,9 @@
               "gotify",
               "matrix",
               "pushover",
-              "webpush"
+              "webpush",
+              "pagerduty",
+              "opsgenie"
             ]
           },
           "config": {
@@ -12126,6 +13762,9 @@
                 "recovered",
                 "duration",
                 "chain",
+                "schedule_changed",
+                "disk_space",
+                "duration_anomaly",
                 "digest"
               ]
             }
@@ -12196,7 +13835,9 @@
               "gotify",
               "matrix",
               "pushover",
-              "webpush"
+              "webpush",
+              "pagerduty",
+              "opsgenie"
             ]
           },
           "config": {
@@ -12218,6 +13859,9 @@
                 "recovered",
                 "duration",
                 "chain",
+                "schedule_changed",
+                "disk_space",
+                "duration_anomaly",
                 "digest"
               ]
             }
@@ -12268,6 +13912,9 @@
               "recovered",
               "duration",
               "chain",
+              "schedule_changed",
+              "disk_space",
+              "duration_anomaly",
               "digest",
               "test"
             ],
@@ -13495,7 +15142,8 @@
               "schtask",
               "launchd",
               "push",
-              "github"
+              "github",
+              "gitlab"
             ]
           },
           "schedule": {
@@ -13558,6 +15206,14 @@
           },
           "push": {
             "type": "boolean"
+          },
+          "github": {
+            "type": "boolean",
+            "description": "The virtual host of GitHub workflows; left out otherwise."
+          },
+          "gitlab": {
+            "type": "boolean",
+            "description": "The virtual host of GitLab pipeline schedules; left out otherwise."
           },
           "jobs": {
             "type": "array",
@@ -15671,6 +17327,162 @@
           }
         }
       },
+      "ChainGraphJob": {
+        "type": "object",
+        "description": "A job of the chains graph.",
+        "required": [
+          "id",
+          "label",
+          "hostname",
+          "host_id",
+          "team_id",
+          "type",
+          "status",
+          "last_run_at",
+          "removed"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The job's team."
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failing",
+              "missed",
+              "running",
+              "unknown"
+            ],
+            "description": "The job's status, from its latest run."
+          },
+          "last_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "The job is no longer on its host."
+          }
+        }
+      },
+      "ChainGraphEdge": {
+        "type": "object",
+        "description": "A chain of the graph, its jobs by id.",
+        "required": [
+          "id",
+          "upstream",
+          "downstream",
+          "window_minutes",
+          "state",
+          "team_id",
+          "upstream_run",
+          "downstream_run"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstream": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Job A's id."
+          },
+          "downstream": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Job B's id."
+          },
+          "window_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "waiting",
+              "ok",
+              "missed",
+              "upstream_failed",
+              "after_failure"
+            ]
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The team of the downstream job, which the chain belongs to."
+          },
+          "upstream_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChainRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A's latest finished run."
+          },
+          "downstream_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChainRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run of B that followed it."
+          }
+        }
+      },
+      "ChainGraph": {
+        "type": "object",
+        "description": "The chains the caller sees, as a graph.",
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChainGraphJob"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChainGraphEdge"
+            }
+          }
+        }
+      },
       "ChainInput": {
         "type": "object",
         "description": "A new chain. The two jobs are required on creation and can't change afterwards.",
@@ -15894,6 +17706,1012 @@
           },
           "repo": {
             "$ref": "#/components/schemas/GitHubRepo"
+          }
+        }
+      },
+      "GitLabProject": {
+        "type": "object",
+        "description": "A GitLab project whose pipeline schedules are monitored. Its token is never returned.",
+        "required": [
+          "id",
+          "base_url",
+          "path",
+          "name",
+          "web_url",
+          "token_hint",
+          "interval_seconds",
+          "status",
+          "last_poll_at",
+          "last_success_at",
+          "last_error",
+          "last_warning",
+          "last_duration_ms",
+          "next_poll_at",
+          "failures",
+          "rate_limit_remaining",
+          "rate_limit_reset_at",
+          "jobs",
+          "created_at",
+          "team_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The GitLab it lives on, like `https://gitlab.com`."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's full path, like `group/subgroup/project`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The path, preceded by the GitLab's host when it is not gitlab.com."
+          },
+          "web_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token_hint": {
+            "type": "string",
+            "description": "The token's kind and last 4 characters, like `glpat-…x7Qe`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "ok",
+              "error"
+            ],
+            "description": "`new`: never polled."
+          },
+          "last_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_warning": {
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed polls in a row."
+          },
+          "rate_limit_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "rate_limit_reset_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "Jobs of its pipeline schedules."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GitLabProjectInput": {
+        "type": "object",
+        "description": "`path` and `token` are required on creation (`base_url` defaults to `https://gitlab.com`). Changing `base_url` or `path` needs a new `token` in the same request: a token is only ever sent to the GitLab it was given for.",
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "An https URL without `/api/v4`, user, query or fragment. Private addresses need `CRONCROW_GITLAB_ALLOW_PRIVATE`."
+          },
+          "path": {
+            "type": "string",
+            "description": "The project's full path; a trailing `.git` is dropped."
+          },
+          "token": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "A project, group or personal access token with the `read_api` scope (Reporter role at least). Sealed with `CRONCROW_SECRET_KEY` together with `base_url`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The project's team; changing it moves its jobs."
+          }
+        }
+      },
+      "GitLabProjectPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitLabProject"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "GitLabProjectTest": {
+        "type": "object",
+        "required": [
+          "ok",
+          "project"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "project": {
+            "$ref": "#/components/schemas/GitLabProject"
+          }
+        }
+      },
+      "GitLabJobInfo": {
+        "type": "object",
+        "description": "Where the job of a GitLab pipeline schedule comes from (job detail only).",
+        "required": [
+          "project_id",
+          "project",
+          "project_url",
+          "schedule_id",
+          "ref",
+          "schedule_url"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_url": {
+            "type": "string"
+          },
+          "schedule_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ref": {
+            "type": "string",
+            "description": "The branch or tag it runs on."
+          },
+          "schedule_url": {
+            "type": "string"
+          }
+        }
+      },
+      "FieldChange": {
+        "type": "object",
+        "description": "The old and the new value of a field of a job's definition.",
+        "required": [
+          "old",
+          "new"
+        ],
+        "properties": {
+          "old": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          }
+        }
+      },
+      "JobChange": {
+        "type": "object",
+        "description": "A change of a job's definition, as an inventory showed it.",
+        "required": [
+          "id",
+          "job_id",
+          "host_id",
+          "hostname",
+          "job",
+          "kind",
+          "related_job_id",
+          "fields",
+          "at",
+          "team_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string",
+            "description": "The job's label."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "changed",
+              "replaced",
+              "appeared",
+              "removed",
+              "restored"
+            ],
+            "description": "changed: fields of the definition changed (with related_job_id: the job replaces that one, an edited crontab line); replaced: the job was replaced by related_job_id; appeared, removed, restored."
+          },
+          "related_job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job replaced (changed) or replacing (replaced); null when none, deleted, or of a team the caller does not see."
+          },
+          "fields": {
+            "type": "object",
+            "description": "The changed fields (schedule, timezone, command, user, unit, service, source, suspended, container, image), each with its old and new value.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldChange"
+            }
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The job's team."
+          }
+        }
+      },
+      "JobChangePage": {
+        "type": "object",
+        "description": "A page of schedule changes.",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobChange"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Items in all pages."
+          }
+        }
+      },
+      "DiskUsage": {
+        "type": "object",
+        "description": "A mounted file system's space.",
+        "required": [
+          "mount",
+          "total_bytes",
+          "used_bytes",
+          "available_bytes",
+          "used_percent"
+        ],
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "The mount point (a drive's root on Windows)."
+          },
+          "fs_type": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "available_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Free space users other than root can use."
+          },
+          "used_percent": {
+            "type": "number",
+            "description": "used / (used + available), as df shows it."
+          }
+        }
+      },
+      "HostHealth": {
+        "type": "object",
+        "description": "A host's latest health report (agents 0.8.0 and later). A figure the platform does not report is null.",
+        "required": [
+          "at",
+          "disks",
+          "memory_total_bytes",
+          "memory_available_bytes",
+          "memory_percent",
+          "swap_total_bytes",
+          "swap_free_bytes",
+          "swap_percent",
+          "load1",
+          "load5",
+          "load15",
+          "cpus"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskUsage"
+            }
+          },
+          "memory_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memory_available_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memory_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Memory in use."
+          },
+          "swap_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "swap_free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "swap_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Swap in use."
+          },
+          "load1": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load5": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load15": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpus": {
+            "type": "integer",
+            "description": "Logical CPUs (0: not reported)."
+          }
+        }
+      },
+      "HealthSample": {
+        "type": "object",
+        "description": "The host's health at a time (an average over the bucket for 7d and 30d).",
+        "required": [
+          "at",
+          "disks",
+          "memory_percent",
+          "swap_percent",
+          "load1",
+          "load5",
+          "load15"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Used percentage per mount point."
+          },
+          "memory_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "swap_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load1": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load5": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load15": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "HostHealthHistory": {
+        "type": "object",
+        "required": [
+          "range",
+          "latest",
+          "samples",
+          "disk_alert_percent",
+          "disk_alerting"
+        ],
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ]
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthSample"
+            },
+            "description": "Oldest first: one every five minutes over 24h, averaged over 30 minutes for 7d and 2 hours for 30d."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_alerting": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DuplicateJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The job's status."
+          },
+          "last_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DuplicateIntent": {
+        "type": "object",
+        "description": "Who marked a group as intended, when and why: the latest mark of the jobs of the group the caller sees (marks are kept per job, never shown for a job the caller does not see).",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DuplicateIntentRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the jobs run on several hosts (optional)."
+          }
+        }
+      },
+      "DuplicateGroup": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "Identifies the group: a hash of its normalised command, schedule and time zone."
+          },
+          "type": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string",
+            "description": "The command, its white space collapsed."
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "integer",
+            "description": "How many hosts run it."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateJob"
+            }
+          },
+          "intended": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DuplicateIntent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when every job of the group was marked as intended."
+          }
+        }
+      },
+      "DuplicateList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
+          },
+          "intended": {
+            "type": "integer",
+            "description": "How many groups the caller sees are marked as intended."
+          }
+        }
+      },
+      "BulkJobsInput": {
+        "type": "object",
+        "required": [
+          "job_ids",
+          "action"
+        ],
+        "properties": {
+          "job_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The jobs; repeated ids count once."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add_tag",
+              "remove_tag",
+              "silence",
+              "set_owner",
+              "move_team"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "add_tag and remove_tag: the tag."
+          },
+          "owner": {
+            "description": "set_owner: an account or a team (the job's), or null to clear.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "team_id": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "move_team: the team, or null for each job's host's team."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "silence: why."
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 527040,
+            "description": "silence: how long (or ends_at)."
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "silence: when it ends (or duration_minutes)."
+          }
+        }
+      },
+      "BulkJobsResult": {
+        "type": "object",
+        "required": [
+          "updated",
+          "unchanged",
+          "refused",
+          "results"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "integer"
+          },
+          "refused": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "job_id",
+                "status"
+              ],
+              "properties": {
+                "job_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "updated",
+                    "unchanged",
+                    "not_found",
+                    "forbidden",
+                    "invalid"
+                  ]
+                },
+                "error": {
+                  "type": "string",
+                  "description": "Why the job was refused."
+                }
+              }
+            }
+          }
+        }
+      },
+      "SavedView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The owner's account."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner's email."
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The team the view is shared with; null: private."
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "jobs",
+              "runs"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object",
+            "description": "The list's filters, as its query parameters. Jobs: host, type, status, tag, q. Runs: the same and anomaly, range. At most 20, values of at most 200 characters.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SavedViewInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "jobs",
+              "runs"
+            ],
+            "description": "Required to create; cannot change."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "filters": {
+            "type": "object",
+            "description": "The list's filters, as its query parameters. Jobs: host, type, status, tag, q. Runs: the same and anomaly, range. At most 20, values of at most 200 characters.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Share with this team (the editor role there is needed)."
+          },
+          "unshare": {
+            "type": "boolean",
+            "description": "PATCH only: make the view private."
+          }
+        }
+      },
+      "Note": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "run_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The run it is about (null for an incident's note)."
+          },
+          "incident_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The incident it is about (null for a run's note)."
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IncidentActor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who wrote it, as named then (kept when their account is deleted)."
+          },
+          "body": {
+            "type": "string",
+            "description": "The note, in Markdown. The interface renders it without HTML; render it safely."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last changed; null when never."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The caller wrote it."
+          },
+          "can_edit": {
+            "type": "boolean",
+            "description": "The caller may change it."
+          },
+          "can_delete": {
+            "type": "boolean",
+            "description": "The caller may delete it."
+          }
+        }
+      },
+      "NoteList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            }
+          }
+        }
+      },
+      "NoteInput": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "The note, in Markdown: 1 to 10,000 characters."
           }
         }
       }

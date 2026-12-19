@@ -144,7 +144,7 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 	data := TemplateData(m)
 	want := []string{"event", "title", "message", "host", "url", "server_url", "time", "job_id", "job_label", "job_type", "schedule",
-		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url"}
+		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes"}
 	if len(data) != len(want) {
 		t.Fatalf("fields = %v", data)
 	}
@@ -427,5 +427,18 @@ func TestTemplateDeadline(t *testing.T) {
 	start = time.Now()
 	if _, err := RenderTemplate(big, "text/plain", SampleDigest(time.Now())); err != nil || time.Since(start) > renderTimeout/2 {
 		t.Fatalf("big template: %v after %s", err, time.Since(start))
+	}
+}
+
+// TestScheduleChangeTemplate renders the sample schedule_changed message's
+// changes.
+func TestScheduleChangeTemplate(t *testing.T) {
+	src := `{{range .changes}}{{.job_label}} {{.kind}} {{.fields}}: {{.old_schedule}} -> {{.new_schedule}} ({{.summary}}){{end}}`
+	out, err := RenderTemplate(src, "text/plain", SampleMessage(store.AlertScheduleChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != `backup changed schedule: 30 3 * * * -> 0 4 * * * (schedule "30 3 * * *" → "0 4 * * *")` {
+		t.Fatalf("rendered %q", out)
 	}
 }

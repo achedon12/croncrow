@@ -1,6 +1,7 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
 // Discord, Slack, ntfy, Microsoft Teams, Mattermost), push services
-// (Telegram, Gotify, Matrix, Pushover) and web push to browsers.
+// (Telegram, Gotify, Matrix, Pushover), incident management services
+// (PagerDuty, Opsgenie) and web push to browsers.
 package notify
 
 import (
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/logsafe"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -65,6 +67,9 @@ type Message struct {
 	// Escalated: sent by an escalation rule, the incident still not
 	// acknowledged.
 	Escalated bool `json:"escalated,omitempty"`
+	// Resolve: the incident closed; only incident services get this
+	// message, to resolve the alert they opened for it.
+	Resolve bool `json:"-"`
 	// SkipUsers: accounts whose notification preferences turn this
 	// message down; web push leaves their browsers out.
 	SkipUsers map[int64]bool `json:"-"`
@@ -72,10 +77,32 @@ type Message struct {
 	// is about (the team's members and the server administrators); web
 	// push leaves out every other browser.
 	OnlyUsers map[int64]bool `json:"-"`
+	// Changes: what changed, for a "schedule_changed" message (the values
+	// of a command are left out).
+	Changes []ScheduleChange `json:"changes,omitempty"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
 	ServerURL string `json:"-"`
+}
+
+// ScheduleChange is a change of a job's definition, in a
+// "schedule_changed" message.
+type ScheduleChange struct {
+	JobID int64  `json:"job_id"`
+	Job   string `json:"job"`
+	URL   string `json:"url,omitempty"`
+	// Kind: changed, appeared, removed or restored.
+	Kind string `json:"kind"`
+	// Fields: the changed fields, old and new values; a command's are
+	// empty (it can hold secrets).
+	Fields map[string]FieldChange `json:"fields,omitempty"`
+}
+
+// FieldChange is the old and the new value of a field.
+type FieldChange struct {
+	Old string `json:"old"`
+	New string `json:"new"`
 }
 
 // Channel types.
@@ -98,7 +125,7 @@ const (
 
 // Types lists every channel type.
 var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush,
-	TypeTeams, TypeMattermost}
+	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie}
 
 // SecretURL reports whether a channel type's whole URL is a secret (its
 // webhook URL lets anyone post): the API never shows it and keeps it when
@@ -107,7 +134,7 @@ func SecretURL(typ string) bool { return typ == TypeTeams || typ == TypeMattermo
 
 // SecretKeys are config keys returned masked by the API (the values of
 // a webhook's headers are masked too, see MaskHeaders).
-var SecretKeys = []string{"secret", "token", "user_key"}
+var SecretKeys = []string{"secret", "token", "user_key", KeyRoutingKey, KeyAPIKey}
 
 // Default API addresses of the hosted services.
 const (
@@ -143,6 +170,12 @@ type Sender struct {
 	WebPush *WebPush
 	// PushHTTP sends web push messages, under PushPolicy.
 	PushHTTP *http.Client
+	// IncidentHTTP sends to PagerDuty and Opsgenie: public addresses only
+	// when nil. PagerDutyAPI and OpsgenieAPI replace the services'
+	// addresses, whatever the region (tests).
+	IncidentHTTP *http.Client
+	PagerDutyAPI string
+	OpsgenieAPI  string
 }
 
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
@@ -330,8 +363,10 @@ func Validate(c *store.Channel) error {
 		if _, err := ParseUserIDs(c.Config["users"]); err != nil {
 			return err
 		}
+	case TypePagerDuty, TypeOpsgenie:
+		return validateIncidentService(c)
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie")
 	}
 	return nil
 }
@@ -372,6 +407,8 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.sendWebPush(ctx, c, m)
 	case TypeTeams, TypeMattermost:
 		return s.sendChat(ctx, c, m)
+	case TypePagerDuty, TypeOpsgenie:
+		return s.sendIncident(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }
@@ -390,6 +427,12 @@ func emoji(t string) string {
 		return "⏱️"
 	case store.AlertChain:
 		return "🔗"
+	case store.AlertScheduleChanged:
+		return "📝"
+	case store.AlertDiskSpace:
+		return "💾"
+	case store.AlertDurationAnomaly:
+		return "📈"
 	case EventDigest:
 		return "📊"
 	}
@@ -405,7 +448,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, EventDigest: 0x2563eb}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, store.AlertDiskSpace: 0xd97706, store.AlertDurationAnomaly: 0xd97706, EventDigest: 0x2563eb}[m.Type]
 		description := m.Text
 		if m.Digest != nil {
 			description = DigestText(m.Digest, markdownText)
@@ -482,7 +525,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", EventDigest: "bar_chart"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", store.AlertDiskSpace: "floppy_disk", store.AlertDurationAnomaly: "chart_with_upwards_trend", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}
@@ -506,7 +549,10 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 // for the log and say little to API clients; the URL is never logged
 // beyond its scheme and host (tokens live in paths and queries).
 func (s *Sender) do(req *http.Request, format string) error {
-	client := s.HTTP
+	return s.doWith(s.HTTP, req, format)
+}
+
+func (s *Sender) doWith(client *http.Client, req *http.Request, format string) error {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -514,7 +560,7 @@ func (s *Sender) do(req *http.Request, format string) error {
 	if err != nil {
 		inner := innerError(err)
 		s.logger().Warn("notification delivery failed", "type", format, "target", redact(req.URL), "err", logsafe.Err(inner))
-		if errors.Is(err, ErrBlockedAddress) {
+		if errors.Is(err, ErrBlockedAddress) || errors.Is(err, netguard.ErrBlocked) {
 			return &DeliveryError{Public: "delivery failed (destination address not allowed)", Detail: inner}
 		}
 		return &DeliveryError{Public: "delivery failed (connection error)", Detail: inner}

@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"text/template"
@@ -55,9 +56,9 @@ func ConfigLimit(key string) int {
 const DefaultContentType = "application/json"
 
 // listFields are the only fields a template may range over: the digest's
-// lists. Anything else (a number, since Go ranges over integers) is
+// lists, and the changes of a schedule_changed message. Anything else (a number, since Go ranges over integers) is
 // refused, so a template cannot loop for long.
-var listFields = map[string]bool{"top_failing": true, "slowest": true, "offline_hosts": true}
+var listFields = map[string]bool{"top_failing": true, "slowest": true, "offline_hosts": true, "changes": true}
 
 // Bounds of a template's shape, checked when it is parsed: with them, the
 // data's fixed size and lists of MaxListItems, a rendering does at most
@@ -65,7 +66,7 @@ var listFields = map[string]bool{"top_failing": true, "slowest": true, "offline_
 const (
 	maxCommands  = 200 // commands (field reads and function calls) in all
 	maxNesting   = 4   // parenthesized pipelines within one another
-	maxRangeHint = "range only works over .digest.top_failing, .digest.slowest and .digest.offline_hosts"
+	maxRangeHint = "range only works over .digest.top_failing, .digest.slowest, .digest.offline_hosts and .changes"
 )
 
 // builtins are the text/template functions templates may use. None of
@@ -387,7 +388,10 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
-		"runbook_url": m.RunbookURL,
+		"runbook_url": m.RunbookURL, "changes": nil,
+	}
+	if m.Changes != nil {
+		d["changes"] = changesData(m.Changes)
 	}
 	if m.IncidentID != 0 {
 		d["incident_id"] = m.IncidentID
@@ -422,6 +426,39 @@ func capped[T any](list []T) []T {
 		return list[:MaxListItems]
 	}
 	return list
+}
+
+// changesData is a schedule_changed message's changes, as plain values:
+// job_id, job_label, url, kind, fields (the changed fields' names, comma
+// separated), summary (what changed, in words; never a command's
+// values), old_schedule and new_schedule (empty when the schedule did not
+// change).
+func changesData(changes []ScheduleChange) []any {
+	out := make([]any, 0, len(changes))
+	for _, c := range capped(changes) {
+		names := make([]string, 0, len(c.Fields))
+		for k := range c.Fields {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		parts := make([]string, 0, len(names))
+		for _, k := range names {
+			f := c.Fields[k]
+			if k == "command" {
+				parts = append(parts, "command changed")
+				continue
+			}
+			parts = append(parts, fmt.Sprintf("%s %q → %q", k, f.Old, f.New))
+		}
+		summary := strings.Join(parts, ", ")
+		if summary == "" {
+			summary = c.Kind
+		}
+		sched := c.Fields["schedule"]
+		out = append(out, map[string]any{"job_id": c.JobID, "job_label": c.Job, "url": c.URL, "kind": c.Kind,
+			"fields": strings.Join(names, ", "), "summary": summary, "old_schedule": sched.Old, "new_schedule": sched.New})
+	}
+	return out
 }
 
 func digestData(g *store.Digest) map[string]any {
@@ -646,6 +683,23 @@ func SampleMessage(kind string) Message {
 		m.URL = "https://croncrow.example.com/jobs/13"
 		m.Title = "upload didn't run after backup on db-1"
 		m.Text = "backup on db-1 succeeded at " + started.Format(time.RFC3339) + ", and upload on db-1 didn't start within 1h after it."
+	case store.AlertScheduleChanged:
+		m.Schedule = "0 4 * * *"
+		m.Title = "Schedule of backup changed on db-1"
+		m.Text = `backup: schedule "30 3 * * *" → "0 4 * * *"`
+		m.Changes = []ScheduleChange{{JobID: 12, Job: "backup", URL: "https://croncrow.example.com/jobs/12", Kind: "changed",
+			Fields: map[string]FieldChange{"schedule": {Old: "30 3 * * *", New: "0 4 * * *"}}}}
+	case store.AlertDurationAnomaly:
+		run(store.StatusSuccess)
+		zero := 0
+		m.ExitCode = &zero
+		m.Title = "backup took much longer than usual on db-1"
+		m.Text = "backup started at " + started.Format(time.RFC3339) + " and took 9m12s, 4.1 times its usual 2m15s (the median of its last 50 runs)."
+	case store.AlertDiskSpace:
+		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
+		m.URL = "https://croncrow.example.com/hosts/3"
+		m.Title = "Disk space low on db-1: /var at 93%"
+		m.Text = "/var is 93% full: 6.8 GiB available of 98.3 GiB.\nThe host's disk alert threshold is 90%."
 	case store.AlertOffline:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"

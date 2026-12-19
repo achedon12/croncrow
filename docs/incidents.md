@@ -18,8 +18,9 @@ next successful run closes it.
 | **Resolved** | The job ran successfully again (*recovered*), or an admin resolved it by hand. |
 
 Each incident keeps a timeline: when it opened, every failure and missed run
-(with a link to the run), who acknowledged it and how, the notes people added,
-the escalations sent and how it ended. The latest 200 events are kept.
+(with a link to the run), who acknowledged it and how, the escalations sent
+and how it ended. The latest 200 events are kept. What people write about it
+is in its [notes](#notes), under the timeline.
 
 The **Incidents** page lists them, the active ones (open or acknowledged)
 first, with filters on their state, a tag and a search on the job or the host.
@@ -30,11 +31,15 @@ Manual runs (see [run now](./agent.md#run-now)) do not open incidents. A
 job that is muted or silenced still gets its incident, so that the history
 stays complete, but nobody is notified or paged about it.
 
+[PagerDuty and Opsgenie channels](./alerts.md#pagerduty-and-opsgenie)
+(0.8.0) mirror incidents: they open an alert when an incident opens and
+resolve it when the incident is resolved, here or by the job's recovery.
+
 ## Acknowledging
 
-Admins acknowledge an incident from its page, and can add notes or resolve it
-by hand (with an optional note, such as "fixed the disk, next run will pass").
-Viewers see incidents but cannot change them.
+Editors of the job's team acknowledge an incident from its page, and can add
+[notes](#notes) or resolve it by hand (with an optional note, such as "fixed
+the disk, next run will pass"). Viewers see incidents but cannot change them.
 
 Notifications about a failure or a missed run also carry two links when a
 [public URL](./configuration.md) is set: the incident's page, and a link that
@@ -52,6 +57,45 @@ Web push notifications open the incident in the app instead.
 
 In custom webhook bodies, the fields are `.incident_id`, `.incident_url` and
 `.ack_url` (see [custom webhook bodies](./alerts.md#fields)).
+
+## Notes
+
+Since 0.8.0, people write **notes** on incidents and on runs: what they
+found, what they did, a link to the ticket. A note is Markdown (headings,
+lists, code, links, tables), up to 10,000 characters, with a **Write** and a
+**Preview** tab. Incidents show their notes under the timeline; runs, under
+their output on the job's page, and the run history shows how many notes
+each run has.
+
+- **Who reads them**: everyone who sees the team of the job, like the run or
+  the incident itself. Someone of another team does not see them, nor that
+  they exist.
+- **Who writes them**: editors and administrators of the team (and API
+  tokens with the `incidents:ack` scope, for the notes of incidents).
+- **Who changes them**: their author, as long as they are still an editor of
+  the team, and server administrators.
+- **Who deletes them**: their author, server administrators, and the
+  administrators of the team (to remove what should not be there, without
+  rewriting what someone else wrote).
+
+Each note shows its author, when it was written (the exact time on hover)
+and when it was last changed. A note stays when its author's account is
+deleted, under the name it was written with. Notes go with their run or
+incident (run retention, incident retention).
+
+Notes are rendered safely: **HTML is never interpreted** (it shows as
+text), and links keep only `http:`, `https:`, `mailto:` and paths of
+Croncrow. The server stores the text as written and never makes HTML of it.
+Notes are never sent in notifications or webhooks.
+
+Writing, changing and deleting a note is recorded in the
+[audit log](./audit-log.md) (`note.create`, `note.update`, `note.delete`),
+with what it is about and its length, never its text. Someone writes at most
+30 notes at once, then one every 2 seconds; a run or an incident holds at
+most 200 notes.
+
+Until 0.7, the notes of an incident were events of its timeline. The
+upgrade to 0.8.0 turns them into notes, with their author and date.
 
 ## Escalation
 

@@ -120,7 +120,7 @@ export function describeField(field: CronField, t: Translate, tn: TranslatePlura
 }
 
 /** The job types whose schedule is a cron expression (classic or go-cron). */
-const CRON_TYPES = new Set<JobType>(['cron', 'run-parts', 'k8s-cronjob', 'ofelia', 'github'])
+const CRON_TYPES = new Set<JobType>(['cron', 'run-parts', 'k8s-cronjob', 'ofelia', 'github', 'gitlab'])
 
 /** Whether the cron helper can explain a job's schedule: a cron one, or a push check's that is not a period. */
 export function hasCronSchedule(job: Pick<JobDetail, 'type' | 'schedule' | 'check'>): boolean {

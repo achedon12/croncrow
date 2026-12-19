@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/tls"
 	"fmt"
 	"github.com/achedon12/croncrow/internal/stats"
 	"net"
@@ -83,6 +84,15 @@ type Config struct {
 	// githubCheckIP replaces the GitHub client's address policy (tests:
 	// their fake GitHub listens on loopback).
 	githubCheckIP func(net.IP) error
+	// GitLabAllowPrivate lets the GitLab client reach private addresses
+	// (CRONCROW_GITLAB_ALLOW_PRIVATE): a self-hosted GitLab on a private
+	// network. Without it, GitLab projects are read from public addresses
+	// only, whatever address a team admin gives.
+	GitLabAllowPrivate bool
+	// Tests only: the GitLab client reaches this machine, and trusts
+	// their fake GitLab's certificate.
+	gitlabLoopback bool
+	gitlabTLS      *tls.Config
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -142,6 +152,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
 		{"CRONCROW_IMPORT_ALLOW_PRIVATE", &c.ImportAllowPrivate},
 		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
+		{"CRONCROW_GITLAB_ALLOW_PRIVATE", &c.GitLabAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {

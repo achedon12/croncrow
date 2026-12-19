@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -162,7 +163,13 @@ func (s *Server) agentRegister(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 	id := hostFrom(r.Context())
-	var req protocol.HeartbeatRequest
+	// The health report is decoded on its own: one an older or newer
+	// agent sends in a shape this server does not read is dropped, and
+	// the heartbeat goes through.
+	var req struct {
+		protocol.HeartbeatRequest
+		Health json.RawMessage `json:"health"`
+	}
 	if !readJSON(w, r, 64*1024, &req) {
 		return
 	}
@@ -176,6 +183,7 @@ func (s *Server) agentHeartbeat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.recordHealth(r, id, readHealth(req.Health))
 	if wasOffline {
 		if h, err := s.Store.HostByID(r.Context(), id); err == nil {
 			s.Monitor.OnHostBack(r.Context(), h)

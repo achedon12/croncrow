@@ -26,6 +26,7 @@ import { HostTeamPanel } from '../components/teams/HostTeamPanel'
 import { JobTable } from '../components/jobs/JobTable'
 import { TagsPanel } from '../components/tags/TagsPanel'
 import { AgentUpdatePanel } from '../components/hosts/AgentUpdatePanel'
+import { HealthPanel } from '../components/hosts/HealthPanel'
 import { SshBadge } from './ssh/SshBadge'
 import { SshHostPanel } from './ssh/SshHostPanel'
 
@@ -201,6 +202,7 @@ export function HostDetailPage() {
         ) : null}
         {data.ssh ? <SshHostPanel hostId={data.id} /> : <AgentUpdatePanel host={data} />}
         <HostInfo host={data} />
+        {data.ssh ? null : <HealthPanel host={data} />}
         <TagsPanel kind="host" tags={data.tags ?? []} onSave={isAdmin ? saveTags : undefined} />
         <HostTeamPanel host={data} />
         <Panel

@@ -1,5 +1,6 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 import type { GitHubJobInfo } from './github'
+import type { GitLabJobInfo } from './gitlab'
 
 /** A chain's state, from the latest runs of its two jobs. */
 export type ChainState = 'idle' | 'waiting' | 'ok' | 'missed' | 'upstream_failed' | 'after_failure'
@@ -65,6 +66,39 @@ export interface Chain {
   downstream_run: ChainRun | null
 }
 
+/** A job of the chains graph (GET /api/chains/graph). */
+export interface ChainGraphJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+  team_id: number
+  type: JobType
+  /** The job's status, from its latest run. */
+  status: JobStatus
+  last_run_at: string | null
+  /** No longer on its host. */
+  removed: boolean
+}
+
+/** A chain of the graph, its jobs by id. */
+export interface ChainGraphEdge {
+  id: number
+  upstream: number
+  downstream: number
+  window_minutes: number
+  state: ChainState
+  team_id: number
+  upstream_run: ChainRun | null
+  downstream_run: ChainRun | null
+}
+
+/** Every chain the caller sees, as a graph. */
+export interface ChainGraph {
+  nodes: ChainGraphJob[]
+  edges: ChainGraphEdge[]
+}
+
 export interface ChainInput {
   upstream_job_id?: number
   downstream_job_id?: number
@@ -73,12 +107,12 @@ export interface ChainInput {
   alert_after_failure?: boolean
 }
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github' | 'gitlab'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -92,6 +126,8 @@ export type ChannelType =
   | 'matrix'
   | 'pushover'
   | 'webpush'
+  | 'pagerduty'
+  | 'opsgenie'
 
 export interface Paginated<T> {
   items: T[]
@@ -301,9 +337,21 @@ export interface Run {
   max_rss_bytes?: number | null
   io_read_bytes?: number | null
   io_write_bytes?: number | null
-  /** The run's page elsewhere: a workflow run on GitHub. */
+  /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab. */
   external_url?: string
+  /**
+   * Duration anomaly (0.8): long or short when the run took far more or far less than the
+   * job's usual, null when usual or not compared; expected_duration_ms is that usual (the median).
+   */
+  duration_anomaly?: DurationAnomaly | null
+  expected_duration_ms?: number | null
+  /** How many notes the run has (0.8). */
+  note_count?: number
 }
+
+export type DurationAnomaly = 'long' | 'short'
+/** Which duration anomalies of a job's runs are alerted: none, much longer runs, or both ways. */
+export type AnomalyAlert = '' | 'long' | 'both'
 
 /** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
 export interface FailureReason {
@@ -361,12 +409,16 @@ export interface Job {
   /** Resource alerts: a run's largest memory in MB, its CPU time in seconds (null: none). */
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  /** Which duration anomalies of the job's runs raise an alert. */
+  anomaly_alert?: AnomalyAlert
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
   check?: PushCheckInfo
   /** GitHub workflows only (job detail): the repository and workflow file. */
   github?: GitHubJobInfo
+  /** GitLab pipeline schedules only (job detail): the project and schedule. */
+  gitlab?: GitLabJobInfo
   /** The public status badge, while it is on. */
   badge_url?: string
   /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
@@ -436,6 +488,69 @@ export interface JobDetail extends Job {
   run_now?: RunNowRequest
   /** The job's open or acknowledged incident. */
   active_incident?: { id: number; status: IncidentStatus }
+  /** When the job's definition last changed (left out: never since it is followed). */
+  schedule_changed_at?: string
+}
+
+/** What a change of a job's definition is (docs/schedule-history.md). */
+export type JobChangeKind = 'changed' | 'replaced' | 'appeared' | 'removed' | 'restored'
+
+/** The fields of a job's definition whose changes are recorded. */
+export type JobChangeField = 'schedule' | 'timezone' | 'command' | 'user' | 'unit' | 'service' | 'source' | 'suspended' | 'container' | 'image'
+
+/** A change of a job's definition, as an inventory showed it (GET /api/jobs/{id}/changes). */
+export interface JobChange {
+  id: number
+  job_id: number
+  host_id: number
+  hostname: string
+  job: string
+  kind: JobChangeKind
+  /** changed: the job it replaces (an edited crontab line); replaced: the job replacing it. */
+  related_job_id: number | null
+  fields: Partial<Record<JobChangeField, { old: string; new: string }>>
+  at: string
+  team_id: number
+}
+
+/** A job of a duplicate group (GET /api/duplicates). */
+export interface DuplicateJob {
+  id: number
+  host_id: number
+  hostname: string
+  type: JobType
+  schedule: string
+  command: string
+  user: string
+  status: JobStatus
+  last_run_at: string | null
+  team_id: number
+}
+
+/** Who marked a duplicate group as intended, when and why. */
+export interface DuplicateIntent {
+  note: string
+  actor: string
+  at: string
+}
+
+/** Jobs running the same command on the same schedule on several hosts (docs/duplicates.md). */
+export interface DuplicateGroup {
+  fingerprint: string
+  type: JobType
+  /** The command, its white space collapsed. */
+  command: string
+  schedule: string
+  timezone: string
+  hosts: number
+  jobs: DuplicateJob[]
+  intended: DuplicateIntent | null
+}
+
+export interface DuplicateList {
+  items: DuplicateGroup[]
+  /** How many groups are marked as intended. */
+  intended: number
 }
 
 export interface PushCheckInput {
@@ -448,6 +563,28 @@ export interface PushCheckInput {
   team_id?: number
 }
 
+/** A bulk action on jobs (POST /api/jobs/bulk). */
+export type BulkAction = 'add_tag' | 'remove_tag' | 'silence' | 'set_owner' | 'move_team'
+
+export interface BulkJobsInput {
+  job_ids: number[]
+  action: BulkAction
+  tag?: string
+  owner?: { user_id: number } | { team_id: number } | null
+  team_id?: number | null
+  reason?: string
+  duration_minutes?: number
+}
+
+export type BulkJobStatus = 'updated' | 'unchanged' | 'not_found' | 'forbidden' | 'invalid'
+
+export interface BulkJobsResult {
+  updated: number
+  unchanged: number
+  refused: number
+  results: { job_id: number; status: BulkJobStatus; error?: string }[]
+}
+
 export interface JobSettingsInput {
   grace_minutes?: number | null
   muted?: boolean
@@ -455,6 +592,7 @@ export interface JobSettingsInput {
   slow_factor?: number | null
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  anomaly_alert?: AnomalyAlert
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -493,10 +631,65 @@ export interface Host {
   /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
   ssh?: boolean
   team_id?: number
+  /** The agent's latest health report (null: none, an agent older than 0.8). */
+  health_at?: string | null
+  /** A disk_space alert is raised when a file system is fuller than this (null: off). */
+  disk_alert_percent?: number | null
+  /** A file system is over the disk alert threshold. */
+  disk_alerting?: boolean
 }
 
 export interface HostDetail extends Host {
   jobs: Job[]
+  /** The latest health report; absent when the host never sent one. */
+  health?: HostHealth
+}
+
+/** A mounted file system's space. */
+export interface DiskUsage {
+  mount: string
+  fs_type?: string
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  used_percent: number
+}
+
+/** What an agent 0.8 or later last reported of its host (null: not reported by the platform). */
+export interface HostHealth {
+  at: string
+  disks: DiskUsage[]
+  memory_total_bytes: number | null
+  memory_available_bytes: number | null
+  memory_percent: number | null
+  swap_total_bytes: number | null
+  swap_free_bytes: number | null
+  swap_percent: number | null
+  load1: number | null
+  load5: number | null
+  load15: number | null
+  cpus: number
+}
+
+export interface HealthSample {
+  at: string
+  /** Used percentage per mount point. */
+  disks: Record<string, number>
+  memory_percent: number | null
+  swap_percent: number | null
+  load1: number | null
+  load5: number | null
+  load15: number | null
+}
+
+export type HealthRange = '24h' | '7d' | '30d'
+
+export interface HostHealthHistory {
+  range: HealthRange
+  latest: HostHealth | null
+  samples: HealthSample[]
+  disk_alert_percent: number | null
+  disk_alerting: boolean
 }
 
 export interface Overview {
@@ -525,6 +718,8 @@ export interface Alert {
   /** The alert is about a push check; its host is the virtual one. */
   /** About a GitHub workflow: its host is GitHub, not a server. */
   github?: boolean
+  /** About a GitLab pipeline schedule: its host is GitLab, not a server. */
+  gitlab?: boolean
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
@@ -533,10 +728,28 @@ export interface Alert {
   has_runbook?: boolean
 }
 
+/** What a note is about. */
+export type NoteTarget = 'run' | 'incident'
+
+/** A note in Markdown on a run or an incident, with what the caller may do with it. */
+export interface Note {
+  id: number
+  run_id: number | null
+  incident_id: number | null
+  author: Actor | null
+  body: string
+  created_at: string
+  /** When it was last changed, null when never. */
+  updated_at: string | null
+  mine: boolean
+  can_edit: boolean
+  can_delete: boolean
+}
+
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 
 export interface Channel {
   id: number
@@ -736,6 +949,8 @@ export interface CalendarHost {
   push: boolean
   /** The virtual host of GitHub workflows. */
   github?: boolean
+  /** The virtual host of GitLab pipeline schedules. */
+  gitlab?: boolean
   jobs: CalendarJob[]
   collisions: { at: string; jobs: number[] }[]
 }
@@ -931,6 +1146,7 @@ export interface Incident {
   job_type: JobType
   push: boolean
   github?: boolean
+  gitlab?: boolean
   kind: 'failure' | 'missed'
   status: IncidentStatus
   title: string
@@ -948,6 +1164,8 @@ export interface Incident {
   owner?: Owner | null
   /** The job has a runbook: its own or one of its tags'. */
   has_runbook?: boolean
+  /** What people wrote about it, oldest first (single incident, 0.8). */
+  notes?: Note[]
 }
 
 export interface IncidentFilters {
@@ -1242,4 +1460,47 @@ export interface LiveEnd {
   exit_code: number | null
   ended_at: string | null
   duration_ms: number | null
+}
+
+// Runs list and saved views (0.8)
+
+export type RunRange = '24h' | '7d' | '30d'
+export type RunAnomalyFilter = 'any' | DurationAnomaly
+
+/** The filters of the runs list, as in its URL. */
+export interface RunFilters {
+  host?: number
+  type?: JobType
+  status?: RunStatus
+  tag?: string
+  q?: string
+  anomaly?: RunAnomalyFilter
+  range?: RunRange
+  page: number
+}
+
+export type SavedViewKind = 'jobs' | 'runs'
+
+/** A named set of filters of the jobs or the runs list. */
+export interface SavedView {
+  id: number
+  user_id: number
+  /** The owner's email. */
+  owner: string
+  /** The team it is shared with; null: private to its owner. */
+  team_id: number | null
+  team_name?: string
+  kind: SavedViewKind
+  name: string
+  filters: Record<string, string>
+  created_at: string
+  updated_at: string
+}
+
+export interface SavedViewInput {
+  kind?: SavedViewKind
+  name?: string
+  filters?: Record<string, string>
+  team_id?: number | null
+  unshare?: boolean
 }

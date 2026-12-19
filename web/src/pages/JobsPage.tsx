@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ListChecks, Search, SearchX, X } from 'lucide-react'
-import { useHosts, useJobs, useOverview } from '../lib/queries'
+import { CheckSquare, Copy, ListChecks, Search, SearchX, X } from 'lucide-react'
+import { useDuplicates, useHosts, useJobs, useOverview } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { JOB_STATUSES, JOB_TYPES, JOBS_PER_PAGE, activeFilterCount, jobFiltersToParams, parseJobFilters, updateJobFilters } from '../lib/filters'
 import { useI18n } from '../i18n/useI18n'
 import { useFormat } from '../lib/useFormat'
 import { cn } from '../lib/cn'
-import type { JobFilters, JobStatus, JobType } from '../lib/types'
+import type { Job, JobFilters, JobStatus, JobType } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Card } from '../components/ui/Card'
 import { control, Select } from '../components/ui/Form'
@@ -18,6 +18,10 @@ import { Pagination } from '../components/ui/Pagination'
 import { JOB_STATUS, toneText } from '../components/ui/status'
 import { JobTable } from '../components/jobs/JobTable'
 import { TagFilter } from '../components/tags/TagFilter'
+import { BulkBar } from '../components/jobs/BulkActions'
+import { atLeast, teamRoleIn, useCanAny, useSession } from '../lib/session'
+import { toggleAll, toggleSelection } from '../lib/bulk'
+import { ViewsMenu } from '../components/views/ViewsMenu'
 
 function useJobFilters() {
   const [params, setParams] = useSearchParams()
@@ -100,6 +104,27 @@ function StatusChips({ value, tag, onChange }: { value: JobStatus | undefined; t
   )
 }
 
+/** The duplicates page, with how many groups need a look. */
+function DuplicatesLink() {
+  const { t, tn } = useI18n()
+  const f = useFormat()
+  const duplicates = useDuplicates()
+  const count = duplicates.data?.items.length ?? 0
+  return (
+    <ButtonLink to="/jobs/duplicates" icon={<Copy className="size-4" aria-hidden="true" />}>
+      {t('duplicates.title')}
+      {count ? (
+        <>
+          <span className="tabular ml-1 rounded-full bg-warning-soft px-1.5 text-xs font-semibold text-warning" aria-hidden="true">
+            {f.number(count)}
+          </span>
+          <span className="sr-only">{tn('duplicates.toReview', count)}</span>
+        </>
+      ) : null}
+    </ButtonLink>
+  )
+}
+
 export function JobsPage() {
   const { t, tn } = useI18n()
   useDocumentTitle(t('jobs.title'))
@@ -110,9 +135,52 @@ export function JobsPage() {
 
   const change = (patch: Partial<Omit<JobFilters, 'page'>>, replace = false) => set(updateJobFilters(filters, patch), replace)
 
+  // Bulk actions: a selection on the page shown, cleared when the list changes.
+  const session = useSession().data
+  const canBulk = useCanAny('editor')
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(() => new Set())
+  const [anchor, setAnchor] = useState<number | null>(null)
+  const listKey = JSON.stringify(filters)
+  const [prevKey, setPrevKey] = useState(listKey)
+  if (listKey !== prevKey) {
+    setPrevKey(listKey)
+    setSelected(new Set())
+    setAnchor(null)
+  }
+  const items = jobs.data?.items ?? []
+  const canSelect = (job: Job) => atLeast(teamRoleIn(session, job.team_id), 'editor')
+  const selectableIds = (id: number) => items.some((job) => job.id === id && canSelect(job))
+  const order = items.map((job) => job.id)
+  const selection = selecting
+    ? {
+        selected,
+        canSelect,
+        onToggle: (id: number, shift: boolean) => {
+          setSelected(toggleSelection(selected, order, selectableIds, id, anchor, shift))
+          setAnchor(id)
+        },
+        onToggleAll: () => setSelected(toggleAll(selected, order, selectableIds)),
+      }
+    : undefined
+  const stopSelecting = () => {
+    setSelecting(false)
+    setSelected(new Set())
+    setAnchor(null)
+  }
+
   return (
     <>
-      <PageHeader title={t('jobs.title')} lead={t('jobs.lead')} />
+      <PageHeader
+        title={t('jobs.title')}
+        lead={t('jobs.lead')}
+        actions={
+          <>
+            <ViewsMenu kind="jobs" params={jobFiltersToParams({ ...filters, page: 1 })} />
+            <DuplicatesLink />
+          </>
+        }
+      />
 
       <div role="search" aria-label={t('jobs.filters')} className="mb-4 space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -154,11 +222,24 @@ export function JobsPage() {
         <p className="tabular text-13 text-fg-3" aria-live="polite">
           {jobs.data ? tn('jobs.count', jobs.data.total) : ' '}
         </p>
-        {active > 0 ? (
-          <Button size="sm" variant="ghost" onClick={() => set({ page: 1 })} icon={<X className="size-4" aria-hidden="true" />}>
-            {t('jobs.clear')}
-          </Button>
-        ) : null}
+        <div className="flex items-center gap-1">
+          {active > 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => set({ page: 1 })} icon={<X className="size-4" aria-hidden="true" />}>
+              {t('jobs.clear')}
+            </Button>
+          ) : null}
+          {canBulk && items.length > 0 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={selecting}
+              onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+              icon={<CheckSquare className="size-4" aria-hidden="true" />}
+            >
+              {selecting ? t('bulk.done') : t('bulk.select')}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <Card className={cn('overflow-clip transition-opacity duration-150', jobs.isPlaceholderData && 'opacity-60')}>
@@ -190,7 +271,7 @@ export function JobsPage() {
           )
         ) : (
           <>
-            <JobTable jobs={jobs.data.items} />
+            <JobTable jobs={jobs.data.items} selection={selection} />
             <Pagination
               page={filters.page}
               perPage={JOBS_PER_PAGE}
@@ -203,6 +284,12 @@ export function JobsPage() {
           </>
         )}
       </Card>
+      {selecting ? (
+        <>
+          <BulkBar jobs={items.filter((job) => selected.has(job.id))} onClear={() => setSelected(new Set())} onDone={() => setSelected(new Set())} />
+          {selected.size > 0 ? <div aria-hidden="true" className="h-40 md:hidden" /> : null}
+        </>
+      ) : null}
     </>
   )
 }

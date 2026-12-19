@@ -1,9 +1,12 @@
 import { useEffect } from 'react'
-import { ExternalLink, FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
+import { ExternalLink, FileDown, GitCompareArrows, Hand, History, MessageSquare, Regex } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { Button, ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
-import { RUNS_PER_PAGE, useJobRuns, useRun } from '../../lib/queries'
+import { RUNS_PER_PAGE, keys, useJobRuns, useRun } from '../../lib/queries'
+import { useCan } from '../../lib/session'
+import { NotesSection } from '../../components/notes/NotesSection'
 import { useFormat } from '../../lib/useFormat'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
@@ -19,7 +22,11 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
+import { DurationAnomalyBadge } from '../../components/runs/DurationAnomalyBadge'
+import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
+import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
+import { GitLabMark } from '../../components/ui/GitLabMark'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -38,7 +45,7 @@ function ManualBadge() {
  * While comparing, a checkbox takes the dot's place.
  */
 function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: boolean; onSelect: () => void; compare?: boolean }) {
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const f = useFormat()
   const reason = useFailureReason()(run)
   const { icon: Icon, tone } = RUN_STATUS[run.status]
@@ -67,6 +74,14 @@ function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: bool
         <span className="flex items-baseline gap-2">
           <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
           {run.manual ? <ManualBadge /> : null}
+          <DurationAnomalyBadge run={run} />
+          {run.note_count ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-fg-3 tabular-nums" title={tn('notes.onRun', run.note_count)}>
+              <MessageSquare className="size-3.5" aria-hidden="true" />
+              <span aria-hidden="true">{run.note_count}</span>
+              <span className="sr-only">{tn('notes.onRun', run.note_count)}</span>
+            </span>
+          ) : null}
           <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
         </span>
         {reason ? (
@@ -116,7 +131,13 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
       ? [[t('job.scheduledAt'), time(run.scheduled_at ?? run.started_at)]]
       : [
           [t('job.started'), time(run.started_at)],
-          [t('job.duration'), f.duration(run.duration_ms)],
+          [
+            t('job.duration'),
+            <span key="duration" className="flex flex-wrap items-center gap-1.5">
+              {f.duration(run.duration_ms)}
+              <DurationAnomalyBadge run={run} />
+            </span>,
+          ],
           [
             t('job.exitCode'),
             run.exit_code === null ? '—' : <span className={cn('font-mono', run.exit_code !== 0 && 'text-danger')}>{run.exit_code}</span>,
@@ -168,6 +189,8 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   const f = useFormat()
   const run = useRun(runId)
   const failureReason = useFailureReason()
+  const canWrite = useCan(job.team_id, 'editor')
+  const queryClient = useQueryClient()
 
   if (run.isPending)
     return (
@@ -186,6 +209,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   if (data.status === 'missed') message = t('log.noOutputMissed')
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
   else if (data.source === 'github') message = t('github.noOutput')
+  else if (data.source === 'gitlab') message = t('gitlab.noOutput')
   else if (!data.output) message = t('log.empty')
 
   return (
@@ -203,10 +227,10 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
         >
-          <GitHubMark className="size-4" aria-hidden="true" />
-          {t('github.openRun')}
+          {data.source === 'gitlab' ? <GitLabMark className="size-4" aria-hidden="true" /> : <GitHubMark className="size-4" aria-hidden="true" />}
+          {t(data.source === 'gitlab' ? 'gitlab.openRun' : 'github.openRun')}
           <ExternalLink className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">{t('github.opensNewTab')}</span>
+          <span className="sr-only">{t(data.source === 'gitlab' ? 'gitlab.opensNewTab' : 'github.opensNewTab')}</span>
         </a>
       ) : null}
       {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}
@@ -226,6 +250,15 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           fileName={`${job.label}-run-${data.id}`}
         />
       )}
+      <NotesSection
+        target="run"
+        id={data.id}
+        canWrite={canWrite}
+        onChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: keys.run(data.id) })
+          void queryClient.invalidateQueries({ queryKey: ['jobs', job.id, 'runs'] })
+        }}
+      />
     </div>
   )
 }
@@ -245,7 +278,14 @@ function parseCompare(value: string | null): number[] {
  * in ?run= so it can be linked. In compare mode (?compare=) two runs are picked
  * and their outputs compared.
  */
+/** The job's history: its runs, or (?view=changes) the changes of its definition. Push checks only have runs. */
 export function RunsPanel({ job }: { job: JobDetail }) {
+  const [view] = useHistoryView()
+  if (view === 'changes' && job.type !== 'push') return <ScheduleHistory job={job} />
+  return <RunsHistory job={job} />
+}
+
+function RunsHistory({ job }: { job: JobDetail }) {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
   const page = Math.max(1, Number(params.get('runs_page')) || 1)
@@ -290,7 +330,8 @@ export function RunsPanel({ job }: { job: JobDetail }) {
         title={t('job.history')}
         icon={<History className="size-4" aria-hidden="true" />}
         actions={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            {job.type === 'push' ? null : <HistoryViewSwitch />}
             <Button
               variant="ghost"
               size="xs"

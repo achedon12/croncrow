@@ -68,6 +68,34 @@ starts quiet.
 
 In webhook and template fields, `.event` is `chain`.
 
+## Graph
+
+The **Graph** view of the Chains page (also in the command palette as
+*Chains graph*, or at `/chains?view=graph`) draws every chain you can see
+on one screen, across hosts:
+
+- each job is a box with its host and the status of its latest run (in
+  words and with an icon, not only a colour), and opens the job's page;
+- jobs read left to right: a job stands one column after the furthest job
+  it must follow; jobs chained together form a group, the largest group
+  first;
+- each link is a chain, coloured by its state (dashed while nothing is
+  expected yet), with its window halfway along it; a legend lists the
+  colours, and screen readers read each link as *A then B within the
+  window: state*;
+- **Only broken chains** keeps the chains that didn't follow or ran after
+  a failure, and the host menu the chains with a job on that host;
+- a wide graph scrolls sideways, or **Fit to width** shrinks it to the
+  screen.
+
+On a phone (under 768 pixels wide), or with **Show as a list**, the same
+groups show as a list: one section per group, opened for the first three,
+each chain as *A → B* with the latest run of both jobs, its state and its
+window.
+
+The graph follows teams like the list: a chain with a job you can't see is
+left out, and so is that job.
+
 ## Teams
 
 A chain belongs to the team of job B. You see a chain when you can see both

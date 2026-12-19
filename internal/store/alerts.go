@@ -19,10 +19,22 @@ const (
 	// AlertChain: a job didn't follow the job it is chained after, or ran
 	// although that job failed. Channels get it with the failures.
 	AlertChain = "chain"
+	// AlertScheduleChanged: an inventory showed jobs whose definition
+	// changed, appeared or disappeared (0.8.0). Only channels subscribed
+	// to it get it: none by default.
+	AlertScheduleChanged = "schedule_changed"
+	// AlertDiskSpace: a file system of a host is fuller than the host's
+	// disk alert threshold, or went back below it (0.8.0). Only channels
+	// subscribed to it get it.
+	AlertDiskSpace = "disk_space"
+	// AlertDurationAnomaly: a run took far longer, or far shorter, than
+	// its job's usual (0.8.0), for the jobs whose anomaly alert is on.
+	// Only channels subscribed to it get it.
+	AlertDurationAnomaly = "duration_anomaly"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace, AlertDurationAnomaly}
 
 // Alert is an event worth notifying.
 type Alert struct {
@@ -192,8 +204,9 @@ func (c *Channel) Routes(tags []string) bool {
 // Wants reports whether the channel subscribes to an alert type.
 func (c *Channel) Wants(alertType string) bool {
 	for _, e := range c.Events {
-		// Chain alerts come with the failures.
-		if e == alertType || alertType == AlertChain && e == AlertFailure {
+		// Chain alerts come with the failures, duration anomalies (asked
+		// for job by job) with the duration alerts.
+		if e == alertType || alertType == AlertChain && e == AlertFailure || alertType == AlertDurationAnomaly && e == AlertDuration {
 			return true
 		}
 	}

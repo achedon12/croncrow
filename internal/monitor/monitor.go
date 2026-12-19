@@ -238,12 +238,22 @@ func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
 			m.log().Info("retention: old audit log entries deleted", "entries", n)
 		}
 	}
+	// The history of schedule changes is kept as long as the audit log.
+	if st.AuditRetentionDays > 0 {
+		if _, err := m.Store.PruneJobChanges(ctx, m.now().AddDate(0, 0, -st.AuditRetentionDays)); err != nil {
+			return 0, err
+		}
+	}
 	days := st.RetentionDays
 	if days <= 0 {
 		return 0, nil
 	}
 	n, err := m.Store.Prune(ctx, m.now().AddDate(0, 0, -days))
 	if err != nil {
+		return n, err
+	}
+	// Host health samples are kept as long as the runs.
+	if _, err := m.Store.PruneHostHealth(ctx, m.now().AddDate(0, 0, -days)); err != nil {
 		return n, err
 	}
 	if n > 0 {
@@ -283,6 +293,8 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	}
 	base := m.Settings(ctx).PublicURL
 	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
+	// A disk alert recorded resolved is the recovery of the host's disks.
+	msg.Resolve = a.Type == store.AlertDiskSpace && a.ResolvedAt != nil
 	if base != "" && link != "" {
 		msg.URL = base + link
 	}
@@ -362,7 +374,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 	personal, ownerChannels := m.personalFor(ctx, &msg, tags, aud)
 	for i := range channels {
 		c := channels[i]
-		if !c.Enabled || !c.Wants(msg.Type) {
+		if !c.Enabled || !c.Wants(msg.Type) && !notify.WantsHostRecovery(&c, msg) {
 			continue
 		}
 		switch {
@@ -378,6 +390,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 		case !c.ForTeam(aud.team) || !c.Routes(tags):
 			continue
 		}
+		m.noteServiceAlert(ctx, &c, msg)
 		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
 	}
 	for _, p := range personal {
@@ -541,6 +554,9 @@ func jobContext(j *store.Job) string {
 	if j.IsGitHub() {
 		return "GitHub Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (UTC)"
 	}
+	if j.IsGitLab() {
+		return "GitLab pipeline schedule on " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
+	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
 		parts = append(parts, "Schedule: "+j.Schedule)
@@ -564,6 +580,9 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 	run := up.Run
 	m.checkChainRun(ctx, job, run)
 	if up.Finished {
+		if _, _, err := m.Store.ScoreRunDuration(ctx, run); err != nil {
+			m.log().Error("duration anomaly", "err", err)
+		}
 		m.checkFinishedDuration(ctx, job, run)
 		m.checkUsage(ctx, job, run)
 		if m.Telemetry != nil {
@@ -606,6 +625,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		var incID *int64
 		if inc, err := m.Store.RecoverIncident(ctx, job.ID, ptr(run.ID), m.now().UTC()); err == nil {
 			incID = &inc.ID
+			m.IncidentClosed(ctx, inc.ID)
 		}
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,
@@ -669,7 +689,9 @@ const maxMissedPerSweep = 3
 //
 // GitHub workflows are checked in UTC from the start, since GitHub lists
 // every scheduled run, up to their repository's last successful poll;
-// disabled workflows are skipped.
+// disabled workflows are skipped. GitLab pipeline schedules are checked
+// the same way, in their own time zone, up to their project's last
+// successful poll; inactive schedules are skipped.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -685,17 +707,25 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	github, err := m.Store.GitHubSeen(ctx)
+	ci, err := m.Store.GitHubSeen(ctx)
 	if err != nil {
 		return
+	}
+	gitlab, err := m.Store.GitLabSeen(ctx)
+	if err != nil {
+		return
+	}
+	for id, at := range gitlab {
+		ci[id] = at
 	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
-		if j.IsGitHub() {
-			// The runs are read from GitHub: the check never goes past
-			// the repository's last successful poll.
-			seen, ok := github[j.ID]
+		if j.IsCI() {
+			// The runs are read from GitHub or GitLab: the check never
+			// goes past the repository's or project's last successful
+			// poll.
+			seen, ok := ci[j.ID]
 			if !ok {
 				continue
 			}
@@ -800,8 +830,9 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	// GitHub lists every scheduled run: no need to see one first.
-	if j.LastRunAt == nil && !j.FullTracking && !j.IsGitHub() {
+	// GitHub and GitLab list every scheduled run: no need to see one
+	// first.
+	if j.LastRunAt == nil && !j.FullTracking && !j.IsCI() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return
 	}
@@ -937,8 +968,9 @@ func (m *Monitor) CheckDurations(ctx context.Context) {
 }
 
 // checkFinishedDuration alerts on a run that just ended past its job's
-// maximum runtime (when it was not seen running), or that took much longer
-// than usual.
+// maximum runtime (when it was not seen running), that took much longer
+// than usual, or whose duration is an anomaly the job asks to be told
+// about. A run gets one of these at most, in that order.
 func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *store.Run) {
 	_ = m.Store.ResolveRunAlerts(ctx, run.ID)
 	if run.DurationMs == nil {
@@ -957,24 +989,67 @@ func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *
 			return
 		}
 	}
+	if m.checkSlow(ctx, j, run, took) {
+		return
+	}
+	m.checkAnomaly(ctx, j, run, took)
+}
+
+// checkSlow alerts on a run that took more than the job's slow factor
+// times its median, and reports whether it did.
+func (m *Monitor) checkSlow(ctx context.Context, j *store.Job, run *store.Run, took time.Duration) bool {
 	factor := m.SlowFactorOf(ctx, j)
 	if factor <= 0 {
-		return
+		return false
 	}
 	median, n, err := m.Store.MedianDuration(ctx, j.ID, run.ID, slowSample)
 	if err != nil || n < slowMinRuns || median <= 0 {
-		return
+		return false
 	}
 	if float64(took) <= factor*float64(median) || took-median < slowMinExtra {
-		return
+		return false
 	}
 	if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err != nil || !first {
-		return
+		return true
 	}
 	m.raiseDuration(ctx, j, run.ID,
 		fmt.Sprintf("%s was unusually slow%s", j.Label(), where(j)),
 		fmt.Sprintf("%s started at %s and took %s, %.1f times its usual %s (the median of its last %d runs).\n%s",
 			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), float64(took)/float64(median), roundDuration(median), n, jobContext(j)), true)
+	return true
+}
+
+// checkAnomaly alerts on a run whose duration was marked an anomaly when
+// the job's anomaly alert takes it: much longer runs, or (both) much
+// shorter ones too.
+func (m *Monitor) checkAnomaly(ctx context.Context, j *store.Job, run *store.Run, took time.Duration) {
+	if run.DurationAnomaly == nil || run.ExpectedDurationMs == nil || *run.ExpectedDurationMs <= 0 {
+		return
+	}
+	kind := *run.DurationAnomaly
+	switch {
+	case j.AnomalyAlert == store.AnomalyAlertBoth:
+	case j.AnomalyAlert == store.AnomalyAlertLong && kind == store.AnomalyLong:
+	default:
+		return
+	}
+	if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err != nil || !first {
+		return
+	}
+	usual := time.Duration(*run.ExpectedDurationMs) * time.Millisecond
+	title := fmt.Sprintf("%s took much longer than usual%s", j.Label(), where(j))
+	ratio := fmt.Sprintf("%.1f times", float64(took)/float64(usual))
+	if kind == store.AnomalyShort {
+		title = fmt.Sprintf("%s ended much sooner than usual%s", j.Label(), where(j))
+		ratio = fmt.Sprintf("%.0f%% of", 100*float64(took)/float64(usual))
+	}
+	a := &store.Alert{Type: store.AlertDurationAnomaly, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
+		Title: title,
+		Message: fmt.Sprintf("%s started at %s and took %s, %s its usual %s (the median of its last runs).\n%s",
+			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), ratio, roundDuration(usual), jobContext(j))}
+	t := m.now().UTC()
+	a.ResolvedAt = &t
+	m.raise(ctx, a, !j.Muted && m.durationSendable(j.ID), jobLink(j))
 }
 
 // checkUsage alerts on a run that ended over its job's memory or CPU time
@@ -1002,6 +1077,26 @@ func (m *Monitor) checkUsage(ctx context.Context, j *store.Job, run *store.Run) 
 		fmt.Sprintf("%s started at %s: %s.\n%s", j.Label(), run.StartedAt.Format(time.RFC3339), strings.Join(why, "; "), jobContext(j)), true)
 }
 
+// durationSendable reports whether a duration notification of a job may
+// be sent: not within the throttle window of its previous one, whose
+// time it then records.
+func (m *Monitor) durationSendable(jobID int64) bool {
+	if m.Throttle <= 0 {
+		return true
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.durations == nil {
+		m.durations = map[int64]time.Time{}
+	}
+	if last, ok := m.durations[jobID]; ok && now.Sub(last) < m.Throttle {
+		return false
+	}
+	m.durations[jobID] = now
+	return true
+}
+
 // raiseDuration records a duration alert. Within the throttle window of
 // the job's previous duration notification, it is recorded but not sent.
 // A duration alert never changes the job's state, so it stays out of the
@@ -1014,19 +1109,7 @@ func (m *Monitor) raiseDuration(ctx context.Context, j *store.Job, runID int64, 
 		t := now.UTC()
 		a.ResolvedAt = &t
 	}
-	send := !j.Muted
-	if m.Throttle > 0 {
-		m.mu.Lock()
-		if m.durations == nil {
-			m.durations = map[int64]time.Time{}
-		}
-		if last, ok := m.durations[j.ID]; ok && now.Sub(last) < m.Throttle {
-			send = false
-		} else if send {
-			m.durations[j.ID] = now
-		}
-		m.mu.Unlock()
-	}
+	send := !j.Muted && m.durationSendable(j.ID)
 	m.raise(ctx, a, send, jobLink(j))
 }
 

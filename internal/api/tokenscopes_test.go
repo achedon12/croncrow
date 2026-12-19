@@ -142,12 +142,13 @@ func TestAPITokenScopes(t *testing.T) {
 	if inc.Status != "acknowledged" || inc.AcknowledgedBy == nil || inc.AcknowledgedBy.Name != "admin@example.com (API token pager)" {
 		t.Fatalf("incident = %+v", inc)
 	}
-	var audit paged[store.AuditEntry]
+	var audit, notes paged[store.AuditEntry]
 	v.do("GET", "/api/audit?action=incident.", nil).json(t, &audit)
-	if len(audit.Items) != 2 {
-		t.Fatalf("audit = %+v", audit.Items)
+	v.do("GET", "/api/audit?action=note.", nil).json(t, &notes)
+	if len(audit.Items) != 1 || len(notes.Items) != 1 {
+		t.Fatalf("audit = %+v %+v", audit.Items, notes.Items)
 	}
-	for _, a := range audit.Items {
+	for _, a := range append(audit.Items, notes.Items...) {
 		if a.APIToken != "pager" || a.Actor != "admin@example.com" || a.UserID == nil {
 			t.Fatalf("audit entry = %+v", a)
 		}

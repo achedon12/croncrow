@@ -3,13 +3,16 @@ import {
   BellOff,
   CalendarCog,
   CalendarRange,
+  Copy,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
+  History,
   KeyRound,
   Link2,
   LayoutDashboard,
   ListChecks,
+  Network,
   RadioTower,
   ScrollText,
   Send,
@@ -21,6 +24,7 @@ import {
 } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
 import { GitHubMark } from '../ui/GitHubMark'
+import { GitLabMark } from '../ui/GitLabMark'
 
 export interface NavItem {
   to: string
@@ -43,6 +47,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/jobs', label: 'nav.jobs', icon: ListChecks, badge: 'jobs' },
       { to: '/hosts', label: 'nav.hosts', icon: Server, badge: 'hosts' },
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
+      { to: '/runs', label: 'nav.runs', icon: History },
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/chains', label: 'nav.chains', icon: Link2 },
@@ -57,6 +62,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
       { to: '/github', label: 'nav.github', icon: GitHubMark },
+      { to: '/gitlab', label: 'nav.gitlab', icon: GitLabMark },
       { to: '/agents', label: 'nav.agents', icon: KeyRound, teamAdmin: true },
       { to: '/teams', label: 'nav.teams', icon: Users },
       { to: '/storage', label: 'nav.storage', icon: HardDrive, adminOnly: true },
@@ -76,6 +82,12 @@ export function visibleItems(items: NavItem[], isAdmin: boolean, isTeamAdmin = f
 }
 
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
+
+/** Pages reached from another page rather than the sidebar, which the command palette offers too. */
+export const PALETTE_PAGES: NavItem[] = [
+  { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
+  { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
+]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */
 export const BOTTOM_ITEMS = ALL_NAV_ITEMS.slice(0, 4)

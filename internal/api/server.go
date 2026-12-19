@@ -21,6 +21,7 @@ import (
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/github"
+	"github.com/achedon12/croncrow/internal/gitlab"
 	"github.com/achedon12/croncrow/internal/monitor"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
@@ -62,6 +63,8 @@ type Server struct {
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account.
 	searchLimiter *bucketLimiter
+	// noteLimiter: notes written per account.
+	noteLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
 	// makes their requests, to importDefaultURL unless an admin gives
 	// another address.
@@ -94,12 +97,20 @@ type Server struct {
 	// gh polls the GitHub repositories; nil without CRONCROW_SECRET_KEY.
 	ghOnce sync.Once
 	gh     *github.Poller
+	// gl polls the GitLab projects; nil without CRONCROW_SECRET_KEY.
+	glOnce sync.Once
+	gl     *gitlab.Poller
 }
 
 // New returns a server.
 func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
+	}
+	// What inventories change in the jobs' definitions is notified by the
+	// monitor (to the channels that want it).
+	if st != nil && mon != nil && st.OnJobChanges == nil {
+		st.OnJobChanges = mon.OnJobChanges
 	}
 	return &Server{
 		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
@@ -122,6 +133,8 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		// Notes: 30 at once then 1 every 2 seconds per account.
+		noteLimiter: newBucketLimiter(0.5, 30, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
 		// per account.
 		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
@@ -212,6 +225,7 @@ func (s *Server) routes() []route {
 		{"GET /api/tag-owners", accessRead, s.listTagOwners},
 		{"PUT /api/tag-owners/{tag}", accessAdmin, s.putTagOwner},
 		{"GET /api/chains", accessRead, s.listChains},
+		{"GET /api/chains/graph", accessRead, s.chainGraph},
 		{"POST /api/chains", accessTeam, s.createChain},
 		{"PATCH /api/chains/{id}", accessTeam, s.updateChain},
 		{"DELETE /api/chains/{id}", accessTeam, s.deleteChain},
@@ -224,6 +238,7 @@ func (s *Server) routes() []route {
 		{"GET /api/hosts", accessRead, s.listHosts},
 		{"GET /api/hosts/{id}", accessRead, s.getHost},
 		{"GET /api/hosts/{id}/heatmap", accessRead, s.hostHeatmap},
+		{"GET /api/hosts/{id}/health", accessRead, s.hostHealth},
 		{"PATCH /api/hosts/{id}", accessTeam, s.patchHost},
 		{"DELETE /api/hosts/{id}", accessTeam, s.deleteHost},
 		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
@@ -239,9 +254,19 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/runbook", accessRead, s.getJobRunbook},
 		{"PUT /api/jobs/{id}/runbook", accessTeam, s.putJobRunbook},
 		{"GET /api/jobs/{id}/runbook/versions", accessRead, s.jobRunbookVersions},
+		{"GET /api/jobs/{id}/changes", accessRead, s.jobChanges},
+		{"GET /api/schedule-changes", accessRead, s.listScheduleChanges},
+		{"GET /api/duplicates", accessRead, s.listDuplicates},
+		{"POST /api/duplicates/{fingerprint}/intended", accessTeam, s.markDuplicateIntended},
+		{"DELETE /api/duplicates/{fingerprint}/intended", accessTeam, s.unmarkDuplicateIntended},
+		{"GET /api/runs", accessRead, s.listAllRuns},
 		{"GET /api/runs/{id}", accessUser, s.getRun},
 		{"GET /api/runs/{id}/live", accessUser, s.runLive},
 		{"GET /api/alerts", accessRead, s.listAlerts},
+		{"GET /api/views", accessUser, s.listViews},
+		{"POST /api/views", accessUser, s.createView},
+		{"PATCH /api/views/{id}", accessUser, s.updateView},
+		{"DELETE /api/views/{id}", accessUser, s.deleteView},
 		{"GET /api/channels", accessUser, s.listChannels},
 		{"POST /api/channels", accessAdmin, s.createChannel},
 		{"PUT /api/channels/{id}", accessAdmin, s.updateChannel},
@@ -280,12 +305,18 @@ func (s *Server) routes() []route {
 		{"POST /api/jobs/{id}/badge", accessTeam, s.enableBadge},
 		{"DELETE /api/jobs/{id}/badge", accessTeam, s.disableBadge},
 		{"POST /api/jobs/{id}/run", accessTeam, s.runNow},
+		{"POST /api/jobs/bulk", accessTeam, s.bulkJobs},
 
 		{"GET /api/incidents", accessRead, s.listIncidents},
 		{"GET /api/incidents/{id}", accessRead, s.getIncident},
 		{"POST /api/incidents/{id}/ack", accessTeam, s.ackIncident},
 		{"POST /api/incidents/{id}/resolve", accessTeam, s.resolveIncident},
+		{"GET /api/incidents/{id}/notes", accessRead, s.listIncidentNotes},
 		{"POST /api/incidents/{id}/notes", accessTeam, s.addIncidentNote},
+		{"GET /api/runs/{id}/notes", accessRead, s.listRunNotes},
+		{"POST /api/runs/{id}/notes", accessTeam, s.addRunNote},
+		{"PATCH /api/notes/{id}", accessTeam, s.patchNote},
+		{"DELETE /api/notes/{id}", accessTeam, s.deleteNote},
 		{"GET /api/escalations", accessUser, s.listEscalations},
 		{"POST /api/escalations", accessAdmin, s.createEscalation},
 		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},
@@ -324,6 +355,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/github/repos/{id}", accessTeam, s.patchGitHubRepo},
 		{"DELETE /api/github/repos/{id}", accessTeam, s.deleteGitHubRepo},
 		{"POST /api/github/repos/{id}/test", accessTeam, s.testGitHubRepo},
+		{"GET /api/gitlab/projects", accessRead, s.listGitLabProjects},
+		{"POST /api/gitlab/projects", accessTeam, s.createGitLabProject},
+		{"GET /api/gitlab/projects/{id}", accessRead, s.getGitLabProject},
+		{"PATCH /api/gitlab/projects/{id}", accessTeam, s.patchGitLabProject},
+		{"DELETE /api/gitlab/projects/{id}", accessTeam, s.deleteGitLabProject},
+		{"POST /api/gitlab/projects/{id}/test", accessTeam, s.testGitLabProject},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},

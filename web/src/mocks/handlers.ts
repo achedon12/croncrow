@@ -14,15 +14,24 @@ import { v05CliHandlers } from './v05cli'
 import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { githubHandlers } from './github'
+import { gitlabHandlers } from './gitlab'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
+import { anomalyAlertError } from './v08anomalies'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
 import { chainHandlers } from './v07chains'
+import { v08ChainGraphHandlers } from './v08chaingraph'
+import { v08ChangeHandlers } from './v08changes'
+import { v08DuplicateHandlers } from './v08duplicates'
+import { v08BulkHandlers } from './v08bulk'
+import { v08ViewHandlers } from './v08views'
+import { v08HealthHandlers } from './v08health'
+import { v08NoteHandlers } from './v08notes'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
-const SECRET_KEYS = ['secret', 'token', 'user_key']
+const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key']
 
 const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout', '/api/push/subscriptions'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
@@ -177,9 +186,21 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
-    // Before the hosts' own routes: SSH hosts join the host list and pages.
+    // Before the hosts' own routes: the health of the agents' hosts, then
+    // SSH hosts join the host list and pages.
+    ...v08HealthHandlers(db, authed),
     ...sshHostHandlers(db, authed, adminOnly),
     ...githubHandlers(db, authed, adminOnly),
+    ...gitlabHandlers(db, authed, adminOnly),
+    // Before the job's own route: it adds when its definition last changed.
+    ...v08ChangeHandlers(db, authed),
+    ...v08DuplicateHandlers(db, authed),
+    ...v08BulkHandlers(db, authed),
+    // Before the run's own route: the runs list.
+    ...v08ViewHandlers(db, authed),
+    // Before the incidents' own routes: their notes.
+    ...v08NoteHandlers(db, authed),
+    ...v08ChainGraphHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -428,7 +449,7 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
-        const usageError = usageLimitError(body)
+        const usageError = usageLimitError(body) ?? anomalyAlertError(body)
         if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
         if (invalid) return error(400, invalid)
@@ -793,7 +814,7 @@ export function createHandlers(db: MockDb) {
         const config = { ...body.config }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
-        if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
+        if (previous.config.url !== undefined && (!config.url || config.url.includes(MASK))) config.url = previous.config.url
         if (config.headers) config.headers = restoreHeaders(config.headers, previous.config.headers ?? '')
         const channel = { ...previous, ...body, ...routing, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel

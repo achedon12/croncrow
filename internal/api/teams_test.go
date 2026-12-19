@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/github/githubtest"
+	"github.com/achedon12/croncrow/internal/gitlab/gitlabtest"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -18,49 +19,59 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
-	"PATCH /api/teams/{id}":                     true,
-	"GET /api/teams/{id}/members":               true,
-	"PUT /api/teams/{id}/members":               true,
-	"DELETE /api/teams/{id}/members/{user}":     true,
-	"PATCH /api/hosts/{id}":                     true,
-	"DELETE /api/hosts/{id}":                    true,
-	"POST /api/hosts/{id}/agent-update":         true,
-	"PATCH /api/jobs/{id}":                      true,
-	"POST /api/jobs/{id}/full-tracking":         true,
-	"GET /api/enrollment-tokens":                true,
-	"POST /api/enrollment-tokens":               true,
-	"DELETE /api/enrollment-tokens/{id}":        true,
-	"POST /api/checks":                          true,
-	"PATCH /api/checks/{id}":                    true,
-	"DELETE /api/checks/{id}":                   true,
-	"POST /api/checks/{id}/rotate":              true,
-	"POST /api/silences":                        true,
-	"DELETE /api/silences/{id}":                 true,
-	"POST /api/jobs/{id}/badge":                 true,
-	"DELETE /api/jobs/{id}/badge":               true,
-	"POST /api/jobs/{id}/run":                   true,
-	"POST /api/incidents/{id}/ack":              true,
-	"POST /api/incidents/{id}/resolve":          true,
-	"POST /api/incidents/{id}/notes":            true,
-	"POST /api/status-pages":                    true,
-	"PUT /api/status-pages/{id}":                true,
-	"DELETE /api/status-pages/{id}":             true,
-	"POST /api/status-pages/{id}/rotate":        true,
-	"POST /api/ssh-hosts":                       true,
-	"PATCH /api/ssh-hosts/{id}":                 true,
-	"DELETE /api/ssh-hosts/{id}":                true,
-	"POST /api/ssh-hosts/{id}/confirm-host-key": true,
-	"POST /api/ssh-hosts/{id}/test":             true,
-	"POST /api/import/healthchecks":             true,
-	"POST /api/import/cronitor":                 true,
-	"POST /api/chains":                          true,
-	"PATCH /api/chains/{id}":                    true,
-	"DELETE /api/chains/{id}":                   true,
-	"POST /api/github/repos":                    true,
-	"PATCH /api/github/repos/{id}":              true,
-	"DELETE /api/github/repos/{id}":             true,
-	"POST /api/github/repos/{id}/test":          true,
-	"PUT /api/jobs/{id}/runbook":                true,
+	"POST /api/runs/{id}/notes":                     true,
+	"PATCH /api/notes/{id}":                         true,
+	"DELETE /api/notes/{id}":                        true,
+	"PATCH /api/teams/{id}":                         true,
+	"GET /api/teams/{id}/members":                   true,
+	"PUT /api/teams/{id}/members":                   true,
+	"DELETE /api/teams/{id}/members/{user}":         true,
+	"PATCH /api/hosts/{id}":                         true,
+	"DELETE /api/hosts/{id}":                        true,
+	"POST /api/hosts/{id}/agent-update":             true,
+	"PATCH /api/jobs/{id}":                          true,
+	"POST /api/jobs/{id}/full-tracking":             true,
+	"GET /api/enrollment-tokens":                    true,
+	"POST /api/enrollment-tokens":                   true,
+	"DELETE /api/enrollment-tokens/{id}":            true,
+	"POST /api/checks":                              true,
+	"PATCH /api/checks/{id}":                        true,
+	"DELETE /api/checks/{id}":                       true,
+	"POST /api/checks/{id}/rotate":                  true,
+	"POST /api/silences":                            true,
+	"DELETE /api/silences/{id}":                     true,
+	"POST /api/jobs/{id}/badge":                     true,
+	"DELETE /api/jobs/{id}/badge":                   true,
+	"POST /api/jobs/{id}/run":                       true,
+	"POST /api/incidents/{id}/ack":                  true,
+	"POST /api/incidents/{id}/resolve":              true,
+	"POST /api/incidents/{id}/notes":                true,
+	"POST /api/status-pages":                        true,
+	"PUT /api/status-pages/{id}":                    true,
+	"DELETE /api/status-pages/{id}":                 true,
+	"POST /api/status-pages/{id}/rotate":            true,
+	"POST /api/ssh-hosts":                           true,
+	"PATCH /api/ssh-hosts/{id}":                     true,
+	"DELETE /api/ssh-hosts/{id}":                    true,
+	"POST /api/ssh-hosts/{id}/confirm-host-key":     true,
+	"POST /api/ssh-hosts/{id}/test":                 true,
+	"POST /api/import/healthchecks":                 true,
+	"POST /api/import/cronitor":                     true,
+	"POST /api/chains":                              true,
+	"PATCH /api/chains/{id}":                        true,
+	"DELETE /api/chains/{id}":                       true,
+	"POST /api/github/repos":                        true,
+	"PATCH /api/github/repos/{id}":                  true,
+	"DELETE /api/github/repos/{id}":                 true,
+	"POST /api/github/repos/{id}/test":              true,
+	"PUT /api/jobs/{id}/runbook":                    true,
+	"POST /api/gitlab/projects":                     true,
+	"PATCH /api/gitlab/projects/{id}":               true,
+	"DELETE /api/gitlab/projects/{id}":              true,
+	"POST /api/gitlab/projects/{id}/test":           true,
+	"POST /api/duplicates/{fingerprint}/intended":   true,
+	"DELETE /api/duplicates/{fingerprint}/intended": true,
+	"POST /api/jobs/bulk":                           true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -82,19 +93,28 @@ type teamFixture struct {
 	n     int
 	// githubRepos: repositories made so far.
 	githubRepos int
+	// gitlab is the fake GitLab, gitlabProjects the projects made so far.
+	gitlab         *gitlabtest.Server
+	gitlabProjects int
+	// duplicate is the fingerprint of the job's duplicate group, once
+	// another host of team A runs it too.
+	duplicate string
 }
 
 func newTeamFixture(t *testing.T) *teamFixture {
 	t.Helper()
 	gh := githubtest.New(t, "acme", marker+"-repo", ghToken)
 	gh.SetWorkflows(githubtest.Workflow{ID: 11, Name: "Nightly " + marker, Path: ".github/workflows/nightly.yml", File: ghNightly})
+	gl := gitlabtest.New(t, "acme/"+marker+"-project", glToken)
+	gl.SetSchedules(gitlabtest.Schedule{ID: 11, Description: "Nightly " + marker, Ref: "main", Cron: "0 3 * * *"})
 	e := newEnvWith(t, func(c *Config) {
 		c.Notify.AllowLoopback = true
 		c.SecretKey = bytes.Repeat([]byte{42}, 32)
 		useFakeGitHub(c, gh)
+		useFakeGitLab(c, gl)
 	})
 	e.setup()
-	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}}
+	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}, gitlab: gl}
 	f.a = f.team("Ops " + marker)
 	f.b = f.team("Data")
 	for role, team := range map[string]int64{store.TeamViewer: f.a, store.TeamEditor: f.a, store.TeamAdmin: f.a, "outsider": f.b} {
@@ -191,6 +211,15 @@ func (f *teamFixture) newCheck() (int64, string) {
 }
 
 // newIncident opens an incident on a new check of team A.
+// newNote has c write a note on the run of team A.
+func (f *teamFixture) newNote(c *testEnv) int64 {
+	var n noteDTO
+	r := c.do("POST", "/api/runs/"+itoa(f.run)+"/notes", map[string]any{"body": "Note " + marker})
+	expect(f.t, r, 201)
+	r.json(f.t, &n)
+	return n.ID
+}
+
 func (f *teamFixture) newIncident() int64 {
 	id, url := f.newCheck()
 	expect(f.t, f.admin.pingReq("POST", url+"/fail", ""), 200)
@@ -237,6 +266,38 @@ func (f *teamFixture) newGitHubRepo() int64 {
 	}
 	f.githubRepos++
 	return f.created("/api/github/repos", map[string]any{"owner": "acme", "name": name, "token": ghToken, "team_id": f.a})
+}
+
+// newGitLabProject adds a project of team A (only the first,
+// acme/marker-project, exists on the fake GitLab).
+func (f *teamFixture) newGitLabProject() int64 {
+	path := "acme/" + marker + "-project"
+	if f.gitlabProjects > 0 {
+		path = "acme/" + f.unique()
+	}
+	f.gitlabProjects++
+	return f.created("/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": path, "token": glToken, "team_id": f.a})
+}
+
+// duplicateGroup makes a host of team A run the job of team A too, once,
+// and returns the fingerprint of their duplicate group.
+func (f *teamFixture) duplicateGroup() string {
+	if f.duplicate != "" {
+		return f.duplicate
+	}
+	key, _ := f.newHost()
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "k1", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 1, User: "root", Schedule: "0 3 * * *", Command: "/usr/bin/" + marker + "-backup", Trackable: true},
+	}}), 204)
+	var list struct {
+		Items []store.DuplicateGroup `json:"items"`
+	}
+	f.admin.do("GET", "/api/duplicates?include_intended=1&job="+itoa(f.job), nil).json(f.t, &list)
+	if len(list.Items) != 1 {
+		f.t.Fatalf("duplicates = %+v", list.Items)
+	}
+	f.duplicate = list.Items[0].Fingerprint
+	return f.duplicate
 }
 
 func (f *teamFixture) newMember() int64 {
@@ -342,6 +403,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/incidents/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/incidents/" + itoa(f.newIncident()) + "/notes", map[string]any{"text": "looking"}
 		}},
+		"POST /api/runs/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/runs/" + itoa(f.run) + "/notes", map[string]any{"body": "looking"}
+		}},
+		// Only its author changes a note (or a server administrator): a
+		// note of the team's editor. A team admin deletes any: a note of
+		// a server administrator.
+		"PATCH /api/notes/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/notes/" + itoa(f.newNote(f.as[store.TeamEditor])), map[string]any{"body": "edited"}
+		}},
+		"DELETE /api/notes/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/notes/" + itoa(f.newNote(f.admin)), nil
+		}},
 		"POST /api/status-pages": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/status-pages", map[string]any{"title": f.unique(), "team_id": f.a, "items": []map[string]any{{"kind": "tag", "tag": "web", "label": "Web"}}}
 		}},
@@ -388,6 +461,29 @@ func teamCases() map[string]teamCase {
 		}},
 		"POST /api/github/repos/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/github/repos/" + itoa(f.newGitHubRepo()) + "/test", nil
+		}},
+		"POST /api/gitlab/projects": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": "acme/" + f.unique(), "token": glToken, "team_id": f.a}
+		}},
+		"PATCH /api/gitlab/projects/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()), map[string]any{"interval_seconds": 600}
+		}},
+		"DELETE /api/gitlab/projects/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()), nil
+		}},
+		"POST /api/duplicates/{fingerprint}/intended": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/duplicates/" + f.duplicateGroup() + "/intended", map[string]any{"note": "one per site"}
+		}},
+		"DELETE /api/duplicates/{fingerprint}/intended": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			path := "/api/duplicates/" + f.duplicateGroup() + "/intended"
+			expect(f.t, f.admin.do("POST", path, map[string]any{}), 200)
+			return path, nil
+		}},
+		"POST /api/jobs/bulk": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/bulk", map[string]any{"job_ids": []int64{f.job}, "action": "add_tag", "tag": "bulk"}
+		}},
+		"POST /api/gitlab/projects/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()) + "/test", nil
 		}},
 	}
 }
@@ -449,6 +545,9 @@ func TestTeamReadIsolation(t *testing.T) {
 	// A repository of A whose workflow (named after the marker) is a job.
 	repo := f.newGitHubRepo()
 	f.admin.server.githubPoller().Poll(t.Context(), repo)
+	// A project of A whose schedule (named after the marker) is a job.
+	project := f.newGitLabProject()
+	f.admin.server.gitlabPoller().Poll(t.Context(), project)
 	inc := f.newIncident()
 	f.newSilence()
 	f.newPage()
@@ -463,7 +562,9 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/hosts/" + itoa(f.host), "/api/hosts/" + itoa(f.host) + "/heatmap", "/api/hosts/" + itoa(f.host) + "/agent-update",
 		"/api/jobs/" + itoa(f.job), "/api/jobs/" + itoa(f.job) + "/trends", "/api/jobs/" + itoa(f.job) + "/runs",
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
+		"/api/runs/" + itoa(f.run) + "/notes", "/api/incidents/" + itoa(inc) + "/notes",
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
+		"/api/gitlab/projects/" + itoa(project),
 		"/api/jobs?team=" + itoa(f.a),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
@@ -479,8 +580,8 @@ func TestTeamReadIsolation(t *testing.T) {
 	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
-		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
-		"/api/tag-runbooks",
+		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker,
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {

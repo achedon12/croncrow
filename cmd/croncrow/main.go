@@ -143,6 +143,11 @@ func run() error {
 		srv.RunGitHub(ctx)
 		close(githubDone)
 	}()
+	gitlabDone := make(chan struct{})
+	go func() {
+		srv.RunGitLab(ctx)
+		close(gitlabDone)
+	}()
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
 
@@ -169,9 +174,10 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
-	stop() // ends the SSH and GitHub polls
+	stop() // ends the SSH, GitHub and GitLab polls
 	<-sshDone
 	<-githubDone
+	<-gitlabDone
 	mon.Wait()
 	if exporterDone != nil {
 		stop()

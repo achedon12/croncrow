@@ -26,7 +26,8 @@ runs were missed, and their logs. It does not schedule anything itself.
   click. Output is re-emitted unchanged, so `MAILTO` and redirections keep working.
 - **Alerts.** Failure, missed run, host offline: email (SMTP) and webhooks
   (generic JSON, Discord, Slack, ntfy formats) and push services (Telegram,
-  Gotify, Matrix, Pushover).
+  Gotify, Matrix, Pushover) and, since 0.8, PagerDuty and Opsgenie, which
+  follow incidents.
 - **Light.** Server under ~50 MB RAM, agent under ~20 MB, one static binary each.
 
 ## Non-goals (v1)

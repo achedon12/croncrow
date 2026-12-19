@@ -55,6 +55,14 @@ type hostDTO struct {
 	SSH bool `json:"ssh"`
 	// TeamID: the team of the host and of its jobs.
 	TeamID int64 `json:"team_id"`
+	// HealthAt: the agent's latest health report (nil: none, an agent
+	// older than 0.8.0); Health is that report, on a single host.
+	HealthAt *time.Time `json:"health_at"`
+	Health   *healthDTO `json:"health,omitempty"`
+	// DiskAlertPercent: the disk alert threshold (nil: off);
+	// DiskAlerting: a file system is over it.
+	DiskAlertPercent *int `json:"disk_alert_percent"`
+	DiskAlerting     bool `json:"disk_alerting"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -134,6 +142,7 @@ func toHost(h *store.Host) hostDTO {
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
 		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH, TeamID: h.TeamID,
+		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting,
 	}
 }
 
@@ -164,6 +173,14 @@ type runDTO struct {
 	// ExternalURL: the run's page elsewhere (a workflow run on GitHub),
 	// left out when there is none.
 	ExternalURL string `json:"external_url,omitempty"`
+	// DurationAnomaly: "long" or "short" when the run took far more or
+	// far less than its job's usual (null: usual, or not compared), and
+	// ExpectedDurationMs that usual (the median it was compared with,
+	// null when it was not compared).
+	DurationAnomaly    *string `json:"duration_anomaly"`
+	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
+	// NoteCount: how many notes the run has.
+	NoteCount int `json:"note_count"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -180,7 +197,8 @@ func toRun(r *store.Run) runDTO {
 		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
-		ExternalURL: r.ExternalURL,
+		ExternalURL: r.ExternalURL, DurationAnomaly: r.DurationAnomaly, ExpectedDurationMs: r.ExpectedDurationMs,
+		NoteCount: r.NoteCount,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -229,6 +247,9 @@ type jobDTO struct {
 	Check               *checkDTO    `json:"check,omitempty"`
 	// GitHub: the repository and workflow of a GitHub job (job detail).
 	GitHub *githubInfo `json:"github,omitempty"`
+	// GitLab: the project and pipeline schedule of a GitLab job (job
+	// detail).
+	GitLab *gitlabInfo `json:"gitlab,omitempty"`
 	// BadgeURL: the public status badge, when it is on (sessions only).
 	BadgeURL            string  `json:"badge_url,omitempty"`
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
@@ -238,6 +259,9 @@ type jobDTO struct {
 	// may use (null: no limit).
 	MaxMemoryMB   *int `json:"max_memory_mb"`
 	MaxCPUSeconds *int `json:"max_cpu_seconds"`
+	// AnomalyAlert: which duration anomalies are alerted: "" (off),
+	// "long" or "both".
+	AnomalyAlert string `json:"anomaly_alert"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -264,6 +288,9 @@ type jobDTO struct {
 	OwnTeam bool  `json:"own_team"`
 	// Owner: who answers for the job, its own or a tag's (job detail).
 	Owner *store.Owner `json:"owner,omitempty"`
+	// ScheduleChangedAt: when the job's definition last changed (job
+	// detail only; left out when it never did).
+	ScheduleChangedAt *time.Time `json:"schedule_changed_at,omitempty"`
 }
 
 // incidentRef points to an incident.
@@ -354,7 +381,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.MaxRuntimeMinutes = &m
 	}
 	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
-	d.MaxMemoryMB, d.MaxCPUSeconds = j.MaxMemoryMB, j.MaxCPUSeconds
+	d.MaxMemoryMB, d.MaxCPUSeconds, d.AnomalyAlert = j.MaxMemoryMB, j.MaxCPUSeconds, j.AnomalyAlert
 	n := 1
 	if withNext {
 		n = 5
@@ -390,6 +417,9 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	if j.IsGitHub() && withNext {
 		d.GitHub = s.githubJobInfo(ctx, j)
 	}
+	if j.IsGitLab() && withNext {
+		d.GitLab = s.gitlabJobInfo(ctx, j)
+	}
 	if sessionFrom(ctx) != nil {
 		d.BadgeURL = s.badgeURL(r, j)
 	}
@@ -405,7 +435,7 @@ const overlapMinRuns = 5
 // the job's usual duration, 0 when unknown.
 func scheduleWarnings(j *store.Job, median time.Duration) []cronexpr.Warning {
 	out := []cronexpr.Warning{}
-	if j.Type != protocol.JobCron && !j.IsGitHub() && !(j.IsPush() && j.PeriodSeconds == nil) {
+	if j.Type != protocol.JobCron && !j.IsCI() && !(j.IsPush() && j.PeriodSeconds == nil) {
 		return out
 	}
 	return append(out, cronexpr.Lint(j.Schedule, cronexpr.LintOptions{Location: j.Zone(), Median: median})...)
@@ -428,6 +458,8 @@ type alertDTO struct {
 	Push bool `json:"push"`
 	// GitHub: the alert is about a GitHub workflow (its host is GitHub).
 	GitHub bool `json:"github,omitempty"`
+	// GitLab: the alert is about a GitLab pipeline schedule.
+	GitLab bool `json:"gitlab,omitempty"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
@@ -572,6 +604,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.toHost(r, h)
+	if latest, at, err := s.Store.LatestHostHealth(r.Context(), h.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if latest != nil {
+		d.Health = toHealth(latest, *at)
+	}
 	d.Jobs = make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
 		d.Jobs = append(d.Jobs, s.toJob(r, &jobs[i], false))
@@ -633,6 +671,22 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 		}
 		auditDetail(r, "tags: %s", strings.Join(tags, ", "))
 	}
+	if raw, ok := body["disk_alert_percent"]; ok {
+		p, valid := readDiskAlert(raw)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "disk_alert_percent must be a whole percentage from 1 to 99, or null")
+			return
+		}
+		if err := s.Store.SetHostDiskAlert(r.Context(), id, p); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if p == nil {
+			auditDetail(r, "disk alert: off")
+		} else {
+			auditDetail(r, "disk alert: %d%%", *p)
+		}
+	}
 	if newTeam != nil && *newTeam != cur.TeamID {
 		if err := s.Store.SetHostTeam(r.Context(), id, *newTeam); err != nil {
 			s.notFoundOr(w, r, err, "team not found")
@@ -687,7 +741,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true, store.JobGitHub: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -752,6 +806,10 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	if !owner.IsZero() && s.ownerVisible(r, owner) {
 		d.Owner = &owner
 	}
+	if d.ScheduleChangedAt, err = s.Store.LastJobChange(r.Context(), j.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -807,7 +865,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "success must contain: %s", orNone(success))
 		auditDetail(r, "failure if contains: %s", orNone(failure))
 	}
-	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "muted"} {
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "muted"} {
 		if raw, ok := body[k]; ok && len(raw) <= 32 {
 			auditDetail(r, "%s: %s", k, raw)
 		}
@@ -866,6 +924,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			v = &n
 		}
 		if err := l.set(r.Context(), j.ID, v); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["anomaly_alert"]; ok {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil || !store.ValidAnomalyAlert(v) {
+			writeError(w, http.StatusBadRequest, `anomaly_alert must be "" (off), "long" or "both"`)
+			return
+		}
+		if err := s.Store.SetJobAnomalyAlert(r.Context(), j.ID, v); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -1037,7 +1106,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, IncidentID: a.IncidentID,
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, IncidentID: a.IncidentID,
 			TeamID: a.TeamID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)

@@ -86,6 +86,9 @@ type Job struct {
 	// (seconds) a run may use (nil: no limit).
 	MaxMemoryMB   *int `json:"-"`
 	MaxCPUSeconds *int `json:"-"`
+	// AnomalyAlert (0.8.0): which duration anomalies of its runs are
+	// alerted (AnomalyAlert*: off, long only, long and short).
+	AnomalyAlert string `json:"-"`
 	// Tags: the job's own, and its host's (which apply to it too).
 	Tags     []string `json:"-"`
 	HostTags []string `json:"-"`
@@ -179,7 +182,7 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
 	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
-	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds`
+	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds, j.anomaly_alert`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
@@ -193,7 +196,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
 		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
-		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU); err != nil {
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -214,7 +217,8 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 }
 
 // SyncInventory upserts the jobs of a host and marks the ones that
-// disappeared as removed.
+// disappeared as removed. What changed in their definitions is recorded
+// (see recordChanges).
 func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol.Job) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -222,6 +226,10 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
+	before, err := snapshotJobs(ctx, tx, `host_id = ?`, hostID)
+	if err != nil {
+		return err
+	}
 	keys := make([]any, 0, len(jobs)+1)
 	keys = append(keys, hostID)
 	for _, j := range jobs {
@@ -257,7 +265,19 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	after, err := snapshotJobs(ctx, tx, `host_id = ?`, hostID)
+	if err != nil {
+		return err
+	}
+	changes, err := recordChanges(ctx, tx, hostID, before, after, now)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyChanges(ctx, hostID, changes)
+	return nil
 }
 
 // JobFilter selects jobs.

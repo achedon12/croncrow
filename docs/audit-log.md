@@ -20,10 +20,22 @@ What is recorded, when it succeeds:
 - enrollment tokens and API tokens, push checks (and their new URLs),
   silences;
 - server settings, anonymous statistics;
-- incidents acknowledged (in the interface or with a notification's link),
-  resolved or annotated, escalation rules;
+- incidents acknowledged (in the interface or with a notification's link)
+  or resolved, escalation rules;
+- [notes](./incidents.md#notes) on runs and incidents written, changed or
+  deleted (`note.create`, `note.update`, `note.delete`, with what the note is
+  about and its length, never its text; `incident.note` until 0.7);
 - retention rules and manual cleanups, backups made, downloaded or deleted,
   status pages;
+- [bulk actions](./teams.md#bulk-actions) on the jobs list: one entry per
+  job changed (`job.update` or `silence.create`, marked `bulk action`), never
+  one for the whole selection;
+- [duplicates](./duplicates.md) marked as intended or listed again
+  (`duplicate.intended`, `duplicate.unintended`, with the command, the
+  hosts and the note);
+- [saved views](./saved-views.md) saved, changed or deleted (`view.create`,
+  `view.update`, `view.delete`, with the list, the filters and whom the view
+  is shared with);
 - [runbooks](./runbooks.md) of jobs and tags saved or deleted
   (`runbook.update`, `runbook.delete`, with the version and its size); the
   entry links to the runbook, whose history holds that version.

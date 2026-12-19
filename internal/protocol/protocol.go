@@ -106,6 +106,57 @@ type HeartbeatRequest struct {
 	// Update (0.5.0) is the progress of the latest self-update, until the
 	// server has been told how it ended.
 	Update *UpdateStatus `json:"update,omitempty"`
+	// Health (0.8.0) is the host's disk space, memory and load, as far as
+	// the platform reports them. Older servers ignore it; older agents
+	// never send it.
+	Health *HostHealth `json:"health,omitempty"`
+}
+
+// Limits of a health report: the agent sends at most MaxHealthDisks
+// file systems, and mount points of at most MaxMountPath bytes.
+const (
+	MaxHealthDisks = 32
+	MaxMountPath   = 256
+)
+
+// HostHealth is what the agent measures of its host at a heartbeat. Each
+// field is left out when the platform does not report it.
+type HostHealth struct {
+	// Disks: the space of the host's real file systems (not tmpfs, proc,
+	// overlay and other virtual ones).
+	Disks []DiskUsage `json:"disks,omitempty"`
+	// Memory: physical memory, and what is available to start new
+	// programs without swapping (MemAvailable on Linux).
+	MemoryTotalBytes     *int64 `json:"memory_total_bytes,omitempty"`
+	MemoryAvailableBytes *int64 `json:"memory_available_bytes,omitempty"`
+	SwapTotalBytes       *int64 `json:"swap_total_bytes,omitempty"`
+	SwapFreeBytes        *int64 `json:"swap_free_bytes,omitempty"`
+	// Load1, Load5 and Load15: the load averages over 1, 5 and 15
+	// minutes; CPUs: the number of logical CPUs, to read them against.
+	Load1  *float64 `json:"load1,omitempty"`
+	Load5  *float64 `json:"load5,omitempty"`
+	Load15 *float64 `json:"load15,omitempty"`
+	CPUs   int      `json:"cpus,omitempty"`
+}
+
+// DiskUsage is the space of one mounted file system, as df shows it: used
+// and available do not add up to the total when blocks are reserved for
+// root.
+type DiskUsage struct {
+	Mount          string `json:"mount"`
+	FSType         string `json:"fs_type,omitempty"`
+	TotalBytes     int64  `json:"total_bytes"`
+	UsedBytes      int64  `json:"used_bytes"`
+	AvailableBytes int64  `json:"available_bytes"`
+}
+
+// UsedPercent is the share of the space a user can have that is used, as
+// df computes it (0 for an empty file system).
+func (d DiskUsage) UsedPercent() float64 {
+	if d.UsedBytes+d.AvailableBytes <= 0 {
+		return 0
+	}
+	return float64(d.UsedBytes) * 100 / float64(d.UsedBytes+d.AvailableBytes)
 }
 
 // UpdateStatus is where a self-update stands.

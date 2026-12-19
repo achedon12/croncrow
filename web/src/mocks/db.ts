@@ -3,6 +3,7 @@
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type { MockSshHost } from './sshHosts'
 import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
+import { gitlabJobs, gitlabRuns, type MockGitLabProject } from './gitlab'
 import type {
   Alert,
   AuditEntry,
@@ -26,6 +27,7 @@ import type {
   TagCount,
   User,
   NotifyPrefsInput,
+  AnomalyAlert,
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
@@ -59,6 +61,7 @@ import {
 import { lintSchedule } from './lint'
 import { initialTwoFactor, type MockTwoFactor } from './v05'
 import { withUsage } from './v07live'
+import { withDurationAnomalies } from './v08anomalies'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -75,6 +78,9 @@ import {
 import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
 import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
+import type { MockDuplicateIntent } from './v08duplicates'
+import type { MockSavedView } from './v08views'
+import type { MockNote } from './v08notes'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -105,6 +111,7 @@ interface JobPatch {
   slow_factor?: number | null
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  anomaly_alert?: AnomalyAlert
   badge_id?: string | null
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -165,8 +172,16 @@ export interface MockState {
   sshHosts?: MockSshHost[]
   /** GitHub repositories (mocks/github.ts); seeded on first use. */
   githubRepos?: MockGitHubRepo[]
+  /** GitLab projects (mocks/gitlab.ts); seeded on first use. */
+  gitlabProjects?: MockGitLabProject[]
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
+  /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
+  /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
+  savedViews?: MockSavedView[]
+  /** Notes on runs and incidents (0.8.0), made from the fixtures' incident notes on first use. */
+  notes?: MockNote[]
+  duplicateIntents?: Record<string, MockDuplicateIntent>
 }
 
 function randomToken(length: number) {
@@ -308,8 +323,10 @@ export class MockDb {
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
     for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
+    for (const [jobId, runs] of gitlabRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
+    withDurationAnomalies(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
     const built = buildIncidents(this.alerts, this.jobs())
     this.baseIncidents = built.incidents
@@ -491,6 +508,7 @@ export class MockDb {
       max_runtime_minutes: patch.max_runtime_minutes ?? null,
       max_memory_mb: patch.max_memory_mb ?? null,
       max_cpu_seconds: patch.max_cpu_seconds ?? null,
+      anomaly_alert: patch.anomaly_alert ?? '',
       slow_factor: slowDefault ? (this.state.settings.slow_factor ?? 0) : patch.slow_factor!,
       slow_factor_is_default: slowDefault,
       overrunning: false,
@@ -615,7 +633,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now())]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {

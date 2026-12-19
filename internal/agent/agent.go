@@ -172,6 +172,11 @@ func (a *Agent) Cycle(ctx context.Context) {
 
 	changed := false
 	req := protocol.HeartbeatRequest{Host: host, SpoolSize: a.Outbox.Len()}
+	if a.Host == nil {
+		// The machine's own health; in cluster mode the host is the
+		// cluster, which has none to report.
+		req.Health = Health()
+	}
 	if a.Updater != nil {
 		req.Update = a.Updater.Status()
 	}

@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Link2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, Link2, List, Network, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { useChains } from '../../lib/queries'
@@ -20,6 +20,8 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { useToast } from '../../components/ui/toast-context'
 import { ChainStateBadge } from '../../components/chains/ChainStateBadge'
 import { ChainDialog } from '../../components/chains/ChainDialog'
+import { ChainGraphView } from '../../components/chains/ChainGraphView'
+import { Segmented } from '../../components/ui/Form'
 
 function End({ job, run, label }: { job: ChainJob; run: ChainRun | null; label: string }) {
   const { t } = useI18n()
@@ -53,6 +55,18 @@ export function ChainsPage() {
   const session = useSession().data
   const canAdd = useCanAny('editor')
   const canEdit = (c: Chain) => session?.role === 'admin' || atLeast(teamRoleIn(session, c.team_id), 'editor')
+  const [params, setParams] = useSearchParams()
+  const view = params.get('view') === 'graph' ? 'graph' : 'list'
+  const setView = (v: 'list' | 'graph') =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (v === 'graph') next.set('view', 'graph')
+        else next.delete('view')
+        return next
+      },
+      { replace: true },
+    )
   const [editing, setEditing] = useState<{ chain?: Chain; key: number } | null>(null)
   const [deleting, setDeleting] = useState<Chain | null>(null)
   const remove = useMutation({
@@ -75,9 +89,26 @@ export function ChainsPage() {
       <PageHeader
         title={t('chains.title')}
         lead={list.length ? `${tn('chains.count', list.length)}${broken ? ` · ${tn('chains.brokenCount', broken)}` : ''}` : t('chains.lead')}
-        actions={list.length ? add : undefined}
+        actions={
+          list.length ? (
+            <>
+              <Segmented
+                label={t('chains.viewLabel')}
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'list', label: t('chains.viewList'), icon: List },
+                  { value: 'graph', label: t('chains.viewGraph'), icon: Network },
+                ]}
+              />
+              {add}
+            </>
+          ) : undefined
+        }
       />
-      {chains.isPending ? (
+      {view === 'graph' && list.length ? (
+        <ChainGraphView />
+      ) : chains.isPending ? (
         <Card>
           <LoadingRegion label={t('common.loading')}>
             <SkeletonRows rows={3} />

@@ -211,6 +211,9 @@ export const JOBS: JobSeed[] = [
   { id: 31, host_id: 6, label: 'docker system prune', type: 'cron', source: '/etc/cron.d/docker-prune', line: 2, user: 'root', schedule: '0 3 * * 0', command: 'docker system prune --force --filter until=168h', every: 7 * DAY / MIN, at: { h: 3, m: 0, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
   ...WINDOWS_JOBS,
   ...BSD_JOBS,
+  // docker-1: the shop's scheduler, still in the crontab it was copied
+  // with when the shop moved off web-1 (the duplicates page finds it).
+  { id: 40, host_id: 6, label: 'artisan schedule:run', type: 'cron', source: '/etc/cron.d/shop', line: 1, user: 'www-data', schedule: '*/5 * * * *', command: 'cd /var/www/shop  && php artisan schedule:run >> /dev/null 2>&1', every: 5, offset: 2, status: 'unknown', runSource: 'cron-log', output: 'none' },
 ]
 
 /** Small deterministic PRNG so the demo looks the same on every load. */
@@ -576,6 +579,9 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     recovered: (subject) => `${subject} recovered`,
     duration: (subject) => `${subject} is running long`,
     chain: (subject) => `${subject} didn't follow the job before it`,
+    schedule_changed: (subject) => `Schedule of ${subject} changed`,
+    disk_space: (subject) => `Disk space low on ${subject}`,
+    duration_anomaly: (subject) => `${subject} took much longer than usual`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,

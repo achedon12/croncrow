@@ -2,9 +2,11 @@ import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, ReportFilters, Run, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
+/** Rows of the runs list. */
+export const RUN_LIST_PER_PAGE = 50
 /** Runs shown as ticks on a job row. */
 export const STRIP_RUNS = 20
 /** Runs plotted on a job's page. */
@@ -26,10 +28,14 @@ export const keys = {
   jobs: (filters: JobFilters) => ['jobs', 'list', filters] as const,
   job: (id: number) => ['jobs', id] as const,
   jobRuns: (id: number, page: number) => ['jobs', id, 'runs', page] as const,
+  jobChanges: (id: number, page: number) => ['jobs', id, 'changes', page] as const,
   recentRuns: (id: number, count: number) => ['jobs', id, 'recent', count] as const,
   dayRuns: (id: number) => ['jobs', id, 'day'] as const,
   allJobs: ['jobs', 'all'] as const,
   run: (id: number) => ['runs', id] as const,
+  notes: (target: NoteTarget, id: number) => ['notes', target, id] as const,
+  runList: (filters: RunFilters) => ['runs', 'list', filters] as const,
+  views: ['views'] as const,
   alerts: (page: number) => ['alerts', page] as const,
   channels: ['channels'] as const,
   tokens: ['enrollment-tokens'] as const,
@@ -45,6 +51,7 @@ export const keys = {
   teamMembers: (id: number) => ['teams', id, 'members'] as const,
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
+  duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
   jobChains: (id: number) => ['chains', id] as const,
   jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
   tagRunbooks: ['runbooks', 'tags'] as const,
@@ -104,12 +111,37 @@ export const useJobRuns = (id: number, page: number) =>
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   })
+export const CHANGES_PER_PAGE = 20
+export const useJobChanges = (id: number, page: number, enabled = true) =>
+  useQuery({
+    queryKey: keys.jobChanges(id, page),
+    queryFn: () => api.jobChanges(id, page, CHANGES_PER_PAGE),
+    placeholderData: keepPreviousData,
+    enabled,
+  })
 export const useRun = (id: number | null) =>
   useQuery({
     queryKey: keys.run(id ?? 0),
     queryFn: () => api.run(id!),
     enabled: id !== null,
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 5_000 : false),
+  })
+/** The runs list, across the jobs the caller sees. */
+export const useRunList = (filters: RunFilters) =>
+  useQuery({
+    queryKey: keys.runList(filters),
+    queryFn: () => api.runs(filters, RUN_LIST_PER_PAGE),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  })
+/** The caller's saved views and those shared with their teams (all kinds, filtered here). */
+export const useSavedViews = (kind?: SavedViewKind, enabled = true) =>
+  useQuery({
+    queryKey: keys.views,
+    queryFn: () => api.views(),
+    select: (views) => (kind ? views.filter((view) => view.kind === kind) : views),
+    staleTime: 30_000,
+    enabled,
   })
 export const useAlerts = (page: number) =>
   useQuery({
@@ -140,6 +172,16 @@ export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKe
 export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
 export const useJobRunbooks = (id: number, enabled = true) => useQuery({ queryKey: keys.jobRunbooks(id), queryFn: () => api.jobRunbooks(id), enabled })
 export const useTagRunbooks = () => useQuery({ queryKey: keys.tagRunbooks, queryFn: api.tagRunbooks })
+/** The duplicate groups the caller sees (with those marked as intended), or the one of a job. */
+export const useDuplicates = (intended = false, job = 0, enabled = true) =>
+  useQuery({
+    queryKey: keys.duplicates(intended, job),
+    queryFn: () => api.duplicates({ ...(intended ? { include_intended: 1 as const } : {}), ...(job ? { job } : {}) }),
+    refetchInterval: 5 * 60_000,
+    enabled,
+  })
+export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], queryFn: () => api.chainGraph(), refetchInterval: 60_000 })
+
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */

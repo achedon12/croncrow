@@ -30,6 +30,8 @@ import { hostTagsOf } from '../../lib/tags'
 import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
+import { ChangedHint } from './ChangedHint'
+import { DuplicateHint } from './DuplicateHint'
 import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
 import { LiveOutputPanel } from './LiveOutput'
@@ -45,6 +47,7 @@ import { RunbookPanel } from './RunbookPanel'
 import { ChainPanel } from '../../components/chains/ChainPanel'
 import { isPush } from '../../lib/checks'
 import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
+import { GitLabSchedulePanel } from '../gitlab/GitLabSchedulePanel'
 
 function sourceLocation(job: JobDetail) {
   return job.line ? `${job.source}:${job.line}` : job.source
@@ -313,6 +316,7 @@ export function JobDetailPage() {
   const { icon: StatusIcon, tone } = JOB_STATUS[data.status]
   const push = isPush(data)
   const github = data.type === 'github'
+  const gitlab = data.type === 'gitlab'
 
   return (
     <>
@@ -351,11 +355,13 @@ export function JobDetailPage() {
               ) : null
             ) : (
               <span className="text-13 text-fg-3" translate="no">
-                <Link to={github ? '/github' : `/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
+                <Link to={github ? '/github' : gitlab ? '/gitlab' : `/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
                   {data.hostname}
                 </Link>
               </span>
             )}
+            {data.schedule_changed_at ? <ChangedHint at={data.schedule_changed_at} /> : null}
+            <DuplicateHint job={data} />
             {data.next_run_at ? (
               <span className="inline-flex items-center gap-1.5 text-13 text-fg-3">
                 <CalendarClock className="size-3.5" aria-hidden="true" />
@@ -372,7 +378,7 @@ export function JobDetailPage() {
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
         {data.suspended ? (
-          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : 'job.suspendedNote')}</Callout>
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : data.type === 'gitlab' ? 'gitlab.inactiveNote' : 'job.suspendedNote')}</Callout>
         ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
@@ -398,7 +404,7 @@ export function JobDetailPage() {
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            {push ? isAdmin ? <PingPanel job={data} /> : null : github ? <GitHubWorkflowPanel job={data} /> : <CommandPanel job={data} />}
+            {push ? isAdmin ? <PingPanel job={data} /> : null : github ? <GitHubWorkflowPanel job={data} /> : gitlab ? <GitLabSchedulePanel job={data} /> : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
@@ -415,7 +421,7 @@ export function JobDetailPage() {
         {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            {push || github ? null : <TrackingCard job={data} host={host} />}
+            {push || github || gitlab ? null : <TrackingCard job={data} host={host} />}
             <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}-${data.max_memory_mb ?? 0}-${data.max_cpu_seconds ?? 0}`} job={data} />
             <BadgePanel job={data} />
             <AssertionsCard key={`${data.id}-${data.output_success_pattern ?? ''}-${data.output_failure_pattern ?? ''}`} job={data} editable />

@@ -170,21 +170,80 @@ func (m *Monitor) escalate(ctx context.Context, inc *store.Incident, j *store.Jo
 		msg.Text += "\nIncident: " + msg.IncidentURL
 	}
 	m.withRunbook(ctx, &msg, j.ID)
+	m.noteServiceAlert(ctx, target, msg)
 	msg = m.withAckLink(ctx, msg, target)
 	hostID := inc.HostID
-	d := delivery{channel: *target, msg: msg, hostID: &hostID}
-	if m.Sync {
-		m.deliver(d)
-	} else {
-		m.startWorkers()
-		m.wg.Add(1)
-		if !m.queue.push(d) {
-			m.wg.Done()
-			m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", target.Name)
-		}
+	if !m.enqueue(delivery{channel: *target, msg: msg, hostID: &hostID}) {
+		m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", target.Name)
 	}
 	if err := m.Store.AddIncidentEvent(ctx, store.IncidentEvent{IncidentID: inc.ID, At: now, Kind: store.EventEscalated, Text: target.Name + " (" + r.Name + ")"}); err != nil {
 		m.log().Error("incident timeline", "err", err)
 	}
 	m.log().Info("incident escalated", "incident", inc.ID, "rule", r.ID, "channel", target.Name)
+}
+
+// enqueue delivers d, at once when Sync is set, else through the queue;
+// false when the queue had no room for it.
+func (m *Monitor) enqueue(d delivery) bool {
+	if m.Sync {
+		m.deliver(d)
+		return true
+	}
+	m.startWorkers()
+	m.wg.Add(1)
+	if !m.queue.push(d) {
+		m.wg.Done()
+		return false
+	}
+	return true
+}
+
+// noteServiceAlert remembers that an incident service channel is about to
+// open the alert of an incident, so that it gets the resolution. It is
+// noted before the delivery: a resolution can only follow it, and one for
+// an alert that failed to open is harmless.
+func (m *Monitor) noteServiceAlert(ctx context.Context, c *store.Channel, msg notify.Message) {
+	if c.ID == 0 || !notify.IncidentService(c.Type) || msg.IncidentID == 0 {
+		return
+	}
+	if action, _ := notify.IncidentAction(msg); action != notify.ActionTrigger {
+		return
+	}
+	if err := m.Store.AddIncidentServiceAlert(ctx, msg.IncidentID, c.ID, m.now().UTC()); err != nil {
+		m.log().Error("incident service alert not recorded", "incident", msg.IncidentID, "channel", c.ID, "err", err)
+	}
+}
+
+// IncidentClosed resolves the alerts PagerDuty and Opsgenie channels
+// opened for an incident that closed: the job recovered, or someone
+// resolved it. Every channel that opened one gets the resolution, whatever
+// its filters and silences say now, unless it was disabled.
+func (m *Monitor) IncidentClosed(ctx context.Context, incidentID int64) {
+	ids, err := m.Store.TakeIncidentServiceAlerts(ctx, incidentID)
+	if err != nil {
+		m.log().Error("incident service alerts", "incident", incidentID, "err", err)
+		return
+	}
+	if len(ids) == 0 {
+		return
+	}
+	inc, err := m.Store.IncidentByID(ctx, incidentID)
+	if err != nil {
+		m.log().Error("incident", "incident", incidentID, "err", err)
+		return
+	}
+	msg := notify.Message{
+		Type: store.AlertRecovered, Title: "Resolved: " + inc.Title, Text: inc.Title + " is resolved.", Hostname: inc.Hostname,
+		Time: m.now().UTC(), IncidentID: inc.ID, Resolve: true, Link: fmt.Sprintf("/incidents/%d", inc.ID),
+	}
+	hostID := inc.HostID
+	for _, id := range ids {
+		c, err := m.Store.ChannelByID(ctx, id)
+		if err != nil || !c.Enabled {
+			continue
+		}
+		if !m.enqueue(delivery{channel: *c, msg: msg, hostID: &hostID}) {
+			m.log().Warn("notification queue full: incident resolution dropped", "incident", inc.ID, "channel", c.Name)
+		}
+	}
 }

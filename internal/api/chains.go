@@ -81,6 +81,64 @@ func (s *Server) listChains(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// chainGraphEdge is a chain in the graph: its two jobs by id.
+type chainGraphEdge struct {
+	ID            int64           `json:"id"`
+	Upstream      int64           `json:"upstream"`
+	Downstream    int64           `json:"downstream"`
+	WindowMinutes int             `json:"window_minutes"`
+	State         string          `json:"state"`
+	TeamID        int64           `json:"team_id"`
+	UpstreamRun   *store.ChainRun `json:"upstream_run"`
+	DownstreamRun *store.ChainRun `json:"downstream_run"`
+}
+
+type chainGraph struct {
+	Nodes []store.ChainGraphJob `json:"nodes"`
+	Edges []chainGraphEdge      `json:"edges"`
+}
+
+// chainGraph returns every chain the caller sees (both jobs, as
+// listChains) as a graph: the jobs once each, with the status of their
+// latest run, and the chains between them. A chain with a job of a team
+// the caller doesn't see is left out, its jobs too unless another chain
+// shows them. ?team= keeps the chains whose two jobs are in one team.
+// There are at most MaxChains chains, so 2 × MaxChains jobs.
+func (s *Server) chainGraph(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Store.Chains(r.Context(), sc, 0)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	g := chainGraph{Nodes: []store.ChainGraphJob{}, Edges: []chainGraphEdge{}}
+	seen := map[int64]bool{}
+	var ids []int64
+	for i := range list {
+		c := &list[i]
+		if err := s.withChainState(r, c); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		g.Edges = append(g.Edges, chainGraphEdge{ID: c.ID, Upstream: c.Upstream.ID, Downstream: c.Downstream.ID,
+			WindowMinutes: c.WindowMinutes, State: c.State, TeamID: c.TeamID, UpstreamRun: c.UpstreamRun, DownstreamRun: c.DownstreamRun})
+		for _, id := range []int64{c.Upstream.ID, c.Downstream.ID} {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	if g.Nodes, err = s.Store.ChainGraphJobs(r.Context(), ids); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
+}
+
 type chainBody struct {
 	Upstream          int64 `json:"upstream_job_id"`
 	Downstream        int64 `json:"downstream_job_id"`

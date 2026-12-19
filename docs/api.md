@@ -239,6 +239,7 @@ Job B (downstream) must start within `window_minutes` after job A
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/chains?job=` | | `[Chain]`, those whose two jobs the caller sees; `?job=` keeps the chains of that job (either end) |
+| GET | `/api/chains/graph?team=` | | `{"nodes":[ChainGraphJob],"edges":[ChainGraphEdge]}`: the same chains as a graph (since 0.8.0). A node is a job, once, with `id`, `label`, `hostname`, `host_id`, `team_id`, `type`, `status` (from its latest run: `ok`, `failing`, `missed`, `running`, `unknown`), `last_run_at` and `removed`; an edge is a chain, with `id`, `upstream` and `downstream` (job ids), `window_minutes`, `state`, `team_id`, `upstream_run` and `downstream_run`. A chain with a job the caller doesn't see is left out, with that job. `?team=` keeps the chains whose two jobs are in that team (`404` for a team the caller doesn't see). At most 500 chains, so 1000 jobs |
 | POST | `/api/chains` | `{"upstream_job_id","downstream_job_id","window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `201` `Chain`; editors of B's team; `404` when the caller doesn't see A or B; `409` for a chain that exists already, would loop, or past 500 chains |
 | PATCH | `/api/chains/{id}` | `{"window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `Chain`; editors of B's team; the jobs can't change (`400`) |
 | DELETE | `/api/chains/{id}` | | `204`; editors of B's team |
@@ -305,7 +306,8 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
-| PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent"}` → `Host` (admins) |
+| GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
 | POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
@@ -320,6 +322,47 @@ reruns the installer on the host to upgrade it (the PowerShell one for a
 Windows host, whose `os` starts with `Windows`). `tags` lists the host's
 [tags](#tags), which all its jobs carry too. `ssh` is `true` for a host the
 server polls over SSH (see [SSH hosts](#ssh-hosts)).
+Since 0.8.0, `health_at` is the time of the agent's latest health report
+(`null`: none, an agent older than 0.8.0), `disk_alert_percent` the host's
+disk alert threshold (`null`: off) and `disk_alerting` whether a file system
+is over it; `GET /api/hosts/{id}` also has the latest report as `health`
+(left out when there is none).
+
+#### Host health
+
+Agents 0.8.0 and later report their host's disk space, memory and load with
+every heartbeat ([host health](./host-health.md)).
+`GET /api/hosts/{id}/health?range=24h|7d|30d` (24h by default; 400 for
+anything else) answers:
+
+```json
+{
+  "range": "24h",
+  "latest": {
+    "at": "2026-12-19T10:00:00Z",
+    "disks": [{"mount": "/", "fs_type": "ext4", "total_bytes": 42949672960,
+               "used_bytes": 19756849561, "available_bytes": 21045339750, "used_percent": 48.4}],
+    "memory_total_bytes": 4294967296, "memory_available_bytes": 1717986918, "memory_percent": 60,
+    "swap_total_bytes": 2147483648, "swap_free_bytes": 2040109465, "swap_percent": 5,
+    "load1": 0.42, "load5": 0.38, "load15": 0.31, "cpus": 2
+  },
+  "samples": [{"at": "2026-12-18T10:05:00Z", "disks": {"/": 48.1},
+               "memory_percent": 58.2, "swap_percent": 5, "load1": 0.4, "load5": 0.36, "load15": 0.3}],
+  "disk_alert_percent": 90,
+  "disk_alerting": false
+}
+```
+
+`latest` is `null` when the host never reported; a figure its platform does
+not report is `null` (`cpus`: 0). `used_percent` is used space over used
+plus available, as `df` shows it. `samples` are oldest first: one every five
+minutes over 24h, averaged over 30 minutes for 7d and two hours for 30d.
+
+`PATCH /api/hosts/{id}` with `{"disk_alert_percent": 90}` (a whole number
+from 1 to 99, or `null` to turn it off; the team's admins) sets the
+threshold of the `disk_space` alert: raised once when a file system is fuller
+than it, recovered when every file system is 5 points under it (at most half
+the threshold). Changing it forgets a raised alert.
 
 #### Agent updates
 
@@ -363,11 +406,13 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
+| POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
-| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes` (the last five empty when not measured) |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes,duration_anomaly,expected_duration_ms` (the usage columns empty when not measured, the last two when the run was not compared) |
+| GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange`, newest first: see [schedule history](#schedule-history) |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 | GET | `/api/runs/{id}/live` | | the output of a running fully tracked run as it comes, as Server-Sent Events: see [live output](#live-output) |
 
@@ -376,10 +421,36 @@ Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
 `push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
-0.7.0). `status` filter: `ok`,
+0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
+
+#### Bulk actions
+
+`POST /api/jobs/bulk` applies one action to up to **500 jobs** (repeated ids
+count once; more is `400`):
+
+| `action` | Other fields | Each job needs |
+|---|---|---|
+| `add_tag`, `remove_tag` | `"tag"` | editor of its team |
+| `silence` | `"duration_minutes"` (1 to 527040) or `"ends_at"`, `"reason"`? (at most 200 characters) | editor of its team |
+| `set_owner` | `"owner"`: `{"user_id"}`, `{"team_id"}` (the job's own team) or `null` | editor of its team |
+| `move_team` | `"team_id"`: a team, or `null` for each job's host's team | admin of its team and of the target team |
+
+Each job is checked as its own route checks it (`PATCH /api/jobs/{id}`,
+`POST /api/silences`). The allowed ones are changed and the others
+reported, in `results`, one entry per job: `{"job_id","status","error"?}`
+where `status` is `updated`, `unchanged` (already that way), `forbidden`
+(the caller's role in its team is too low), `invalid` (`error` says why: an
+owner who does not see the job's team, a GitHub workflow to move…) or
+`not_found`. A job of a team the caller does not see is `not_found`, whether
+it exists or not, and never named. When no job is found the answer is
+`404`; when the caller's role allows none of them, `403`. `silence` gives
+each job a silence of its own, and answers `409` when that would make more
+than 200 silences. Every job changed gets its own [audit log](./audit-log.md)
+entry (`job.update`, or `silence.create`, with `bulk action` in its details).
+API tokens of a member act with their owner's roles.
 
 `Job`:
 
@@ -404,7 +475,9 @@ server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
 the maximum runtime), for [resource alerts](./resource-usage.md#alerts)
 `max_memory_mb` (1 to 1048576) and `max_cpu_seconds` (1 to 2592000), `null`
-when off, and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+when off, `anomaly_alert` (0.8.0: which [duration anomalies](./alerts.md#duration-anomalies)
+of its runs raise an alert: `""` off, `"long"` much longer runs, `"both"`
+much longer or shorter ones), and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 (of the last 20 finished runs). `schedule_warnings` lists the
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
 schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
@@ -456,6 +529,13 @@ written to storage, Linux only). Each is `null` when not measured: runs that
 are not fully tracked, agents older than 0.7.0, Windows, and I/O on macOS and
 FreeBSD.
 
+Since 0.8.0 a run also carries `duration_anomaly`: `"long"` or `"short"`
+when it took far more or far less than its job's usual (see
+[duration anomalies](./alerts.md#duration-anomalies)), else `null`, and
+`expected_duration_ms`, the usual it was compared with (the median of up to
+50 previous finished runs), `null` when it was not compared (fewer than 10
+runs before it, a run not finished, or recorded before 0.8.0).
+
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
 not start within the grace period.
@@ -494,6 +574,50 @@ output of each finished run (so only runs with output: full tracking,
 journal, Kubernetes, Ofelia, push checks with a body). A successful run that
 breaks one becomes `failed`, with its `failure_reason`. Invalid patterns get
 `400` with the parser's message.
+
+#### Schedule history
+
+What inventories showed changed in the jobs' definitions (0.8.0, see
+[Schedule history](./schedule-history.md)). Read-only, for anyone who sees
+the job (any API token); the lists follow the caller's teams.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange` of the job and of the jobs it replaced (edited crontab lines, up to 20), newest first |
+| GET | `/api/schedule-changes?host=&job=&kind=&since=&team=&page=&per_page=` | | paginated `JobChange` of every job the caller sees, newest first; `kind`: `changed`, `replaced`, `appeared`, `removed` or `restored`; `since`: RFC 3339; `400` for anything else |
+
+`JobChange`: `{"id","job_id","host_id","hostname","job","kind","related_job_id","fields","at","team_id"}`.
+`fields` maps each changed field (`schedule`, `timezone`, `command`,
+`user`, `unit`, `service`, `source`, `suspended`, `container`, `image`) to
+`{"old","new"}` (values cut at 2000 bytes; `suspended` is `"yes"` or `""`).
+`related_job_id` is, for `changed`, the job replaced (an edited crontab
+line), for `replaced` the job replacing it; null when there is none, it was
+deleted, or the caller does not see it. `GET /api/jobs/{id}` adds
+`schedule_changed_at`, the last `changed` or `restored` entry (left out when
+there is none). Changes are kept as long as the audit log.
+
+#### Duplicates
+
+Jobs that run the same command on the same schedule, in the same time zone,
+on several hosts (0.8.0, see [Duplicates across hosts](./duplicates.md)).
+Groups are worked out from the jobs the caller sees: a group lists only
+those, and is left out when they are on fewer than two hosts.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/duplicates?include_intended=&job=&team=` | | `{"items": [DuplicateGroup], "intended"}`: the groups, most hosts first; `include_intended=1` adds those marked as intended; `job` keeps the group of one job; `intended` counts the groups marked as intended. Any API token |
+| POST | `/api/duplicates/{fingerprint}/intended` | `{"note"}` (optional, at most 500 characters) | `200` `DuplicateIntent`: the jobs of the group the caller sees are marked (other teams' marks are left as they are), and the group leaves the list until a job joins it. Editor (or more) of the team of every job of the group, else `403`; a group the caller does not see is `404` |
+| DELETE | `/api/duplicates/{fingerprint}/intended` | | `204`: the jobs the caller sees are taken out of the mark, and the group is listed again; `404` when it is not marked |
+
+`DuplicateGroup`: `{"fingerprint","type","command","schedule","timezone","hosts","jobs","intended"}`.
+`fingerprint` (16 hexadecimal characters) is a hash of the normalised
+command, schedule and time zone; `command` is the command with its white
+space collapsed; `jobs` are `{"id","host_id","hostname","type","schedule","command","user","status","last_run_at","team_id"}`;
+`intended` is `null`, or the `DuplicateIntent` `{"note","actor","at"}` when
+every job of the group the caller sees was marked (marks are kept per job,
+and the latest mark of those jobs is shown: never one of a job the caller
+does not see). Marks are recorded in the audit log as
+`duplicate.intended` and `duplicate.unintended`.
 
 ### Schedule hints
 
@@ -797,7 +921,7 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
@@ -820,14 +944,18 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
 cannot be in both lists, and left out they are empty.
 `digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
-opt in to (it ignores `tags` and `exclude_tags`). `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+opt in to (it ignores `tags` and `exclude_tags`); `schedule_changed` (0.8.0)
+the [schedule changes](./schedule-history.md#notifications), opt-in too,
+recorded as resolved alerts of that kind; `duration_anomaly` (0.8.0) the
+[duration anomalies](./alerts.md#duration-anomalies) of the jobs that ask
+for an alert, which channels taking `duration` receive too. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
 (see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
 `{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
@@ -837,7 +965,12 @@ URLs on `webhook.office.com` are refused); mattermost
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
 pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
 by commas, at most 100: only their devices get the messages; empty or left out:
-every subscribed device). Secrets (`secret`, `token`, `user_key`)
+every subscribed device); pagerduty `{"routing_key","region"?,"severity"?}`
+(the integration key of a service's Events API v2 integration; `region` `us`,
+the default, or `eu`; `severity` `critical`, `error`, `warning` or `info`, left
+out: by event); opsgenie `{"api_key","region"?,"priority"?}` (the key of an API
+integration; `region` `us` or `eu`; `priority` `P1` to `P5`, left out: by
+event). Secrets (`secret`, `token`, `user_key`, `routing_key`, `api_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -877,7 +1010,9 @@ Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 `m.room.message`, `/1/messages.json`); those requests go through the same
-address checks. Web push channels send to the [subscribed browsers](#web-push)
+address checks. PagerDuty and Opsgenie channels follow
+[incidents](#incidents) rather than every alert: see
+[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). Web push channels send to the [subscribed browsers](#web-push)
 (see below).
 
 ### Personal notification preferences
@@ -994,7 +1129,7 @@ when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
 (`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
-`digest`, `test`).
+`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, `test`).
 
 `POST /api/digest/send` sends the digest of the past 7 days at once to every
 enabled channel subscribed to it, and returns how many got it and which
@@ -1078,7 +1213,8 @@ successful run (`recovered` in its timeline) or by an admin.
 | GET | `/api/incidents/{id}` | | `Incident` with `events` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
-| POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: `Incident` with `events` |
+| GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
+| POST | `/api/incidents/{id}/notes` | `{"text"}` or `{"body"}` (Markdown, 1 to 10,000 characters) | editor: `Incident` with `events` and `notes`; `409` at 200 notes |
 
 `status`: `all` (the default), `active` (open or acknowledged), `open`,
 `acknowledged`, `resolved`. `q` searches the title, the job and the host.
@@ -1094,12 +1230,45 @@ successful run (`recovered` in its timeline) or by an admin.
 }
 ```
 
-Event kinds: `opened`, `failure`, `missed`, `acknowledged`, `note`,
-`escalated` (text: the channel and the rule), `resolved`, `recovered`. The
+Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
+`escalated` (text: the channel and the rule), `resolved`, `recovered`
+(`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
 alerts. Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
+
+#### Notes
+
+Notes on runs and incidents (0.8.0), in Markdown. Reading takes seeing the
+team of the run's or incident's job (else `404`); writing, the editor role
+there (else `403`). A note is changed by its author while they are an editor
+of the team, or a server administrator; it is deleted by them or an
+administrator of the team.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/runs/{id}/notes` | | `{"items": [Note]}`, oldest first |
+| POST | `/api/runs/{id}/notes` | `{"body"}` (Markdown, 1 to 10,000 characters) | `201` `Note`; `409` at 200 notes |
+| PATCH | `/api/notes/{id}` | `{"body"}` | `Note` |
+| DELETE | `/api/notes/{id}` | | `204` |
+
+```json
+{
+  "id": 3, "run_id": 981, "incident_id": null,
+  "author": {"kind": "user", "name": "ana@example.com"},
+  "body": "Rotated the **API key**, see [T-12](https://tracker.example.com/T-12).",
+  "created_at": "…", "updated_at": "…" | null,
+  "mine": true, "can_edit": true, "can_delete": true
+}
+```
+
+`body` is the text as written: render it without HTML. Runs carry
+`note_count`. Control characters (but newlines and tabs) are removed. Each
+account writes at most 30 notes at once, then one every 2 seconds (`429`
+with `Retry-After` over it). The audit log records `note.create`,
+`note.update` and `note.delete` (what the note is about and its length,
+never its text).
 
 #### Acknowledgement links
 
@@ -1148,7 +1317,9 @@ not report them (see [resource usage](./resource-usage.md)). An anomaly
 is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
 before it (at least 8), by their median and median absolute deviation; it is
 marked when it is more than four deviations away, more than 1.5 times (or
-less than half) the median, and at least 1 second or 512 bytes off. Missed
+less than half) the median, and at least 1 second or 512 bytes off. A run
+compared when it ended (0.8.0) keeps the [duration anomaly](./alerts.md#duration-anomalies)
+found then instead (`long` is `"high"`, `short` `"low"`). Missed
 runs have no output value. The heatmap counts the host's runs and the failed
 or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
 digest's time zone by default). Both are reads, open to viewers and API
@@ -1237,6 +1408,41 @@ when it ends with `.` (`channel.`), exactly otherwise; `from` and `to` are
 RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
 kept `audit_retention_days` (365 by default).
+
+### Saved views
+
+Named filters of the jobs and runs lists (0.8.0, see
+[Saved views](./saved-views.md)). These routes are for the interface's
+session only (not API tokens): a view belongs to the account that saved it.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/views?kind=jobs\|runs` | | `[SavedView]`: the caller's own views and those shared with their teams, by name |
+| POST | `/api/views` | `{"kind","name","filters","team_id"}` | `201` `SavedView`. `team_id` (optional) shares it with a team where the caller is at least editor (`403` below editor, `404` for a team they don't see); `409` past 100 views per account |
+| PATCH | `/api/views/{id}` | `{"name","filters","team_id","unshare"}`, each optional | `200` `SavedView`; its owner or a server administrator only (`403` for a member of the team it is shared with, `404` for anyone else). `unshare: true` makes it private; the kind cannot change |
+| DELETE | `/api/views/{id}` | | `204`; same rights |
+
+`SavedView`: `{"id","user_id","owner","team_id","team_name","kind","name","filters","created_at","updated_at"}`.
+`kind` is `jobs` or `runs`; `owner` is the owner's email; `team_id` is
+null for a private view. `filters` is an object of the list's query
+parameters: `host`, `type`, `status`, `tag`, `q` for the jobs, the same and
+`anomaly`, `range` for the runs; at most 20, values of at most 200
+characters without control characters, empty ones dropped; any other
+parameter (`page` included) is a `400`. `name` is 1 to 80 characters. A
+view goes with its owner's account; when its team is deleted it becomes
+private. Changes are recorded in the audit log as `view.create`,
+`view.update` and `view.delete`.
+
+#### The runs list
+
+`GET /api/runs?host=&type=&status=&tag=&q=&anomaly=&range=&page=&per_page=&team=`
+(any API token) lists the runs of the present jobs the caller sees, across
+hosts, newest first: `{"items": [Run], "total"}`, each run with its `job`
+(`JobRef`) and without its output. `status` is a run status (`success`,
+`failed`, `missed`, `running`, `unknown`); `anomaly` is `any`, `long` or
+`short` (runs with a [duration anomaly](./alerts.md#duration-anomalies));
+`range` is `24h`, `7d` (default) or `30d`; `q` (200 characters at most)
+searches the job's command, unit and description and the host name.
 
 ### Search
 
@@ -1439,6 +1645,63 @@ their runs have `source` `github` and `external_url`, the run's page on
 GitHub. Alerts and incidents about them have `"github":true`, the calendar
 groups them under a host with `"github":true`.
 
+### GitLab projects
+
+Projects whose pipeline schedules are monitored, on gitlab.com or a
+self-hosted GitLab (see [GitLab CI](./gitlab-ci.md), 0.8.0). They need
+`CRONCROW_SECRET_KEY`: without it, every route answers `409` with
+`{"error"}` saying so. A project belongs to a team, and the jobs of its
+schedules with it: reads list the projects of the teams the caller sees
+(`404` for another team's); changes are for the project team's admins (`404`
+outside the team, `403` below admin), each one recorded in the audit log
+(`gitlab_project.create`, `gitlab_project.update`, `gitlab_project.delete`,
+`gitlab_project.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/gitlab/projects` | | `{"items":[GitLabProject],"total"}` |
+| POST | `/api/gitlab/projects` | `{"base_url"?,"path","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitLabProject`; `409` if already monitored, or past 100 projects |
+| GET | `/api/gitlab/projects/{id}` | | `GitLabProject` |
+| PATCH | `/api/gitlab/projects/{id}` | any of the fields of `POST` | team admin: `GitLabProject` |
+| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs |
+| POST | `/api/gitlab/projects/{id}/test` | | team admin: `{"ok","error"?,"project":GitLabProject}`; `409` while the project is being polled |
+
+The body: `base_url` the GitLab (`https://gitlab.com` by default; an
+`https` URL of at most 200 characters, without `/api`, user, query or
+fragment; a private address is refused with `400` unless
+`CRONCROW_GITLAB_ALLOW_PRIVATE`), `path` the project's full path (2 to 21
+segments of letters, digits, `_`, `.` or `-`, at most 255 characters; a
+trailing `.git` is dropped), `token` a GitLab access token with the
+`read_api` scope (20 to 255 letters, digits, `_`, `.` or `-`),
+`interval_seconds` 120 to 3600 (300 by default), `team_id` a team the caller
+administers (the default team by default; changing it moves the schedules'
+jobs). A `PATCH` that changes `base_url` or `path` must give a new `token`
+(`400` otherwise): a token is sealed with the GitLab it was given for and
+never sent to another. Changing the project or the token polls it again soon
+and resets the backoff.
+
+`GitLabProject`: `{"id","base_url","path","name","web_url","token_hint","interval_seconds","status",
+"last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","next_poll_at","failures",
+"rate_limit_remaining","rate_limit_reset_at","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its kind and last 4 characters (`glpat-…x7Qe`). `name` is the path, preceded by the
+GitLab's host when it is not gitlab.com. `status` is `new` (never polled), `error` (`last_error` says why)
+or `ok`; `last_warning` lists what the last poll skipped (a cron or time zone it could not read...).
+`failures` counts the polls that failed in a row (each doubles the wait, 6 hours at most);
+`rate_limit_remaining` and `rate_limit_reset_at` are the token's API budget at the last request. `jobs`
+counts its pipeline schedules.
+
+`test` reads the project, its schedules and its pipelines with the token,
+within 2 minutes.
+
+The schedules' jobs are [jobs](#jobs) of type `gitlab`, of the virtual host
+named `GitLab` (not listed in `/api/hosts`): their `team_id` is their
+project's, so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's
+detail has `"gitlab":{"project_id","project","project_url","schedule_id","ref","schedule_url"}`;
+their runs have `source` `gitlab` and `external_url`, the pipeline's page on
+GitLab. Alerts and incidents about them have `"gitlab":true`, the calendar
+groups them under a host with `"gitlab":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1468,7 +1731,7 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
-| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
+| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?,"health"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
@@ -1485,6 +1748,16 @@ agent reports `log_source: "task-scheduler"`, and `allow_crontab_edits` and
 one of `pending`, `downloading`, `verifying`, `installing`, `restarting`,
 `done`, `failed`. The server keeps it only for the version it asked for, and
 marks the update done once `agent_version` is that version.
+
+`health` (0.8.0, left out by older agents and in cluster mode):
+`{"disks":[{"mount","fs_type","total_bytes","used_bytes","available_bytes"}],
+"memory_total_bytes","memory_available_bytes","swap_total_bytes","swap_free_bytes",
+"load1","load5","load15","cpus"}`, each field left out when the platform does
+not report it. The server keeps at most 32 disks with a mount point of at
+most 256 bytes, and drops sizes that are negative, over an exbibyte or that do
+not add up, and load averages that are not between 0 and 1,000,000; a
+`health` that does not decode is ignored and the heartbeat goes through. An
+older server ignores the field.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
@@ -1694,9 +1967,10 @@ The server is configured with environment variables.
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) (AES-256-GCM). Both are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository its token. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
 | `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
 | `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
+| `CRONCROW_GITLAB_ALLOW_PRIVATE` | `false` | Lets the GitLab of a [GitLab project](./gitlab-ci.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

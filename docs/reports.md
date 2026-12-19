@@ -44,7 +44,9 @@ line. A red dot marks a run unusually slow or with an unusually large
 output, an amber one a run unusually quick or quiet: compared with the 30
 runs before it, far from their median and spread, and by at least a second
 or 512 bytes. A job that suddenly takes ten times as long, or whose
-output shrinks to nothing, stands out before anything fails.
+output shrinks to nothing, stands out before anything fails. Since 0.8.0
+a run's duration is also compared when it ends, and that mark is the one the
+chart shows: see [duration anomalies](./alerts.md#duration-anomalies).
 
 A host's page has a **Failures by day and hour** heatmap: its failed and
 missed runs over the same periods, by weekday and hour in the digest's time

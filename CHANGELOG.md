@@ -10,6 +10,127 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **PagerDuty and Opsgenie channels**: page your on-call through PagerDuty
+  (Events API v2, with an integration key) or Opsgenie (with an API
+  integration key, US or EU region). They follow incidents: an alert opens
+  there when a job's incident opens, the failures and missed runs that
+  follow land in the same alert (its key is made from the incident's id),
+  and it is resolved when the incident closes, because the job ran fine
+  again or someone resolved it. Offline hosts open an alert resolved when
+  the host is back. The severity (PagerDuty) or priority (Opsgenie) follows
+  the event, or is fixed per channel. Keys are masked like every channel
+  secret and only ever sent to the services' public addresses. The test
+  button opens an alert and resolves it at once.
+- **GitLab CI**: watch the pipeline schedules of your GitLab projects, on
+  gitlab.com or your own GitLab, from the new **GitLab** page. Each schedule
+  becomes a job of the GitLab host, in the schedule's time zone, with its
+  scheduled pipelines as runs linked to GitLab: a pipeline that fails or
+  never starts raises an alert like any job (30 minutes of grace by
+  default), an inactive schedule expects nothing, a deleted one is marked
+  removed. It needs `CRONCROW_SECRET_KEY` and a read-only token (`read_api`)
+  per project, encrypted, never shown again and only ever sent to the GitLab
+  it was given for: changing the address or the project asks for a new one.
+  A GitLab on a private address needs `CRONCROW_GITLAB_ALLOW_PRIVATE=true`.
+- **Schedule history**: Croncrow now keeps the history of each job's
+  definition. When an agent (or an SSH, GitHub or GitLab poll) reports that
+  a job's schedule, time zone, command, user, systemd unit, service, source
+  or container changed, the old and new values are recorded, and so are the
+  jobs that appear, disappear or come back. An edited crontab line, which
+  is a new job for Croncrow, is linked to the job it replaces and takes
+  over its settings (grace period, limits, team, owner, tags), so its
+  history follows the line. The **Run history** panel of a job's page has a
+  **Changes** view with each change field by field, and the job's header
+  says when it last changed. A channel can be told about changes with the
+  new **Schedule changes** event (off by default): one message per host and
+  inventory, the `schedule_changed` webhook event with the old and new
+  values, never a command line. `GET /api/jobs/{id}/changes` and
+  `GET /api/schedule-changes` list them. See [Schedule history](https://achedon12.github.io/croncrow/schedule-history).
+- **Host health**: agents 0.8 report their host's disk space (each real
+  file system, not tmpfs, overlay or network mounts), memory, swap and load
+  average with every heartbeat, on Linux, FreeBSD, macOS (total memory only)
+  and Windows (no load average there). Each host's page has a **Health**
+  panel with the latest values and charts over 24 hours, 7 or 30 days, kept
+  as long as runs. A team admin can set a **disk alert** threshold per host:
+  a file system fuller than it raises a **Disk space** alert once, for the
+  channels that take the new event, and again when the disks are back a few
+  points under it. PagerDuty and Opsgenie open and resolve an alert of their
+  own for it. See [Host health](https://achedon12.github.io/croncrow/host-health).
+- **Duration anomalies**: every run that ends is compared with the job's
+  previous runs (their median and how far runs usually stray from it, at
+  least 10 runs), and a run far longer or far shorter than usual is marked
+  **Much longer** or **Much shorter** in the job's run history, the jobs
+  list, the trend chart, the runs CSV and the API, with how far off it was
+  ("6.2× its usual 1 min 30 s"). A job can also send an alert for them, in
+  its Alerting card: off by default, for much longer runs, or both ways
+  (a backup that ends in seconds often did nothing). The alert goes to the
+  channels that receive duration alerts, or to those that take the new
+  **Duration anomalies** event only, and never twice for a run already
+  alerted as too long or too slow. Runs recorded before the upgrade are not
+  compared. See [Duration anomalies](https://achedon12.github.io/croncrow/alerts#duration-anomalies).
+- **Duplicates across hosts**: the new **Duplicates** page (from the Jobs
+  page, or the command palette) lists the jobs that run the same command on
+  the same schedule, in the same time zone, on several hosts: a crontab
+  copied during a migration, every node of a cluster running a job meant to
+  run once. Commands are compared with their white space collapsed and
+  schedules by when they run (`@daily` is `0 0 * * *`); crontab lines,
+  anacron jobs, run-parts scripts and systemd timers are compared. A job's
+  page says when it also runs elsewhere. Mark a group as intended, with a
+  note, to take it off the list: it comes back if another host joins it.
+  You only see, and only mark, the jobs of your teams (marking needs the
+  editor role for every job of the group); marks are in the audit log.
+  See [Duplicates across hosts](https://achedon12.github.io/croncrow/duplicates).
+- **Bulk actions on jobs**: on the Jobs page, **Select** puts a checkbox on
+  each job (the whole page at once, or a range with Shift), and a bar of
+  actions applies to the selection: add or remove a tag, silence each job
+  for an hour to a week, set the owner, or move the jobs to a team. Roles
+  and teams are respected job by job: you only select what you may change,
+  the server checks each job again, and the message says how many were
+  updated, already that way or refused. Every job changed gets its own
+  entry in the audit log. Scripts can use `POST /api/jobs/bulk`. See
+  [Bulk actions](https://achedon12.github.io/croncrow/teams#bulk-actions).
+- **Runs list and saved views**: the new **Runs** page lists every run of
+  your jobs across hosts, newest first, filtered by host, type, status,
+  tag, text, unusual duration and period (24 hours, 7 or 30 days). On the
+  Jobs and Runs lists, **Views** saves the current filters under a name, to
+  open them again in one click, from the menu or the command palette
+  (**View: …**). A view is private, or shared with one of your teams where
+  you are at least editor: its members can open it, only you (or a server
+  admin) change or delete it. At most 100 views per account; changes are
+  in the audit log. Scripts can read the runs list with `GET /api/runs`.
+  See [Saved views](https://achedon12.github.io/croncrow/saved-views).
+- **Notes on runs and incidents**: write down what you found or did, in
+  Markdown with a preview, under a run's output on the job's page or under
+  an incident's timeline, with your name and the date; the run history
+  shows which runs have notes. Everyone who sees the job's team reads them,
+  editors write them, their author (or a server admin) changes them, and
+  they or a team admin delete them. HTML and unsafe links are never
+  rendered, notes never go into notifications, and every change is in the
+  audit log, without the text. Scripts can use `GET`/`POST
+  /api/runs/{id}/notes` and `PATCH`/`DELETE /api/notes/{id}`. See
+  [Notes](https://achedon12.github.io/croncrow/incidents#notes).
+- **Chains graph**: the Chains page has a **Graph** view (also in the
+  command palette) that draws every chain of the fleet you can see: jobs
+  left to right after the jobs they must follow, each with its host and the
+  status of its latest run, each link coloured by the chain's state with
+  its window, and every box opening its job. Keep only the broken chains or
+  those of one host, scroll a wide graph or fit it to the screen. On a
+  phone, or on request, the same groups show as a list. Scripts can read it
+  with `GET /api/chains/graph`. See [Job chains](https://achedon12.github.io/croncrow/chains#graph).
+
+### Upgrading
+
+- **Host health** needs agents 0.8.0: older agents keep working and their
+  hosts simply show no health. Agents and server can be updated in either
+  order: an older server ignores what a 0.8 agent adds to its heartbeat.
+- **Incident notes** become notes: the upgrade moves them out of the
+  incidents' timelines, with their author and date. In the API, an
+  incident's notes are in its new `notes` field rather than `note` events,
+  and adding one is recorded as `note.create` in the audit log (it was
+  `incident.note`). `POST /api/incidents/{id}/notes` still takes `text` and
+  now accepts up to 10,000 characters.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

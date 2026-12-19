@@ -87,6 +87,11 @@ func markTrend(points []store.TrendPoint) trendDTO {
 		if p.DurationMs != nil {
 			v := float64(*p.DurationMs)
 			d.DurationAnomaly = anomaly(lastN(durs, trendWindow), v, 1000)
+			// A run compared when it ended keeps what was found then, as
+			// its run list shows it.
+			if p.Scored {
+				d.DurationAnomaly = map[string]string{store.AnomalyLong: anomalyHigh, store.AnomalyShort: anomalyLow}[p.Anomaly]
+			}
 			durs = append(durs, v)
 		}
 		// Missed runs have no output to speak of.

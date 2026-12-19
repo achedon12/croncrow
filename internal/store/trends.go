@@ -19,6 +19,11 @@ type TrendPoint struct {
 	MaxRSSBytes  *int64 `json:"max_rss_bytes"`
 	IOReadBytes  *int64 `json:"io_read_bytes"`
 	IOWriteBytes *int64 `json:"io_write_bytes"`
+	// Scored: the run's duration was compared when it ended (0.8.0), and
+	// Anomaly is what it was found to be (AnomalyLong, AnomalyShort or
+	// ""). The chart uses it rather than its own comparison then.
+	Scored  bool   `json:"-"`
+	Anomaly string `json:"-"`
 }
 
 // MaxTrendPoints bounds the runs of one trend: the latest are kept.
@@ -28,8 +33,9 @@ const MaxTrendPoints = 2000
 // at most MaxTrendPoints (the latest ones).
 func (s *Store) JobTrend(ctx context.Context, jobID int64, since time.Time) ([]TrendPoint, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT id, started_at, status, duration_ms, length(output),
-		cpu_user_ms + cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes FROM (
-		SELECT id, started_at, status, duration_ms, output, cpu_user_ms, cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes FROM runs
+		cpu_user_ms + cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes, expected_duration_ms IS NOT NULL, COALESCE(duration_anomaly, '') FROM (
+		SELECT id, started_at, status, duration_ms, output, cpu_user_ms, cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes,
+		expected_duration_ms, duration_anomaly FROM runs
 		WHERE job_id = ? AND started_at >= ? AND status != 'running'
 		ORDER BY started_at DESC, id DESC LIMIT ?) ORDER BY started_at, id`, jobID, since.Unix(), MaxTrendPoints)
 	if err != nil {
@@ -41,7 +47,7 @@ func (s *Store) JobTrend(ctx context.Context, jobID int64, since time.Time) ([]T
 		var p TrendPoint
 		var started int64
 		var dur, size, cpu, rss, ioRead, ioWrite sql.NullInt64
-		if err := rows.Scan(&p.RunID, &started, &p.Status, &dur, &size, &cpu, &rss, &ioRead, &ioWrite); err != nil {
+		if err := rows.Scan(&p.RunID, &started, &p.Status, &dur, &size, &cpu, &rss, &ioRead, &ioWrite, &p.Scored, &p.Anomaly); err != nil {
 			return nil, err
 		}
 		p.StartedAt = time.Unix(started, 0).UTC()

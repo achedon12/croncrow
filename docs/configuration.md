@@ -90,7 +90,7 @@ copy-paste examples are in [Single sign-on](./sso.md).
 
 | Variable | Default | |
 |---|---|---|
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md) and the access tokens of [GitHub repositories](./github-actions.md). Both are off without it. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md) and the access tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md). All are off without it. |
 
 Generate it with `openssl rand -base64 32`, and keep a copy with your other
 secrets, outside the data folder. Changing it makes the private keys already
@@ -108,6 +108,18 @@ The access tokens are encrypted with `CRONCROW_SECRET_KEY` (above). Changing
 the key makes them unreadable: each repository then shows an error until its
 token is entered again.
 
+
+## GitLab CI
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_GITLAB_ALLOW_PRIVATE` | `false` | `true` lets [GitLab projects](./gitlab-ci.md) be on a GitLab at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`). Loopback, link-local and cloud metadata addresses are always refused. |
+
+The GitLab of each project is given with the project (`https` only), not
+here. Its access token is encrypted with `CRONCROW_SECRET_KEY` together
+with that GitLab's address, and only ever sent there. Changing the key makes
+the tokens unreadable: each project then shows an error until its token is
+entered again.
 ## Limits
 
 Agents cannot store unbounded data: by default a job may start 240 runs per

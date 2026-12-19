@@ -259,7 +259,7 @@ func TestOutputAssertionsAndIncidents(t *testing.T) {
 	expect(t, v.do("POST", ip+"/ack", nil), 409)
 	var inc incidentDTO
 	v.do("GET", ip, nil).json(t, &inc)
-	if inc.Status != "acknowledged" || inc.AcknowledgedBy == nil || inc.AcknowledgedBy.Kind != "user" || len(inc.Events) < 4 {
+	if inc.Status != "acknowledged" || inc.AcknowledgedBy == nil || inc.AcknowledgedBy.Kind != "user" || len(inc.Events) < 3 || len(inc.Notes) != 1 {
 		t.Fatalf("incident = %+v", inc)
 	}
 	v.do("GET", "/api/incidents?status=open", nil).json(t, &list)
@@ -288,7 +288,7 @@ func TestOutputAssertionsAndIncidents(t *testing.T) {
 	}
 	expect(t, v.do("POST", "/api/incidents/"+itoa(list.Items[0].ID)+"/resolve", map[string]any{"note": "known, fixed"}), 200)
 	actions := v.auditActions()
-	for _, a := range []string{"job.update", "incident.note", "incident.acknowledge", "incident.resolve"} {
+	for _, a := range []string{"job.update", "note.create", "incident.acknowledge", "incident.resolve"} {
 		if !contains(actions, a) {
 			t.Errorf("audit lacks %s: %v", a, actions)
 		}

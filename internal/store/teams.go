@@ -241,7 +241,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
 		(SELECT COUNT(*) FROM jobs WHERE team_id = ? OR owner_team_id = ?) +
 		(SELECT COUNT(*) FROM status_pages WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM channels WHERE team_id = ?) +
-		(SELECT COUNT(*) FROM github_repos WHERE team_id = ?)`, id, id, id, id, id, id).Scan(&used)
+		(SELECT COUNT(*) FROM github_repos WHERE team_id = ?) +
+		(SELECT COUNT(*) FROM gitlab_projects WHERE team_id = ?)`, id, id, id, id, id, id, id).Scan(&used)
 	if err != nil {
 		return err
 	}
@@ -328,21 +329,39 @@ func (s *Store) SetTeamMember(ctx context.Context, teamID, userID int64, role st
 	if n >= MaxTeamsPerMember {
 		return ErrTooMany
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix())
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix()); err != nil {
+		return err
+	}
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // RemoveTeamMember takes an account out of a team.
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID, userID int64) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // TeamAdminCount counts the admins of a team.
@@ -413,9 +432,10 @@ func (s *Store) SetHostTeam(ctx context.Context, hostID, teamID int64) error {
 
 // SetJobTeam gives a job a team of its own (nil: its host's team again).
 // Push checks always keep a team of their own; GitHub workflows have
-// their repository's (see UpdateGitHubRepo).
+// their repository's (see UpdateGitHubRepo), GitLab schedules their
+// project's (see UpdateGitLabProject).
 func (s *Store) SetJobTeam(ctx context.Context, jobID int64, teamID *int64) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type != 'github'`, nullInt64(teamID), jobID, nullInt64(teamID))
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type NOT IN ('github', 'gitlab')`, nullInt64(teamID), jobID, nullInt64(teamID))
 	if err != nil {
 		return err
 	}
@@ -457,6 +477,9 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
+	}
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

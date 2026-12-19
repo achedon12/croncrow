@@ -272,6 +272,10 @@ func (s *Store) SyncGitHubJobs(ctx context.Context, repoID int64, jobs []GitHubJ
 		return err
 	}
 	now := time.Now().Unix()
+	before, err := snapshotJobs(ctx, tx, `id IN (SELECT job_id FROM github_workflows WHERE repo_id = ?)`, g.ID)
+	if err != nil {
+		return err
+	}
 	keep := []any{}
 	for _, j := range jobs {
 		key := j.Key(g.ID)
@@ -306,7 +310,19 @@ func (s *Store) SyncGitHubJobs(ctx context.Context, repoID int64, jobs []GitHubJ
 	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	after, err := snapshotJobs(ctx, tx, `id IN (SELECT job_id FROM github_workflows WHERE repo_id = ?)`, g.ID)
+	if err != nil {
+		return err
+	}
+	changes, err := recordChanges(ctx, tx, hostID, before, after, now)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyChanges(ctx, hostID, changes)
+	return nil
 }
 
 // GitHubWorkflow says where a job of a workflow comes from.

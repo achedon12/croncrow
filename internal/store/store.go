@@ -26,6 +26,9 @@ var ErrNotFound = errors.New("not found")
 // Store wraps the database.
 type Store struct {
 	DB *sql.DB
+	// OnJobChanges, when set, is told what an inventory changed in the
+	// jobs' definitions (the history of schedule changes), once stored.
+	OnJobChanges func(ctx context.Context, hostID int64, changes []JobChange)
 }
 
 // Open opens (and creates) the database in dataDir and applies migrations.

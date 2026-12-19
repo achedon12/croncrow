@@ -117,6 +117,12 @@ var selfServiceRoutes = map[string]bool{
 	"POST /api/account/2fa/passkeys/options": true,
 	"POST /api/account/2fa/passkeys":         true,
 	"DELETE /api/account/2fa/passkeys/{id}":  true,
+	// The caller's own saved views: a view belongs to the account that
+	// saved it, only its owner (or a server administrator) changes it,
+	// and sharing it with a team needs the editor role there.
+	"POST /api/views":        true,
+	"PATCH /api/views/{id}":  true,
+	"DELETE /api/views/{id}": true,
 }
 
 // TestRouteTableAuthorization walks every route of the table and checks

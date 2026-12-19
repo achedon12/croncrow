@@ -3,7 +3,6 @@ import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type {
   EscalationInput,
   EscalationRule,
-  IncidentEvent,
   Job,
   JobRef,
   Report,
@@ -336,21 +335,6 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         return HttpResponse.json(view)
       }),
     ),
-    http.post(
-      '/api/incidents/:id/notes',
-      adminOnly(async ({ params, request }) => {
-        const incident = db.incident(id(params))
-        if (!incident) return incidentNotFound()
-        const body = (await request.json()) as { text?: string }
-        const text = (body.text ?? '').trim()
-        if (!text || text.length > 2000) return error(400, 'text: 1 to 2000 characters')
-        const event: IncidentEvent = { id: db.nextEventId(), at: db.now().toISOString(), kind: 'note', run_id: null, actor: { kind: 'user', name: db.state.email }, text }
-        db.patchIncident(incident.id, { events: [event] })
-        db.record('incident.note', 'incident', incident.id, incident.title)
-        return HttpResponse.json(db.incident(incident.id))
-      }),
-    ),
-
     // Escalation
     http.get('/api/escalations', authed(() => HttpResponse.json(db.state.escalations))),
     http.post(

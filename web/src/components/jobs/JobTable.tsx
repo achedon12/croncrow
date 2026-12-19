@@ -9,6 +9,7 @@ import { JobStatusBadge, MutedTag, SuspendedTag, TypeTag } from '../ui/Badge'
 import { RUN_STATUS, toneText } from '../ui/status'
 import { Countdown, RelativeTime } from '../ui/RelativeTime'
 import { RunStrip } from '../runs/RunStrip'
+import { DurationAnomalyMark } from '../runs/DurationAnomalyBadge'
 import { TagChips } from '../tags/TagChips'
 import { hostTagsOf } from '../../lib/tags'
 
@@ -44,7 +45,12 @@ function LastRun({ job, align = 'left' }: { job: Job; align?: 'left' | 'right' }
         <Icon className={cn('size-3.5 shrink-0', toneText[tone], run.status === 'running' && 'motion-safe:animate-spin')} aria-label={t(`run.${run.status}`)} />
         <RelativeTime value={run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at} />
       </p>
-      {run.duration_ms !== null ? <p className="tabular mt-0.5 text-xs text-fg-3">{f.duration(run.duration_ms)}</p> : null}
+      {run.duration_ms !== null ? (
+        <p className={cn('tabular mt-0.5 flex items-center gap-1 text-xs text-fg-3', align === 'right' && 'justify-end')}>
+          {f.duration(run.duration_ms)}
+          <DurationAnomalyMark run={run} />
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -99,9 +105,51 @@ function JobTitle({ job, showHost }: { job: Job; showHost: boolean }) {
   )
 }
 
-/** Jobs as a dense table on wide screens and as cards on phones. */
-export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs: Job[]; showHost?: boolean; stickyHeader?: boolean }) {
+/** Selection of jobs for bulk actions. */
+export interface JobSelection {
+  selected: ReadonlySet<number>
+  /** Whether the caller may change the job (others can't be selected). */
+  canSelect: (job: Job) => boolean
+  /** A click on a job's checkbox, with shift for a range. */
+  onToggle: (id: number, shift: boolean) => void
+  /** Every selectable job of the page, or none. */
+  onToggleAll: () => void
+}
+
+const checkboxClass = 'relative z-[1] size-4 cursor-pointer accent-accent disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:size-5'
+
+function SelectBox({ job, selection }: { job: Job; selection: JobSelection }) {
   const { t } = useI18n()
+  const allowed = selection.canSelect(job)
+  return (
+    <input
+      type="checkbox"
+      className={checkboxClass}
+      checked={selection.selected.has(job.id)}
+      disabled={!allowed}
+      title={allowed ? undefined : t('bulk.notEditable')}
+      aria-label={t('bulk.selectJob', { job: job.label })}
+      onChange={(event) => selection.onToggle(job.id, 'shiftKey' in event.nativeEvent && Boolean(event.nativeEvent.shiftKey))}
+    />
+  )
+}
+
+/** Jobs as a dense table on wide screens and as cards on phones. */
+export function JobTable({
+  jobs,
+  showHost = true,
+  stickyHeader = true,
+  selection,
+}: {
+  jobs: Job[]
+  showHost?: boolean
+  stickyHeader?: boolean
+  selection?: JobSelection
+}) {
+  const { t } = useI18n()
+  const selectable = selection ? jobs.filter(selection.canSelect) : []
+  const allSelected = selectable.length > 0 && selectable.every((job) => selection?.selected.has(job.id))
+  const someSelected = selectable.some((job) => selection?.selected.has(job.id))
   const th = cn(
     'border-b border-border bg-surface px-3 py-2.5 text-left text-xs font-medium text-fg-3 first:pl-5 last:pr-5',
     stickyHeader && 'sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-10',
@@ -111,6 +159,21 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
       <table className="hidden w-full table-fixed border-separate border-spacing-0 text-sm md:table">
         <thead>
           <tr>
+            {selection ? (
+              <th scope="col" className={cn(th, 'w-11 pr-0')}>
+                <input
+                  type="checkbox"
+                  className={checkboxClass}
+                  checked={allSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someSelected && !allSelected
+                  }}
+                  disabled={selectable.length === 0}
+                  aria-label={t('bulk.selectPage')}
+                  onChange={selection.onToggleAll}
+                />
+              </th>
+            ) : null}
             <th scope="col" className={cn(th, 'w-[34%] lg:w-[29%]')}>
               {t('jobs.job')}
             </th>
@@ -134,7 +197,14 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
         <tbody>
           {jobs.map((job) => (
             <tr key={job.id} className="group relative transition-colors duration-100 hover:bg-surface-2/60 has-[[data-shortcut-item]:focus-visible]:bg-surface-2/60 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
-              <td className="py-3 pr-3 pl-5">
+              {selection ? (
+                <td className="py-3 pr-0 pl-5 align-top">
+                  <span className="flex h-5 items-center">
+                    <SelectBox job={job} selection={selection} />
+                  </span>
+                </td>
+              ) : null}
+              <td className={cn('py-3 pr-3', selection ? 'pl-3' : 'pl-5')}>
                 <JobTitle job={job} showHost={showHost} />
               </td>
               <td className="px-3 py-3">
@@ -161,11 +231,24 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
         </tbody>
       </table>
 
+      {selection && selectable.length > 0 ? (
+        <label className="flex items-center gap-3 border-b border-border px-4 py-2.5 text-13 text-fg-2 md:hidden">
+          <input type="checkbox" className={checkboxClass} checked={allSelected} onChange={selection.onToggleAll} />
+          {t('bulk.selectPage')}
+        </label>
+      ) : null}
       <ul className="divide-y divide-border md:hidden">
         {jobs.map((job) => (
           <li key={job.id} className="relative px-4 py-3.5 transition-colors duration-100 active:bg-surface-2/60">
             <div className="flex items-start justify-between gap-3">
-              <JobTitle job={job} showHost={showHost} />
+              <div className="flex min-w-0 items-start gap-3">
+                {selection ? (
+                  <span className="flex h-5 shrink-0 items-center">
+                    <SelectBox job={job} selection={selection} />
+                  </span>
+                ) : null}
+                <JobTitle job={job} showHost={showHost} />
+              </div>
               <JobStatusBadge status={job.status} className="mt-px" />
             </div>
             <div className="mt-2.5 flex items-end justify-between gap-4">
