@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func codes(notes []Note) string {
@@ -242,6 +244,66 @@ func TestParseCronitorRefuses(t *testing.T) {
 	many := "[" + strings.Repeat(`{"key":"x"},`, MaxChecks) + `{"key":"y"}]`
 	if _, err := ParseCronitor([]byte(many)); err == nil || !strings.Contains(err.Error(), "more than 500") {
 		t.Errorf("many: %v", err)
+	}
+}
+
+func TestParseCronitorYAMLAliases(t *testing.T) {
+	// "Billion laughs": nine levels of ten aliases stand for 10^9 monitors
+	// in a few hundred bytes. Refused before anything is expanded.
+	var b strings.Builder
+	b.WriteString("a0: &a0 {schedule: '@daily'}\n")
+	for i := 1; i <= 9; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
+		for j := 0; j < 10; j++ {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "*a%d", i-1)
+		}
+		b.WriteString("]\n")
+	}
+	b.WriteString("jobs: *a9\n")
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	_, err := ParseCronitor([]byte(b.String()))
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "anchors or aliases") {
+		t.Fatalf("billion laughs: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("took %v", d)
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 16<<20 {
+		t.Errorf("allocated %d bytes", grew)
+	}
+	// A plain anchor, even unused, is refused too.
+	for _, body := range []string{"jobs:\n  a: &x {schedule: '@daily'}\n", "base: &b {schedule: '@daily'}\njobs:\n  a: *b\n", "jobs:\n  a:\n    <<: *b\n"} {
+		if _, err := ParseCronitor([]byte(body)); err == nil {
+			t.Errorf("%q: no error", body)
+		}
+	}
+}
+
+func TestParseCronitorYAMLTooMany(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("jobs:\n")
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&b, "  j%d: {schedule: '@daily'}\n", i)
+	}
+	b.WriteString("heartbeats:\n")
+	for i := 0; i < 201; i++ {
+		fmt.Fprintf(&b, "  - {key: h%d, schedule: every hour}\n", i)
+	}
+	if _, err := ParseCronitor([]byte(b.String())); err == nil || !strings.Contains(err.Error(), "more than 500") {
+		t.Fatalf("over the limit: %v", err)
+	}
+	// Long strings and lists are cut once decoded.
+	tags := strings.Repeat("t, ", 5000)
+	list, err := ParseCronitor([]byte("jobs:\n  k:\n    name: " + strings.Repeat("n", 5000) + "\n    schedule: '@daily'\n    tags: [" + tags + "x]\n"))
+	if err != nil || len(list) != 1 || len(list[0].Name) != maxField || strings.Join(list[0].Tags, ",") != "t" {
+		t.Fatalf("%+v %v", list, err)
 	}
 }
 

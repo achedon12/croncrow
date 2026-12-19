@@ -55,10 +55,11 @@ func ParseCronitor(data []byte) ([]Candidate, error) {
 		return nil, err
 	}
 	if len(monitors) > MaxChecks {
-		return nil, fmt.Errorf("more than %d monitors: split the file", MaxChecks)
+		return nil, errTooManyMonitors
 	}
 	out := make([]Candidate, 0, len(monitors))
 	for i := range monitors {
+		monitors[i].bound()
 		out = append(out, mapCronitor(&monitors[i]))
 	}
 	return out, nil
@@ -81,16 +82,37 @@ func cronitorJSON(data []byte) ([]crMonitor, error) {
 	return *body.Monitors, nil
 }
 
+// errTooManyMonitors: past MaxChecks.
+var errTooManyMonitors = fmt.Errorf("more than %d monitors: split the file", MaxChecks)
+
+// cronitorYAML reads cronitor.yaml as a tree of nodes first, which keeps
+// aliases unexpanded: a file with anchors or aliases is refused outright
+// (a few lines of them can stand for billions of entries), and entries
+// are counted before any is decoded.
 func cronitorYAML(data []byte) ([]crMonitor, error) {
-	var doc map[string]yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil || doc == nil {
+	var root yaml.Node
+	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, ErrNotCronitor
 	}
+	if err := noAliases(&root); err != nil {
+		return nil, err
+	}
+	doc := &root
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) == 1 {
+		doc = doc.Content[0]
+	}
+	if doc.Kind != yaml.MappingNode {
+		return nil, ErrNotCronitor
+	}
+	sections := map[string]*yaml.Node{}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		sections[doc.Content[i].Value] = doc.Content[i+1]
+	}
 	var out []crMonitor
-	found := false
+	found, total := false, 0
 	// In a fixed order, for a stable preview.
 	for _, section := range []string{"jobs", "heartbeats", "checks", "sites", "events"} {
-		node, ok := doc[section]
+		node, ok := sections[section]
 		if !ok {
 			continue
 		}
@@ -98,6 +120,9 @@ func cronitorYAML(data []byte) ([]crMonitor, error) {
 		typ := cronitorSections[section]
 		switch node.Kind {
 		case yaml.MappingNode:
+			if total += len(node.Content) / 2; total > MaxChecks {
+				return nil, errTooManyMonitors
+			}
 			for i := 0; i+1 < len(node.Content); i += 2 {
 				var m crMonitor
 				if err := node.Content[i+1].Decode(&m); err != nil {
@@ -107,6 +132,9 @@ func cronitorYAML(data []byte) ([]crMonitor, error) {
 				out = append(out, m)
 			}
 		case yaml.SequenceNode:
+			if total += len(node.Content); total > MaxChecks {
+				return nil, errTooManyMonitors
+			}
 			for _, item := range node.Content {
 				var m crMonitor
 				if err := item.Decode(&m); err != nil {
@@ -120,14 +148,55 @@ func cronitorYAML(data []byte) ([]crMonitor, error) {
 		default:
 			return nil, fmt.Errorf("%s: not a list of monitors", section)
 		}
-		if len(out) > MaxChecks {
-			break
-		}
 	}
 	if !found {
 		return nil, ErrNotCronitor
 	}
 	return out, nil
+}
+
+// errAliases refuses YAML anchors and aliases.
+var errAliases = errors.New("the file uses YAML anchors or aliases (& and *): write each monitor out in full")
+
+// noAliases walks the tree, without recursion, for an anchor or an alias.
+func noAliases(root *yaml.Node) error {
+	stack := []*yaml.Node{root}
+	for len(stack) > 0 {
+		n := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if n.Kind == yaml.AliasNode || n.Anchor != "" {
+			return errAliases
+		}
+		stack = append(stack, n.Content...)
+	}
+	return nil
+}
+
+// Bounds of one monitor's lists, once decoded.
+const (
+	maxMonitorTags      = 50
+	maxMonitorSchedules = 10
+)
+
+// bound cuts the strings and lists of a decoded monitor.
+func (m *crMonitor) bound() {
+	for _, s := range []*string{&m.Key, &m.Name, &m.Type, &m.Schedule, &m.Timezone} {
+		*s = clip(*s)
+	}
+	if len(m.Tags) > maxMonitorTags {
+		m.Tags = m.Tags[:maxMonitorTags]
+	}
+	for i := range m.Tags {
+		if len(m.Tags[i]) > 64 {
+			m.Tags[i] = m.Tags[i][:64]
+		}
+	}
+	if len(m.Schedules) > maxMonitorSchedules {
+		m.Schedules = m.Schedules[:maxMonitorSchedules]
+	}
+	for i := range m.Schedules {
+		m.Schedules[i] = clip(m.Schedules[i])
+	}
 }
 
 func mapCronitor(m *crMonitor) Candidate {
