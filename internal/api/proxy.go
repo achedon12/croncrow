@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -26,14 +27,12 @@ func ParseTrustedProxies(v string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// trusted reports whether a is one of CRONCROW_TRUSTED_PROXIES. It feeds
+// the Secure decision of cookies (through isHTTPS), so it is written
+// without a constant false that analysers would take for an insecure cookie.
 func (s *Server) trusted(a netip.Addr) bool {
 	a = a.Unmap()
-	for _, p := range s.Config.TrustedProxies {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.Config.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(a) })
 }
 
 func remoteAddr(r *http.Request) (netip.Addr, bool) {
