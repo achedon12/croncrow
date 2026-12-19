@@ -401,7 +401,7 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
-| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent"}` → `Host` (admins) |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent", "disk_forecast_days"}` → `Host` (admins) |
 | GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
@@ -421,14 +421,15 @@ Since 0.8.0, `health_at` is the time of the agent's latest health report
 (`null`: none, an agent older than 0.8.0), `disk_alert_percent` the host's
 disk alert threshold (`null`: off) and `disk_alerting` whether a file system
 is over it; `GET /api/hosts/{id}` also has the latest report as `health`
-(left out when there is none).
+(left out when there is none). Since 0.9.0, `disk_forecast_days` is the
+host's disk forecast alert, in days (`null`: off).
 
 #### Host health
 
 Agents 0.8.0 and later report their host's disk space, memory and load with
 every heartbeat ([host health](./host-health.md)).
-`GET /api/hosts/{id}/health?range=24h|7d|30d` (24h by default; 400 for
-anything else) answers:
+`GET /api/hosts/{id}/health?range=24h|7d|30d&forecast_window=24h|7d|30d`
+(24h and 7d by default; 400 for anything else) answers:
 
 ```json
 {
@@ -444,7 +445,13 @@ anything else) answers:
   "samples": [{"at": "2026-12-18T10:05:00Z", "disks": {"/": 48.1},
                "memory_percent": 58.2, "swap_percent": 5, "load1": 0.4, "load5": 0.36, "load15": 0.3}],
   "disk_alert_percent": 90,
-  "disk_alerting": false
+  "disk_alerting": false,
+  "forecast_window": "7d",
+  "forecasts": [{"mount": "/", "status": "filling", "used_percent": 48.4,
+                 "growth_percent_per_day": 0.52, "growth_bytes_per_day": 223338299,
+                 "days_left": 99.2, "full_at": "2027-03-28T15:12:00Z",
+                 "r2": 0.97, "points": 2016, "since": "2026-12-12T10:05:00Z", "alerting": false}],
+  "disk_forecast_days": 14
 }
 ```
 
@@ -453,11 +460,29 @@ not report is `null` (`cpus`: 0). `used_percent` is used space over used
 plus available, as `df` shows it. `samples` are oldest first: one every five
 minutes over 24h, averaged over 30 minutes for 7d and two hours for 30d.
 
+`forecasts` (0.9.0) has one entry per file system of `latest`, in its
+order (empty without one): a line fitted by least squares through its used
+percentage over `forecast_window`, from the last cleanup (a fall of 5
+points within an hour) on ([disk forecast](./host-health.md#disk-forecast)).
+`status` is `filling`, `not_filling`, `full` or `unknown` (fewer than 12
+samples, or over less than 6 hours: the growth, `r2` and the date are
+`null`). `days_left` and `full_at` are `null` when it is not filling or is
+more than 365 days away (0 and now when full). `since` is the first sample
+used, `points` how many, and `alerting` whether the host's forecast alert is
+raised for it (that alert always uses 7 days).
+
 `PATCH /api/hosts/{id}` with `{"disk_alert_percent": 90}` (a whole number
 from 1 to 99, or `null` to turn it off; the team's admins) sets the
 threshold of the `disk_space` alert: raised once when a file system is fuller
 than it, recovered when every file system is 5 points under it (at most half
 the threshold). Changing it forgets a raised alert.
+
+`PATCH /api/hosts/{id}` with `{"disk_forecast_days": 7}` (a whole number
+from 1 to 90, or `null` to turn it off; the team's admins, 403 for the
+others, 404 for another team's host) sets the disk forecast alert: a
+`disk_space` alert, once per file system, when it will be full in fewer days
+than that, recovered past one and a half times that. Turning it off
+recovers the raised ones at the next check (every 15 minutes).
 
 #### Agent updates
 

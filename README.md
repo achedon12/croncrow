@@ -57,6 +57,10 @@ to touch a single job:
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status
   or name.
+- 💽 **Host health.** Disk space, memory and load of each host, charted over
+  30 days, an alert when a disk is too full, and a
+  [forecast](https://achedon12.github.io/croncrow/host-health#disk-forecast)
+  of when each disk will be full, with an alert days before.
 - 📜 **Run history and logs.** Output, exit status and duration of systemd timer
   runs from journald; start times of cron jobs from the system log. A log
   viewer with ANSI colours and search, and a search through every run's

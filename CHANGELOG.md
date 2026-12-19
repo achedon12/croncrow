@@ -87,6 +87,22 @@ always run on their own at startup; back up the data folder first all the same.
   users, not API tokens), and `/api/search` is unchanged. See
   [Search](https://achedon12.github.io/croncrow/search#output-search).
 
+- **Disk fill forecast**: under each file system of a host's **Health**
+  panel, when it will be full at the rate it fills up ("Full in about 18
+  days", the date and the growth a day), "Not filling up", or not enough
+  history yet, and its trend drawn on the disk chart. A straight line is
+  fitted by least squares through the used space of the last 7 days (at
+  least 12 samples over 6 hours), from the last cleanup on (a fall of 5
+  points within an hour), with its R² to tell how well it fits. A team admin
+  can turn on a forecast alert per host (1 to 90 days, off by default): a
+  **Disk space** alert, once per file system, when it will be full sooner
+  than that with a line that fits (R² of at least 0.5), and its recovery past
+  one and a half times that, or when it stops filling up; checked every 15
+  minutes. Channels that take disk space alerts get it with nothing to change,
+  and PagerDuty and Opsgenie open and resolve an alert per file system.
+  Scripts read the forecasts in `GET /api/hosts/{id}/health` and set the
+  alert with `disk_forecast_days`. See [Host health](https://achedon12.github.io/croncrow/host-health#disk-forecast).
+
 ### Upgrading
 
 - Upgrade the server before turning on `nomad:` in an agent: an older server
@@ -103,6 +119,11 @@ always run on their own at startup; back up the data folder first all the same.
   never flagged). Nothing changes until a calendar covers a job set to skip
   holidays. Existing channels don't receive the new **Runs during a freeze
   period** event: tick it on those that should.
+- Migration 046 adds the disk forecast alert of hosts (off) and its state,
+  and to alerts the file system a forecast's alert is about. Forecasts are
+  computed from the samples already kept: hosts with agents 0.8 show them
+  right away. Channels taking the **Disk space** event also get forecast
+  alerts once a host's forecast alert is turned on.
 
 ## [0.8.0] - 2026-12-19
 
