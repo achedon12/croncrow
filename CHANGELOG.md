@@ -10,6 +10,27 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Live output**: the page of a fully tracked job shows the output of its
+  running run as the job writes it, with its colours, following the new lines
+  until you scroll up, then how the run ended. It reconnects on its own after
+  a network drop, without repeating lines. `croncrow logs --follow` prints it
+  the same way. The agent sends the output from a small buffer of its own and
+  never makes the job wait: when the server is slow it skips some (the page
+  says how much), and the stored output stays complete. Live output is kept
+  in memory only, within the run's output limit. Behind nginx, Croncrow's
+  streams turn buffering off on their own; the reverse proxy page lists what
+  to check for other proxies. Needs agents 0.7.0.
+- **Resource usage per run**: fully tracked runs record their CPU time, peak
+  memory and, on Linux, disk reads and writes. The job's page charts them
+  over 7, 30 or 90 days, each run shows its values, and the runs CSV and the
+  API carry them (`null` when not measured: older agents, Windows, other
+  kinds of jobs). A job can be given a maximum memory and CPU time per run,
+  in its Alerting card: a run that ends above one raises an alert, sent like
+  duration alerts. Needs agents 0.7.0; the documentation has a page on what
+  each number means and its limits.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

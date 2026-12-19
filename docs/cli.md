@@ -80,7 +80,7 @@ command.
 |---|---|
 | `croncrow jobs [--host H] [--tag T] [--status S]` | Lists jobs: id, host, label, type, schedule, state, last and next runs. `--status` is `ok`, `failing`, `missed`, `running` or `unknown`. |
 | `croncrow runs JOB [--limit N]` | The latest runs of a job (20 by default, at most 200). `JOB` is a job id, or `host/label`; when a host has several jobs with that label, `host/key:KEY` (the key is in `croncrow jobs --json`). |
-| `croncrow logs RUN [--follow] [--raw] [--max-wait D]` | A run's output. `--follow` (`-f`) waits for a running run to end, printing its output as it comes, for at most `--max-wait` (1h by default); Ctrl-C stops it cleanly. |
+| `croncrow logs RUN [--follow] [--raw] [--max-wait D]` | A run's output. `--follow` (`-f`) waits for a running run to end, printing its output as it comes, for at most `--max-wait` (1h by default); Ctrl-C stops it cleanly. A fully tracked run is followed through its [live output](./live-output.md) stream (0.7.0), line by line; with an older server, or a run whose output only comes at its end, the client asks again every 2 seconds. |
 | `croncrow incidents [--status S]` | Incidents: `active` (open or acknowledged, the default), `open`, `acknowledged`, `resolved` or `all`. |
 | `croncrow ack INCIDENT [--note TEXT]` | Acknowledges an incident, and adds the note to its timeline. A note is still added to an incident acknowledged already. |
 | `croncrow config export` | Writes the configuration as YAML on stdout: `croncrow config export > croncrow.yml`. |

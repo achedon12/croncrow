@@ -149,7 +149,7 @@ nothing beyond them:
 | Scope | Routes |
 |---|---|
 | `read` (every token) | the listing routes of [API tokens](./api.md#api-tokens) |
-| `runs:output` | `GET /api/runs/{id}` (a run with its output, which can hold secrets a job prints) |
+| `runs:output` | `GET /api/runs/{id}` (a run with its output, which can hold secrets a job prints) and `GET /api/runs/{id}/live` (the same output while the run goes on) |
 | `incidents:ack` | `POST /api/incidents/{id}/ack`, `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export`, `POST /api/config/import` |
 
@@ -539,6 +539,9 @@ Every limit that protects the server and the agents, and how to change it:
 | Agent tracker | 1000 trusted and 200 untrusted open runs, 16 MB of pending output, 600 trusted and 60 untrusted starts per job and chunk | fixed |
 | Agent requests | 200 runs and 2 MB (encoded) each | fixed |
 | Agent offline spool | 10000 batches, 256 MB, 8 MB per file | fixed |
+| Live output, agent side | 64 KB waiting per run (dropped beyond), a chunk every second or each 4 KB, 32 KB per chunk, 3 s per request, given up after 3 failures in a row | fixed |
+| Live output, server side | what `CRONCROW_OUTPUT_LIMIT_KB` allows per run, in memory, dropped at the run's end or after 10 minutes without output when nobody watches; 20 runs streaming per host and 200 in all; 20 streams per run, 10 per account or API token, 500 in all; a stream lasts 10 minutes at most (the browser reconnects) | output: `CRONCROW_OUTPUT_LIMIT_KB`; the rest fixed |
+| Resource alert thresholds | memory 1 MB to 1 TB, CPU time 1 s to 30 days, per job | per job |
 | Crontab backups | the 10 newest per crontab | fixed |
 | SSH hosts | 200 per server, polled 4 at a time and never one twice at once, every 60 to 3600 seconds; 10 s to connect and sign in, 30 s and 4 MiB of output per command, 2 minutes per poll; a pasted key 16 KiB | per host: `interval_seconds` |
 

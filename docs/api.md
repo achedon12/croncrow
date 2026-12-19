@@ -36,7 +36,7 @@ routes, and only while the account that created the token is an admin
 
 | Scope | Opens |
 |---|---|
-| `runs:output` | `GET /api/runs/{id}` (a run with its output) |
+| `runs:output` | `GET /api/runs/{id}` (a run with its output) and `GET /api/runs/{id}/live` (its [live output](#live-output)) |
 | `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
 
@@ -269,12 +269,13 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
-| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes` (the last five empty when not measured) |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
+| GET | `/api/runs/{id}/live` | | the output of a running fully tracked run as it comes, as Server-Sent Events: see [live output](#live-output) |
 
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
@@ -306,7 +307,9 @@ failure reported by the agent when switching full tracking, empty otherwise),
 effect, `0` when off), `slow_factor_is_default` (true when it comes from the
 server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
-the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+the maximum runtime), for [resource alerts](./resource-usage.md#alerts)
+`max_memory_mb` (1 to 1048576) and `max_cpu_seconds` (1 to 2592000), `null`
+when off, and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 (of the last 20 finished runs). `schedule_warnings` lists the
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
 schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
@@ -345,6 +348,14 @@ is `true` for a run started with [run now](#run-now) (manual runs count in
 no report, uptime bar nor missed-run check). `failure_reason` is `null`, or
 `{"rule":"missing"|"matched","pattern":"…"}` when an
 [output assertion](#output-assertions) failed the run.
+
+Since 0.7.0 a run also carries its [resource usage](./resource-usage.md):
+`cpu_user_ms` and `cpu_system_ms` (CPU time in user mode and in the kernel,
+milliseconds), `max_rss_bytes` (the peak resident memory of the largest single
+process of the run), `io_read_bytes` and `io_write_bytes` (bytes read from and
+written to storage, Linux only). Each is `null` when not measured: runs that
+are not fully tracked, agents older than 0.7.0, Windows, and I/O on macOS and
+FreeBSD.
 
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
@@ -863,7 +874,10 @@ so. Muted and silenced jobs are not escalated.
 
 `days` is 7, 30 (the default) or 90. A `Point` is a finished run, oldest
 first, at most 2,000 (the latest): `{"run_id","started_at","status",
-"duration_ms","output_bytes","duration_anomaly","output_anomaly"}`. An anomaly
+"duration_ms","output_bytes","duration_anomaly","output_anomaly","cpu_ms",
+"max_rss_bytes","io_read_bytes","io_write_bytes"}`, where `cpu_ms` is user and
+system CPU time together and the four usage values are `null` when the run did
+not report them (see [resource usage](./resource-usage.md)). An anomaly
 is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
 before it (at least 8), by their median and median absolute deviation; it is
 marked when it is more than four deviations away, more than 1.5 times (or
@@ -872,6 +886,39 @@ runs have no output value. The heatmap counts the host's runs and the failed
 or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
 digest's time zone by default). Both are reads, open to viewers and API
 tokens.
+
+### Live output
+
+`GET /api/runs/{id}/live` streams the output of a running
+[fully tracked](./agent.md#full-tracking) run as its agent sends it (0.7.0),
+as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+(`Content-Type: text/event-stream`). It is open to whoever may read the run's
+stored output: any signed-in user, and API tokens with the `runs:output`
+scope. An unknown run answers `404` (JSON); too many streams at once, `429`.
+See [Live output](./live-output.md) for what the interface shows.
+
+The stream starts with `retry: 3000`, then sends:
+
+| Event | `data` | Meaning |
+|---|---|---|
+| `output` | `{"text":"…"}` | new output, as the job wrote it (ANSI escapes, `\r` and all), cleaned like stored output |
+| `skipped` | `{"bytes":1234}` | the agent dropped that much output, the server being too slow to take it |
+| `truncated` | `{}` | the output reached `CRONCROW_OUTPUT_LIMIT_KB`: nothing more until the end |
+| `end` | `{"status","exit_code","ended_at","duration_ms"}` | the run is over; the server then closes the stream |
+
+`output`, `skipped` and `truncated` carry an `id` (`<offset>-<markers>`): a
+client that reconnects with `Last-Event-ID` (browsers do it on their own) gets
+what followed that event, without duplicates. A comment (`: ping`) is sent
+every 15 seconds. A finished run gets its `end` event at once; a running run
+whose agent does not stream (older than 0.7.0, a run read from the journal)
+gets only the comments, then its `end`. The server closes a stream after 10
+minutes; the client reconnects from where it was, signing in again.
+
+Limits: a run keeps at most `CRONCROW_OUTPUT_LIMIT_KB` of live output, in
+memory only (the stored output still comes with the run's final event); at
+most 20 runs per host and 200 in all stream at once; at most 20 streams per
+run, 10 per account or API token and 500 in all. The output of a run that
+sent nothing for 10 minutes, and that nobody watches, is dropped.
 
 ### Reliability reports
 
@@ -1106,6 +1153,7 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
+| POST | `/runs/{run_id}/output` | `OutputChunk` | `204`; see [live output chunks](#live-output-chunks) (0.7.0) |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
 "log_source","allow_crontab_edits"}`, and since 0.4.0 `allow_run_now` (left
@@ -1138,7 +1186,7 @@ definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
 `RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
-"started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
+"started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?,"manual"?,"usage"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
 `CRONCROW_OUTPUT_LIMIT_KB`). A `run_id` only ever refers to a run of the same
@@ -1177,6 +1225,40 @@ is the same as the newest one), and reports the result. A heartbeat response
 carries at most 20 instructions, oldest first, and the agent carries out at most
 20 per heartbeat; the rest come with the next ones. Instructions delivered
 without a result are sent again after 10 minutes.
+
+`usage` (0.7.0) is sent with the final event of a fully tracked run where
+the platform reports it: `{"cpu_user_ms"?,"cpu_system_ms"?,"max_rss_bytes"?,
+"io_read_bytes"?,"io_write_bytes"?}`, each left out when not measured (see
+[resource usage](./resource-usage.md) for what each number means). The server
+keeps it only for `wrapper` runs, drops a negative or implausible value (above
+2^50), and stores `NULL` when it is missing: a 0.6 agent sends none, and a 0.7
+agent's `usage` is ignored by an older server.
+
+#### Live output chunks
+
+While a fully tracked run goes on (0.7.0), its agent sends the new output to
+`POST /runs/{run_id}/output`, where `run_id` is the run's own `run_id`, with
+an `OutputChunk`: `{"offset","size","data"}`. `offset` is where the chunk
+starts in the command's output, counted in bytes the command wrote (dropped
+bytes included); `size` is the number of bytes `data` stands for (`data` is
+valid UTF-8, so it may differ when the output is not). The agent starts once
+the run's start event was accepted, sends a chunk every second or as soon as
+4 KB wait, at most 32 KB per chunk, and keeps at most 64 KB waiting: what does
+not fit while the server is slow is dropped, and the server turns the gap in
+the offsets into a `skipped` event. Chunks are only for the
+[live view](#live-output): they are never stored, the run's final event still
+carries its output.
+
+The server answers `204`; `404` for a run the host does not have (a host
+never writes to another host's runs, even for a job with the same key); `410`
+once the run is over; `409` for a run that is not `wrapper`; `400` for an
+invalid chunk (a negative offset or size, `size` over 1 MiB, more than 96 KB
+of `data`, a body over 512 KB); `429` when the streaming limits are reached.
+A chunk starting before what the server already has is ignored. The agent
+stops streaming for the run after three failed requests in a row (each with a
+3-second timeout), and at once on a `4xx` answer other than `408` and `429`:
+a server older than 0.7.0 answers `404` or `405`. The command's own output is
+never delayed nor changed.
 
 Since 0.4.0, `{"id","type":"run_now","job_key"}` starts a job (see
 [run now](#run-now)); it is only sent to hosts reporting `allow_run_now`,

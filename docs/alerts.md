@@ -11,7 +11,7 @@ Croncrow alerts you when something needs a look:
 | **Failed run** | A run ended with a non-zero exit status. Known for systemd timers and for cron jobs with [full tracking](./agent.md#full-tracking). |
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
-| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
+| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)), or (0.7.0) used more memory or CPU time than the job allows (see [resource usage](./resource-usage.md#alerts)). |
 | **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
