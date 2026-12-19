@@ -136,6 +136,7 @@ const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise
       await dialog.getByText('Custom body and headers').click()
     },
   },
+  { name: 'cron-helper', path: '/tools/cron?expr=30+2+*+*+*&tz=Europe%2FParis' },
   { name: 'not-found', path: '/missing' },
   {
     name: 'palette',
