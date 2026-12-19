@@ -220,7 +220,7 @@ func applyGitLabBody(gp *gitlab.Poller, b *gitlabProjectBody, p *store.GitLabPro
 		if p.Token == nil {
 			return errors.New("token: an access token with the read_api scope is required")
 		}
-		if !strings.EqualFold(oldBase, p.BaseURL) || !strings.EqualFold(oldPath, p.Path) {
+		if !netguard.SameTarget(oldBase, p.BaseURL) || !strings.EqualFold(oldPath, p.Path) {
 			return errors.New("changing the GitLab or the project needs a new token: give token with base_url and path")
 		}
 		return nil

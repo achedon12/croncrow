@@ -191,8 +191,8 @@ from a template instead of Croncrow's JSON, with extra headers. Open
 - **Headers**: one `Name: value` per line, an `Authorization` or API key
   header for example (20 at most). Their values are treated as secrets: once
   saved, they are shown as `••••` and never returned by the API. Leaving a
-  `••••` as it is keeps the saved value; when the URL moves to another host,
-  the values must be typed again. `Host`, `Content-Length`, `Content-Type`
+  `••••` as it is keeps the saved value; when the URL changes (another
+  scheme, host, port or path), the values must be typed again. `Host`, `Content-Length`, `Content-Type`
   (use the field above), hop-by-hop headers (`Connection`, `Transfer-Encoding`,
   `Proxy-*`…) and `X-Croncrow-Signature` cannot be set.
 

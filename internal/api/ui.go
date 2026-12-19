@@ -15,6 +15,7 @@ import (
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -1223,10 +1224,10 @@ type channelBody struct {
 // apply copies the body into c. Values sent back masked, as the API
 // returned them, keep the stored ones: a secret field sent as the mask, a
 // webhook header whose value is the mask, or the URL sent exactly as
-// masked (or left out, for the types whose URL is a secret). A kept ntfy token is dropped when the URL now points to another
-// host, so it is never sent where it was not meant to go, kept header
-// values and the kept secrets of an Apprise channel are refused then, and
-// nothing kept is carried over when the type changes.
+// masked (or left out, for the types whose URL is a secret). A kept secret
+// is only ever sent where it was meant to go: it is refused when the URL
+// changed (netguard.SameTarget), and nothing kept is carried over when the
+// type changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
 	if old != nil && b.Type != oldType {
@@ -1237,7 +1238,9 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Type = b.Type
 	c.TeamID = b.TeamID
 	c.Config = map[string]string{}
-	keptToken, keptHeaders, keptSecret := false, false, false
+	// kept: a secret sent to the URL's server (a token, header values,
+	// an Apprise key or URLs) kept from the stored config.
+	kept := false
 	for k, v := range b.Config {
 		v = strings.TrimSpace(v)
 		if len(k) > 64 {
@@ -1248,9 +1251,11 @@ func (b *channelBody) apply(c *store.Channel) error {
 		}
 		if k == notify.KeyHeaders {
 			var err error
+			var keptHeaders bool
 			if v, keptHeaders, err = notify.RestoreHeaders(v, old[k], secretMask); err != nil {
 				return err
 			}
+			kept = kept || keptHeaders
 			c.Config[k] = v
 			continue
 		}
@@ -1258,8 +1263,8 @@ func (b *channelBody) apply(c *store.Channel) error {
 			switch {
 			case v == secretMask:
 				v = old[k]
-				keptToken = keptToken || k == "token"
-				keptSecret = keptSecret || v != ""
+				// A webhook's signing secret is never sent: it may stay.
+				kept = kept || v != "" && k != "secret"
 			case k == "url" && old["url"] != "" && v == maskURL(old["url"], oldType):
 				v = old["url"]
 			}
@@ -1274,15 +1279,8 @@ func (b *channelBody) apply(c *store.Channel) error {
 	if old != nil && notify.SecretURL(c.Type) && c.Config["url"] == "" && old["url"] != "" {
 		c.Config["url"] = old["url"]
 	}
-	if keptSecret && c.Type == notify.TypeApprise && urlHost(c.Config["url"]) != urlHost(old["url"]) {
-		// Every secret of an Apprise channel goes to its server.
-		return errors.New("the URL points to another host: enter the configuration key, URLs, token and password again")
-	}
-	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
-		delete(c.Config, "token")
-	}
-	if keptHeaders && urlHost(c.Config["url"]) != urlHost(old["url"]) {
-		return errors.New("the URL points to another host: enter the header values again")
+	if kept && !netguard.SameTarget(c.Config["url"], old["url"]) {
+		return errors.New("the URL changed (scheme, host, port or path): enter the token, header values, key or URLs again")
 	}
 	c.Events = b.Events
 	if c.Events == nil {

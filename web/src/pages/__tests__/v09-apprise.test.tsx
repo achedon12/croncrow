@@ -93,7 +93,7 @@ describe('Apprise channel', () => {
     await user.clear(server)
     await user.type(server, 'http://apprise.example.com')
     await user.click(within(dialog).getByRole('button', { name: 'Save' }))
-    expect(await within(dialog).findByText(/enter the configuration key, URLs, token and password again/)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/the URL changed \(scheme, host, port or path\)/)).toBeInTheDocument()
     expect(db.state.channels.find((c) => c.id === 61)?.config.url).toBe('https://apprise.example.com')
 
     await user.clear(server)

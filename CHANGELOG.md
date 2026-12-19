@@ -145,6 +145,12 @@ always run on their own at startup; back up the data folder first all the same.
   check needs agents 0.9: lines of older agents are skipped, and the page
   says how many. Agents 0.9 send the values of `PATH` and `SHELL` and only
   the names of the other crontab variables; an older server ignores them.
+- A saved token or header value of a channel (ntfy, Gotify, Matrix, webhook
+  headers) is now only kept when the channel's URL keeps the same scheme,
+  host, port and path: changing any of them (`https` to `http` included)
+  asks for the secret again, where an ntfy token used to be dropped quietly
+  on another host. The token of a Gitea, Forgejo or GitLab source follows
+  the same rule, its path now compared case for case.
 
 ## [0.8.0] - 2026-12-19
 

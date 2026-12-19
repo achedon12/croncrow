@@ -214,6 +214,9 @@ func TestGitLabRetarget(t *testing.T) {
 	path := "/api/gitlab/projects/" + itoa(p.ID)
 	for _, body := range []map[string]any{
 		{"base_url": "https://gitlab.example.com"},
+		// Another port, or a path on the same host: another target.
+		{"base_url": "https://127.0.0.1:1"},
+		{"base_url": f.BaseURL() + "/other"},
 		{"path": "acme/payroll"},
 		{"base_url": "https://gitlab.example.com", "path": "acme/ops", "interval_seconds": 600},
 	} {

@@ -9,23 +9,31 @@ const MASK = '••••'
 /** The Apprise config keys returned masked (the token is masked like every channel's). */
 export const APPRISE_SECRET_KEYS = ['config_key', 'urls', 'password']
 
-function origin(value: string | undefined): string {
+function target(value: string | undefined): string {
   try {
     const url = new URL(value ?? '')
-    return `${url.origin}${url.pathname.replace(/\/+$/, '')}`
+    return `${url.protocol}//${url.username}:${url.password}@${url.host}${url.pathname.replace(/\/+$/, '')}${url.search}`
   } catch {
     return ''
   }
 }
+
+/** Like netguard.SameTarget: a kept secret only goes to the same scheme, host, port and path. */
+export function sameTarget(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return !a && !b
+  const ta = target(a)
+  return ta !== '' && ta === target(b)
+}
+
+/** The error of an update that keeps a secret for another URL. */
+export const URL_CHANGED = 'the URL changed (scheme, host, port or path): enter the token, header values, key or URLs again'
 
 /**
  * Why an Apprise channel's config is refused, or null. `previous` is the stored config on an update,
  * `config` the one sent with the masked values already restored, `kept` whether one was sent masked.
  */
 export function appriseError(config: Record<string, string>, previous: Record<string, string> | undefined, kept: boolean): string | null {
-  if (kept && previous && origin(config.url) !== origin(previous.url)) {
-    return 'the URL changed: enter the configuration key, URLs, token and password again'
-  }
+  if (kept && previous && !sameTarget(config.url, previous.url)) return URL_CHANGED
   const key = config.config_key ?? ''
   const urls = config.urls ?? ''
   if (key && urls) return 'give either config_key or urls, not both'

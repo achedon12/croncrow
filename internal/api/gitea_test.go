@@ -224,6 +224,9 @@ func TestGiteaRetarget(t *testing.T) {
 	path := "/api/gitea/repos/" + itoa(g.ID)
 	for _, body := range []map[string]any{
 		{"base_url": "https://codeberg.org"},
+		// Another port, or a path on the same host: another target.
+		{"base_url": "https://127.0.0.1:1"},
+		{"base_url": f.BaseURL() + "/other"},
 		{"owner": "other"},
 		{"name": "payroll"},
 		{"base_url": "https://codeberg.org", "owner": "acme", "name": "ops", "interval_seconds": 600},

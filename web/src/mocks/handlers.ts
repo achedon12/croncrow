@@ -32,7 +32,7 @@ import { sloHandlers } from './v09slo'
 import { holidayHandlers, withHolidays } from './v09calendars'
 import { outputSearchHandlers } from './v09outputsearch'
 import { hygieneHandlers } from './v09hygiene'
-import { APPRISE_SECRET_KEYS, appriseError, restoreAppriseSecrets } from './v09apprise'
+import { APPRISE_SECRET_KEYS, URL_CHANGED, appriseError, restoreAppriseSecrets, sameTarget } from './v09apprise'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -830,6 +830,9 @@ export function createHandlers(db: MockDb) {
           const invalid = appriseError(config, previous.config, restoreAppriseSecrets(config, previous))
           if (invalid) return error(400, invalid)
         }
+        // A kept secret (not a webhook's signing secret, never sent) only goes to the same URL.
+        const kept = [...SECRET_KEYS, 'headers'].some((key) => key !== 'secret' && config[key]?.includes(MASK) && previous.config[key])
+        if (kept && config.url && !config.url.includes(MASK) && !sameTarget(config.url, previous.config.url)) return error(400, URL_CHANGED)
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (previous.config.url !== undefined && (!config.url || config.url.includes(MASK))) config.url = previous.config.url

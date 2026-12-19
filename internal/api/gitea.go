@@ -222,7 +222,7 @@ func applyGiteaBody(gp *gitea.Poller, b *giteaRepoBody, g *store.GiteaRepo) erro
 		if g.Token == nil {
 			return errors.New("token: an access token with the read:repository scope is required")
 		}
-		if !strings.EqualFold(oldBase, g.BaseURL) || !strings.EqualFold(oldOwner, g.Owner) || !strings.EqualFold(oldName, g.Name) {
+		if !netguard.SameTarget(oldBase, g.BaseURL) || !strings.EqualFold(oldOwner, g.Owner) || !strings.EqualFold(oldName, g.Name) {
 			return errors.New("changing the forge or the repository needs a new token: give token with base_url, owner and name")
 		}
 		return nil

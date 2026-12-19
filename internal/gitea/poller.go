@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/logsafe"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -66,7 +67,7 @@ func OpenToken(sealer *sshpoll.Sealer, g *store.GiteaRepo) (string, error) {
 	if !ok || token == "" {
 		return "", errors.New("the stored token is damaged: enter it again")
 	}
-	if !strings.EqualFold(base, g.BaseURL) {
+	if !netguard.SameTarget(base, g.BaseURL) {
 		return "", errors.New("the token was given for another forge: enter it again")
 	}
 	return token, nil

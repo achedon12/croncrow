@@ -82,8 +82,12 @@ func TestAppriseChannel(t *testing.T) {
 	if ch, _ := e.server.Store.ChannelByID(t.Context(), two.ID); !strings.HasPrefix(ch.Config["urls"], svc) || ch.Config["password"] != "pw-secret" {
 		t.Fatalf("stored = %+v", ch.Config)
 	}
-	// Never sent to another server: given again, or refused.
+	// Never sent to another server (host, scheme, port or path): given
+	// again, or refused.
 	for p, cfg := range map[string]map[string]string{
+		path + "?s=":  {"url": strings.Replace(fake.URL, "http://", "https://", 1), "config_key": secretMask},
+		path + "?p=":  {"url": "http://127.0.0.1:1", "config_key": secretMask},
+		path + "?d=":  {"url": fake.URL + "/apprise", "config_key": secretMask},
 		path:          {"url": "https://evil.example.net", "config_key": secretMask},
 		path + "?":    {"url": "https://evil.example.net", "config_key": "other", "token": secretMask},
 		path2:         {"url": "https://evil.example.net", "urls": secretMask},
@@ -91,7 +95,7 @@ func TestAppriseChannel(t *testing.T) {
 	} {
 		r = put(p, cfg)
 		expect(t, r, 400)
-		if !strings.Contains(string(r.body), "another host") {
+		if !strings.Contains(string(r.body), "the URL changed") {
 			t.Fatalf("%v: %s", cfg, r.body)
 		}
 	}
