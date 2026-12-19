@@ -39,6 +39,22 @@ always run on their own at startup; back up the data folder first all the same.
   ever sent to the forge it was given for: changing the address or the
   repository asks for a new one. A forge on a private address needs
   `CRONCROW_GITEA_ALLOW_PRIVATE=true`.
+- **Reliability objectives**: write down how reliable a job, the jobs of a
+  tag or a team's jobs must be, from the new **Reliability** page: a success
+  rate (99.5 % of the scheduled runs succeed, missed ones counting as
+  failures) and/or a punctuality objective (99 % start on time), over a
+  rolling 7, 30 or 90 days. Croncrow shows each objective's current level,
+  its error budget (the failures it still allows) and how much is left, how
+  fast it burns over the last hour and the last 24 hours, a status (healthy,
+  at risk, exhausted), and a chart of the budget day by day; each job's page
+  lists the objectives that cover it. An objective can alert when its
+  budget left falls to a percentage, or when it burns too fast over both
+  the last hour and the last 24 hours: once per crossing and once when it
+  recovers, for the channels that take the new **Reliability objectives**
+  event (off by default), routed like the job's alerts or to the team's
+  channels; PagerDuty and Opsgenie open and resolve an alert of their own.
+  Editors of the team manage them, changes are in the audit log, and
+  scripts can use `/api/slos`. See [Reliability objectives](https://achedon12.github.io/croncrow/slo).
 
 ### Upgrading
 
@@ -48,6 +64,9 @@ always run on their own at startup; back up the data folder first all the same.
 - Migration 043 adds the tables of Gitea and Forgejo repositories and the
   virtual **Gitea** host their jobs belong to (not listed with the hosts).
   Nothing changes until a repository is added.
+- Migration 044 adds the table of reliability objectives, and to alerts the
+  objective and the team they are about. Existing channels don't receive
+  the new **Reliability objectives** event: tick it on those that should.
 
 ## [0.8.0] - 2026-12-19
 

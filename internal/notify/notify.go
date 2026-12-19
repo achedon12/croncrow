@@ -82,8 +82,34 @@ type Message struct {
 	Changes []ScheduleChange `json:"changes,omitempty"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
+	// SLO is set on a reliability objective's alert only.
+	SLO *SLOInfo `json:"slo,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
 	ServerURL string `json:"-"`
+}
+
+// SLOInfo is the reliability objective an "slo" message is about, and
+// where its objective that alerts stands.
+type SLOInfo struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Target     string `json:"target"` // job, tag or team
+	Tag        string `json:"tag,omitempty"`
+	TeamID     int64  `json:"team_id"`
+	WindowDays int    `json:"window_days"`
+	// Reason: "budget" (little error budget left) or "burn_rate" (spent
+	// too fast); Threshold is the percentage or the factor it crossed.
+	Reason    string  `json:"reason"`
+	Threshold float64 `json:"threshold"`
+	// Objective: "success" or "punctuality", the one that alerts.
+	Objective        string   `json:"objective"`
+	ObjectivePercent float64  `json:"objective_percent"`
+	SLI              *float64 `json:"sli"`
+	RemainingPercent float64  `json:"remaining_percent"`
+	BurnRate1h       float64  `json:"burn_rate_1h"`
+	BurnRate24h      float64  `json:"burn_rate_24h"`
+	// Resolved: the objective is back above the threshold.
+	Resolved bool `json:"resolved"`
 }
 
 // ScheduleChange is a change of a job's definition, in a
@@ -433,6 +459,8 @@ func emoji(t string) string {
 		return "💾"
 	case store.AlertDurationAnomaly:
 		return "📈"
+	case store.AlertSLO:
+		return "🎯"
 	case EventDigest:
 		return "📊"
 	}
@@ -448,7 +476,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, store.AlertDiskSpace: 0xd97706, store.AlertDurationAnomaly: 0xd97706, EventDigest: 0x2563eb}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, store.AlertDiskSpace: 0xd97706, store.AlertDurationAnomaly: 0xd97706, store.AlertSLO: 0xd97706, EventDigest: 0x2563eb}[m.Type]
 		description := m.Text
 		if m.Digest != nil {
 			description = DigestText(m.Digest, markdownText)
@@ -525,7 +553,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", store.AlertDiskSpace: "floppy_disk", store.AlertDurationAnomaly: "chart_with_upwards_trend", EventDigest: "bar_chart"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", store.AlertDiskSpace: "floppy_disk", store.AlertDurationAnomaly: "chart_with_upwards_trend", store.AlertSLO: "dart", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}

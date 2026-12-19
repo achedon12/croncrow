@@ -45,6 +45,7 @@ import { useCan } from '../../lib/session'
 import { OwnerPanel } from './OwnerPanel'
 import { RunbookPanel } from './RunbookPanel'
 import { ChainPanel } from '../../components/chains/ChainPanel'
+import { JobSLOPanel } from '../../components/slo/JobSLOPanel'
 import { isPush } from '../../lib/checks'
 import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
 import { GitLabSchedulePanel } from '../gitlab/GitLabSchedulePanel'
@@ -426,6 +427,7 @@ export function JobDetailPage() {
         </div>
         <RunbookPanel key={`runbook-${data.id}`} job={data} />
         <ChainPanel job={data} />
+        <JobSLOPanel job={data} />
         <LiveSection key={`live-${data.id}`} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />

@@ -53,6 +53,10 @@ export const keys = {
   chains: ['chains'] as const,
   duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
   jobChains: (id: number) => ['chains', id] as const,
+  slos: ['slos'] as const,
+  jobSLOs: (id: number) => ['slos', 'job', id] as const,
+  slo: (id: number) => ['slos', id] as const,
+  sloHistory: (id: number) => ['slos', id, 'history'] as const,
   jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
   tagRunbooks: ['runbooks', 'tags'] as const,
   runbookVersions: (of: { job?: number; tag?: string }) => ['runbooks', 'versions', of.job ?? 0, of.tag ?? ''] as const,
@@ -182,6 +186,10 @@ export const useDuplicates = (intended = false, job = 0, enabled = true) =>
   })
 export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], queryFn: () => api.chainGraph(), refetchInterval: 60_000 })
 
+export const useSLOs = (job?: number) =>
+  useQuery({ queryKey: job ? keys.jobSLOs(job) : keys.slos, queryFn: () => api.slos(job), refetchInterval: 60_000 })
+export const useSLO = (id: number) => useQuery({ queryKey: keys.slo(id), queryFn: () => api.slo(id), refetchInterval: 60_000 })
+export const useSLOHistory = (id: number) => useQuery({ queryKey: keys.sloHistory(id), queryFn: () => api.sloHistory(id), refetchInterval: 5 * 60_000 })
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */

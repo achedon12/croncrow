@@ -66,6 +66,10 @@ to touch a single job:
   line to capture its output, exit code and duration. The crontab is backed up
   first, output passes through unchanged (`MAILTO` and redirections keep
   working), and one click reverts it.
+- 📏 **Reliability objectives.** Promise 99.5 % successful runs or 99 % on
+  time for a job, a tag or a team over 7 to 90 days, and follow the
+  [error budget](https://achedon12.github.io/croncrow/slo) left and how fast
+  it burns, with an alert before it runs out.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
   Microsoft Teams, Mattermost, ntfy), or as notifications on your phone through the installable app, with

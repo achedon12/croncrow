@@ -83,6 +83,9 @@ import type {
   Runbook,
   RunbookVersion,
   ChainInput,
+  SLO,
+  SLOHistory,
+  SLOInput,
   Team,
   TeamMember,
   TeamRole,
@@ -284,6 +287,12 @@ export const api = {
   createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
   updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
   deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),
+  slos: (job?: number) => request<SLO[]>('GET', '/api/slos', undefined, job ? { job: String(job) } : undefined),
+  slo: (id: number) => request<SLO>('GET', `/api/slos/${id}`),
+  sloHistory: (id: number) => request<SLOHistory>('GET', `/api/slos/${id}/history`),
+  createSLO: (body: SLOInput) => request<SLO>('POST', '/api/slos', body),
+  updateSLO: (id: number, body: SLOInput) => request<SLO>('PATCH', `/api/slos/${id}`, body),
+  deleteSLO: (id: number) => request<undefined>('DELETE', `/api/slos/${id}`),
 
   jobRunbooks: (id: number) => request<JobRunbooks>('GET', `/api/jobs/${id}/runbook`),
   /** Saves a new version; an empty body deletes the runbook (undefined then). */

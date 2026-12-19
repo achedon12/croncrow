@@ -144,7 +144,7 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 	data := TemplateData(m)
 	want := []string{"event", "title", "message", "host", "url", "server_url", "time", "job_id", "job_label", "job_type", "schedule",
-		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes"}
+		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes", "slo"}
 	if len(data) != len(want) {
 		t.Fatalf("fields = %v", data)
 	}
@@ -440,5 +440,16 @@ func TestScheduleChangeTemplate(t *testing.T) {
 	}
 	if string(out) != `backup changed schedule: 30 3 * * * -> 0 4 * * * (schedule "30 3 * * *" → "0 4 * * *")` {
 		t.Fatalf("rendered %q", out)
+	}
+}
+
+func TestSLOTemplateData(t *testing.T) {
+	m := SampleMessage(store.AlertSLO)
+	out, err := RenderTemplate(`{{.slo.name}} {{.slo.reason}} {{.slo.remaining_percent}} {{.slo.objective}} {{json .slo.sli}} {{.host}}`, "text/plain", m)
+	if err != nil || string(out) != "Nightly backups budget 18 success 99.18 " {
+		t.Fatalf("slo fields: %q %v", out, err)
+	}
+	if d := TemplateData(SampleMessage(store.AlertFailure)); d["slo"] != nil {
+		t.Fatalf("slo of a failure = %v", d["slo"])
 	}
 }

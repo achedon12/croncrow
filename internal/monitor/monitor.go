@@ -187,11 +187,11 @@ func (m *Monitor) Grace(ctx context.Context, j *store.Job) time.Duration {
 }
 
 // Run loops until ctx is done: offline and missed checks every 30 s,
-// retention every hour.
+// reliability objectives every SLOInterval, retention every hour.
 func (m *Monitor) Run(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
-	lastPrune := time.Time{}
+	lastPrune, lastSLO := time.Time{}, time.Time{}
 	for {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
@@ -200,6 +200,10 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
+		if time.Since(lastSLO) >= SLOInterval {
+			m.CheckSLOs(ctx)
+			lastSLO = time.Now()
+		}
 		if m.Backups != nil {
 			st := m.Settings(ctx)
 			m.Backups.Tick(ctx, time.Duration(st.BackupIntervalHours)*time.Hour, st.BackupKeep)
@@ -268,6 +272,12 @@ func ptr(v int64) *int64 { return &v }
 // filter takes it, unless a silence covers it: then it is only recorded,
 // marked silenced.
 func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
+	m.raiseWith(ctx, a, notifyChannels, link, nil)
+}
+
+// raiseWith is raise, with more said in the message by with (nil:
+// nothing).
+func (m *Monitor) raiseWith(ctx context.Context, a *store.Alert, notifyChannels bool, link string, with func(*notify.Message)) {
 	if notifyChannels {
 		silenced, err := m.Store.Silenced(ctx, a.HostID, a.JobID, m.now())
 		if err != nil {
@@ -293,8 +303,9 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	}
 	base := m.Settings(ctx).PublicURL
 	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
-	// A disk alert recorded resolved is the recovery of the host's disks.
-	msg.Resolve = a.Type == store.AlertDiskSpace && a.ResolvedAt != nil
+	// A disk or an objective's alert recorded resolved is the recovery of
+	// the host's disks, or of the objective.
+	msg.Resolve = (a.Type == store.AlertDiskSpace || a.Type == store.AlertSLO) && a.ResolvedAt != nil
 	if base != "" && link != "" {
 		msg.URL = base + link
 	}
@@ -309,10 +320,16 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if a.JobID != nil {
 		m.withRunbook(ctx, &msg, *a.JobID)
 	}
+	if with != nil {
+		with(&msg)
+	}
 	// The tags of the job (its own and its host's), or of the host.
-	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
-	if err != nil {
-		m.log().Error("tags", "err", err)
+	tags := a.RouteTags
+	if tags == nil {
+		var err error
+		if tags, err = m.Store.TagsFor(ctx, a.HostID, a.JobID); err != nil {
+			m.log().Error("tags", "err", err)
+		}
 	}
 	m.dispatchTo(ctx, msg, a.HostID, tags, m.audienceOf(ctx, a))
 }

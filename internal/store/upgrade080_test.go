@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/achedon12/croncrow/internal/protocol"
 )
@@ -124,5 +125,45 @@ func TestUpgradeFrom080Gitea(t *testing.T) {
 	}
 	if jobs, err := s.Jobs(ctx, JobFilter{}); err != nil || len(jobs) != 2 {
 		t.Fatalf("jobs = %d %v", len(jobs), err)
+	}
+}
+
+// TestUpgradeFrom080SLOs checks a 0.8 database gets the table of
+// reliability objectives, and alerts that can be about one, its alerts and
+// jobs untouched.
+func TestUpgradeFrom080SLOs(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO alerts (type, job_id, title, created_at) VALUES ('failure', 1, 'vacuum failed', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	alerts, total, err := s.AlertsIn(ctx, OnlyTeams(DefaultTeamID), 10, 0)
+	if err != nil || total != 1 || alerts[0].SLOID != nil || alerts[0].TeamID == nil || *alerts[0].TeamID != DefaultTeamID {
+		t.Fatalf("0.8 alerts = %+v %v", alerts, err)
+	}
+	obj := 99.0
+	id, err := s.CreateSLO(ctx, SLOInput{Name: "Vacuum", Target: SLOTargetJob, JobID: 1, WindowDays: 30, SuccessObjective: &obj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.SLOs(ctx, OnlyTeams(DefaultTeamID))
+	if err != nil || len(list) != 1 || list[0].ID != id || list[0].TeamID != DefaultTeamID {
+		t.Fatalf("objectives = %+v %v", list, err)
+	}
+	if err := s.SLOReports(ctx, list, time.Now()); err != nil || list[0].Success.Total != 0 || list[0].Status != SLOHealthy {
+		t.Fatalf("report = %+v %v", list[0].Success, err)
+	}
+	// The table's checks hold: a tag objective needs its team.
+	if _, err := s.DB.Exec(`INSERT INTO slos (name, target, tag, window_days, created_at, updated_at) VALUES ('x', 'tag', 'db', 7, 0, 0)`); err == nil {
+		t.Fatal("a tag objective without a team was stored")
 	}
 }

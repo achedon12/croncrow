@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
-import { BellOff, BookOpen, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
+import { BellOff, BookOpen, CircleCheck, ListChecks, RadioTower, Send, Server, Siren, Target } from 'lucide-react'
 import { GitHubMark } from '../components/ui/GitHubMark'
 import { GitLabMark } from '../components/ui/GitLabMark'
 import { GiteaMark } from '../components/ui/GiteaMark'
@@ -77,7 +77,7 @@ function AlertRow({ alert }: { alert: Alert }) {
               <GiteaMark className="size-3.5" aria-hidden="true" />
               Gitea
             </Link>
-          ) : (
+          ) : alert.kind === 'slo' && !alert.host_id ? null : (
             <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">
               <Server className="size-3.5" aria-hidden="true" />
               {alert.hostname}
@@ -91,6 +91,12 @@ function AlertRow({ alert }: { alert: Alert }) {
             >
               <ListChecks className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{alert.job_label ?? `#${alert.job_id}`}</span>
+            </Link>
+          ) : null}
+          {alert.kind === 'slo' && alert.slo_id ? (
+            <Link to={`/slos/${alert.slo_id}`} className="relative inline-flex items-center gap-1 font-medium text-accent-text hover:underline">
+              <Target className="size-3.5 shrink-0" aria-hidden="true" />
+              {t('slo.alertLink')}
             </Link>
           ) : null}
           {alert.incident_id ? (

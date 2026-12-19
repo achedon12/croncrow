@@ -88,6 +88,9 @@ func TestIncidentAction(t *testing.T) {
 		{"duration", Message{Type: store.AlertDuration, Link: "/jobs/1"}, "", ""},
 		{"duration anomaly", Message{Type: store.AlertDurationAnomaly, Link: "/jobs/1"}, "", ""},
 		{"chain", Message{Type: store.AlertChain, Link: "/chains"}, "", ""},
+		{"objective's budget", Message{Type: store.AlertSLO, Link: "/slos/4", SLO: &SLOInfo{ID: 4, Reason: "budget"}}, ActionTrigger, "croncrow-slo-4-budget"},
+		{"objective's burn rate back", Message{Type: store.AlertSLO, Link: "/slos/4", Resolve: true, SLO: &SLOInfo{ID: 4, Reason: "burn_rate"}}, ActionResolve, "croncrow-slo-4-burn_rate"},
+		{"objective without details", Message{Type: store.AlertSLO, Link: "/slos/4"}, "", ""},
 		{"digest", Message{Type: EventDigest}, "", ""},
 		{"odd link", Message{Type: store.AlertOffline, Link: "/hosts/x"}, "", ""},
 	} {

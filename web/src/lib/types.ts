@@ -113,7 +113,7 @@ export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -733,6 +733,8 @@ export interface Alert {
   team_id?: number
   /** The job has a runbook: its own or one of its tags'. */
   has_runbook?: boolean
+  /** The reliability objective a "slo" alert is about (0.9). */
+  slo_id?: number | null
 }
 
 /** What a note is about. */
@@ -756,7 +758,7 @@ export interface Note {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo'
 
 export interface Channel {
   id: number
@@ -1513,4 +1515,94 @@ export interface SavedViewInput {
   filters?: Record<string, string>
   team_id?: number | null
   unshare?: boolean
+}
+
+/** What a reliability objective (SLO, 0.9) covers: one job, the jobs carrying a tag, or a team's jobs. */
+export type SLOTarget = 'job' | 'tag' | 'team'
+export type SLOStatus = 'healthy' | 'at_risk' | 'exhausted'
+export type SLOWindow = 7 | 30 | 90
+
+/** One objective of an SLO (success rate or punctuality) over its window. Percentages are 0 to 100. */
+export interface SLOReport {
+  objective: number
+  good: number
+  total: number
+  bad: number
+  /** good / total, null without events. */
+  sli: number | null
+  /** The error budget: (1 - objective) × total. */
+  allowed_failures: number
+  /** bad / allowed failures, capped at 1000. */
+  consumed_percent: number
+  remaining_percent: number
+  /** The error ratio of the last hour, and of the last 24 hours, over the allowed one (0 without events). */
+  burn_rate_1h: number
+  burn_rate_24h: number
+  status: SLOStatus
+}
+
+export interface SLOJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+}
+
+export interface SLO {
+  id: number
+  name: string
+  description: string
+  target: SLOTarget
+  job_id: number | null
+  tag: string
+  /** The team it belongs to: the job's for a job target, the target team for a team. */
+  team_id: number
+  job: SLOJob | null
+  window_days: SLOWindow
+  success_objective: number | null
+  punctuality_objective: number | null
+  /** Alert when the remaining budget is at or below this percentage (null: off). */
+  alert_budget_percent: number | null
+  /** Alert when the burn rates of the last hour and the last 24 hours both reach this factor (null: off). */
+  alert_burn_rate: number | null
+  budget_alerting: boolean
+  burn_alerting: boolean
+  /** Email of the account that created it ('' when the account is gone). */
+  created_by: string
+  created_at: string
+  updated_at: string
+  /** Jobs covered, removed ones left out. */
+  jobs: number
+  success: SLOReport | null
+  punctuality: SLOReport | null
+  status: SLOStatus
+}
+
+export interface SLOInput {
+  name?: string
+  description?: string
+  target?: SLOTarget
+  job_id?: number
+  tag?: string
+  team_id?: number
+  window_days?: number
+  success_objective?: number | null
+  punctuality_objective?: number | null
+  alert_budget_percent?: number | null
+  alert_burn_rate?: number | null
+}
+
+/** One UTC day of an SLO's window; remaining budgets are cumulative from the window's start. */
+export interface SLOHistoryPoint {
+  day: string
+  success_good: number
+  success_total: number
+  punctual_good: number
+  punctual_total: number
+  success_remaining_percent: number | null
+  punctuality_remaining_percent: number | null
+}
+
+export interface SLOHistory {
+  points: SLOHistoryPoint[]
 }

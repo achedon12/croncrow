@@ -254,6 +254,52 @@ default. `state` is `idle`, `waiting`, `ok`, `missed`, `upstream_failed` or
 `downstream_run` the run of B that followed it (`{"id","status",
 "started_at","ended_at"}` or `null`).
 
+### Reliability objectives
+
+A success-rate and/or punctuality objective for a job, the jobs carrying a
+tag or a team's jobs, over a rolling window; see
+[reliability objectives](./slo.md). Since 0.9.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/slos?team=&job=` | | `[SLO]` of the teams the caller sees, by name; `?team=` keeps one team's (`404` for a team the caller doesn't see), `?job=` those covering a job: on it, on a tag of the job or of its host (in its team), or on its team (`404` for a job the caller doesn't see) |
+| GET | `/api/slos/{id}` | | `SLO` |
+| GET | `/api/slos/{id}/history` | | `{"points":[{"day","success_good","success_total","punctual_good","punctual_total","success_remaining_percent","punctuality_remaining_percent"}]}`: one point per UTC day of the window, oldest first, the budget left counting the events from the start of the window to the end of that day (`null` for an objective not set) |
+| POST | `/api/slos` | `SLOInput` | `201` `SLO`; editors of the job's team (on a job) or of `team_id` (on a tag or a team; it may be left out by an editor of a single team); `404` for a job or team the caller doesn't see; `409` past 500 objectives |
+| PATCH | `/api/slos/{id}` | `SLOInput`, every field optional | `SLO`; editors of its team, and of the new target's when it changes. Fields left out keep their value, `null` turns an objective or an alert off (one objective must stay) |
+| DELETE | `/api/slos/{id}` | | `204`; editors of its team. Its open alerts are resolved |
+
+`SLOInput` is `{"name","description"?,"target":"job"|"tag"|"team","job_id"?,
+"tag"?,"team_id"?,"window_days"?:7|30|90,"success_objective"?,
+"punctuality_objective"?,"alert_budget_percent"?,"alert_burn_rate"?}`: a name
+of 1 to 100 characters, a description of 1000 at most (line breaks allowed),
+a window of 30 days by default, objectives from 50 to 100 percent with three
+decimals at most (one at least), `alert_budget_percent` a whole percentage
+from 0 to 99 (alert when the budget left is at or below it) and
+`alert_burn_rate` from 1 to 1000 (alert when the burn rates over the last
+hour and the last 24 hours both reach it); `null` or left out, no alert.
+
+`SLO` is the input's fields plus `id`, `team_id` (the team it belongs to:
+its job's for an objective on a job), `job` (`{"id","label","hostname",
+"host_id"}` or `null`), `jobs` (how many jobs it covers, removed ones left
+out), `budget_alerting` and `burn_alerting` (its alerts are raised),
+`created_by` (an email, empty once the account is deleted), `created_at`,
+`updated_at`, `status` (`healthy`, `at_risk` or `exhausted`, the worst of its
+objectives') and `success` and `punctuality`, `null` when not set, else
+`{"objective","good","total","bad","sli","allowed_failures",
+"consumed_percent","remaining_percent","burn_rate_1h","burn_rate_24h",
+"status"}`. For the success rate, the events are the scheduled runs that
+succeeded, failed or were missed, and the good ones those that succeeded; for
+punctuality, the runs that started and the missed ones, and the good ones
+those that started. Manual runs, runs still going or with an unknown outcome
+(success rate) and the runs of removed jobs are left out; runs during a
+silence count. `sli` is a percentage (`null` without events),
+`allowed_failures` is `(1 - objective) × total`, `consumed_percent` bad events
+over it (at most 1000), `remaining_percent` from 0 to 100, and each burn rate
+the share of bad events over the period divided by `1 - objective` (0 without
+events, at most 1000). An objective is `at_risk` with less than 25 % of its
+budget left or an alert raised, `exhausted` with none left.
+
 ### Runbooks
 
 Markdown runbooks of a job or of a tag; see [runbooks](./runbooks.md). Since
@@ -933,12 +979,15 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space"|"slo","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
 [silence](#silences) and not sent) and `push` (the alert is about a push
-check, whose `host_id` is not a server; `github` likewise for a GitHub workflow). Failure and missed alerts are raised when a job
+check, whose `host_id` is not a server; `github` likewise for a GitHub workflow), `slo_id` (0.9.0: the
+[reliability objective](#reliability-objectives) of an `slo` alert, `null`
+otherwise; an objective on a tag or a team has no job nor host, and its
+`team_id` is the objective's). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -957,7 +1006,7 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","digest"],"enabled",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
@@ -967,7 +1016,8 @@ opt in to (it ignores `tags` and `exclude_tags`); `schedule_changed` (0.8.0)
 the [schedule changes](./schedule-history.md#notifications), opt-in too,
 recorded as resolved alerts of that kind; `duration_anomaly` (0.8.0) the
 [duration anomalies](./alerts.md#duration-anomalies) of the jobs that ask
-for an alert, which channels taking `duration` receive too. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+for an alert, which channels taking `duration` receive too; `slo` (0.9.0)
+the alerts of [reliability objectives](./slo.md#alerts), opt-in. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
 (see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
 `{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
@@ -1141,7 +1191,7 @@ when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
 (`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
-`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, `test`).
+`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `digest`, `test`).
 
 `POST /api/digest/send` sends the digest of the past 7 days at once to every
 enabled channel subscribed to it, and returns how many got it and which

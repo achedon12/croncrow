@@ -77,6 +77,9 @@ var teamRoutes = map[string]bool{
 	"POST /api/duplicates/{fingerprint}/intended":   true,
 	"DELETE /api/duplicates/{fingerprint}/intended": true,
 	"POST /api/jobs/bulk":                           true,
+	"POST /api/slos":                                true,
+	"PATCH /api/slos/{id}":                          true,
+	"DELETE /api/slos/{id}":                         true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -268,6 +271,11 @@ func (f *teamFixture) newChain() int64 {
 	return f.created("/api/chains", map[string]any{"upstream_job_id": up, "downstream_job_id": f.job, "window_minutes": 30})
 }
 
+// newSLO adds an objective on the job of team A.
+func (f *teamFixture) newSLO() int64 {
+	return f.created("/api/slos", map[string]any{"name": "Backups " + f.unique(), "target": "job", "job_id": f.job, "success_objective": 99})
+}
+
 // newGitHubRepo adds a repository of team A (only the first, marker-repo,
 // exists on the fake GitHub).
 func (f *teamFixture) newGitHubRepo() int64 {
@@ -372,6 +380,15 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/chains/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/chains/" + itoa(f.newChain()), nil
+		}},
+		"POST /api/slos": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/slos", map[string]any{"name": "Ops", "target": "team", "team_id": f.a, "success_objective": 99}
+		}},
+		"PATCH /api/slos/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/slos/" + itoa(f.newSLO()), map[string]any{"window_days": 7}
+		}},
+		"DELETE /api/slos/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/slos/" + itoa(f.newSLO()), nil
 		}},
 		"PATCH /api/hosts/{id}": {need: store.TeamAdmin, make: id("/api/hosts/{host}", map[string]any{"tags": []string{"web"}})},
 		"DELETE /api/hosts/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
@@ -590,6 +607,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	f.newSilence()
 	f.newPage()
 	f.newChain()
+	slo := f.newSLO()
 	expect(t, f.admin.do("POST", "/api/enrollment-tokens", map[string]any{"name": marker, "team_id": f.a}), 201)
 	// Runbooks of the job of A, and of its tag (carried by no job of B).
 	expect(t, f.admin.do("PUT", "/api/jobs/"+itoa(f.job)+"/runbook", map[string]any{"body": "Call " + marker}), 200)
@@ -603,7 +621,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/runs/" + itoa(f.run) + "/notes", "/api/incidents/" + itoa(inc) + "/notes",
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
 		"/api/gitlab/projects/" + itoa(project), "/api/gitea/repos/" + itoa(gtRepo),
-		"/api/jobs?team=" + itoa(f.a),
+		"/api/jobs?team=" + itoa(f.a), "/api/slos/" + itoa(slo), "/api/slos/" + itoa(slo) + "/history", "/api/slos?job=" + itoa(f.job),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)
@@ -619,7 +637,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
-		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker,
+		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos",
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {

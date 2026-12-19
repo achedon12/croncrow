@@ -74,6 +74,10 @@
       "description": "Jobs that must run after other jobs (0.7.0)."
     },
     {
+      "name": "Reliability objectives",
+      "description": "Success-rate and punctuality objectives of a job, a tag or a team, their error budget and burn rate (since 0.9.0)."
+    },
+    {
       "name": "Alerts",
       "description": "Alerts and notification channels."
     },
@@ -9949,6 +9953,345 @@
         ]
       }
     },
+    "/api/slos": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "List reliability objectives",
+        "description": "The objectives of the teams the caller sees, by name, with where they stand now.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listSLOs",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "description": "Only the objectives of this team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "description": "Only the objectives that cover this job: on the job, on one of its tags (or its host's) in its team, or on its team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SLO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Create a reliability objective",
+        "description": "Needs the editor role in the job's team (an objective on a job), or in the team of the objective (on a tag or a team; `team_id` may be left out when the caller is an editor of one team only). At most 500 objectives.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createSLO",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLOInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "There are 500 objectives already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/slos/{id}": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Get a reliability objective",
+        "description": "The objective and where it stands now.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getSLO",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Change a reliability objective",
+        "description": "Fields left out keep their value; `null` turns an objective or an alert off (one objective must stay). Needs the editor role in the objective's team, and in the new target's when the target changes.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "updateSLO",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLOInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Delete a reliability objective",
+        "description": "Its open alerts are resolved. Needs the editor role in the objective's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteSLO",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/slos/{id}/history": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Error budget over the window",
+        "description": "One point per UTC day of the objective's window, oldest first (7, 30 or 90 points): the day's events and the error budget left counting the events from the start of the window to the end of that day.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "sloHistory",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLOHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/tag-runbooks": {
       "get": {
         "tags": [
@@ -13974,7 +14317,8 @@
           "push",
           "incident_id",
           "team_id",
-          "has_runbook"
+          "has_runbook",
+          "slo_id"
         ],
         "properties": {
           "id": {
@@ -13993,7 +14337,8 @@
               "chain",
               "schedule_changed",
               "disk_space",
-              "duration_anomaly"
+              "duration_anomaly",
+              "slo"
             ]
           },
           "host_id": {
@@ -14080,6 +14425,14 @@
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
+          },
+          "slo_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The reliability objective an `slo` alert is about (since 0.9.0)."
           }
         }
       },
@@ -14150,6 +14503,7 @@
                 "schedule_changed",
                 "disk_space",
                 "duration_anomaly",
+                "slo",
                 "digest"
               ]
             }
@@ -14247,6 +14601,7 @@
                 "schedule_changed",
                 "disk_space",
                 "duration_anomaly",
+                "slo",
                 "digest"
               ]
             }
@@ -14300,6 +14655,7 @@
               "schedule_changed",
               "disk_space",
               "duration_anomaly",
+              "slo",
               "digest",
               "test"
             ],
@@ -19367,6 +19723,390 @@
           "body": {
             "type": "string",
             "description": "The note, in Markdown: 1 to 10,000 characters."
+          }
+        }
+      },
+      "SLOInput": {
+        "type": "object",
+        "description": "A new objective (name, target, and one objective at least), or a change to one.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 1000 characters."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "job",
+              "tag",
+              "team"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job of an objective on a job."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag of an objective on a tag: the jobs of its team carrying it (or whose host does)."
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The team of an objective on a tag or a team."
+          },
+          "window_days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30,
+              90
+            ],
+            "description": "30 by default."
+          },
+          "success_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of scheduled runs that succeed (missed ones count as not), 50 to 100 (3 decimals at most); null: none."
+          },
+          "punctuality_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of expected runs that start on time (not missed), 50 to 100; null: none."
+          },
+          "alert_budget_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Alert when the error budget left is at or below this percentage, 0 to 99; null: off."
+          },
+          "alert_burn_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Alert when the burn rate over both the last hour and the last 24 hours reaches this factor, 1 to 1000; null: off."
+          }
+        }
+      },
+      "SLO": {
+        "type": "object",
+        "description": "A reliability objective and where it stands now.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "target",
+          "job_id",
+          "tag",
+          "team_id",
+          "window_days",
+          "success_objective",
+          "punctuality_objective",
+          "alert_budget_percent",
+          "alert_burn_rate",
+          "job",
+          "budget_alerting",
+          "burn_alerting",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "jobs",
+          "success",
+          "punctuality",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 1000 characters."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "job",
+              "tag",
+              "team"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job of an objective on a job."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag of an objective on a tag: the jobs of its team carrying it (or whose host does)."
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The team the objective belongs to: its job's, or the tag's or team's objective's own."
+          },
+          "window_days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30,
+              90
+            ],
+            "description": "30 by default."
+          },
+          "success_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of scheduled runs that succeed (missed ones count as not), 50 to 100 (3 decimals at most); null: none."
+          },
+          "punctuality_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of expected runs that start on time (not missed), 50 to 100; null: none."
+          },
+          "alert_budget_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Alert when the error budget left is at or below this percentage, 0 to 99; null: off."
+          },
+          "alert_burn_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Alert when the burn rate over both the last hour and the last 24 hours reaches this factor, 1 to 1000; null: off."
+          },
+          "job": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The job of an objective on a job.",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "label": {
+                "type": "string"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "host_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "budget_alerting": {
+            "type": "boolean",
+            "description": "Its budget alert is raised."
+          },
+          "burn_alerting": {
+            "type": "boolean",
+            "description": "Its burn rate alert is raised."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The email of the account that created it, empty when it is gone."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "The jobs it covers (removed ones left out)."
+          },
+          "success": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SLOReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "punctuality": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SLOReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "at_risk",
+              "exhausted"
+            ],
+            "description": "The worst of its objectives'."
+          }
+        }
+      },
+      "SLOReport": {
+        "type": "object",
+        "description": "Where one objective stands over the window.",
+        "required": [
+          "objective",
+          "good",
+          "total",
+          "bad",
+          "sli",
+          "allowed_failures",
+          "consumed_percent",
+          "remaining_percent",
+          "burn_rate_1h",
+          "burn_rate_24h",
+          "status"
+        ],
+        "properties": {
+          "objective": {
+            "type": "number",
+            "description": "The percentage of good events aimed at."
+          },
+          "good": {
+            "type": "integer",
+            "description": "Good events: successful runs (success rate), runs started on time (punctuality)."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Events: scheduled runs that succeeded, failed or were missed (success rate), runs expected, missed ones included (punctuality)."
+          },
+          "bad": {
+            "type": "integer"
+          },
+          "sli": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The percentage of good events; null without events."
+          },
+          "allowed_failures": {
+            "type": "number",
+            "description": "The error budget: (1 - objective) × total."
+          },
+          "consumed_percent": {
+            "type": "number",
+            "description": "Bad events over the error budget, in percent, at most 1000."
+          },
+          "remaining_percent": {
+            "type": "number",
+            "description": "What is left of the error budget, 0 to 100."
+          },
+          "burn_rate_1h": {
+            "type": "number",
+            "description": "The share of bad events over the last hour, over the share the objective allows (1: the budget lasts exactly the window); 0 without events, at most 1000."
+          },
+          "burn_rate_24h": {
+            "type": "number",
+            "description": "The same over the last 24 hours."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "at_risk",
+              "exhausted"
+            ]
+          }
+        }
+      },
+      "SLOHistory": {
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "day",
+                "success_good",
+                "success_total",
+                "punctual_good",
+                "punctual_total",
+                "success_remaining_percent",
+                "punctuality_remaining_percent"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "success_good": {
+                  "type": "integer"
+                },
+                "success_total": {
+                  "type": "integer"
+                },
+                "punctual_good": {
+                  "type": "integer"
+                },
+                "punctual_total": {
+                  "type": "integer"
+                },
+                "success_remaining_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Budget left at the end of the day, from the start of the window; null without a success objective."
+                },
+                "punctuality_remaining_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "The same for punctuality."
+                }
+              }
+            }
           }
         }
       }

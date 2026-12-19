@@ -19,6 +19,7 @@ import {
   Server,
   Settings,
   Siren,
+  Target,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -52,6 +53,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/chains', label: 'nav.chains', icon: Link2 },
+      { to: '/slos', label: 'nav.slos', icon: Target },
       { to: '/calendar', label: 'nav.calendar', icon: CalendarRange },
       { to: '/reports', label: 'nav.reports', icon: ChartNoAxesColumn },
     ],

@@ -474,6 +474,8 @@ type alertDTO struct {
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
+	// SLOID: the reliability objective an "slo" alert is about.
+	SLOID *int64 `json:"slo_id"`
 	// HasRunbook: the alert's job has a runbook (its own or a tag's).
 	HasRunbook bool `json:"has_runbook"`
 }
@@ -1118,7 +1120,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
 			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, Gitea: a.JobType == store.JobGitea, IncidentID: a.IncidentID,
-			TeamID: a.TeamID}
+			TeamID: a.TeamID, SLOID: a.SLOID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l

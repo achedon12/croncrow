@@ -16,6 +16,7 @@ Croncrow alerts you when something needs a look:
 | **Chain** | (0.7.0) A job didn't run after the job it must follow, or ran although that job failed (see [job chains](./chains.md)). Sent to the channels that receive failures. |
 | **Schedule changes** | (0.8.0) Off by default, for the channels that ask for it: jobs whose schedule, command, user or unit changed, that appeared or disappeared, one message per host and inventory (see [schedule history](./schedule-history.md#notifications)). |
 | **Disk space** | (0.8.0) For the channels that ask for it: a file system of a host is fuller than the host's disk alert threshold, and again when the disks are back under it (see [host health](./host-health.md#disk-alert)). |
+| **Reliability objectives** | (0.9.0) For the channels that ask for it: a [reliability objective](./slo.md#alerts) has little error budget left, or burns it too fast, and again when it recovers. |
 | **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
@@ -94,6 +95,10 @@ How they work:
 - **Disk space** alerts (0.8.0) open an alert keyed `croncrow-disk-<id>`
   (severity `warning`, priority P3), resolved when the host's disks recover,
   for channels that receive *disk space*.
+- **Reliability objectives** (0.9.0) open an alert keyed
+  `croncrow-slo-<id>-budget` or `croncrow-slo-<id>-burn_rate` (severity
+  `warning`, priority P3), resolved when the objective recovers, for
+  channels that receive *reliability objectives*.
 - **Other events** (durations, chains, the weekly digest, recoveries) are
   not sent: they don't page anyone. Use another channel for them.
 - **The test button** opens an alert and resolves it at once, with a key of
@@ -208,7 +213,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 
 | Field | Value |
 |---|---|
-| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, or `test` for the test button |
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `digest`, or `test` for the test button |
 | `.title` | One line, like `backup failed on db-1` |
 | `.message` | The text of the alert, several lines |
 | `.host` | The host's name (empty for a push check or the digest) |
@@ -230,6 +235,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
 | `.runbook_url` | The job's [runbook](./runbooks.md), `<public url>/jobs/<id>#runbook` (empty when the job and its tags have none, or no public URL is set) |
 | `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
+| `.slo` | (0.9.0) The [objective](./slo.md) of an `slo` message, null for other events: `id`, `name`, `target` (`job`, `tag`, `team`), `tag`, `team_id`, `window_days`, `reason` (`budget` or `burn_rate`), `threshold` (the percentage or factor crossed), `objective` (`success` or `punctuality`, the one that alerts), `objective_percent`, `sli` (null without runs), `remaining_percent`, `burn_rate_1h`, `burn_rate_24h`, `resolved` |
 | `.changes` | (0.8.0) The jobs of a `schedule_changed` message, null for other events: each with `job_id`, `job_label`, `url`, `kind` (`changed`, `appeared`, `removed`, `restored`), `fields` (the changed fields' names, comma separated), `summary` (what changed, in words, never a command's values), `old_schedule` and `new_schedule` (empty when the schedule did not change) |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,

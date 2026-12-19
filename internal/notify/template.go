@@ -388,7 +388,10 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
-		"runbook_url": m.RunbookURL, "changes": nil,
+		"runbook_url": m.RunbookURL, "changes": nil, "slo": nil,
+	}
+	if m.SLO != nil {
+		d["slo"] = sloData(m.SLO)
 	}
 	if m.Changes != nil {
 		d["changes"] = changesData(m.Changes)
@@ -459,6 +462,21 @@ func changesData(changes []ScheduleChange) []any {
 			"fields": strings.Join(names, ", "), "summary": summary, "old_schedule": sched.Old, "new_schedule": sched.New})
 	}
 	return out
+}
+
+// sloData is an "slo" message's objective, as plain values (sli is null
+// without runs).
+func sloData(o *SLOInfo) map[string]any {
+	var sli any
+	if o.SLI != nil {
+		sli = *o.SLI
+	}
+	return map[string]any{
+		"id": o.ID, "name": o.Name, "target": o.Target, "tag": o.Tag, "team_id": o.TeamID, "window_days": int64(o.WindowDays),
+		"reason": o.Reason, "threshold": o.Threshold, "objective": o.Objective, "objective_percent": o.ObjectivePercent,
+		"sli": sli, "remaining_percent": o.RemainingPercent, "burn_rate_1h": o.BurnRate1h, "burn_rate_24h": o.BurnRate24h,
+		"resolved": o.Resolved,
+	}
 }
 
 func digestData(g *store.Digest) map[string]any {
@@ -700,6 +718,15 @@ func SampleMessage(kind string) Message {
 		m.URL = "https://croncrow.example.com/hosts/3"
 		m.Title = "Disk space low on db-1: /var at 93%"
 		m.Text = "/var is 93% full: 6.8 GiB available of 98.3 GiB.\nThe host's disk alert threshold is 90%."
+	case store.AlertSLO:
+		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
+		m.Hostname = ""
+		m.URL = "https://croncrow.example.com/slos/4"
+		m.Title = `Objective "Nightly backups" has 18% of its error budget left`
+		m.Text = "Success rate: 99.18% over 30 days (objective 99%), 18% of the error budget left; burn rate 0× over the last hour, 4.1× over 24 hours."
+		sli := 99.18
+		m.SLO = &SLOInfo{ID: 4, Name: "Nightly backups", Target: store.SLOTargetTag, Tag: "backup", TeamID: 1, WindowDays: 30,
+			Reason: "budget", Threshold: 25, Objective: "success", ObjectivePercent: 99, SLI: &sli, RemainingPercent: 18, BurnRate24h: 4.1}
 	case store.AlertOffline:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"
