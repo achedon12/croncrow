@@ -164,6 +164,8 @@ export interface MockState {
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */
   ssoLinked: boolean
+  /** The signed-in account is linked to its LDAP directory entry. */
+  ldapLinked?: boolean
   jobTags: Record<number, string[]>
   hostTags: Record<number, string[]>
   /** Browsers with web push on, every account's. */

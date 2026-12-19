@@ -119,12 +119,15 @@ export class ApiError extends Error {
   readonly status: number
   /** Seconds to wait before trying again, from Retry-After (429 answers). */
   readonly retryAfter: number | null
+  /** The answer's machine-readable reason, when it gives one (LDAP sign-in refusals). */
+  readonly code: string | null
 
-  constructor(status: number, message: string, retryAfter: number | null = null) {
+  constructor(status: number, message: string, retryAfter: number | null = null, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.retryAfter = retryAfter
+    this.code = code
   }
 }
 
@@ -152,14 +155,16 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const AUTH_PATHS = new Set([
   '/api/session',
   '/api/login',
+  '/api/login/ldap',
   '/api/login/2fa',
   '/api/login/2fa/passkey',
   '/api/login/2fa/passkey/options',
   '/api/setup',
   '/api/account',
+  '/api/account/ldap',
 ])
 // No session exists yet when these are called, so there is no CSRF token to send.
-const CSRF_EXEMPT = new Set(['/api/login', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
+const CSRF_EXEMPT = new Set(['/api/login', '/api/login/ldap', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
 
 let csrfToken: string | null = null
 let unauthorizedHandler: (() => void) | null = null
@@ -222,9 +227,11 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 
   if (!response.ok) {
     let message = response.statusText || `HTTP ${response.status}`
+    let code: string | null = null
     try {
-      const data = (await response.json()) as { error?: unknown }
+      const data = (await response.json()) as { error?: unknown; code?: unknown }
       if (typeof data.error === 'string' && data.error) message = data.error
+      if (typeof data.code === 'string' && data.code) code = data.code
     } catch {
       // Not JSON: keep the status text.
     }
@@ -233,7 +240,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
       unauthorizedHandler?.()
     }
     const retry = Number(response.headers.get('Retry-After'))
-    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null)
+    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null, code)
   }
 
   if (response.status === 204 || response.headers.get('Content-Length') === '0') return undefined as T
@@ -250,6 +257,8 @@ export const api = {
   /** Signs in; a second factor set up on the account answers with the methods that finish it. */
   login: (email: string, password: string) =>
     request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login', { email, password }),
+  loginLdap: (username: string, password: string) =>
+    request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login/ldap', { username, password }),
   loginTwoFactor: (body: { code?: string; recovery_code?: string }) => request<undefined>('POST', '/api/login/2fa', body),
   loginPasskeyOptions: () => request<PasskeyRequestOptions>('POST', '/api/login/2fa/passkey/options'),
   loginPasskey: (assertion: PasskeyAssertion) => request<undefined>('POST', '/api/login/2fa/passkey', assertion),
@@ -280,7 +289,9 @@ export const api = {
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
   linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
   unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
-  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
+  linkLdap: (body: { current_password: string; username: string; password: string }) => request<undefined>('POST', '/api/account/ldap', body),
+  unlinkLdap: () => request<undefined>('DELETE', '/api/account/ldap'),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   teams: () => request<Team[]>('GET', '/api/teams'),

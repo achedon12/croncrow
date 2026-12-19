@@ -201,7 +201,14 @@ export interface AuthMethods {
   sso: boolean
   /** The single sign-on button's label, when sso is on. */
   sso_name?: string
+  /** LDAP sign-in is on. */
+  ldap?: boolean
+  /** The LDAP sign-in form's label, when ldap is on. */
+  ldap_name?: string
 }
+
+/** Why the directory checked the password but the sign-in was refused. */
+export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email'
 
 /** Why a single sign-on came back to the login page (`/login?sso_error=`). */
 export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited'
@@ -215,6 +222,8 @@ export interface Session {
   has_password?: boolean
   /** An identity at the single sign-on provider is linked to the account. */
   sso_linked?: boolean
+  /** An LDAP directory entry is linked to the account. */
+  ldap_linked?: boolean
   /** The server requires two-factor authentication and this account must set it up first. */
   two_factor_setup_required?: boolean
   /** The teams the account sees and its role in each (every team, as admin, for a server admin). */
@@ -294,6 +303,13 @@ export interface User {
   sso_linked?: boolean
   /** The next single sign-on with the account's verified email links it. */
   sso_link_allowed?: boolean
+  /** An LDAP directory entry is linked to the account. */
+  ldap_linked?: boolean
+  /** The linked entry's DN and display name at its last sign-in. */
+  ldap_dn?: string
+  ldap_name?: string
+  /** The next LDAP sign-in with the account's email links it. */
+  ldap_link_allowed?: boolean
   /** The caller's own account. */
   self: boolean
   /** The account has a second factor (an authenticator app or a passkey). */
