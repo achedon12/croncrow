@@ -42,7 +42,7 @@ db1.example.com
 ```yaml
 # group_vars/croncrow_agents/vars.yml
 croncrow_agent_server_url: https://croncrow.example.com
-croncrow_agent_version: 0.8.0
+croncrow_agent_version: 0.9.0
 croncrow_agent_enrollment_token: "{{ vault_croncrow_enrollment_token }}"
 ```
 

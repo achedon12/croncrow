@@ -3,7 +3,7 @@ services:
   # Gives the data folder to the server's user (uid and gid 10001) before it
   # starts: CasaOS creates it as root. Runs once, then exits.
   croncrow-init:
-    image: achedon12/croncrow:0.8.0
+    image: achedon12/croncrow:0.9.0
     user: "0:0"
     entrypoint: ["chown", "10001:10001", "/data"]
     network_mode: none
@@ -15,7 +15,7 @@ services:
     container_name: croncrow-init
 
   croncrow:
-    image: achedon12/croncrow:0.8.0
+    image: achedon12/croncrow:0.9.0
     depends_on:
       croncrow-init:
         condition: service_completed_successfully
@@ -90,7 +90,7 @@ x-casaos:
   tips: {}
   index: /
   port_map: "8080"
-  version: 0.8.0
+  version: 0.9.0
   website: https://achedon12.github.io/croncrow/
   repo: https://github.com/achedon12/croncrow
   support: https://github.com/achedon12/croncrow/issues

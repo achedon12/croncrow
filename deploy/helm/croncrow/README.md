@@ -20,7 +20,7 @@ helm install croncrow ./croncrow/deploy/helm/croncrow \
 
 The chart's `appVersion` is the server version it was released with, and the
 image tag defaults to it. Check out the tag of a release (`git clone --branch
-v0.8.0 ...`) to install that version.
+v0.9.0 ...`) to install that version.
 
 Then follow the notes printed by `helm install` to open the interface and
 create the admin account.
