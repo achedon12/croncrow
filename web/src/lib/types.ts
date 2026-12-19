@@ -1,9 +1,9 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'push'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 export type ChannelType =

@@ -13,6 +13,17 @@ describe('humanizeSchedule', () => {
     expect(humanizeSchedule(expression, 'cron', 'fr')).toBe(fr)
   })
 
+  it('describes launchd schedules: a cron expression, an interval, or several expressions', () => {
+    expect(humanizeSchedule('30 2 * * *', 'launchd', 'en')).toBe('Every day at 02:30')
+    expect(humanizeSchedule('@every 1h', 'launchd', 'en')).toBe(humanizeSchedule('@every 1h', 'schtask', 'en'))
+    expect(humanizeSchedule('@every 1h', 'launchd', 'en')).not.toBeNull()
+    const both = humanizeSchedule('0 8 * * 1; 30 17 * * 5', 'launchd', 'en')
+    expect(both).toContain(humanizeSchedule('0 8 * * 1', 'cron', 'en'))
+    expect(both).toContain(humanizeSchedule('30 17 * * 5', 'cron', 'en'))
+    expect(humanizeSchedule('0 8 * * 1; nonsense', 'launchd', 'en')).toBeNull()
+    expect(humanizeSchedule('30 2 * * *', 'launchd', 'ja')).not.toBeNull()
+  })
+
   it('treats run-parts like cron', () => {
     expect(humanizeSchedule('25 6 * * *', 'run-parts', 'en')).toBe('Every day at 06:25')
     expect(humanizeSchedule('@daily', 'run-parts', 'fr')).toBe('Tous les jours à 00:00')

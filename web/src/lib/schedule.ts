@@ -585,6 +585,13 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'ofelia':
     case 'schtask':
       return goCron(schedule, locale)
+    // A launchd job: go-cron, or several cron expressions joined by "; "
+    // when its calendar intervals make no single one.
+    case 'launchd': {
+      const parts = schedule.split(/\s*;\s*/).filter(Boolean)
+      const texts = parts.map((part) => goCron(part, locale))
+      return texts.length && texts.every((t): t is string => t !== null) ? texts.join(WORDS[locale].joiner) : null
+    }
     case 'anacron':
       return anacron(schedule, locale)
     case 'timer': {

@@ -87,3 +87,30 @@ describe('Windows hosts', () => {
     expect(screen.getAllByText('Windows task').length).toBeGreaterThan(0)
   })
 })
+
+describe('macOS and FreeBSD hosts', () => {
+  it('lists a Mac’s launchd jobs with their type and disabled state', async () => {
+    renderApp('/hosts/8')
+    expect(await screen.findByRole('heading', { level: 1, name: 'mac-mini' })).toBeInTheDocument()
+    expect(screen.getAllByText('macOS 15.2').length).toBeGreaterThan(0)
+    expect(await screen.findAllByText('com.example.restic')).not.toHaveLength(0)
+    expect(screen.getAllByText('launchd job').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Disabled').length).toBeGreaterThan(0)
+  })
+
+  it('explains a disabled launchd job, with its property list', async () => {
+    renderApp('/jobs/37')
+    expect(await screen.findByRole('heading', { level: 1, name: 'com.example.report' })).toBeInTheDocument()
+    expect(screen.getByText(/disabled in launchd/)).toBeInTheDocument()
+    expect(screen.getByText('None while the job is disabled.')).toBeInTheDocument()
+    expect(screen.getByText('Property list')).toBeInTheDocument()
+    expect(screen.getByText(/the agent never changes them/)).toBeInTheDocument()
+  })
+
+  it('shows the crontabs of a FreeBSD host', async () => {
+    renderApp('/hosts/9')
+    expect(await screen.findByRole('heading', { level: 1, name: 'nas-1' })).toBeInTheDocument()
+    expect(screen.getAllByText('FreeBSD 14.2-RELEASE').length).toBeGreaterThan(0)
+    expect(await screen.findAllByText('periodic daily')).not.toHaveLength(0)
+  })
+})
