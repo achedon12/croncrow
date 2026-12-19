@@ -59,7 +59,8 @@ to touch a single job:
   or name.
 - 📜 **Run history and logs.** Output, exit status and duration of systemd timer
   runs from journald; start times of cron jobs from the system log. A log
-  viewer with ANSI colours and search.
+  viewer with ANSI colours and search, and a search through every run's
+  output by words or regular expression, by job, host, tag, status and period.
 - ⏰ **Missed runs.** The server knows every schedule and flags a run that
   should have happened and didn't.
 - 🎯 **Full tracking, opt-in per cron job.** One click wraps a single crontab

@@ -73,6 +73,20 @@ always run on their own at startup; back up the data folder first all the same.
   starts. Editors of the team manage them, changes are in the audit log, and
   scripts can use `/api/holiday-calendars`. See [Holidays and freeze periods](https://achedon12.github.io/croncrow/holidays).
 
+- **Output search**: search what runs printed from the new **Output search**
+  page (and the command palette), by job, host, tag, status and period, with
+  results grouped by run, the matching lines highlighted with their line
+  numbers, and a link that opens the run scrolled to the line. Search by
+  words, in the full-text index of the first 64 KB of each run as before, or
+  with a regular expression (RE2, linear time, optionally ignoring case),
+  matched line by line over the whole stored output. A regular expression
+  search reads at most 2000 runs, 64 MB of output and 3 seconds per request,
+  then shows partial results and can go on from there; patterns are 200
+  characters at most. Only the caller's teams are searched, and other teams'
+  output is never read. Scripts can use `GET /api/search/output` (signed-in
+  users, not API tokens), and `/api/search` is unchanged. See
+  [Search](https://achedon12.github.io/croncrow/search#output-search).
+
 ### Upgrading
 
 - Upgrade the server before turning on `nomad:` in an agent: an older server

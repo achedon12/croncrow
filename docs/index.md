@@ -41,7 +41,7 @@ features:
     linkText: Alerts
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>'
     title: Run history and logs
-    details: For systemd timers, output, exit status and duration straight from journald. For cron jobs, start times from the system log, and full output with full tracking.
+    details: For systemd timers, output, exit status and duration straight from journald. For cron jobs, start times from the system log, and full output with full tracking. Search every run's output by words or regular expression.
     link: /agent#run-history
     linkText: What is recorded
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>'

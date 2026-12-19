@@ -1582,6 +1582,43 @@ matching as a prefix. The snippet marks the matched words between the
 characters U+0002 and U+0003. `q` is 200 characters at most; 30 output
 searches then 1 per second per account.
 
+#### Output search
+
+`GET /api/search/output?q=&mode=text|regex&ignore_case=&job=&host=&tag=&status=&period=&from=&to=&team=&cursor=&limit=`
+(signed-in users; not API tokens) searches run output with filters, newest
+runs first:
+
+```json
+{"query": "^ERROR .*timeout", "mode": "regex",
+ "runs": [{"run_id": 812, "job": JobRef, "started_at": "…", "status": "failed",
+           "lines": [{"line": 41, "text": "\u0002ERROR: upstream timeout\u0003 after 30s"}], "match_count": 3}],
+ "next_cursor": 790, "truncated": false, "reason": "", "scanned_runs": 120, "scanned_bytes": 5242880}
+```
+
+- `mode=text` (default): the words of `q` in the full-text index of the first
+  64 KB of each run, as `/api/search` reads them (operators and quotes are
+  plain words). `snippet` stands in for `lines` when no line holds the words
+  as typed (the index also ignores accents).
+- `mode=regex`: `q` is a regular expression in RE2 syntax (200 characters,
+  2000 compiled instructions at most; invalid or too complex: `400`),
+  matched line by line over the **whole stored output**, escape sequences
+  left out, the first 16 KB of each line. `ignore_case=true` ignores case.
+  Each request reads at most 2000 runs, 64 MB of output and 3 seconds: past
+  that, the runs found so far come back with `"truncated": true` and
+  `reason` (`time`, `bytes` or `runs`), and `next_cursor` goes on from where
+  it stopped.
+- Filters: `job`, `host` (ids), `tag`, `status` (a run status), `period`
+  (`24h`, `7d` by default, `30d`, `90d` or `all`) or `from`/`to` (RFC 3339,
+  `to` excluded) instead, `team` (a team of the caller's). The caller's teams
+  and the filters are applied in the query, before any output is read.
+- `lines`: the first 5 matching lines, numbered from 1, the matches between
+  U+0002 and U+0003, about 300 bytes around the first one; `match_count`:
+  how many lines match. `limit`: runs per page (20 by default, 50 at most);
+  `cursor`: the previous page's `next_cursor` (`null` at the end).
+- 30 output searches (both routes together) then 1 per second per account;
+  regular expressions also 10 then 1 every 5 seconds per account, and 4 at
+  once on the server: `429` with `Retry-After`.
+
 ### Storage and retention
 
 | Method | Path | Body | Response |

@@ -189,7 +189,7 @@ function RunUsage({ run }: { run: RunWithOutput }) {
   )
 }
 
-function Output({ runId, job }: { runId: number; job: JobDetail }) {
+function Output({ runId, job, line }: { runId: number; job: JobDetail; line?: number }) {
   const { t } = useI18n()
   const f = useFormat()
   const run = useRun(runId)
@@ -265,6 +265,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           size={data.output_size}
           title={`${job.label} · #${data.id}`}
           fileName={`${job.label}-run-${data.id}`}
+          line={line}
         />
       )}
       <NotesSection
@@ -310,6 +311,8 @@ function RunsHistory({ job }: { job: JobDetail }) {
   const selectedParam = Number(params.get('run')) || null
   const firstRun = runs.data?.items[0]?.id ?? null
   const selected = selectedParam ?? (page === 1 ? firstRun : null)
+  // A line of the run's output to show (?line=, from the output search).
+  const line = selectedParam ? Number(params.get('line')) || undefined : undefined
   const comparing = params.has('compare')
   const picked = parseCompare(params.get('compare'))
 
@@ -385,7 +388,7 @@ function RunsHistory({ job }: { job: JobDetail }) {
                   comparing ? (
                     <RunRow key={run.id} run={run} compare selected={picked.includes(run.id)} onSelect={() => togglePick(run.id)} />
                   ) : (
-                    <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id) })} />
+                    <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id), line: null })} />
                   ),
                 )}
               </ul>
@@ -413,7 +416,7 @@ function RunsHistory({ job }: { job: JobDetail }) {
             </div>
           )
         ) : selected ? (
-          <Output key={selected} runId={selected} job={job} />
+          <Output key={selected} runId={selected} job={job} line={line} />
         ) : (
           <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-border-strong text-sm text-fg-3">
             {runs.isPending ? ' ' : t('job.selectRun')}

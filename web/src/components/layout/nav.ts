@@ -5,6 +5,7 @@ import {
   CalendarOff,
   CalendarRange,
   Copy,
+  FileSearch,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
@@ -93,6 +94,7 @@ export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
 export const PALETTE_PAGES: NavItem[] = [
   { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
   { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
+  { to: '/search/output', label: 'osearch.title', icon: FileSearch },
 ]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */

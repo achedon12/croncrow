@@ -1402,6 +1402,55 @@ export interface SearchResult {
   runs: SearchRun[]
 }
 
+// Output search (0.9.0, docs/search.md): words in the full-text index, or
+// a regular expression over the whole stored output within time and size limits.
+
+export type OutputSearchMode = 'text' | 'regex'
+export type OutputSearchPeriod = '24h' | '7d' | '30d' | '90d' | 'all'
+export type OutputSearchTruncation = 'time' | 'bytes' | 'runs'
+
+export interface OutputSearchFilters {
+  q: string
+  mode: OutputSearchMode
+  /** Regular expressions only; words always ignore case. */
+  ignore_case: boolean
+  job?: number
+  host?: number
+  tag?: string
+  status?: RunStatus
+  period: OutputSearchPeriod
+}
+
+export interface OutputSearchLine {
+  /** From 1. */
+  line: number
+  /** The matches are between U+0002 and U+0003. */
+  text: string
+}
+
+export interface OutputSearchRun {
+  run_id: number
+  job: JobRef
+  started_at: string
+  status: RunStatus
+  /** The first matching lines, 5 at most. */
+  lines: OutputSearchLine[]
+  match_count: number
+  /** Text mode, when no line holds the words as typed. */
+  snippet?: string
+}
+
+export interface OutputSearchResult {
+  query: string
+  mode: OutputSearchMode
+  runs: OutputSearchRun[]
+  next_cursor: number | null
+  truncated: boolean
+  reason?: OutputSearchTruncation
+  scanned_runs: number
+  scanned_bytes: number
+}
+
 // Storage and retention
 
 export interface StorageUsage {

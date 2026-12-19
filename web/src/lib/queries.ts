@@ -1,8 +1,8 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -229,6 +229,18 @@ export const useSearch = (q: string, scope: SearchScope) =>
     queryKey: keys.search(q, scope),
     queryFn: () => api.search(q, scope, scope === 'output' || scope === 'all' ? 50 : undefined),
     enabled: q !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  })
+/** An output search, page after page (next_cursor); nothing is asked while enabled is false. */
+export const useOutputSearch = (filters: OutputSearchFilters, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: ['search', 'output', filters],
+    queryFn: ({ pageParam }) => api.searchOutput(filters, pageParam),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,

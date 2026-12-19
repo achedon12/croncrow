@@ -152,7 +152,14 @@ export function SearchPage() {
           className="overflow-x-auto"
         />
       </div>
-      {scope === 'output' || scope === 'all' ? <p className="-mt-2 mb-4 text-xs text-fg-3">{t('search.outputHelp')}</p> : null}
+      {scope === 'output' || scope === 'all' ? (
+        <p className="-mt-2 mb-4 text-xs text-fg-3">
+          {t('search.outputHelp')}{' '}
+          <Link to={q ? `/search/output?${new URLSearchParams({ q }).toString()}` : '/search/output'} className="font-medium text-accent hover:underline">
+            {t('osearch.fromSearch')}
+          </Link>
+        </p>
+      ) : null}
       {!q ? (
         <Card>
           <EmptyState icon={Search} title={t('search.emptyTitle')} body={t('search.emptyBody')} />

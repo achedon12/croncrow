@@ -26,6 +26,8 @@ import type {
   RunNowState,
   SearchResult,
   SearchScope,
+  OutputSearchFilters,
+  OutputSearchResult,
   StatusPage,
   StatusPageInput,
   Storage,
@@ -468,6 +470,18 @@ export const api = {
     }),
 
   search: (q: string, scope: SearchScope = 'all', limit?: number) => request<SearchResult>('GET', '/api/search', undefined, { q, scope, limit }),
+  searchOutput: (f: OutputSearchFilters, cursor?: number) =>
+    request<OutputSearchResult>('GET', '/api/search/output', undefined, {
+      q: f.q,
+      mode: f.mode,
+      ignore_case: f.mode === 'regex' && f.ignore_case ? 'true' : undefined,
+      job: f.job,
+      host: f.host,
+      tag: f.tag,
+      status: f.status,
+      period: f.period,
+      cursor,
+    }),
 
   storage: () => request<Storage>('GET', '/api/storage'),
   cleanStorage: (vacuum: boolean) => request<CleanResult>('POST', '/api/storage/clean', { vacuum }),
