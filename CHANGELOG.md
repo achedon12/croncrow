@@ -10,6 +10,8 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-19
+
 ### Added
 
 - **Two-factor authentication** for accounts that sign in with a password:
@@ -419,7 +421,8 @@ The first release.
 - **Secrets stay hidden**: channel URLs are returned with their tokens masked,
   and the agent never follows a redirect away from its server.
 
-[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.4.0...develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.5.0...develop
+[0.5.0]: https://github.com/achedon12/croncrow/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/achedon12/croncrow/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/achedon12/croncrow/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/achedon12/croncrow/compare/v0.1.0...v0.2.0
