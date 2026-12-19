@@ -820,7 +820,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -837,7 +837,12 @@ URLs on `webhook.office.com` are refused); mattermost
 gotify `{"url","token"}`; matrix `{"url","token","room_id"}`;
 pushover `{"token","user_key"}`; webpush `{"users"?}` (account ids separated
 by commas, at most 100: only their devices get the messages; empty or left out:
-every subscribed device). Secrets (`secret`, `token`, `user_key`)
+every subscribed device); pagerduty `{"routing_key","region"?,"severity"?}`
+(the integration key of a service's Events API v2 integration; `region` `us`,
+the default, or `eu`; `severity` `critical`, `error`, `warning` or `info`, left
+out: by event); opsgenie `{"api_key","region"?,"priority"?}` (the key of an API
+integration; `region` `us` or `eu`; `priority` `P1` to `P5`, left out: by
+event). Secrets (`secret`, `token`, `user_key`, `routing_key`, `api_key`)
 are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
@@ -877,7 +882,9 @@ Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
 `m.room.message`, `/1/messages.json`); those requests go through the same
-address checks. Web push channels send to the [subscribed browsers](#web-push)
+address checks. PagerDuty and Opsgenie channels follow
+[incidents](#incidents) rather than every alert: see
+[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). Web push channels send to the [subscribed browsers](#web-push)
 (see below).
 
 ### Personal notification preferences

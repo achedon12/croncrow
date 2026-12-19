@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"html/template"
 	"net/http"
@@ -237,6 +238,7 @@ func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	s.Monitor.IncidentClosed(context.WithoutCancel(r.Context()), inc.ID)
 	auditTarget(r, "incident", inc.ID, inc.Title)
 	s.writeIncident(w, r, inc.ID)
 }

@@ -92,6 +92,8 @@ export type ChannelType =
   | 'matrix'
   | 'pushover'
   | 'webpush'
+  | 'pagerduty'
+  | 'opsgenie'
 
 export interface Paginated<T> {
   items: T[]

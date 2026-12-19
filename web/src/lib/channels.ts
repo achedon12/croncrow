@@ -1,6 +1,7 @@
 import {
   BellRing,
   Hash,
+  LifeBuoy,
   Mail,
   Megaphone,
   MessageCircle,
@@ -8,6 +9,7 @@ import {
   MessagesSquare,
   MonitorSmartphone,
   Send,
+  Siren,
   Smartphone,
   UsersRound,
   Webhook,
@@ -28,8 +30,12 @@ export const CHANNEL_TYPES: ChannelType[] = [
   'gotify',
   'matrix',
   'pushover',
+  'pagerduty',
+  'opsgenie',
   'webpush',
 ]
+/** Incident management services: they follow incidents, opening an alert and resolving it. */
+export const INCIDENT_SERVICE_TYPES: ChannelType[] = ['pagerduty', 'opsgenie']
 /** Chat channels whose message text can be a template (config key "template"). */
 export const CHAT_TEMPLATE_TYPES: ChannelType[] = ['teams', 'mattermost']
 export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'duration', 'host_offline', 'recovered']
@@ -46,11 +52,18 @@ interface ConfigField {
   key: string
   label: MessageKey
   help?: MessageKey
-  type: 'url' | 'text' | 'password'
+  type: 'url' | 'text' | 'password' | 'select'
   required: boolean
   placeholder?: string
   secret?: boolean
+  /** The choices of a select; the empty value is the default, labelled by its own key. */
+  options?: { value: string; label: MessageKey }[]
 }
+
+const REGION_OPTIONS: ConfigField['options'] = [
+  { value: '', label: 'channels.regionUS' },
+  { value: 'eu', label: 'channels.regionEU' },
+]
 
 export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
   email: [
@@ -131,6 +144,43 @@ export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
     { key: 'token', label: 'channels.appToken', help: 'channels.pushoverTokenHelp', type: 'password', required: true, secret: true },
     { key: 'user_key', label: 'channels.userKey', help: 'channels.userKeyHelp', type: 'password', required: true, secret: true },
   ],
+  pagerduty: [
+    { key: 'routing_key', label: 'channels.routingKey', help: 'channels.routingKeyHelp', type: 'password', required: true, secret: true },
+    { key: 'region', label: 'channels.region', help: 'channels.pagerdutyRegionHelp', type: 'select', required: false, options: REGION_OPTIONS },
+    {
+      key: 'severity',
+      label: 'channels.severity',
+      help: 'channels.severityHelp',
+      type: 'select',
+      required: false,
+      options: [
+        { value: '', label: 'channels.byEvent' },
+        { value: 'critical', label: 'channels.severity.critical' },
+        { value: 'error', label: 'channels.severity.error' },
+        { value: 'warning', label: 'channels.severity.warning' },
+        { value: 'info', label: 'channels.severity.info' },
+      ],
+    },
+  ],
+  opsgenie: [
+    { key: 'api_key', label: 'channels.apiKey', help: 'channels.opsgenieKeyHelp', type: 'password', required: true, secret: true },
+    { key: 'region', label: 'channels.region', help: 'channels.opsgenieRegionHelp', type: 'select', required: false, options: REGION_OPTIONS },
+    {
+      key: 'priority',
+      label: 'channels.priority',
+      help: 'channels.priorityHelp',
+      type: 'select',
+      required: false,
+      options: [
+        { value: '', label: 'channels.byEvent' },
+        { value: 'P1', label: 'channels.priority.P1' },
+        { value: 'P2', label: 'channels.priority.P2' },
+        { value: 'P3', label: 'channels.priority.P3' },
+        { value: 'P4', label: 'channels.priority.P4' },
+        { value: 'P5', label: 'channels.priority.P5' },
+      ],
+    },
+  ],
   // Recipients are chosen with WebPushRecipients (the "users" setting).
   webpush: [],
 }
@@ -164,6 +214,8 @@ export const CHANNEL_ICON: Record<ChannelType, LucideIcon> = {
   gotify: Megaphone,
   matrix: MessagesSquare,
   pushover: Smartphone,
+  pagerduty: Siren,
+  opsgenie: LifeBuoy,
   webpush: MonitorSmartphone,
 }
 
@@ -173,6 +225,8 @@ export function channelTarget(channel: Channel): string {
   if (channel.type === 'email') return config.to ?? ''
   if (channel.type === 'telegram') return config.chat_id ?? ''
   if (channel.type === 'pushover') return 'api.pushover.net'
+  if (channel.type === 'pagerduty') return config.region === 'eu' ? 'events.eu.pagerduty.com' : 'events.pagerduty.com'
+  if (channel.type === 'opsgenie') return config.region === 'eu' ? 'api.eu.opsgenie.com' : 'api.opsgenie.com'
   try {
     const url = new URL(config.url ?? '')
     if (channel.type === 'ntfy') return `${url.host}/${config.topic ?? ''}`

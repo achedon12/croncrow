@@ -11,7 +11,17 @@ import { Checkbox, Field, Input, Select, Switch } from '../../components/ui/Form
 import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
 import { TagInput } from '../../components/tags/TagInput'
-import { CHANNEL_EVENTS, CHANNEL_TYPES, CHAT_TEMPLATE_TYPES, CONFIG_FIELDS, SECRET_MASK, WEBHOOK_BODY_KEYS, isHttpUrl, parseUserIds } from '../../lib/channels'
+import {
+  CHANNEL_EVENTS,
+  CHANNEL_TYPES,
+  CHAT_TEMPLATE_TYPES,
+  CONFIG_FIELDS,
+  INCIDENT_SERVICE_TYPES,
+  SECRET_MASK,
+  WEBHOOK_BODY_KEYS,
+  isHttpUrl,
+  parseUserIds,
+} from '../../lib/channels'
 import { WebPushRecipients } from './WebPushRecipients'
 import { WebhookBodyFields } from './WebhookBodyFields'
 import { ChatTemplateField } from './ChatTemplateField'
@@ -148,10 +158,28 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
         {type === 'email' && settings.data?.smtp_configured === false ? (
           <Callout tone="warning">{t('channels.smtpMissing')}</Callout>
         ) : null}
+        {INCIDENT_SERVICE_TYPES.includes(type) ? <Callout>{t('channels.incidentServiceHelp')}</Callout> : null}
 
         {fields.map((field) => {
           const kept = field.secret && channel && config[field.key] === SECRET_MASK
           const urlKept = unchangedMaskedUrl(field.key)
+          if (field.type === 'select') {
+            return (
+              <Field key={`${type}-${field.key}`} label={t(field.label)} help={field.help ? t(field.help) : undefined} error={errors[field.key]}>
+                <Select
+                  name={field.key}
+                  value={config[field.key] ?? ''}
+                  onChange={(event) => setConfig((c) => ({ ...c, [field.key]: event.target.value }))}
+                >
+                  {field.options?.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {t(option.label)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )
+          }
           return (
             <Field
               key={`${type}-${field.key}`}

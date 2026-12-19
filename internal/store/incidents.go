@@ -586,3 +586,30 @@ func (s *Store) PruneIncidents(ctx context.Context, before, now time.Time) error
 	_, err := s.DB.ExecContext(ctx, `DELETE FROM incidents WHERE status = 'resolved' AND resolved_at < ?`, before.Unix())
 	return err
 }
+
+// AddIncidentServiceAlert records that an incident service channel opened
+// an alert for an incident.
+func (s *Store) AddIncidentServiceAlert(ctx context.Context, incidentID, channelID int64, now time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO incident_service_alerts (incident_id, channel_id, created_at) VALUES (?, ?, ?)
+		ON CONFLICT (incident_id, channel_id) DO NOTHING`, incidentID, channelID, now.Unix())
+	return err
+}
+
+// TakeIncidentServiceAlerts returns the channels that opened an alert for
+// an incident, and forgets them: each is resolved once.
+func (s *Store) TakeIncidentServiceAlerts(ctx context.Context, incidentID int64) ([]int64, error) {
+	rows, err := s.DB.QueryContext(ctx, `DELETE FROM incident_service_alerts WHERE incident_id = ? RETURNING channel_id`, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

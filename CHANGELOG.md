@@ -10,6 +10,20 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **PagerDuty and Opsgenie channels**: page your on-call through PagerDuty
+  (Events API v2, with an integration key) or Opsgenie (with an API
+  integration key, US or EU region). They follow incidents: an alert opens
+  there when a job's incident opens, the failures and missed runs that
+  follow land in the same alert (its key is made from the incident's id),
+  and it is resolved when the incident closes, because the job ran fine
+  again or someone resolved it. Offline hosts open an alert resolved when
+  the host is back. The severity (PagerDuty) or priority (Opsgenie) follows
+  the event, or is fixed per channel. Keys are masked like every channel
+  secret and only ever sent to the services' public addresses. The test
+  button opens an alert and resolves it at once.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

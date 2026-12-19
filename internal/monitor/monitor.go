@@ -362,7 +362,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 	personal, ownerChannels := m.personalFor(ctx, &msg, tags, aud)
 	for i := range channels {
 		c := channels[i]
-		if !c.Enabled || !c.Wants(msg.Type) {
+		if !c.Enabled || !c.Wants(msg.Type) && !notify.WantsHostRecovery(&c, msg) {
 			continue
 		}
 		switch {
@@ -378,6 +378,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 		case !c.ForTeam(aud.team) || !c.Routes(tags):
 			continue
 		}
+		m.noteServiceAlert(ctx, &c, msg)
 		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
 	}
 	for _, p := range personal {
@@ -606,6 +607,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		var incID *int64
 		if inc, err := m.Store.RecoverIncident(ctx, job.ID, ptr(run.ID), m.now().UTC()); err == nil {
 			incID = &inc.ID
+			m.IncidentClosed(ctx, inc.ID)
 		}
 		m.raiseJob(ctx, job, &store.Alert{
 			Type: store.AlertRecovered, HostID: ptr(job.HostID), JobID: ptr(job.ID), RunID: ptr(run.ID), Hostname: job.Hostname,

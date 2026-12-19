@@ -1,0 +1,86 @@
+package store
+
+import (
+	"database/sql"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"testing"
+	"time"
+)
+
+// openV070 creates a database the way the 0.7.0 release left it: its
+// thirty-three migrations applied, with an admin, a host with a job, an
+// open incident of that job and a channel.
+func openV070(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if _, err := old.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
+	sort.Strings(files)
+	for i, name := range files[:33] {
+		body, err := migrations.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := old.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := old.Exec(`INSERT INTO schema_migrations VALUES (?, 0)`, i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, created_at, role) VALUES (1, 'admin@example.com', 'hash', 0, 'admin')`,
+		`INSERT INTO hosts (id, hostname, api_key_hash, created_at, last_seen_at, agent_version) VALUES (5, 'db-1', 'kh', 0, 0, '0.7.0')`,
+		`INSERT INTO jobs (id, host_id, key, type, schedule, command, first_seen_at) VALUES (1, 5, 'a', 'cron', '30 3 * * *', '/usr/local/bin/vacuum.sh', 0)`,
+		`INSERT INTO incidents (id, job_id, host_id, kind, title, failures, opened_at, last_event_at) VALUES (7, 1, 5, 'failure', 'vacuum failed', 1, 0, 0)`,
+		`INSERT INTO channels (id, name, type, config, events, created_at) VALUES (1, 'ops', 'webhook', '{"url":"https://example.com/h"}', 'failure,missed', 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return dir
+}
+
+// TestUpgradeFrom070IncidentServices checks a 0.7 database gets the table
+// of the alerts PagerDuty and Opsgenie channels opened, which forgets an
+// incident's alerts once they are taken, and a deleted channel's.
+func TestUpgradeFrom070IncidentServices(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Unix(1000, 0)
+	if err := s.AddIncidentServiceAlert(ctx, 7, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddIncidentServiceAlert(ctx, 7, 1, now); err != nil {
+		t.Fatalf("a second trigger: %v", err)
+	}
+	ids, err := s.TakeIncidentServiceAlerts(ctx, 7)
+	if err != nil || len(ids) != 1 || ids[0] != 1 {
+		t.Fatalf("taken = %v %v", ids, err)
+	}
+	if ids, err := s.TakeIncidentServiceAlerts(ctx, 7); err != nil || len(ids) != 0 {
+		t.Fatalf("taken twice = %v %v", ids, err)
+	}
+	if err := s.AddIncidentServiceAlert(ctx, 7, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteChannel(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := s.TakeIncidentServiceAlerts(ctx, 7); err != nil || len(ids) != 0 {
+		t.Fatalf("after the channel's deletion = %v %v", ids, err)
+	}
+}

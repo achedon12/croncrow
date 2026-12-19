@@ -22,7 +22,7 @@ import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
-const SECRET_KEYS = ['secret', 'token', 'user_key']
+const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key']
 
 const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout', '/api/push/subscriptions'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
@@ -793,7 +793,7 @@ export function createHandlers(db: MockDb) {
         const config = { ...body.config }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
-        if (!config.url || config.url.includes(MASK)) config.url = previous.config.url ?? ''
+        if (previous.config.url !== undefined && (!config.url || config.url.includes(MASK))) config.url = previous.config.url
         if (config.headers) config.headers = restoreHeaders(config.headers, previous.config.headers ?? '')
         const channel = { ...previous, ...body, ...routing, id: previous.id, type: previous.type, config }
         db.state.channels[index] = channel

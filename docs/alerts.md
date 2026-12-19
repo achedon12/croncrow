@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, web push to the installed app, and a weekly digest.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, web push to the installed app, and a weekly digest.
 ---
 
 # Alerts
@@ -64,6 +64,42 @@ generic webhook can send a body of your own instead: see
 | **Gotify** | Your Gotify server's address and an application token (*Apps → Create application*). Failures and offline hosts are sent with priority 8, the rest with 5. |
 | **Matrix** | The homeserver's address (`https://matrix.example.org`), the access token of the account that posts (a dedicated bot account is best) and the room id (`!abcdef:example.org`, in the room's advanced settings); invite the account to the room first. |
 | **Pushover** | An application token (*Create an Application/API Token*) and your user key, or a group key. Failures and offline hosts are sent with high priority. |
+
+### PagerDuty and Opsgenie
+
+Since 0.8.0, Croncrow can page through PagerDuty or Opsgenie. These channels
+follow [incidents](./incidents.md) rather than every alert: when a job's
+incident opens, they open an alert; when the incident closes (the job ran
+fine again, or someone resolved it in Croncrow), they resolve it.
+
+| Service | What it needs |
+|---|---|
+| **PagerDuty** | The **integration key** of an *Events API v2* integration (*Service → Integrations → Add an integration → Events API V2*). Pick the **EU** region if your account is on `eu.pagerduty.com`. The severity is `error` for failures and offline hosts and `warning` for missed runs, unless you choose a fixed one. |
+| **Opsgenie** | The key of an **API** integration (*Teams → Integrations → Add integration → API*, with *Create and Update Access*). Pick the **EU** region if your account is on `app.eu.opsgenie.com`. The priority is P2 for failures and offline hosts and P3 for missed runs, unless you choose a fixed one. |
+
+How they work:
+
+- **One alert per incident.** The alert's key (PagerDuty's `dedup_key`,
+  Opsgenie's `alias`) is `croncrow-incident-<id>`, from the incident's id:
+  the failures and missed runs that follow, and the escalations of the
+  incident, land in the same alert instead of opening new ones.
+- **Resolved when the incident closes**, by the channels that opened it,
+  even when they do not receive *recovered* events, or a silence started
+  in the meantime. A channel disabled since then is left alone.
+- **Offline hosts** open an alert keyed `croncrow-host-<id>`, resolved when
+  the host reports again, for channels that receive *host offline*.
+- **Other events** (durations, chains, the weekly digest, recoveries) are
+  not sent: they don't page anyone. Use another channel for them.
+- **The test button** opens an alert and resolves it at once, with a key of
+  its own (`croncrow-test-…`).
+
+The alert carries the title, the host as its source, and details: the job,
+its type and schedule, the run's status and exit code, and the links to the
+job, the incident and its runbook. Never the command or the output. The key
+is never shown again once saved, never logged, never exported, and is kept
+when you edit the channel without retyping it. Requests only go to the
+services' public addresses (`events.pagerduty.com`, `events.eu.pagerduty.com`,
+`api.opsgenie.com`, `api.eu.opsgenie.com`).
 
 ### Web push
 

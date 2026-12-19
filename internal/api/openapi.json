@@ -12104,7 +12104,9 @@
               "gotify",
               "matrix",
               "pushover",
-              "webpush"
+              "webpush",
+              "pagerduty",
+              "opsgenie"
             ]
           },
           "config": {
@@ -12196,7 +12198,9 @@
               "gotify",
               "matrix",
               "pushover",
-              "webpush"
+              "webpush",
+              "pagerduty",
+              "opsgenie"
             ]
           },
           "config": {

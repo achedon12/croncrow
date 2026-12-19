@@ -30,6 +30,10 @@ Manual runs (see [run now](./agent.md#run-now)) do not open incidents. A
 job that is muted or silenced still gets its incident, so that the history
 stays complete, but nobody is notified or paged about it.
 
+[PagerDuty and Opsgenie channels](./alerts.md#pagerduty-and-opsgenie)
+(0.8.0) mirror incidents: they open an alert when an incident opens and
+resolve it when the incident is resolved, here or by the job's recovery.
+
 ## Acknowledging
 
 Admins acknowledge an incident from its page, and can add notes or resolve it
