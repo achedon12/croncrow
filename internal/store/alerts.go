@@ -16,10 +16,13 @@ const (
 	AlertOffline   = "host_offline"
 	AlertRecovered = "recovered"
 	AlertDuration  = "duration" // a run past its maximum runtime, or unusually slow
+	// AlertChain: a job didn't follow the job it is chained after, or ran
+	// although that job failed. Channels get it with the failures.
+	AlertChain = "chain"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain}
 
 // Alert is an event worth notifying.
 type Alert struct {
@@ -189,7 +192,8 @@ func (c *Channel) Routes(tags []string) bool {
 // Wants reports whether the channel subscribes to an alert type.
 func (c *Channel) Wants(alertType string) bool {
 	for _, e := range c.Events {
-		if e == alertType {
+		// Chain alerts come with the failures.
+		if e == alertType || alertType == AlertChain && e == AlertFailure {
 			return true
 		}
 	}

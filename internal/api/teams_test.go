@@ -52,6 +52,9 @@ var teamRoutes = map[string]bool{
 	"POST /api/ssh-hosts/{id}/test":             true,
 	"POST /api/import/healthchecks":             true,
 	"POST /api/import/cronitor":                 true,
+	"POST /api/chains":                          true,
+	"PATCH /api/chains/{id}":                    true,
+	"DELETE /api/chains/{id}":                   true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -208,6 +211,12 @@ func (f *teamFixture) newSSHHost() int64 {
 	return f.created("/api/ssh-hosts", map[string]any{"address": "127.0.0.1", "port": 1, "username": "u", "generate_key": true, "team_id": f.a})
 }
 
+// newChain chains a new check of team A before the job of team A.
+func (f *teamFixture) newChain() int64 {
+	up, _ := f.newCheck()
+	return f.created("/api/chains", map[string]any{"upstream_job_id": up, "downstream_job_id": f.job, "window_minutes": 30})
+}
+
 func (f *teamFixture) newMember() int64 {
 	u, err := f.admin.server.Store.CreateUser(f.t.Context(), f.unique()+"@example.com", "x", store.RoleMember)
 	if err != nil {
@@ -248,6 +257,16 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/teams/{id}/members/{user}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/teams/" + itoa(f.a) + "/members/" + itoa(f.newMember()), nil
+		}},
+		"POST /api/chains": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			up, _ := f.newCheck()
+			return "/api/chains", map[string]any{"upstream_job_id": up, "downstream_job_id": f.job}
+		}},
+		"PATCH /api/chains/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/chains/" + itoa(f.newChain()), map[string]any{"window_minutes": 90}
+		}},
+		"DELETE /api/chains/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/chains/" + itoa(f.newChain()), nil
 		}},
 		"PATCH /api/hosts/{id}": {need: store.TeamAdmin, make: id("/api/hosts/{host}", map[string]any{"tags": []string{"web"}})},
 		"DELETE /api/hosts/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
@@ -393,6 +412,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	inc := f.newIncident()
 	f.newSilence()
 	f.newPage()
+	f.newChain()
 	expect(t, f.admin.do("POST", "/api/enrollment-tokens", map[string]any{"name": marker, "team_id": f.a}), 201)
 	for _, path := range []string{
 		"/api/hosts/" + itoa(f.host), "/api/hosts/" + itoa(f.host) + "/heatmap", "/api/hosts/" + itoa(f.host) + "/agent-update",
@@ -414,7 +434,8 @@ func TestTeamReadIsolation(t *testing.T) {
 	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
-		"/api/ssh-hosts", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/search?q=" + marker,
+		"/api/ssh-hosts", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {
 		r := f.as["outsider"].do("GET", path, nil)

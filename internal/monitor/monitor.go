@@ -196,6 +196,7 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
 		m.CheckDurations(ctx)
+		m.CheckChains(ctx)
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
@@ -538,6 +539,7 @@ type RunObserver interface {
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
+	m.checkChainRun(ctx, job, run)
 	if up.Finished {
 		m.checkFinishedDuration(ctx, job, run)
 		m.checkUsage(ctx, job, run)

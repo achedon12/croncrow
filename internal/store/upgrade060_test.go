@@ -110,6 +110,10 @@ func TestUpgradeFrom060Teams(t *testing.T) {
 	if o, err := s.OwnerOf(ctx, &Job{ID: 1}); err != nil || !o.IsZero() {
 		t.Fatalf("owner = %+v %v", o, err)
 	}
+	// No chain yet, and the jobs of 0.6 can be chained.
+	if list, err := s.Chains(ctx, AllTeams(), 0); err != nil || len(list) != 0 {
+		t.Fatalf("chains = %+v %v", list, err)
+	}
 }
 
 func roleTeams(roles map[int64]string) []int64 {

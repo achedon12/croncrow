@@ -23,7 +23,7 @@ var Severities = []string{SeverityCritical, SeverityWarning, SeverityInfo}
 // as the weekly digest).
 func SeverityOf(alertType string) string {
 	switch alertType {
-	case AlertFailure, AlertMissed, AlertOffline:
+	case AlertFailure, AlertMissed, AlertOffline, AlertChain:
 		return SeverityCritical
 	case AlertDuration:
 		return SeverityWarning

@@ -94,6 +94,9 @@ var auditActions = map[string]string{
 	"PUT /api/teams/{id}/members":           "team.member_set",
 	"DELETE /api/teams/{id}/members/{user}": "team.member_remove",
 	"PUT /api/tag-owners/{tag}":             "tag_owner.set",
+	"POST /api/chains":                      "chain.create",
+	"PATCH /api/chains/{id}":                "chain.update",
+	"DELETE /api/chains/{id}":               "chain.delete",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit

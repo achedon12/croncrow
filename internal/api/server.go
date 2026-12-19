@@ -206,6 +206,10 @@ func (s *Server) routes() []route {
 		{"DELETE /api/teams/{id}/members/{user}", accessTeam, s.deleteTeamMember},
 		{"GET /api/tag-owners", accessRead, s.listTagOwners},
 		{"PUT /api/tag-owners/{tag}", accessAdmin, s.putTagOwner},
+		{"GET /api/chains", accessRead, s.listChains},
+		{"POST /api/chains", accessTeam, s.createChain},
+		{"PATCH /api/chains/{id}", accessTeam, s.updateChain},
+		{"DELETE /api/chains/{id}", accessTeam, s.deleteChain},
 
 		{"GET /api/overview", accessRead, s.overview},
 		{"GET /api/hosts", accessRead, s.listHosts},
