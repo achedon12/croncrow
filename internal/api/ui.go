@@ -173,6 +173,12 @@ type runDTO struct {
 	// ExternalURL: the run's page elsewhere (a workflow run on GitHub),
 	// left out when there is none.
 	ExternalURL string `json:"external_url,omitempty"`
+	// DurationAnomaly: "long" or "short" when the run took far more or
+	// far less than its job's usual (null: usual, or not compared), and
+	// ExpectedDurationMs that usual (the median it was compared with,
+	// null when it was not compared).
+	DurationAnomaly    *string `json:"duration_anomaly"`
+	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -189,7 +195,7 @@ func toRun(r *store.Run) runDTO {
 		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
-		ExternalURL: r.ExternalURL,
+		ExternalURL: r.ExternalURL, DurationAnomaly: r.DurationAnomaly, ExpectedDurationMs: r.ExpectedDurationMs,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -250,6 +256,9 @@ type jobDTO struct {
 	// may use (null: no limit).
 	MaxMemoryMB   *int `json:"max_memory_mb"`
 	MaxCPUSeconds *int `json:"max_cpu_seconds"`
+	// AnomalyAlert: which duration anomalies are alerted: "" (off),
+	// "long" or "both".
+	AnomalyAlert string `json:"anomaly_alert"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -369,7 +378,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.MaxRuntimeMinutes = &m
 	}
 	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
-	d.MaxMemoryMB, d.MaxCPUSeconds = j.MaxMemoryMB, j.MaxCPUSeconds
+	d.MaxMemoryMB, d.MaxCPUSeconds, d.AnomalyAlert = j.MaxMemoryMB, j.MaxCPUSeconds, j.AnomalyAlert
 	n := 1
 	if withNext {
 		n = 5
@@ -853,7 +862,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "success must contain: %s", orNone(success))
 		auditDetail(r, "failure if contains: %s", orNone(failure))
 	}
-	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "muted"} {
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "muted"} {
 		if raw, ok := body[k]; ok && len(raw) <= 32 {
 			auditDetail(r, "%s: %s", k, raw)
 		}
@@ -912,6 +921,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			v = &n
 		}
 		if err := l.set(r.Context(), j.ID, v); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["anomaly_alert"]; ok {
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil || !store.ValidAnomalyAlert(v) {
+			writeError(w, http.StatusBadRequest, `anomaly_alert must be "" (off), "long" or "both"`)
+			return
+		}
+		if err := s.Store.SetJobAnomalyAlert(r.Context(), j.ID, v); err != nil {
 			s.internalError(w, r, err)
 			return
 		}

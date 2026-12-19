@@ -2122,4 +2122,17 @@ export const it: Messages = {
   'alerts.kind.disk_space': 'Spazio su disco',
   'channels.event.disk_space': 'Spazio su disco',
   'channels.diskSpaceHelp': 'Inviato quando un disco di un host supera la soglia di avviso disco dell’host (impostata nella sua pagina), e quando torna sotto.',
+
+  'anomaly.long': 'Molto più lunga',
+  'anomaly.short': 'Molto più breve',
+  'anomaly.longDetail': '{ratio}× la sua durata abituale di {usual}',
+  'anomaly.shortDetail': 'il {percent}% della sua durata abituale di {usual}',
+  'anomaly.alert': 'Durate anomale',
+  'anomaly.alertHelp': 'Ogni esecuzione è confrontata con le precedenti del job (almeno 10). Quelle molto lontane dalla durata abituale sono sempre segnalate; scegli quali inviano anche un avviso.',
+  'anomaly.alert.off': 'Solo segnalazione, nessun avviso',
+  'anomaly.alert.long': 'Avvisa per le esecuzioni molto più lunghe',
+  'anomaly.alert.both': 'Avvisa per le esecuzioni molto più lunghe o più brevi',
+  'alerts.kind.duration_anomaly': 'Durata anomala',
+  'channels.event.duration_anomaly': 'Durate anomale',
+  'channels.durationAnomalyHelp': 'Le esecuzioni molto più lunghe o più brevi del solito, per i job le cui impostazioni chiedono un avviso. Anche i canali che ricevono gli avvisi di durata le ricevono.',
 }

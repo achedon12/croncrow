@@ -38,6 +38,12 @@ type Run struct {
 	FailureReason string `json:"-"`
 	// ExternalURL: the run's page elsewhere (a workflow run on GitHub).
 	ExternalURL string `json:"external_url,omitempty"`
+	// DurationAnomaly (0.8.0): "long" or "short" when the run took far
+	// more or far less than the job's usual, nil otherwise or when it was
+	// not compared; ExpectedDurationMs is the usual (the median it was
+	// compared with), set whenever it was.
+	DurationAnomaly    *string `json:"duration_anomaly"`
+	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
 	// Set by listing queries that join jobs and hosts.
 	Hostname   string `json:"hostname,omitempty"`
 	JobCommand string `json:"job_command,omitempty"`
@@ -48,15 +54,17 @@ type Run struct {
 
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
 	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason,
-	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes, r.external_url`
+	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes, r.external_url,
+	r.duration_anomaly, r.expected_duration_ms`
 
 func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var r Run
-	var sched, ended, exit, dur, cpuUser, cpuSys, rss, ioRead, ioWrite sql.NullInt64
+	var sched, ended, exit, dur, cpuUser, cpuSys, rss, ioRead, ioWrite, expected sql.NullInt64
+	var anomaly sql.NullString
 	var started int64
 	var trunc, manual int
 	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason,
-		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite, &r.ExternalURL}
+		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite, &r.ExternalURL, &anomaly, &expected}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err
@@ -67,6 +75,10 @@ func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	r.OutputTruncated, r.Manual = trunc != 0, manual != 0
 	r.CPUUserMs, r.CPUSystemMs, r.MaxRSSBytes = int64Ptr(cpuUser), int64Ptr(cpuSys), int64Ptr(rss)
 	r.IOReadBytes, r.IOWriteBytes = int64Ptr(ioRead), int64Ptr(ioWrite)
+	if anomaly.Valid {
+		r.DurationAnomaly = &anomaly.String
+	}
+	r.ExpectedDurationMs = int64Ptr(expected)
 	return &r, nil
 }
 

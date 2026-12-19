@@ -2120,6 +2120,19 @@ export const en = {
   'alerts.kind.disk_space': 'Disk space',
   'channels.event.disk_space': 'Disk space',
   'channels.diskSpaceHelp': 'Sent when a disk of a host goes over the host’s disk alert threshold (set on its page), and when it is back under.',
+
+  'anomaly.long': 'Much longer',
+  'anomaly.short': 'Much shorter',
+  'anomaly.longDetail': '{ratio}× its usual {usual}',
+  'anomaly.shortDetail': '{percent}% of its usual {usual}',
+  'anomaly.alert': 'Duration anomalies',
+  'anomaly.alertHelp': 'Each run is compared with the job’s previous runs (at least 10). Runs far off their usual duration are always marked; choose which ones also send an alert.',
+  'anomaly.alert.off': 'Mark only, no alert',
+  'anomaly.alert.long': 'Alert on much longer runs',
+  'anomaly.alert.both': 'Alert on much longer or shorter runs',
+  'alerts.kind.duration_anomaly': 'Duration anomaly',
+  'channels.event.duration_anomaly': 'Duration anomalies',
+  'channels.durationAnomalyHelp': 'Runs far longer or shorter than usual, for the jobs whose settings ask for an alert. Channels that take duration alerts get them too.',
 } as const
 
 export type MessageKey = keyof typeof en

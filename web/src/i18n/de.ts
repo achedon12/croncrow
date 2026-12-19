@@ -2122,4 +2122,17 @@ export const de: Messages = {
   'alerts.kind.disk_space': 'Speicherplatz',
   'channels.event.disk_space': 'Speicherplatz',
   'channels.diskSpaceHelp': 'Wird gesendet, wenn eine Festplatte eines Hosts den Festplattenalarm-Schwellenwert des Hosts (auf seiner Seite eingestellt) überschreitet, und wenn sie wieder darunter liegt.',
+
+  'anomaly.long': 'Viel länger',
+  'anomaly.short': 'Viel kürzer',
+  'anomaly.longDetail': '{ratio}× die übliche Dauer von {usual}',
+  'anomaly.shortDetail': '{percent} % der üblichen Dauer von {usual}',
+  'anomaly.alert': 'Ungewöhnliche Laufzeiten',
+  'anomaly.alertHelp': 'Jeder Lauf wird mit den vorherigen Läufen des Jobs verglichen (mindestens 10). Läufe weit abseits ihrer üblichen Dauer werden immer markiert; wähle, welche zusätzlich einen Alarm senden.',
+  'anomaly.alert.off': 'Nur markieren, kein Alarm',
+  'anomaly.alert.long': 'Alarm bei viel längeren Läufen',
+  'anomaly.alert.both': 'Alarm bei viel längeren oder kürzeren Läufen',
+  'alerts.kind.duration_anomaly': 'Ungewöhnliche Laufzeit',
+  'channels.event.duration_anomaly': 'Ungewöhnliche Laufzeiten',
+  'channels.durationAnomalyHelp': 'Läufe, die viel länger oder kürzer als üblich dauern, für Jobs, deren Einstellungen einen Alarm verlangen. Kanäle mit Laufzeit-Alarmen erhalten sie ebenfalls.',
 }

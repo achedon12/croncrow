@@ -2122,4 +2122,17 @@ export const fr: Messages = {
   'alerts.kind.disk_space': 'Espace disque',
   'channels.event.disk_space': 'Espace disque',
   'channels.diskSpaceHelp': 'Envoyé quand un disque d’un hôte dépasse le seuil d’alerte disque de l’hôte (réglé sur sa page), puis quand il repasse en dessous.',
+
+  'anomaly.long': 'Bien plus long',
+  'anomaly.short': 'Bien plus court',
+  'anomaly.longDetail': '{ratio} × sa durée habituelle de {usual}',
+  'anomaly.shortDetail': '{percent} % de sa durée habituelle de {usual}',
+  'anomaly.alert': 'Durées inhabituelles',
+  'anomaly.alertHelp': 'Chaque exécution est comparée aux précédentes de la tâche (10 au moins). Celles qui s’écartent nettement de leur durée habituelle sont toujours signalées ; choisissez lesquelles envoient aussi une alerte.',
+  'anomaly.alert.off': 'Signaler seulement, sans alerte',
+  'anomaly.alert.long': 'Alerter pour les exécutions bien plus longues',
+  'anomaly.alert.both': 'Alerter pour les exécutions bien plus longues ou plus courtes',
+  'alerts.kind.duration_anomaly': 'Durée inhabituelle',
+  'channels.event.duration_anomaly': 'Durées inhabituelles',
+  'channels.durationAnomalyHelp': 'Les exécutions bien plus longues ou plus courtes que d’habitude, pour les tâches dont les réglages demandent une alerte. Les canaux qui reçoivent les alertes de durée les reçoivent aussi.',
 }

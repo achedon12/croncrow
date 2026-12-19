@@ -11634,7 +11634,9 @@
           "cpu_system_ms",
           "max_rss_bytes",
           "io_read_bytes",
-          "io_write_bytes"
+          "io_write_bytes",
+          "duration_anomaly",
+          "expected_duration_ms"
         ],
         "properties": {
           "id": {
@@ -11763,6 +11765,26 @@
             "type": "string",
             "format": "uri",
             "description": "Runs of GitHub workflows only: the run's page on GitHub, where its logs are."
+          },
+          "duration_anomaly": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "long",
+              "short",
+              null
+            ],
+            "description": "long or short when the run took far more or far less than its job's usual (compared with the median and median absolute deviation of its previous finished runs, at least 10); null when usual or not compared."
+          },
+          "expected_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job's usual duration the run was compared with (the median of up to 50 previous finished runs); null when it was not compared."
           }
         }
       },
@@ -11874,6 +11896,7 @@
           "slow_factor_is_default",
           "max_memory_mb",
           "max_cpu_seconds",
+          "anomaly_alert",
           "overrunning",
           "schedule_warnings",
           "tags",
@@ -12056,6 +12079,15 @@
               "integer",
               "null"
             ]
+          },
+          "anomaly_alert": {
+            "type": "string",
+            "enum": [
+              "",
+              "long",
+              "both"
+            ],
+            "description": "Which duration anomalies of the job's runs raise a duration_anomaly alert: none (\"\"), much longer runs (long), or much longer and much shorter runs (both)."
           },
           "overrunning": {
             "type": "boolean",
@@ -12294,6 +12326,15 @@
               "null"
             ],
             "description": "1 to 2592000."
+          },
+          "anomaly_alert": {
+            "type": "string",
+            "enum": [
+              "",
+              "long",
+              "both"
+            ],
+            "description": "\"\" (off), long or both."
           },
           "tags": {
             "type": [
@@ -12621,7 +12662,8 @@
               "duration",
               "chain",
               "schedule_changed",
-              "disk_space"
+              "disk_space",
+              "duration_anomaly"
             ]
           },
           "host_id": {
@@ -12773,6 +12815,7 @@
                 "chain",
                 "schedule_changed",
                 "disk_space",
+                "duration_anomaly",
                 "digest"
               ]
             }
@@ -12869,6 +12912,7 @@
                 "chain",
                 "schedule_changed",
                 "disk_space",
+                "duration_anomaly",
                 "digest"
               ]
             }
@@ -12921,6 +12965,7 @@
               "chain",
               "schedule_changed",
               "disk_space",
+              "duration_anomaly",
               "digest",
               "test"
             ],

@@ -325,12 +325,13 @@ export function newBadgeId() {
 }
 
 export function runsCsv(runs: RunRecord[]) {
-  const rows = [['id', 'status', 'source', 'started_at', 'ended_at', 'duration_ms', 'exit_code', 'scheduled_at', 'cpu_user_ms', 'cpu_system_ms', 'max_rss_bytes', 'io_read_bytes', 'io_write_bytes']]
+  const rows = [['id', 'status', 'source', 'started_at', 'ended_at', 'duration_ms', 'exit_code', 'scheduled_at', 'cpu_user_ms', 'cpu_system_ms', 'max_rss_bytes', 'io_read_bytes', 'io_write_bytes', 'duration_anomaly', 'expected_duration_ms']]
   const n = (v: number | null | undefined) => (v == null ? '' : String(v))
   for (const r of runs)
     rows.push([
       String(r.id), r.status, r.source, r.started_at, r.ended_at ?? '', n(r.duration_ms), n(r.exit_code), r.scheduled_at ?? '',
       n(r.cpu_user_ms), n(r.cpu_system_ms), n(r.max_rss_bytes), n(r.io_read_bytes), n(r.io_write_bytes),
+      r.duration_anomaly ?? '', n(r.expected_duration_ms),
     ])
   return `${rows.map((row) => row.join(',')).join('\r\n')}\r\n`
 }

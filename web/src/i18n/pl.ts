@@ -2276,4 +2276,17 @@ export const pl: Messages = {
   'alerts.kind.disk_space': 'Miejsce na dysku',
   'channels.event.disk_space': 'Miejsce na dysku',
   'channels.diskSpaceHelp': 'Wysyłane, gdy dysk hosta przekroczy próg alertu dysku ustawiony na stronie hosta, oraz gdy znów spadnie poniżej.',
+
+  'anomaly.long': 'Znacznie dłużej',
+  'anomaly.short': 'Znacznie krócej',
+  'anomaly.longDetail': '{ratio}× zwykłego czasu {usual}',
+  'anomaly.shortDetail': '{percent}% zwykłego czasu {usual}',
+  'anomaly.alert': 'Nietypowy czas trwania',
+  'anomaly.alertHelp': 'Każde uruchomienie jest porównywane z poprzednimi uruchomieniami zadania (co najmniej 10). Te, które mocno odbiegają od zwykłego czasu, są zawsze oznaczane; wybierz, które mają też wysyłać alert.',
+  'anomaly.alert.off': 'Tylko oznaczaj, bez alertu',
+  'anomaly.alert.long': 'Alert przy znacznie dłuższych uruchomieniach',
+  'anomaly.alert.both': 'Alert przy znacznie dłuższych lub krótszych uruchomieniach',
+  'alerts.kind.duration_anomaly': 'Nietypowy czas trwania',
+  'channels.event.duration_anomaly': 'Nietypowe czasy trwania',
+  'channels.durationAnomalyHelp': 'Uruchomienia znacznie dłuższe lub krótsze niż zwykle, dla zadań, których ustawienia proszą o alert. Kanały odbierające alerty o czasie trwania też je dostają.',
 }

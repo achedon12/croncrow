@@ -580,6 +580,9 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 	run := up.Run
 	m.checkChainRun(ctx, job, run)
 	if up.Finished {
+		if _, _, err := m.Store.ScoreRunDuration(ctx, run); err != nil {
+			m.log().Error("duration anomaly", "err", err)
+		}
 		m.checkFinishedDuration(ctx, job, run)
 		m.checkUsage(ctx, job, run)
 		if m.Telemetry != nil {
@@ -965,8 +968,9 @@ func (m *Monitor) CheckDurations(ctx context.Context) {
 }
 
 // checkFinishedDuration alerts on a run that just ended past its job's
-// maximum runtime (when it was not seen running), or that took much longer
-// than usual.
+// maximum runtime (when it was not seen running), that took much longer
+// than usual, or whose duration is an anomaly the job asks to be told
+// about. A run gets one of these at most, in that order.
 func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *store.Run) {
 	_ = m.Store.ResolveRunAlerts(ctx, run.ID)
 	if run.DurationMs == nil {
@@ -985,24 +989,67 @@ func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *
 			return
 		}
 	}
+	if m.checkSlow(ctx, j, run, took) {
+		return
+	}
+	m.checkAnomaly(ctx, j, run, took)
+}
+
+// checkSlow alerts on a run that took more than the job's slow factor
+// times its median, and reports whether it did.
+func (m *Monitor) checkSlow(ctx context.Context, j *store.Job, run *store.Run, took time.Duration) bool {
 	factor := m.SlowFactorOf(ctx, j)
 	if factor <= 0 {
-		return
+		return false
 	}
 	median, n, err := m.Store.MedianDuration(ctx, j.ID, run.ID, slowSample)
 	if err != nil || n < slowMinRuns || median <= 0 {
-		return
+		return false
 	}
 	if float64(took) <= factor*float64(median) || took-median < slowMinExtra {
-		return
+		return false
 	}
 	if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err != nil || !first {
-		return
+		return true
 	}
 	m.raiseDuration(ctx, j, run.ID,
 		fmt.Sprintf("%s was unusually slow%s", j.Label(), where(j)),
 		fmt.Sprintf("%s started at %s and took %s, %.1f times its usual %s (the median of its last %d runs).\n%s",
 			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), float64(took)/float64(median), roundDuration(median), n, jobContext(j)), true)
+	return true
+}
+
+// checkAnomaly alerts on a run whose duration was marked an anomaly when
+// the job's anomaly alert takes it: much longer runs, or (both) much
+// shorter ones too.
+func (m *Monitor) checkAnomaly(ctx context.Context, j *store.Job, run *store.Run, took time.Duration) {
+	if run.DurationAnomaly == nil || run.ExpectedDurationMs == nil || *run.ExpectedDurationMs <= 0 {
+		return
+	}
+	kind := *run.DurationAnomaly
+	switch {
+	case j.AnomalyAlert == store.AnomalyAlertBoth:
+	case j.AnomalyAlert == store.AnomalyAlertLong && kind == store.AnomalyLong:
+	default:
+		return
+	}
+	if first, err := m.Store.MarkDurationAlerted(ctx, run.ID); err != nil || !first {
+		return
+	}
+	usual := time.Duration(*run.ExpectedDurationMs) * time.Millisecond
+	title := fmt.Sprintf("%s took much longer than usual%s", j.Label(), where(j))
+	ratio := fmt.Sprintf("%.1f times", float64(took)/float64(usual))
+	if kind == store.AnomalyShort {
+		title = fmt.Sprintf("%s ended much sooner than usual%s", j.Label(), where(j))
+		ratio = fmt.Sprintf("%.0f%% of", 100*float64(took)/float64(usual))
+	}
+	a := &store.Alert{Type: store.AlertDurationAnomaly, HostID: ptr(j.HostID), JobID: ptr(j.ID), RunID: ptr(run.ID), Hostname: j.Hostname,
+		Title: title,
+		Message: fmt.Sprintf("%s started at %s and took %s, %s its usual %s (the median of its last runs).\n%s",
+			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), ratio, roundDuration(usual), jobContext(j))}
+	t := m.now().UTC()
+	a.ResolvedAt = &t
+	m.raise(ctx, a, !j.Muted && m.durationSendable(j.ID), jobLink(j))
 }
 
 // checkUsage alerts on a run that ended over its job's memory or CPU time
@@ -1030,6 +1077,26 @@ func (m *Monitor) checkUsage(ctx context.Context, j *store.Job, run *store.Run) 
 		fmt.Sprintf("%s started at %s: %s.\n%s", j.Label(), run.StartedAt.Format(time.RFC3339), strings.Join(why, "; "), jobContext(j)), true)
 }
 
+// durationSendable reports whether a duration notification of a job may
+// be sent: not within the throttle window of its previous one, whose
+// time it then records.
+func (m *Monitor) durationSendable(jobID int64) bool {
+	if m.Throttle <= 0 {
+		return true
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.durations == nil {
+		m.durations = map[int64]time.Time{}
+	}
+	if last, ok := m.durations[jobID]; ok && now.Sub(last) < m.Throttle {
+		return false
+	}
+	m.durations[jobID] = now
+	return true
+}
+
 // raiseDuration records a duration alert. Within the throttle window of
 // the job's previous duration notification, it is recorded but not sent.
 // A duration alert never changes the job's state, so it stays out of the
@@ -1042,19 +1109,7 @@ func (m *Monitor) raiseDuration(ctx context.Context, j *store.Job, runID int64, 
 		t := now.UTC()
 		a.ResolvedAt = &t
 	}
-	send := !j.Muted
-	if m.Throttle > 0 {
-		m.mu.Lock()
-		if m.durations == nil {
-			m.durations = map[int64]time.Time{}
-		}
-		if last, ok := m.durations[j.ID]; ok && now.Sub(last) < m.Throttle {
-			send = false
-		} else if send {
-			m.durations[j.ID] = now
-		}
-		m.mu.Unlock()
-	}
+	send := !j.Muted && m.durationSendable(j.ID)
 	m.raise(ctx, a, send, jobLink(j))
 }
 

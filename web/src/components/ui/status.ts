@@ -1,5 +1,6 @@
 import {
   CalendarClock,
+  ChartSpline,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -96,6 +97,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   chain: { tone: 'danger', icon: Link2 },
   schedule_changed: { tone: 'info', icon: FilePenLine },
   disk_space: { tone: 'warning', icon: HardDrive },
+  duration_anomaly: { tone: 'warning', icon: ChartSpline },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

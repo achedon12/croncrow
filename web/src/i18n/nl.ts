@@ -2122,4 +2122,17 @@ export const nl: Messages = {
   'alerts.kind.disk_space': 'Schijfruimte',
   'channels.event.disk_space': 'Schijfruimte',
   'channels.diskSpaceHelp': 'Verstuurd wanneer een schijf van een host de schijfmeldingsgrens van de host (ingesteld op zijn pagina) overschrijdt, en wanneer ze er weer onder zit.',
+
+  'anomaly.long': 'Veel langer',
+  'anomaly.short': 'Veel korter',
+  'anomaly.longDetail': '{ratio}× de gebruikelijke {usual}',
+  'anomaly.shortDetail': '{percent}% van de gebruikelijke {usual}',
+  'anomaly.alert': 'Afwijkende duur',
+  'anomaly.alertHelp': 'Elke run wordt vergeleken met de vorige runs van de job (minstens 10). Runs die ver van hun gebruikelijke duur afwijken, worden altijd gemarkeerd; kies welke ook een melding sturen.',
+  'anomaly.alert.off': 'Alleen markeren, geen melding',
+  'anomaly.alert.long': 'Melding bij veel langere runs',
+  'anomaly.alert.both': 'Melding bij veel langere of kortere runs',
+  'alerts.kind.duration_anomaly': 'Afwijkende duur',
+  'channels.event.duration_anomaly': 'Afwijkende duur',
+  'channels.durationAnomalyHelp': 'Runs die veel langer of korter duren dan gebruikelijk, voor jobs waarvan de instellingen om een melding vragen. Kanalen die duurmeldingen ontvangen, krijgen ze ook.',
 }

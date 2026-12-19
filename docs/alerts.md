@@ -12,6 +12,7 @@ Croncrow alerts you when something needs a look:
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
 | **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)), or (0.7.0) used more memory or CPU time than the job allows (see [resource usage](./resource-usage.md#alerts)). |
+| **Duration anomaly** | (0.8.0) For the jobs that ask for it: a run took far longer, or far shorter, than the job's usual (see [Duration anomalies](#duration-anomalies)). Sent to the channels that receive duration alerts, and to those that ask for anomalies only. |
 | **Chain** | (0.7.0) A job didn't run after the job it must follow, or ran although that job failed (see [job chains](./chains.md)). Sent to the channels that receive failures. |
 | **Schedule changes** | (0.8.0) Off by default, for the channels that ask for it: jobs whose schedule, command, user or unit changed, that appeared or disappeared, one message per host and inventory (see [schedule history](./schedule-history.md#notifications)). |
 | **Disk space** | (0.8.0) For the channels that ask for it: a file system of a host is fuller than the host's disk alert threshold, and again when the disks are back under it (see [host health](./host-health.md#disk-alert)). |
@@ -207,7 +208,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 
 | Field | Value |
 |---|---|
-| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `chain`, `schedule_changed`, `disk_space`, `digest`, or `test` for the test button |
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, or `test` for the test button |
 | `.title` | One line, like `backup failed on db-1` |
 | `.message` | The text of the alert, several lines |
 | `.host` | The host's name (empty for a push check or the digest) |
@@ -366,6 +367,43 @@ subscribed to **Slow or overrunning runs**; channels that sent failures
 before 0.2.0 were subscribed to them when upgrading. Within the throttle
 window (`CRONCROW_ALERT_THROTTLE_MINUTES`) of a job's previous duration
 notification, a new one is recorded in the alerts list but not sent.
+
+## Duration anomalies
+
+Since 0.8.0, every run that ends (succeeded or failed, with a duration) is
+compared with the job's previous finished runs: the latest 50, and at least
+10, or it is not compared. Croncrow takes their median and their median
+absolute deviation (how far runs usually are from the median), which a few
+odd runs do not move, and marks the run when it is far from the usual:
+
+- its robust score, 0.6745 × (duration − median) / deviation, is beyond
+  3.5 either way (the deviation is never taken below one second, nor below
+  a twentieth of the median, so a job that always takes the same time is
+  not marked for a second more);
+- and it is more than 5 seconds and more than 20 % away from the median, so
+  a job of two seconds that takes four is left alone.
+
+A run far longer is marked **Much longer**, one far shorter **Much
+shorter** (a backup that ends in seconds often did nothing). The mark is
+in the job's run history, on the run, next to the last run in the jobs list,
+on the trend chart, in the runs CSV and in the API (`duration_anomaly` and
+`expected_duration_ms`, the median the run was compared with); hover it for
+how far off the run was ("6.2× its usual 1 min 30 s"). The comparison is
+made once, when the run ends, and kept: runs recorded before 0.8.0 are not
+compared, and their trend chart marks are computed as before.
+
+Marks are shown for every job. A job can also send an alert for them, in
+its **Alerting** card under **Duration anomalies**: off (the default), for
+much longer runs, or for much longer and much shorter runs. The alert is of
+the **duration anomaly** kind, a warning: it goes to the channels that
+receive duration alerts and to those that subscribed to **Duration
+anomalies** only, through tags, owners and personal preferences like any
+other, is muted with the job and silenced like the others, and opens no
+incident (PagerDuty and Opsgenie leave it out). It shares the throttle of
+the job's duration notifications. A run gets one duration alert at most, in
+this order: past its maximum runtime, then unusually slow (the slow factor
+above), then anomaly. So with both the slow factor and anomaly alerts on, a
+run three times slower than usual gets the slow-run alert, not a second one.
 
 ## Output assertions
 

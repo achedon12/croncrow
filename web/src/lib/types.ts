@@ -79,7 +79,7 @@ export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -306,7 +306,17 @@ export interface Run {
   io_write_bytes?: number | null
   /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab. */
   external_url?: string
+  /**
+   * Duration anomaly (0.8): long or short when the run took far more or far less than the
+   * job's usual, null when usual or not compared; expected_duration_ms is that usual (the median).
+   */
+  duration_anomaly?: DurationAnomaly | null
+  expected_duration_ms?: number | null
 }
+
+export type DurationAnomaly = 'long' | 'short'
+/** Which duration anomalies of a job's runs are alerted: none, much longer runs, or both ways. */
+export type AnomalyAlert = '' | 'long' | 'both'
 
 /** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
 export interface FailureReason {
@@ -364,6 +374,8 @@ export interface Job {
   /** Resource alerts: a run's largest memory in MB, its CPU time in seconds (null: none). */
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  /** Which duration anomalies of the job's runs raise an alert. */
+  anomaly_alert?: AnomalyAlert
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
@@ -483,6 +495,7 @@ export interface JobSettingsInput {
   slow_factor?: number | null
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  anomaly_alert?: AnomalyAlert
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -621,7 +634,7 @@ export interface Alert {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 
 export interface Channel {
   id: number

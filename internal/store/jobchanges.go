@@ -179,6 +179,7 @@ const carryJobSettings = `UPDATE jobs SET
 	slow_factor = (SELECT slow_factor FROM jobs WHERE id = ?1),
 	max_memory_mb = (SELECT max_memory_mb FROM jobs WHERE id = ?1),
 	max_cpu_seconds = (SELECT max_cpu_seconds FROM jobs WHERE id = ?1),
+	anomaly_alert = (SELECT anomaly_alert FROM jobs WHERE id = ?1),
 	output_success_pattern = (SELECT output_success_pattern FROM jobs WHERE id = ?1),
 	output_failure_pattern = (SELECT output_failure_pattern FROM jobs WHERE id = ?1),
 	team_id = (SELECT team_id FROM jobs WHERE id = ?1),

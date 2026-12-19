@@ -5,7 +5,7 @@ import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
-import type { Job, JobDetail, JobSettingsInput } from '../../lib/types'
+import type { AnomalyAlert, Job, JobDetail, JobSettingsInput } from '../../lib/types'
 import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Field, Input, Select, Switch } from '../../components/ui/Form'
@@ -20,6 +20,8 @@ const MEMORY = { min: 1, max: 1_048_576 }
 const CPU = { min: 1, max: 2_592_000 }
 /** Per-job slow factors: the server's default, off, or one of these. */
 const FACTORS = ['default', '0', '2', '3', '5', '10'] as const
+/** Which duration anomalies are alerted: none, much longer runs, both ways. */
+const ANOMALY_ALERTS: AnomalyAlert[] = ['', 'long', 'both']
 
 export function AlertingCard({ job }: { job: JobDetail }) {
   const { t } = useI18n()
@@ -191,6 +193,21 @@ export function AlertingCard({ job }: { job: JobDetail }) {
                   : value === '0'
                     ? t('settings.slowFactorOff')
                     : t('settings.slowFactorTimes', { factor: value })}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={t('anomaly.alert')} help={t('anomaly.alertHelp')}>
+          <Select
+            name="anomaly_alert"
+            value={job.anomaly_alert ?? ''}
+            disabled={save.isPending}
+            onChange={(event) => save.mutate({ anomaly_alert: event.target.value as AnomalyAlert })}
+            wrapperClassName="sm:w-72"
+          >
+            {ANOMALY_ALERTS.map((value) => (
+              <option key={value} value={value}>
+                {t(`anomaly.alert.${value || 'off'}`)}
               </option>
             ))}
           </Select>

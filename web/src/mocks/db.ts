@@ -27,6 +27,7 @@ import type {
   TagCount,
   User,
   NotifyPrefsInput,
+  AnomalyAlert,
 } from '../lib/types'
 import {
   DEMO_ACCOUNT,
@@ -60,6 +61,7 @@ import {
 import { lintSchedule } from './lint'
 import { initialTwoFactor, type MockTwoFactor } from './v05'
 import { withUsage } from './v07live'
+import { withDurationAnomalies } from './v08anomalies'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -106,6 +108,7 @@ interface JobPatch {
   slow_factor?: number | null
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
+  anomaly_alert?: AnomalyAlert
   badge_id?: string | null
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -314,6 +317,7 @@ export class MockDb {
     for (const [jobId, runs] of gitlabRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
+    withDurationAnomalies(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
     const built = buildIncidents(this.alerts, this.jobs())
     this.baseIncidents = built.incidents
@@ -495,6 +499,7 @@ export class MockDb {
       max_runtime_minutes: patch.max_runtime_minutes ?? null,
       max_memory_mb: patch.max_memory_mb ?? null,
       max_cpu_seconds: patch.max_cpu_seconds ?? null,
+      anomaly_alert: patch.anomaly_alert ?? '',
       slow_factor: slowDefault ? (this.state.settings.slow_factor ?? 0) : patch.slow_factor!,
       slow_factor_is_default: slowDefault,
       overrunning: false,

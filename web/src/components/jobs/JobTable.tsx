@@ -9,6 +9,7 @@ import { JobStatusBadge, MutedTag, SuspendedTag, TypeTag } from '../ui/Badge'
 import { RUN_STATUS, toneText } from '../ui/status'
 import { Countdown, RelativeTime } from '../ui/RelativeTime'
 import { RunStrip } from '../runs/RunStrip'
+import { DurationAnomalyMark } from '../runs/DurationAnomalyBadge'
 import { TagChips } from '../tags/TagChips'
 import { hostTagsOf } from '../../lib/tags'
 
@@ -44,7 +45,12 @@ function LastRun({ job, align = 'left' }: { job: Job; align?: 'left' | 'right' }
         <Icon className={cn('size-3.5 shrink-0', toneText[tone], run.status === 'running' && 'motion-safe:animate-spin')} aria-label={t(`run.${run.status}`)} />
         <RelativeTime value={run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at} />
       </p>
-      {run.duration_ms !== null ? <p className="tabular mt-0.5 text-xs text-fg-3">{f.duration(run.duration_ms)}</p> : null}
+      {run.duration_ms !== null ? (
+        <p className={cn('tabular mt-0.5 flex items-center gap-1 text-xs text-fg-3', align === 'right' && 'justify-end')}>
+          {f.duration(run.duration_ms)}
+          <DurationAnomalyMark run={run} />
+        </p>
+      ) : null}
     </div>
   )
 }

@@ -91,7 +91,7 @@ func ChatBody(typ string, cfg map[string]string, m Message) ([]byte, error) {
 		var body []map[string]any
 		if !custom {
 			color := map[string]string{store.AlertFailure: "Attention", store.AlertOffline: "Attention", store.AlertMissed: "Warning",
-				store.AlertDuration: "Warning", store.AlertChain: "Attention", store.AlertRecovered: "Good"}[m.Type]
+				store.AlertDuration: "Warning", store.AlertDurationAnomaly: "Warning", store.AlertChain: "Attention", store.AlertRecovered: "Good"}[m.Type]
 			title := map[string]any{"type": "TextBlock", "text": emoji(m.Type) + " " + m.Title, "weight": "Bolder", "size": "Medium", "wrap": true}
 			if color != "" {
 				title["color"] = color

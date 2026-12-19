@@ -170,3 +170,32 @@ func TestUpgradeFrom070HostHealth(t *testing.T) {
 		t.Fatalf("latest = %+v %v %v", latest, at, err)
 	}
 }
+
+// TestUpgradeFrom070DurationAnomalies checks a 0.7 database's runs are
+// not compared (nothing is recomputed) and its jobs have their anomaly
+// alert off.
+func TestUpgradeFrom070DurationAnomalies(t *testing.T) {
+	dir := openV070(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO runs (id, job_id, host_id, agent_run_id, source, status, started_at, ended_at, duration_ms)
+		VALUES (3, 1, 5, 'r3', 'wrapper', 'success', 10, 70, 60000)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	j, err := s.JobByID(ctx, 1)
+	if err != nil || j.AnomalyAlert != AnomalyAlertOff {
+		t.Fatalf("job = %+v %v", j, err)
+	}
+	r, err := s.RunByID(ctx, 3, false)
+	if err != nil || r.DurationAnomaly != nil || r.ExpectedDurationMs != nil {
+		t.Fatalf("run = %+v %v", r, err)
+	}
+}

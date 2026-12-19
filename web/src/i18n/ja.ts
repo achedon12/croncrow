@@ -2045,4 +2045,17 @@ export const ja: Messages = {
   'alerts.kind.disk_space': 'ディスク容量',
   'channels.event.disk_space': 'ディスク容量',
   'channels.diskSpaceHelp': 'ホストのディスクがホストのディスク通知しきい値（ホストのページで設定）を超えたとき、および下回ったときに送信されます。',
+
+  'anomaly.long': '大幅に長い',
+  'anomaly.short': '大幅に短い',
+  'anomaly.longDetail': '通常の {usual} の {ratio} 倍',
+  'anomaly.shortDetail': '通常の {usual} の {percent}%',
+  'anomaly.alert': '実行時間の異常',
+  'anomaly.alertHelp': '各実行はジョブの過去の実行（10 回以上）と比較されます。通常の実行時間から大きく外れた実行は常にマークされます。アラートも送る対象を選んでください。',
+  'anomaly.alert.off': 'マークのみ（アラートなし）',
+  'anomaly.alert.long': '大幅に長い実行でアラート',
+  'anomaly.alert.both': '大幅に長い・短い実行でアラート',
+  'alerts.kind.duration_anomaly': '実行時間の異常',
+  'channels.event.duration_anomaly': '実行時間の異常',
+  'channels.durationAnomalyHelp': '設定でアラートを求めているジョブについて、通常より大幅に長い・短い実行を送ります。実行時間アラートを受け取るチャンネルにも届きます。',
 }

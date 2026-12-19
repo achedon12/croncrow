@@ -405,11 +405,11 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
-| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes` (the last five empty when not measured) |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes,duration_anomaly,expected_duration_ms` (the usage columns empty when not measured, the last two when the run was not compared) |
 | GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange`, newest first: see [schedule history](#schedule-history) |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 | GET | `/api/runs/{id}/live` | | the output of a running fully tracked run as it comes, as Server-Sent Events: see [live output](#live-output) |
@@ -447,7 +447,9 @@ server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
 the maximum runtime), for [resource alerts](./resource-usage.md#alerts)
 `max_memory_mb` (1 to 1048576) and `max_cpu_seconds` (1 to 2592000), `null`
-when off, and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+when off, `anomaly_alert` (0.8.0: which [duration anomalies](./alerts.md#duration-anomalies)
+of its runs raise an alert: `""` off, `"long"` much longer runs, `"both"`
+much longer or shorter ones), and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 (of the last 20 finished runs). `schedule_warnings` lists the
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
 schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
@@ -498,6 +500,13 @@ process of the run), `io_read_bytes` and `io_write_bytes` (bytes read from and
 written to storage, Linux only). Each is `null` when not measured: runs that
 are not fully tracked, agents older than 0.7.0, Windows, and I/O on macOS and
 FreeBSD.
+
+Since 0.8.0 a run also carries `duration_anomaly`: `"long"` or `"short"`
+when it took far more or far less than its job's usual (see
+[duration anomalies](./alerts.md#duration-anomalies)), else `null`, and
+`expected_duration_ms`, the usual it was compared with (the median of up to
+50 previous finished runs), `null` when it was not compared (fewer than 10
+runs before it, a run not finished, or recorded before 0.8.0).
 
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
@@ -861,7 +870,7 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"chain"|"schedule_changed","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
@@ -885,7 +894,7 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","chain","schedule_changed","digest"],"enabled",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
@@ -893,7 +902,9 @@ cannot be in both lists, and left out they are empty.
 `digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
 opt in to (it ignores `tags` and `exclude_tags`); `schedule_changed` (0.8.0)
 the [schedule changes](./schedule-history.md#notifications), opt-in too,
-recorded as resolved alerts of that kind. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+recorded as resolved alerts of that kind; `duration_anomaly` (0.8.0) the
+[duration anomalies](./alerts.md#duration-anomalies) of the jobs that ask
+for an alert, which channels taking `duration` receive too. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
 (see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
 `{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
@@ -1067,7 +1078,7 @@ when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
 (`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
-`chain`, `schedule_changed`, `digest`, `test`).
+`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, `test`).
 
 `POST /api/digest/send` sends the digest of the past 7 days at once to every
 enabled channel subscribed to it, and returns how many got it and which
@@ -1221,7 +1232,9 @@ not report them (see [resource usage](./resource-usage.md)). An anomaly
 is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
 before it (at least 8), by their median and median absolute deviation; it is
 marked when it is more than four deviations away, more than 1.5 times (or
-less than half) the median, and at least 1 second or 512 bytes off. Missed
+less than half) the median, and at least 1 second or 512 bytes off. A run
+compared when it ended (0.8.0) keeps the [duration anomaly](./alerts.md#duration-anomalies)
+found then instead (`long` is `"high"`, `short` `"low"`). Missed
 runs have no output value. The heatmap counts the host's runs and the failed
 or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
 digest's time zone by default). Both are reads, open to viewers and API

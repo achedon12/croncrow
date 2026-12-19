@@ -86,6 +86,7 @@ func TestIncidentAction(t *testing.T) {
 		{"disk space low", Message{Type: store.AlertDiskSpace, Link: "/hosts/3"}, ActionTrigger, "croncrow-disk-3"},
 		{"disk space back", Message{Type: store.AlertDiskSpace, Link: "/hosts/3", Resolve: true}, ActionResolve, "croncrow-disk-3"},
 		{"duration", Message{Type: store.AlertDuration, Link: "/jobs/1"}, "", ""},
+		{"duration anomaly", Message{Type: store.AlertDurationAnomaly, Link: "/jobs/1"}, "", ""},
 		{"chain", Message{Type: store.AlertChain, Link: "/chains"}, "", ""},
 		{"digest", Message{Type: EventDigest}, "", ""},
 		{"odd link", Message{Type: store.AlertOffline, Link: "/hosts/x"}, "", ""},

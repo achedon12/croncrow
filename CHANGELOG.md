@@ -57,6 +57,18 @@ always run on their own at startup; back up the data folder first all the same.
   channels that take the new event, and again when the disks are back a few
   points under it. PagerDuty and Opsgenie open and resolve an alert of their
   own for it. See [Host health](https://achedon12.github.io/croncrow/host-health).
+- **Duration anomalies**: every run that ends is compared with the job's
+  previous runs (their median and how far runs usually stray from it, at
+  least 10 runs), and a run far longer or far shorter than usual is marked
+  **Much longer** or **Much shorter** in the job's run history, the jobs
+  list, the trend chart, the runs CSV and the API, with how far off it was
+  ("6.2× its usual 1 min 30 s"). A job can also send an alert for them, in
+  its Alerting card: off by default, for much longer runs, or both ways
+  (a backup that ends in seconds often did nothing). The alert goes to the
+  channels that receive duration alerts, or to those that take the new
+  **Duration anomalies** event only, and never twice for a run already
+  alerted as too long or too slow. Runs recorded before the upgrade are not
+  compared. See [Duration anomalies](https://achedon12.github.io/croncrow/alerts#duration-anomalies).
 
 ### Upgrading
 

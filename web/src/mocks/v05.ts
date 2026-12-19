@@ -118,6 +118,8 @@ export function buildTrend(runs: Run[], days: number, now: Date): Trend {
     let outputAnomaly: TrendPoint['output_anomaly'] = ''
     if (r.duration_ms !== null) {
       durationAnomaly = anomaly(durs.slice(-30), r.duration_ms, 1000)
+      // A run compared when it ended keeps what was found then (0.8.0).
+      if (r.expected_duration_ms != null) durationAnomaly = r.duration_anomaly === 'long' ? 'high' : r.duration_anomaly === 'short' ? 'low' : ''
       durs.push(r.duration_ms)
     }
     if (r.status !== 'missed') {

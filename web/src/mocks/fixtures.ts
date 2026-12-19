@@ -578,6 +578,7 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     chain: (subject) => `${subject} didn't follow the job before it`,
     schedule_changed: (subject) => `Schedule of ${subject} changed`,
     disk_space: (subject) => `Disk space low on ${subject}`,
+    duration_anomaly: (subject) => `${subject} took much longer than usual`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,

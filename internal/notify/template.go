@@ -689,6 +689,12 @@ func SampleMessage(kind string) Message {
 		m.Text = `backup: schedule "30 3 * * *" → "0 4 * * *"`
 		m.Changes = []ScheduleChange{{JobID: 12, Job: "backup", URL: "https://croncrow.example.com/jobs/12", Kind: "changed",
 			Fields: map[string]FieldChange{"schedule": {Old: "30 3 * * *", New: "0 4 * * *"}}}}
+	case store.AlertDurationAnomaly:
+		run(store.StatusSuccess)
+		zero := 0
+		m.ExitCode = &zero
+		m.Title = "backup took much longer than usual on db-1"
+		m.Text = "backup started at " + started.Format(time.RFC3339) + " and took 9m12s, 4.1 times its usual 2m15s (the median of its last 50 runs)."
 	case store.AlertDiskSpace:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"

@@ -19,6 +19,7 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
+import { DurationAnomalyBadge } from '../../components/runs/DurationAnomalyBadge'
 import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
 import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
@@ -70,6 +71,7 @@ function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: bool
         <span className="flex items-baseline gap-2">
           <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
           {run.manual ? <ManualBadge /> : null}
+          <DurationAnomalyBadge run={run} />
           <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
         </span>
         {reason ? (
@@ -119,7 +121,13 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
       ? [[t('job.scheduledAt'), time(run.scheduled_at ?? run.started_at)]]
       : [
           [t('job.started'), time(run.started_at)],
-          [t('job.duration'), f.duration(run.duration_ms)],
+          [
+            t('job.duration'),
+            <span key="duration" className="flex flex-wrap items-center gap-1.5">
+              {f.duration(run.duration_ms)}
+              <DurationAnomalyBadge run={run} />
+            </span>,
+          ],
           [
             t('job.exitCode'),
             run.exit_code === null ? '—' : <span className={cn('font-mono', run.exit_code !== 0 && 'text-danger')}>{run.exit_code}</span>,

@@ -17,6 +17,7 @@ import { githubHandlers } from './github'
 import { gitlabHandlers } from './gitlab'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
+import { anomalyAlertError } from './v08anomalies'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
 import { chainHandlers } from './v07chains'
 import { v08ChangeHandlers } from './v08changes'
@@ -436,7 +437,7 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
-        const usageError = usageLimitError(body)
+        const usageError = usageLimitError(body) ?? anomalyAlertError(body)
         if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
         if (invalid) return error(400, invalid)
