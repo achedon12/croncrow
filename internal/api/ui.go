@@ -53,6 +53,8 @@ type hostDTO struct {
 	// SSH: polled over SSH by the server, without an agent (see
 	// /api/ssh-hosts/{id}).
 	SSH bool `json:"ssh"`
+	// TeamID: the team of the host and of its jobs.
+	TeamID int64 `json:"team_id"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -131,7 +133,7 @@ func toHost(h *store.Host) hostDTO {
 		ID: h.ID, Hostname: h.Hostname, OS: h.OS, Kernel: h.Kernel, Arch: h.Arch, Timezone: h.Timezone,
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
-		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH,
+		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH, TeamID: h.TeamID,
 	}
 }
 
@@ -240,6 +242,11 @@ type jobDTO struct {
 	OutputFailurePattern string `json:"output_failure_pattern"`
 	// ActiveIncident: the job's incident not resolved yet (job detail).
 	ActiveIncident *incidentRef `json:"active_incident,omitempty"`
+	// TeamID: the job's team; OwnTeam: its own, not its host's.
+	TeamID  int64 `json:"team_id"`
+	OwnTeam bool  `json:"own_team"`
+	// Owner: who answers for the job, its own or a tag's (job detail).
+	Owner *store.Owner `json:"owner,omitempty"`
 }
 
 // incidentRef points to an incident.
@@ -316,6 +323,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
 		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
 		Runnable: j.Runnable(), OutputSuccessPattern: j.OutputSuccessPattern, OutputFailurePattern: j.OutputFailurePattern,
+		TeamID: j.TeamID, OwnTeam: j.OwnTeam,
 	}
 	if last, err := s.Store.LastRun(ctx, j.ID); err == nil && last != nil {
 		r := toRun(last)
@@ -399,6 +407,7 @@ type alertDTO struct {
 	Push bool `json:"push"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
+	TeamID     *int64 `json:"team_id"`
 }
 
 // --- overview -------------------------------------------------------------------
@@ -409,14 +418,18 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hosts, err := s.Store.Hosts(ctx)
+	scope, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	hosts, err := s.Store.HostsIn(ctx, scope)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	if tag != "" {
 		// The hosts carrying the tag, or one of the jobs that do.
-		tagged, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
+		tagged, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag, Scope: scope})
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -448,7 +461,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			hc.Online++
 		}
 	}
-	sc, err := s.Store.StatusCounts(ctx, tag)
+	sc, err := s.Store.StatusCounts(ctx, tag, scope)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -457,7 +470,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for _, n := range sc {
 		total += n
 	}
-	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10, tag)
+	failures, err := s.Store.RecentRuns(ctx, []string{store.StatusFailed}, time.Now().AddDate(0, 0, -7), 10, tag, scope)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -470,7 +483,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			Label: store.LabelFor(f.JobType, f.JobCommand, f.JobUnit, f.JobDesc)}
 		recent = append(recent, d)
 	}
-	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Tag: tag, Limit: 50})
+	missedJobs, err := s.Store.Jobs(ctx, store.JobFilter{Status: store.JobMissed, Tag: tag, Limit: 50, Scope: scope})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -480,7 +493,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		j := &missedJobs[i]
 		missed = append(missed, jobRef{ID: j.ID, HostID: j.HostID, Hostname: j.Hostname, Label: j.Label(), Type: j.Type})
 	}
-	openInc, ackInc, err := s.Store.IncidentCounts(ctx)
+	openInc, ackInc, err := s.Store.IncidentCounts(ctx, scope)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -501,7 +514,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 // --- hosts ------------------------------------------------------------------------
 
 func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
-	hosts, err := s.Store.Hosts(r.Context())
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	hosts, err := s.Store.HostsIn(r.Context(), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -514,20 +531,17 @@ func (s *Server) listHosts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	h, ok := s.hostFor(w, r, store.TeamViewer)
 	if !ok {
 		return
 	}
-	h, err := s.Store.HostByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
+	sc, ok := s.scopeOf(w, r)
+	if !ok {
 		return
 	}
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	jobs, err := s.Store.Jobs(r.Context(), store.JobFilter{HostID: id})
+	// The host's jobs the caller sees: those that moved to another team
+	// of theirs too, not those of a team they are not in.
+	jobs, err := s.Store.Jobs(r.Context(), store.JobFilter{HostID: h.ID, Scope: sc})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -541,13 +555,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	h, ok := s.hostFor(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}
-	if h, err := s.Store.HostByID(r.Context(), id); err == nil {
-		auditTarget(r, "host", id, h.Hostname)
-	}
+	id := h.ID
+	auditTarget(r, "host", id, h.Hostname)
 	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "host not found")
@@ -561,20 +574,27 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	cur, ok := s.hostFor(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}
-	if _, err := s.Store.HostByID(r.Context(), id); errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
-		return
-	} else if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
+	id := cur.ID
 	var body map[string]json.RawMessage
 	if !readJSON(w, r, 4096, &body) {
 		return
+	}
+	var newTeam *int64
+	if raw, ok := body["team_id"]; ok {
+		var t int64
+		if err := json.Unmarshal(raw, &t); err != nil || t <= 0 {
+			writeError(w, http.StatusBadRequest, "team_id must be a team's id")
+			return
+		}
+		// Moving a host takes admin rights in both teams.
+		if !s.allow(w, r, t, store.TeamAdmin, "team") {
+			return
+		}
+		newTeam = &t
 	}
 	if raw, ok := body["tags"]; ok {
 		tags, err := readTags(raw)
@@ -587,6 +607,13 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		auditDetail(r, "tags: %s", strings.Join(tags, ", "))
+	}
+	if newTeam != nil && *newTeam != cur.TeamID {
+		if err := s.Store.SetHostTeam(r.Context(), id, *newTeam); err != nil {
+			s.notFoundOr(w, r, err, "team not found")
+			return
+		}
+		auditDetail(r, "team: %d", *newTeam)
 	}
 	h, err := s.Store.HostByID(r.Context(), id)
 	if err != nil {
@@ -619,7 +646,11 @@ func queryTag(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
-	tags, err := s.Store.Tags(r.Context())
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	tags, err := s.Store.TagsIn(r.Context(), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -657,6 +688,9 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		f.HostID = id
 	}
 	f.Limit, f.Offset = page(r)
+	if f.Scope, ok = s.teamParam(w, r); !ok {
+		return
+	}
 	jobs, total, err := s.Store.JobsPage(r.Context(), f)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -669,33 +703,35 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, paged[jobDTO]{Items: items, Total: total})
 }
 
-func (s *Server) loadJob(w http.ResponseWriter, r *http.Request) *store.Job {
-	id, ok := pathID(w, r)
+// loadJob loads the job of the request's {id}, if the caller's role in its
+// team is at least need.
+func (s *Server) loadJob(w http.ResponseWriter, r *http.Request, need string) *store.Job {
+	j, ok := s.jobFor(w, r, need)
 	if !ok {
-		return nil
-	}
-	j, err := s.Store.JobByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "job not found")
-		return nil
-	}
-	if err != nil {
-		s.internalError(w, r, err)
 		return nil
 	}
 	return j
 }
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamViewer)
 	if j == nil {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toJob(r, j, true))
+	d := s.toJob(r, j, true)
+	owner, err := s.Store.OwnerOf(r.Context(), j)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if !owner.IsZero() {
+		d.Owner = &owner
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamEditor)
 	if j == nil {
 		return
 	}
@@ -704,6 +740,15 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditTarget(r, "job", j.ID, j.Label()+where(j))
+	// The team and the owner are checked before anything is changed.
+	team, moveTeam, ok := s.readJobTeam(w, r, j, body)
+	if !ok {
+		return
+	}
+	owner, setOwner, ok := s.readOwner(w, r, j, body)
+	if !ok {
+		return
+	}
 	// Output assertions are checked before anything is changed.
 	success, failure, assert := j.OutputSuccessPattern, j.OutputFailurePattern, false
 	for _, f := range []struct {
@@ -815,6 +860,24 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if setOwner {
+		if err := s.Store.SetJobOwner(r.Context(), j.ID, owner); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "owner: %s", ownerText(owner))
+	}
+	if moveTeam {
+		if err := s.Store.SetJobTeam(r.Context(), j.ID, team); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if team == nil {
+			auditDetail(r, "team: the host's")
+		} else {
+			auditDetail(r, "team: %d", *team)
+		}
+	}
 	j, err := s.Store.JobByID(r.Context(), j.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -830,7 +893,7 @@ const maxRuntimeMinutes = 7 * 24 * 60
 func validSlowFactor(f float64) bool { return f == 0 || (f >= 1.5 && f <= 100) }
 
 func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamEditor)
 	if j == nil {
 		return
 	}
@@ -867,7 +930,7 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamViewer)
 	if j == nil {
 		return
 	}
@@ -898,6 +961,9 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if !s.runVisible(w, r, run) {
+		return
+	}
 	writeJSON(w, http.StatusOK, toRun(run))
 }
 
@@ -905,7 +971,11 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	limit, offset := page(r)
-	alerts, total, err := s.Store.Alerts(r.Context(), limit, offset)
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	alerts, total, err := s.Store.AlertsIn(r.Context(), sc, limit, offset)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -913,7 +983,8 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, IncidentID: a.IncidentID}
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, IncidentID: a.IncidentID,
+			TeamID: a.TeamID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l
@@ -959,6 +1030,8 @@ type channelBody struct {
 	Tags        []string          `json:"tags"`
 	ExcludeTags []string          `json:"exclude_tags"`
 	Enabled     *bool             `json:"enabled"`
+	// TeamID limits the channel to one team's alerts (null: every team).
+	TeamID *int64 `json:"team_id"`
 }
 
 // apply copies the body into c. Values sent back masked, as the API
@@ -976,6 +1049,7 @@ func (b *channelBody) apply(c *store.Channel) error {
 	}
 	c.Name = strings.TrimSpace(b.Name)
 	c.Type = b.Type
+	c.TeamID = b.TeamID
 	c.Config = map[string]string{}
 	keptToken, keptHeaders := false, false
 	for k, v := range b.Config {
@@ -1038,6 +1112,11 @@ func (b *channelBody) apply(c *store.Channel) error {
 }
 
 func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
+	cl, err := s.callerOf(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	chs, err := s.Store.Channels(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
@@ -1045,7 +1124,10 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]store.Channel, 0, len(chs))
 	for _, c := range chs {
-		out = append(out, maskChannel(c))
+		// The channels of every team, and those of the caller's teams.
+		if c.TeamID == nil || cl.sees(*c.TeamID) {
+			out = append(out, maskChannel(c))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1062,6 +1144,9 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := notify.Validate(c); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.knownTeam(w, r, c.TeamID) {
 		return
 	}
 	if err := s.Store.SaveChannel(r.Context(), c); err != nil {
@@ -1104,6 +1189,9 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := notify.Validate(c); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.knownTeam(w, r, c.TeamID) {
 		return
 	}
 	if err := s.Store.SaveChannel(r.Context(), c); err != nil {
@@ -1151,8 +1239,26 @@ func (s *Server) testChannel(w http.ResponseWriter, r *http.Request) {
 
 // --- enrollment tokens ------------------------------------------------------------
 
+// enrollmentScope is what the caller manages of enrollment tokens: the
+// teams they are an admin of.
+func (s *Server) enrollmentScope(w http.ResponseWriter, r *http.Request) (store.Scope, bool) {
+	c, err := s.callerOf(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return store.Scope{}, false
+	}
+	if c.admin {
+		return store.AllTeams(), true
+	}
+	return store.OnlyTeams(c.teamsWith(store.TeamAdmin)...), true
+}
+
 func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
-	toks, err := s.Store.EnrollmentTokens(r.Context())
+	sc, ok := s.enrollmentScope(w, r)
+	if !ok {
+		return
+	}
+	toks, err := s.Store.EnrollmentTokens(r.Context(), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -1169,13 +1275,14 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 		Revoked     bool       `json:"revoked"`
 		Expired     bool       `json:"expired"`
 		UsedUp      bool       `json:"used_up"`
+		TeamID      int64      `json:"team_id"`
 	}
 	out := make([]dto, 0, len(toks))
 	now := time.Now()
 	for _, t := range toks {
 		out = append(out, dto{ID: t.ID, Name: t.Name, TokenPrefix: t.Prefix, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt,
 			LastUsedAt: t.LastUsedAt, UsedCount: t.Uses, MaxUses: t.MaxUses, Revoked: t.RevokedAt != nil,
-			Expired: t.ExpiresAt != nil && t.ExpiresAt.Before(now), UsedUp: t.MaxUses > 0 && t.Uses >= t.MaxUses})
+			Expired: t.ExpiresAt != nil && t.ExpiresAt.Before(now), UsedUp: t.MaxUses > 0 && t.Uses >= t.MaxUses, TeamID: t.TeamID})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1221,8 +1328,14 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 		Name           string `json:"name"`
 		ExpiresInHours *int   `json:"expires_in_hours"`
 		Uses           *int   `json:"uses"`
+		// TeamID: the team the hosts it registers join.
+		TeamID *int64 `json:"team_id"`
 	}
 	if !readJSON(w, r, 4096, &body) {
+		return
+	}
+	team, ok := s.newTeamID(w, r, body.TeamID, store.TeamAdmin)
+	if !ok {
 		return
 	}
 	name := strings.TrimSpace(body.Name)
@@ -1252,7 +1365,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	expires := time.Now().Add(time.Duration(hours) * time.Hour).UTC()
 	token := auth.Token("ccen_")
-	t, err := s.Store.CreateEnrollmentToken(r.Context(), name, auth.HashToken(token), token[:9], &expires, uses)
+	t, err := s.Store.CreateEnrollmentToken(r.Context(), name, auth.HashToken(token), token[:9], &expires, uses, team)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -1262,13 +1375,21 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": t.ID, "token": token, "install_command": InstallCommand(s.baseURL(r), token),
 		"install_command_windows": WindowsInstallCommand(s.baseURL(r), token),
-		"expires_at":              t.ExpiresAt, "uses": t.MaxUses,
+		"expires_at":              t.ExpiresAt, "uses": t.MaxUses, "team_id": t.TeamID,
 	})
 }
 
 func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
+		return
+	}
+	t, err := s.Store.EnrollmentTokenByID(r.Context(), id)
+	if err != nil {
+		s.notFoundOr(w, r, err, "token not found")
+		return
+	}
+	if !s.allow(w, r, t.TeamID, store.TeamAdmin, "token") {
 		return
 	}
 	if err := s.Store.RevokeEnrollmentToken(r.Context(), id); err != nil {

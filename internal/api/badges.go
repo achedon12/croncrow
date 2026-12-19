@@ -110,10 +110,11 @@ func (s *Server) badgeURL(r *http.Request, j *store.Job) string {
 }
 
 func (s *Server) enableBadge(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	j, ok := s.jobFor(w, r, store.TeamEditor)
 	if !ok {
 		return
 	}
+	id := j.ID
 	if _, err := s.Store.SetJobBadge(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "job not found")
@@ -126,10 +127,11 @@ func (s *Server) enableBadge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) disableBadge(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	j, ok := s.jobFor(w, r, store.TeamEditor)
 	if !ok {
 		return
 	}
+	id := j.ID
 	if err := s.Store.ClearJobBadge(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "job not found")

@@ -167,6 +167,13 @@ func int64Ptr(v sql.NullInt64) *int64 {
 	return &n
 }
 
+func nullInt64(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func boolPtr(v sql.NullInt64) *bool {
 	if !v.Valid {
 		return nil

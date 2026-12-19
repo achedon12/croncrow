@@ -75,9 +75,13 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	sc, ok := s.scopeOf(w, r)
+	if !ok {
+		return
+	}
 	want := func(k string) bool { return scope == "" || scope == "all" || scope == k }
 	if want("jobs") {
-		jobs, _, err := s.Store.JobsPage(ctx, store.JobFilter{Query: q, Limit: searchJobs})
+		jobs, _, err := s.Store.JobsPage(ctx, store.JobFilter{Query: q, Limit: searchJobs, Scope: sc})
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -89,7 +93,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	}
 	lower := strings.ToLower(q)
 	if want("hosts") {
-		hosts, err := s.Store.Hosts(ctx)
+		hosts, err := s.Store.HostsIn(ctx, sc)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -110,7 +114,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if want("tags") {
-		tags, err := s.Store.Tags(ctx)
+		tags, err := s.Store.TagsIn(ctx, sc)
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -130,7 +134,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusTooManyRequests, "too many searches, try again in a moment")
 			return
 		}
-		hits, err := s.Store.SearchOutput(ctx, q, limit)
+		hits, err := s.Store.SearchOutput(ctx, q, limit, sc)
 		if err != nil {
 			s.internalError(w, r, err)
 			return

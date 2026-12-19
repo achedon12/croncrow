@@ -135,12 +135,14 @@ type apiTokenDTO struct {
 	// Owner is the email of the admin who created the token ("" for tokens
 	// of earlier versions or once that account is gone).
 	Owner string `json:"owner"`
+	// TeamID: the only team the token sees (nil: every team its owner sees).
+	TeamID *int64 `json:"team_id"`
 	// Token is only returned once, when created.
 	Token string `json:"token,omitempty"`
 }
 
 func toAPIToken(t *store.APIToken) apiTokenDTO {
-	return apiTokenDTO{ID: t.ID, Name: t.Name, Prefix: t.Prefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, Scopes: t.Scopes, Owner: t.Owner}
+	return apiTokenDTO{ID: t.ID, Name: t.Name, Prefix: t.Prefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, Scopes: t.Scopes, Owner: t.Owner, TeamID: t.TeamID}
 }
 
 func (s *Server) listAPITokens(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +186,8 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Name   string   `json:"name"`
 		Scopes []string `json:"scopes"`
+		// TeamID limits the token to one team.
+		TeamID *int64 `json:"team_id"`
 	}
 	if !readJSON(w, r, 1024, &b) {
 		return
@@ -205,10 +209,19 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "too many API tokens (at most 50): revoke unused ones first")
 		return
 	}
+	if b.TeamID != nil {
+		if ok, err := s.Store.TeamExists(r.Context(), *b.TeamID); err != nil {
+			s.internalError(w, r, err)
+			return
+		} else if !ok {
+			writeError(w, http.StatusBadRequest, "unknown team")
+			return
+		}
+	}
 	// The route is for admins: the creator, the token's owner, is one.
 	owner := sessionFrom(r.Context()).user
 	token := auth.Token(apiTokenPrefix)
-	t, err := s.Store.CreateAPIToken(r.Context(), name, token[:len(apiTokenPrefix)+4], auth.HashToken(token), scopes, owner.ID)
+	t, err := s.Store.CreateAPIToken(r.Context(), name, token[:len(apiTokenPrefix)+4], auth.HashToken(token), scopes, owner.ID, b.TeamID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

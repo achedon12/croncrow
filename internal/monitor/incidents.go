@@ -115,7 +115,8 @@ func (m *Monitor) CheckEscalations(ctx context.Context) {
 		}
 		for _, r := range due {
 			target := channels[r.TargetChannelID]
-			if target == nil || !target.Enabled {
+			// A channel of another team never hears about this one's jobs.
+			if target == nil || !target.Enabled || !target.ForTeam(&inc.TeamID) {
 				continue
 			}
 			claimed, err := m.Store.ClaimEscalation(ctx, inc.ID, r.ID, now)
@@ -139,7 +140,7 @@ func (m *Monitor) ruleCovers(r *store.EscalationRule, inc *store.Incident, chann
 			return false
 		}
 		c := channels[*r.ChannelID]
-		return c != nil && c.Enabled && c.Wants(inc.Kind) && c.Routes(inc.EffectiveTags())
+		return c != nil && c.Enabled && c.Wants(inc.Kind) && c.ForTeam(&inc.TeamID) && c.Routes(inc.EffectiveTags())
 	}
 	return false
 }

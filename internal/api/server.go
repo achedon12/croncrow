@@ -126,6 +126,11 @@ const (
 	// accessAdmin: an admin. Every route that changes the server's
 	// configuration or data, and reads of credentials and accounts.
 	accessAdmin
+	// accessTeam: any signed-in user; the handler checks the caller's
+	// role in the team of what the route is about (authz.go), and answers
+	// 404 for what they don't see. Every route that changes a team's
+	// hosts, jobs, checks, incidents, silences or status pages.
+	accessTeam
 )
 
 // route is one entry of the route table.
@@ -173,20 +178,30 @@ func (s *Server) routes() []route {
 		{"DELETE /api/users/{id}", accessAdmin, s.deleteUser},
 		{"POST /api/users/{id}/2fa/reset", accessAdmin, s.resetUserTwoFactor},
 
+		{"GET /api/teams", accessRead, s.listTeams},
+		{"POST /api/teams", accessAdmin, s.createTeam},
+		{"PATCH /api/teams/{id}", accessTeam, s.renameTeam},
+		{"DELETE /api/teams/{id}", accessAdmin, s.deleteTeam},
+		{"GET /api/teams/{id}/members", accessTeam, s.listTeamMembers},
+		{"PUT /api/teams/{id}/members", accessTeam, s.putTeamMember},
+		{"DELETE /api/teams/{id}/members/{user}", accessTeam, s.deleteTeamMember},
+		{"GET /api/tag-owners", accessRead, s.listTagOwners},
+		{"PUT /api/tag-owners/{tag}", accessAdmin, s.putTagOwner},
+
 		{"GET /api/overview", accessRead, s.overview},
 		{"GET /api/hosts", accessRead, s.listHosts},
 		{"GET /api/hosts/{id}", accessRead, s.getHost},
 		{"GET /api/hosts/{id}/heatmap", accessRead, s.hostHeatmap},
-		{"PATCH /api/hosts/{id}", accessAdmin, s.patchHost},
-		{"DELETE /api/hosts/{id}", accessAdmin, s.deleteHost},
+		{"PATCH /api/hosts/{id}", accessTeam, s.patchHost},
+		{"DELETE /api/hosts/{id}", accessTeam, s.deleteHost},
 		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
-		{"POST /api/hosts/{id}/agent-update", accessAdmin, s.requestAgentUpdate},
+		{"POST /api/hosts/{id}/agent-update", accessTeam, s.requestAgentUpdate},
 		{"GET /api/tags", accessRead, s.listTags},
 		{"GET /api/jobs", accessRead, s.listJobs},
 		{"GET /api/jobs/{id}", accessRead, s.getJob},
 		{"GET /api/jobs/{id}/trends", accessRead, s.jobTrends},
-		{"PATCH /api/jobs/{id}", accessAdmin, s.patchJob},
-		{"POST /api/jobs/{id}/full-tracking", accessAdmin, s.fullTracking},
+		{"PATCH /api/jobs/{id}", accessTeam, s.patchJob},
+		{"POST /api/jobs/{id}/full-tracking", accessTeam, s.fullTracking},
 		{"GET /api/jobs/{id}/runs", accessRead, s.listRuns},
 		{"GET /api/jobs/{id}/runs.csv", accessRead, s.runsCSV},
 		{"GET /api/runs/{id}", accessUser, s.getRun},
@@ -198,19 +213,19 @@ func (s *Server) routes() []route {
 		{"POST /api/channels/{id}/test", accessAdmin, s.testChannel},
 		{"POST /api/channels/preview", accessAdmin, s.previewTemplate},
 		{"POST /api/digest/send", accessAdmin, s.sendDigest},
-		{"GET /api/enrollment-tokens", accessAdmin, s.listTokens},
-		{"POST /api/enrollment-tokens", accessAdmin, s.createToken},
-		{"DELETE /api/enrollment-tokens/{id}", accessAdmin, s.revokeToken},
+		{"GET /api/enrollment-tokens", accessTeam, s.listTokens},
+		{"POST /api/enrollment-tokens", accessTeam, s.createToken},
+		{"DELETE /api/enrollment-tokens/{id}", accessTeam, s.revokeToken},
 		{"GET /api/checks", accessRead, s.listChecks},
-		{"POST /api/checks", accessAdmin, s.createCheck},
-		{"PATCH /api/checks/{id}", accessAdmin, s.updateCheck},
-		{"DELETE /api/checks/{id}", accessAdmin, s.deleteCheck},
-		{"POST /api/checks/{id}/rotate", accessAdmin, s.rotateCheck},
+		{"POST /api/checks", accessTeam, s.createCheck},
+		{"PATCH /api/checks/{id}", accessTeam, s.updateCheck},
+		{"DELETE /api/checks/{id}", accessTeam, s.deleteCheck},
+		{"POST /api/checks/{id}/rotate", accessTeam, s.rotateCheck},
 		{"GET /api/schedule-warnings", accessUser, s.lintSchedule},
 		{"GET /api/calendar", accessRead, s.calendar},
 		{"GET /api/silences", accessRead, s.listSilences},
-		{"POST /api/silences", accessAdmin, s.createSilence},
-		{"DELETE /api/silences/{id}", accessAdmin, s.deleteSilence},
+		{"POST /api/silences", accessTeam, s.createSilence},
+		{"DELETE /api/silences/{id}", accessTeam, s.deleteSilence},
 		{"GET /api/stats", accessAdmin, s.getStats},
 		{"PUT /api/stats", accessAdmin, s.putStats},
 		{"POST /api/stats/dismiss", accessAdmin, s.dismissStats},
@@ -225,15 +240,15 @@ func (s *Server) routes() []route {
 		{"DELETE /api/push/subscriptions/{id}", accessUser, s.deleteMyPushSubscription},
 		{"GET /api/push/all-subscriptions", accessAdmin, s.allPushSubscriptions},
 		{"DELETE /api/push/all-subscriptions/{id}", accessAdmin, s.deleteAnyPushSubscription},
-		{"POST /api/jobs/{id}/badge", accessAdmin, s.enableBadge},
-		{"DELETE /api/jobs/{id}/badge", accessAdmin, s.disableBadge},
-		{"POST /api/jobs/{id}/run", accessAdmin, s.runNow},
+		{"POST /api/jobs/{id}/badge", accessTeam, s.enableBadge},
+		{"DELETE /api/jobs/{id}/badge", accessTeam, s.disableBadge},
+		{"POST /api/jobs/{id}/run", accessTeam, s.runNow},
 
 		{"GET /api/incidents", accessRead, s.listIncidents},
 		{"GET /api/incidents/{id}", accessRead, s.getIncident},
-		{"POST /api/incidents/{id}/ack", accessAdmin, s.ackIncident},
-		{"POST /api/incidents/{id}/resolve", accessAdmin, s.resolveIncident},
-		{"POST /api/incidents/{id}/notes", accessAdmin, s.addIncidentNote},
+		{"POST /api/incidents/{id}/ack", accessTeam, s.ackIncident},
+		{"POST /api/incidents/{id}/resolve", accessTeam, s.resolveIncident},
+		{"POST /api/incidents/{id}/notes", accessTeam, s.addIncidentNote},
 		{"GET /api/escalations", accessUser, s.listEscalations},
 		{"POST /api/escalations", accessAdmin, s.createEscalation},
 		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},
@@ -242,7 +257,7 @@ func (s *Server) routes() []route {
 		{"GET /api/reports.csv", accessRead, s.reportCSV},
 		{"GET /api/audit", accessAdmin, s.listAudit},
 		{"GET /api/search", accessUser, s.search},
-		{"GET /api/storage", accessUser, s.storage},
+		{"GET /api/storage", accessAdmin, s.storage},
 		{"POST /api/storage/clean", accessAdmin, s.cleanStorage},
 		{"POST /api/retention-rules", accessAdmin, s.createRetentionRule},
 		{"DELETE /api/retention-rules/{id}", accessAdmin, s.deleteRetentionRule},
@@ -251,19 +266,19 @@ func (s *Server) routes() []route {
 		{"GET /api/backups/{name}", accessAdmin, s.downloadBackup},
 		{"DELETE /api/backups/{name}", accessAdmin, s.deleteBackup},
 		{"GET /api/status-pages", accessUser, s.listStatusPages},
-		{"POST /api/status-pages", accessAdmin, s.createStatusPage},
-		{"PUT /api/status-pages/{id}", accessAdmin, s.updateStatusPage},
-		{"DELETE /api/status-pages/{id}", accessAdmin, s.deleteStatusPage},
-		{"POST /api/status-pages/{id}/rotate", accessAdmin, s.rotateStatusPage},
+		{"POST /api/status-pages", accessTeam, s.createStatusPage},
+		{"PUT /api/status-pages/{id}", accessTeam, s.updateStatusPage},
+		{"DELETE /api/status-pages/{id}", accessTeam, s.deleteStatusPage},
+		{"POST /api/status-pages/{id}/rotate", accessTeam, s.rotateStatusPage},
 		{"GET /api/config/export", accessAdmin, s.exportConfig},
 		{"POST /api/config/import", accessAdmin, s.importConfig},
 		{"GET /api/ssh-hosts", accessRead, s.listSSHHosts},
-		{"POST /api/ssh-hosts", accessAdmin, s.createSSHHost},
+		{"POST /api/ssh-hosts", accessTeam, s.createSSHHost},
 		{"GET /api/ssh-hosts/{id}", accessRead, s.getSSHHost},
-		{"PATCH /api/ssh-hosts/{id}", accessAdmin, s.patchSSHHost},
-		{"DELETE /api/ssh-hosts/{id}", accessAdmin, s.deleteSSHHost},
-		{"POST /api/ssh-hosts/{id}/confirm-host-key", accessAdmin, s.confirmSSHHostKey},
-		{"POST /api/ssh-hosts/{id}/test", accessAdmin, s.testSSHHost},
+		{"PATCH /api/ssh-hosts/{id}", accessTeam, s.patchSSHHost},
+		{"DELETE /api/ssh-hosts/{id}", accessTeam, s.deleteSSHHost},
+		{"POST /api/ssh-hosts/{id}/confirm-host-key", accessTeam, s.confirmSSHHostKey},
+		{"POST /api/ssh-hosts/{id}/test", accessTeam, s.testSSHHost},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
@@ -303,7 +318,7 @@ func (s *Server) sessionGuard(rt route) http.Handler {
 		return s.agentAuthed(rt.handler)
 	case accessRead:
 		return s.readable(rt.handler)
-	case accessUser:
+	case accessUser, accessTeam:
 		return s.authed(rt.handler)
 	case accessAdmin:
 		return s.adminOnly(rt.handler)

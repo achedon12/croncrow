@@ -94,6 +94,13 @@ type Job struct {
 	OutputFailurePattern string `json:"-"`
 	// HostAllowRunNow: the job's agent lets admins start jobs at once.
 	HostAllowRunNow bool `json:"-"`
+	// TeamID is the job's team: its own, else its host's.
+	TeamID int64 `json:"team_id"`
+	// OwnTeam: the job has a team of its own, not its host's.
+	OwnTeam bool `json:"-"`
+	// The job's owner: an account or a team (nil: none of its own).
+	OwnerUserID *int64 `json:"-"`
+	OwnerTeamID *int64 `json:"-"`
 }
 
 // RunNowTypes are the job types an agent can start at once.
@@ -167,12 +174,13 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT COUNT(*) FROM runs r WHERE r.job_id = j.id),
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
-	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol
+	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
+	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable, muted, suspended, runNow int
-	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime sql.NullInt64
+	var hostOff, full, trackable, muted, suspended, runNow, ownTeam int
+	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
 	var tags, hostTags string
@@ -180,11 +188,13 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&j.Schedule, &j.Timezone, &j.Command, &j.Unit, &j.Service, &j.Description, &next, &trig, &full, &trackable,
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
-		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags); err != nil {
+		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
-	j.Suspended, j.HostAllowRunNow = suspended != 0, runNow != 0
+	j.Suspended, j.HostAllowRunNow, j.OwnTeam = suspended != 0, runNow != 0, ownTeam != 0
+	j.OwnerUserID, j.OwnerTeamID = int64Ptr(ownerUser), int64Ptr(ownerTeam)
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
 	j.FirstSeenAt = time.Unix(first, 0).UTC()
@@ -256,6 +266,8 @@ type JobFilter struct {
 	Removed bool
 	Limit   int
 	Offset  int
+	// Scope: the teams whose jobs are listed.
+	Scope Scope
 }
 
 // Jobs lists jobs.
@@ -271,6 +283,9 @@ func (s *Store) JobsPage(ctx context.Context, f JobFilter) ([]Job, int, error) {
 	if !f.Removed {
 		where += ` AND j.removed_at IS NULL`
 	}
+	cond, scopeArgs := f.Scope.where(jobTeam)
+	where += cond
+	args = append(args, scopeArgs...)
 	if f.HostID > 0 {
 		where += ` AND j.host_id = ?`
 		args = append(args, f.HostID)
@@ -402,14 +417,15 @@ func refreshJobStatus(ctx context.Context, ex interface {
 
 // StatusCounts returns the number of active jobs per status, of the jobs
 // carrying tag (or whose host carries it) when it is not empty.
-func (s *Store) StatusCounts(ctx context.Context, tag string) (map[string]int, error) {
-	q := `SELECT status, COUNT(*) FROM jobs j WHERE removed_at IS NULL`
-	var args []any
+// It counts the jobs of the teams the scope sees.
+func (s *Store) StatusCounts(ctx context.Context, tag string, sc Scope) (map[string]int, error) {
+	cond, args := sc.where(jobTeam)
+	q := `SELECT j.status, COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.removed_at IS NULL` + cond
 	if tag != "" {
 		q += taggedJob
 		args = append(args, tag, tag)
 	}
-	rows, err := s.DB.QueryContext(ctx, q+` GROUP BY status`, args...)
+	rows, err := s.DB.QueryContext(ctx, q+` GROUP BY j.status`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -234,7 +234,7 @@ func TestUpgradeFrom020(t *testing.T) {
 	if chs, _ := s.Channels(ctx); len(chs[0].Tags) != 0 || len(chs[0].ExcludeTags) != 0 || !chs[0].Routes([]string{"backups"}) {
 		t.Fatalf("channel tags = %+v", chs[0])
 	}
-	if sil, _ := s.Silences(ctx); sil[0].Tag != "" || !sil[0].Covers(sil[0].HostID, nil, nil) {
+	if sil, _ := s.Silences(ctx); sil[0].Tag != "" || !sil[0].Covers(sil[0].HostID, nil, nil, nil) {
 		t.Fatalf("silence = %+v", sil[0])
 	}
 	if err := s.SetJobTags(ctx, 1, []string{"backups"}); err != nil {

@@ -23,6 +23,8 @@ type StatusPage struct {
 	CreatedAt time.Time    `json:"created_at"`
 	UpdatedAt time.Time    `json:"updated_at"`
 	Items     []StatusItem `json:"items"`
+	// TeamID: the page shows this team's jobs only.
+	TeamID int64 `json:"team_id"`
 }
 
 // StatusItem is one line of a status page: a job, or every job carrying
@@ -56,8 +58,8 @@ func (s *Store) statusItems(ctx context.Context, pageID int64) ([]StatusItem, er
 func (s *Store) statusPage(ctx context.Context, where string, arg any) (*StatusPage, error) {
 	var p StatusPage
 	var created, updated int64
-	err := s.DB.QueryRowContext(ctx, `SELECT id, public_id, title, created_at, updated_at FROM status_pages WHERE `+where, arg).
-		Scan(&p.ID, &p.PublicID, &p.Title, &created, &updated)
+	err := s.DB.QueryRowContext(ctx, `SELECT id, public_id, title, created_at, updated_at, team_id FROM status_pages WHERE `+where, arg).
+		Scan(&p.ID, &p.PublicID, &p.Title, &created, &updated, &p.TeamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -83,7 +85,13 @@ func (s *Store) StatusPageByPublicID(ctx context.Context, publicID string) (*Sta
 
 // StatusPages lists the pages, oldest first.
 func (s *Store) StatusPages(ctx context.Context) ([]StatusPage, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM status_pages ORDER BY id`)
+	return s.StatusPagesIn(ctx, AllTeams())
+}
+
+// StatusPagesIn lists the pages of the teams a scope sees, oldest first.
+func (s *Store) StatusPagesIn(ctx context.Context, sc Scope) ([]StatusPage, error) {
+	cond, args := sc.where("team_id")
+	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM status_pages WHERE 1 = 1`+cond+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,14 +142,17 @@ func saveStatusPage(ctx context.Context, tx querier, p *StatusPage) error {
 			return ErrConflict
 		}
 		p.CreatedAt = now
-		res, err := tx.ExecContext(ctx, `INSERT INTO status_pages (public_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)`,
-			p.PublicID, p.Title, now.Unix(), now.Unix())
+		if p.TeamID == 0 {
+			p.TeamID = DefaultTeamID
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO status_pages (public_id, title, created_at, updated_at, team_id) VALUES (?, ?, ?, ?, ?)`,
+			p.PublicID, p.Title, now.Unix(), now.Unix(), teamOrDefault(p.TeamID))
 		if err != nil {
 			return err
 		}
 		p.ID, _ = res.LastInsertId()
 	} else {
-		res, err := tx.ExecContext(ctx, `UPDATE status_pages SET title = ?, updated_at = ? WHERE id = ?`, p.Title, now.Unix(), p.ID)
+		res, err := tx.ExecContext(ctx, `UPDATE status_pages SET title = ?, updated_at = ?, team_id = ? WHERE id = ?`, p.Title, now.Unix(), teamOrDefault(p.TeamID), p.ID)
 		if err != nil {
 			return err
 		}
@@ -190,12 +201,13 @@ func (s *Store) DeleteStatusPage(ctx context.Context, id int64) error {
 	return nil
 }
 
-// JobIDsWithTag returns the jobs (not removed) carrying a tag, their own
-// or their host's.
-func (s *Store) JobIDsWithTag(ctx context.Context, tag string) ([]int64, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT j.id FROM jobs j WHERE j.removed_at IS NULL AND (
+// JobIDsWithTag returns the jobs (not removed) of the teams a scope sees
+// carrying a tag, their own or their host's.
+func (s *Store) JobIDsWithTag(ctx context.Context, tag string, sc Scope) ([]int64, error) {
+	cond, args := sc.where(jobTeam)
+	rows, err := s.DB.QueryContext(ctx, `SELECT j.id FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.removed_at IS NULL AND (
 		EXISTS (SELECT 1 FROM job_tags t WHERE t.job_id = j.id AND t.tag = ?)
-		OR EXISTS (SELECT 1 FROM host_tags t WHERE t.host_id = j.host_id AND t.tag = ?)) ORDER BY j.id`, tag, tag)
+		OR EXISTS (SELECT 1 FROM host_tags t WHERE t.host_id = j.host_id AND t.tag = ?))`+cond+` ORDER BY j.id`, append([]any{tag, tag}, args...)...)
 	if err != nil {
 		return nil, err
 	}

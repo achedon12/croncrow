@@ -64,25 +64,18 @@ func (s *Server) agentUpdateState(r *http.Request, h *store.Host) (agentUpdateDT
 	return d, nil
 }
 
-func (s *Server) loadHost(w http.ResponseWriter, r *http.Request) *store.Host {
-	id, ok := pathID(w, r)
+// loadHost loads the host of the request's {id}, if the caller's role in
+// its team is at least need.
+func (s *Server) loadHost(w http.ResponseWriter, r *http.Request, need string) *store.Host {
+	h, ok := s.hostFor(w, r, need)
 	if !ok {
-		return nil
-	}
-	h, err := s.Store.HostByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
-		return nil
-	}
-	if err != nil {
-		s.internalError(w, r, err)
 		return nil
 	}
 	return h
 }
 
 func (s *Server) getAgentUpdate(w http.ResponseWriter, r *http.Request) {
-	h := s.loadHost(w, r)
+	h := s.loadHost(w, r, store.TeamViewer)
 	if h == nil {
 		return
 	}
@@ -105,11 +98,11 @@ var agentUpdateRefusals = map[string]string{
 }
 
 // requestAgentUpdate asks the host's agent to update itself to the
-// server's version at its next heartbeat. Admins only (the route table),
+// server's version at its next heartbeat. The host's team admins only,
 // never an API token; the agent must allow it (self_update: true) and
 // builds the download addresses itself: the server only names a version.
 func (s *Server) requestAgentUpdate(w http.ResponseWriter, r *http.Request) {
-	h := s.loadHost(w, r)
+	h := s.loadHost(w, r, store.TeamAdmin)
 	if h == nil {
 		return
 	}

@@ -68,9 +68,14 @@ func (m *Monitor) DigestChannels(ctx context.Context) ([]store.Channel, error) {
 	return out, nil
 }
 
-// Digest builds the digest of the 7 days before end.
-func (m *Monitor) Digest(ctx context.Context, end time.Time) (notify.Message, error) {
-	g, err := m.Store.WeekDigest(ctx, end.Add(-digestPeriod), end)
+// Digest builds the digest of the 7 days before end, of one team (nil:
+// the whole fleet).
+func (m *Monitor) Digest(ctx context.Context, end time.Time, team *int64) (notify.Message, error) {
+	sc := store.AllTeams()
+	if team != nil {
+		sc = store.OnlyTeams(*team)
+	}
+	g, err := m.Store.WeekDigest(ctx, end.Add(-digestPeriod), end, sc)
 	if err != nil {
 		return notify.Message{}, err
 	}
@@ -101,13 +106,36 @@ func (m *Monitor) CheckDigest(ctx context.Context) {
 		m.log().Error("digest", "err", err)
 		return
 	}
-	msg, err := m.Digest(ctx, slot)
-	if err != nil {
-		m.log().Error("digest", "err", err)
-		return
-	}
 	m.log().Info("weekly digest", "channels", len(channels))
-	m.dispatch(ctx, msg, nil, nil)
+	m.SendDigests(ctx, slot, channels)
+}
+
+// SendDigests sends the digest of the 7 days before end to channels: the
+// whole fleet's to the channels of every team, each team's to its own.
+func (m *Monitor) SendDigests(ctx context.Context, end time.Time, channels []store.Channel) {
+	done := map[int64]bool{}
+	global := false
+	for _, c := range channels {
+		var team *int64
+		if c.TeamID != nil {
+			if done[*c.TeamID] {
+				continue
+			}
+			done[*c.TeamID] = true
+			team = c.TeamID
+		} else {
+			if global {
+				continue
+			}
+			global = true
+		}
+		msg, err := m.Digest(ctx, end, team)
+		if err != nil {
+			m.log().Error("digest", "err", err)
+			return
+		}
+		m.dispatchTo(ctx, msg, nil, nil, audience{team: team})
+	}
 }
 
 // sameWeek reports whether a and b fall in the same ISO week in loc.

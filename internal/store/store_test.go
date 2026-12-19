@@ -27,7 +27,7 @@ func newStore(t *testing.T) *Store {
 
 func newHost(t *testing.T, s *Store) *Host {
 	t.Helper()
-	if _, err := s.CreateEnrollmentToken(ctx, "t", "tokhash-"+t.Name(), "ccen_ab", nil, 0); err != nil {
+	if _, err := s.CreateEnrollmentToken(ctx, "t", "tokhash-"+t.Name(), "ccen_ab", nil, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	h, err := s.RegisterHost(ctx, "tokhash-"+t.Name(), protocol.HostInfo{Hostname: "web-1", Timezone: "Europe/Paris", AllowCrontabEdits: true}, "keyhash-"+t.Name(), 60, "10.0.0.1")
@@ -90,8 +90,8 @@ func TestFirstUserOnlyOnce(t *testing.T) {
 func TestEnrollmentTokens(t *testing.T) {
 	s := newStore(t)
 	past := time.Now().Add(-time.Hour)
-	tok, _ := s.CreateEnrollmentToken(ctx, "a", "h1", "p1", nil, 0)
-	_, _ = s.CreateEnrollmentToken(ctx, "b", "h2", "p2", &past, 0)
+	tok, _ := s.CreateEnrollmentToken(ctx, "a", "h1", "p1", nil, 0, 0)
+	_, _ = s.CreateEnrollmentToken(ctx, "b", "h2", "p2", &past, 0, 0)
 	if _, err := s.RegisterHost(ctx, "h2", protocol.HostInfo{Hostname: "x"}, "k2", 60, ""); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatalf("expired token: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestEnrollmentTokens(t *testing.T) {
 	if _, err := s.RegisterHost(ctx, "h1", protocol.HostInfo{Hostname: "y"}, "k3", 60, ""); !errors.Is(err, ErrTokenInvalid) {
 		t.Fatalf("revoked token: %v", err)
 	}
-	list, _ := s.EnrollmentTokens(ctx)
+	list, _ := s.EnrollmentTokens(ctx, AllTeams())
 	if len(list) != 2 || list[1].Uses != 1 || list[1].RevokedAt == nil {
 		t.Fatalf("tokens = %+v", list)
 	}
@@ -113,7 +113,7 @@ func TestEnrollmentTokens(t *testing.T) {
 		t.Fatalf("api key lookup: %d %v", id, err)
 	}
 	// A token registers at most max_uses hosts.
-	_, _ = s.CreateEnrollmentToken(ctx, "once", "h3", "p3", nil, 1)
+	_, _ = s.CreateEnrollmentToken(ctx, "once", "h3", "p3", nil, 1, 0)
 	if _, err := s.RegisterHost(ctx, "h3", protocol.HostInfo{Hostname: "z"}, "k4", 60, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestRunLifecycle(t *testing.T) {
 		t.Errorf("cron log status = %s", up.Run.Status)
 	}
 
-	failed, _ := s.RecentRuns(ctx, []string{StatusFailed}, start.Add(-time.Hour), 10, "")
+	failed, _ := s.RecentRuns(ctx, []string{StatusFailed}, start.Add(-time.Hour), 10, "", AllTeams())
 	if len(failed) != 1 || failed[0].Hostname != "web-1" {
 		t.Fatalf("recent = %+v", failed)
 	}
@@ -669,8 +669,8 @@ func TestSilenceWindows(t *testing.T) {
 	}
 	host, job := int64(1), int64(2)
 	other := int64(3)
-	if !(&Silence{}).Covers(nil, nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job, nil) || (&Silence{HostID: &host}).Covers(&other, nil, nil) ||
-		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job, nil) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil, nil) {
+	if !(&Silence{}).Covers(nil, nil, nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job, nil, nil) || (&Silence{HostID: &host}).Covers(&other, nil, nil, nil) ||
+		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job, nil, nil) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil, nil, nil) {
 		t.Error("scopes")
 	}
 }

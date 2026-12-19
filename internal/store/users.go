@@ -10,15 +10,28 @@ import (
 
 // Roles a user can have.
 const (
-	// RoleAdmin can do everything.
+	// RoleAdmin administers the server: every team, the accounts, the
+	// channels and the settings.
 	RoleAdmin = "admin"
-	// RoleViewer reads everything a dashboard shows and changes nothing
-	// but their own account.
+	// RoleMember has the rights of its roles in its teams, and changes
+	// nothing else but its own account.
+	RoleMember = "member"
+	// RoleViewer is the name read-only accounts had before teams. The API
+	// still takes it, as a member.
 	RoleViewer = "viewer"
 )
 
 // ValidRole reports whether r is a known role.
-func ValidRole(r string) bool { return r == RoleAdmin || r == RoleViewer }
+func ValidRole(r string) bool { return r == RoleAdmin || r == RoleMember }
+
+// NormalizeRole maps the role names of earlier versions to the current
+// ones ("viewer" is now "member").
+func NormalizeRole(r string) string {
+	if r == RoleViewer {
+		return RoleMember
+	}
+	return r
+}
 
 // User is an account of the interface.
 type User struct {
@@ -32,7 +45,7 @@ type User struct {
 	LastLoginAt  *time.Time `json:"last_login_at"`
 }
 
-// IsAdmin reports whether the user may change things.
+// IsAdmin reports whether the user administers the server.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin }
 
 const userCols = `id, email, password_hash, role, created_at, last_login_at`
@@ -82,7 +95,9 @@ func (s *Store) CreateFirstUser(ctx context.Context, email, hash string) (*User,
 }
 
 // CreateUser adds an account. The email is unique, whatever its case.
+// A member starts as a viewer of the default team.
 func (s *Store) CreateUser(ctx context.Context, email, hash, role string) (*User, error) {
+	role = NormalizeRole(role)
 	if !ValidRole(role) {
 		return nil, errors.New("unknown role")
 	}
@@ -99,6 +114,11 @@ func (s *Store) CreateUser(ctx context.Context, email, hash, role string) (*User
 		return nil, ErrEmailTaken
 	}
 	id, _ := res.LastInsertId()
+	if role == RoleMember {
+		if err := s.EnsureTeam(ctx, id); err != nil {
+			return nil, err
+		}
+	}
 	return &User{ID: id, Email: email, PasswordHash: hash, Role: role, CreatedAt: now}, nil
 }
 
@@ -198,8 +218,10 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, email, hash string) er
 	return tx.Commit()
 }
 
-// SetUserRole changes a user's role.
+// SetUserRole changes a user's role. A member without a team becomes a
+// viewer of the default team.
 func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
+	role = NormalizeRole(role)
 	if !ValidRole(role) {
 		return errors.New("unknown role")
 	}
@@ -209,6 +231,9 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if role == RoleMember {
+		return s.EnsureTeam(ctx, id)
 	}
 	return nil
 }

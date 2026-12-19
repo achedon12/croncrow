@@ -31,6 +31,7 @@ type JobReport struct {
 	JobDesc    string   `json:"-"`
 	JobTags    []string `json:"-"`
 	HostTags   []string `json:"-"`
+	TeamID     int64    `json:"team_id"`
 }
 
 // JobLabel is the report's job label.
@@ -39,10 +40,11 @@ func (r *JobReport) JobLabel() string { return LabelFor(r.JobType, r.JobCommand,
 // EffectiveTags are the job's and its host's tags.
 func (r *JobReport) EffectiveTags() []string { return mergeTags(r.JobTags, r.HostTags) }
 
-// JobReports returns the reliability of every job that had a run, or was
-// expected to, since from.
-func (s *Store) JobReports(ctx context.Context, from time.Time) ([]JobReport, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT j.id, j.host_id, COALESCE(h.hostname, ''), j.type, j.removed_at IS NOT NULL, j.command, j.unit, j.description,
+// JobReports returns the reliability of every job of the teams a scope
+// sees that had a run, or was expected to, since from.
+func (s *Store) JobReports(ctx context.Context, from time.Time, sc Scope) ([]JobReport, error) {
+	cond, args := sc.where(jobTeam)
+	rows, err := s.DB.QueryContext(ctx, `SELECT j.id, j.host_id, COALESCE(h.hostname, ''), j.type, j.removed_at IS NOT NULL, j.command, j.unit, j.description, `+jobTeam+`,
 		COALESCE((SELECT group_concat(tag, ',') FROM job_tags t WHERE t.job_id = j.id), ''),
 		COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = j.host_id), ''),
 		c.runs, c.success, c.failed, c.missed
@@ -50,8 +52,8 @@ func (s *Store) JobReports(ctx context.Context, from time.Time) ([]JobReport, er
 			SUM(status != 'missed') AS runs, SUM(status = 'success') AS success,
 			SUM(status = 'failed') AS failed, SUM(status = 'missed') AS missed
 			FROM runs WHERE started_at >= ? AND manual = 0 GROUP BY job_id) c
-		JOIN jobs j ON j.id = c.job_id LEFT JOIN hosts h ON h.id = j.host_id
-		ORDER BY j.id`, from.Unix())
+		JOIN jobs j ON j.id = c.job_id JOIN hosts h ON h.id = j.host_id WHERE 1 = 1`+cond+`
+		ORDER BY j.id`, append([]any{from.Unix()}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +62,7 @@ func (s *Store) JobReports(ctx context.Context, from time.Time) ([]JobReport, er
 	for rows.Next() {
 		var r JobReport
 		var jobTags, hostTags string
-		if err := rows.Scan(&r.JobID, &r.HostID, &r.Hostname, &r.JobType, &r.Removed, &r.JobCommand, &r.JobUnit, &r.JobDesc,
+		if err := rows.Scan(&r.JobID, &r.HostID, &r.Hostname, &r.JobType, &r.Removed, &r.JobCommand, &r.JobUnit, &r.JobDesc, &r.TeamID,
 			&jobTags, &hostTags, &r.Runs, &r.Success, &r.Failed, &r.Missed); err != nil {
 			rows.Close()
 			return nil, err

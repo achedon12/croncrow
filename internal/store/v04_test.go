@@ -87,11 +87,11 @@ func TestUpgradeFrom030(t *testing.T) {
 		t.Fatalf("run = %+v %v", r, err)
 	}
 	// Existing output is in the search index.
-	hits, err := s.SearchOutput(ctx, "orders locked", 10)
+	hits, err := s.SearchOutput(ctx, "orders locked", 10, AllTeams())
 	if err != nil || len(hits) != 1 || hits[0].RunID != 7 || !strings.Contains(hits[0].Snippet, MatchStart+"orders"+MatchEnd) {
 		t.Fatalf("search = %+v %v", hits, err)
 	}
-	if hits, _ := s.SearchOutput(ctx, "vacuum", 10); len(hits) != 1 || hits[0].RunID != 8 {
+	if hits, _ := s.SearchOutput(ctx, "vacuum", 10, AllTeams()); len(hits) != 1 || hits[0].RunID != 8 {
 		t.Fatalf("prefix search = %+v", hits)
 	}
 	// The old alert has no incident; new problems open one.

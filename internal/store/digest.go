@@ -62,11 +62,18 @@ const (
 	digestSample = 1000
 )
 
-// WeekDigest sums up the period [from, to).
-func (s *Store) WeekDigest(ctx context.Context, from, to time.Time) (*Digest, error) {
+// WeekDigest sums up the period [from, to) for the teams a scope sees.
+func (s *Store) WeekDigest(ctx context.Context, from, to time.Time, sc Scope) (*Digest, error) {
 	d := &Digest{From: from.UTC(), To: to.UTC(), TopFailing: []DigestFailing{}, Slowest: []DigestSlow{}, OfflineHosts: []DigestOffline{}}
 	f, t := from.Unix(), to.Unix()
-	rows, err := s.DB.QueryContext(ctx, `SELECT status, COUNT(*) FROM runs WHERE started_at >= ? AND started_at < ? GROUP BY status`, f, t)
+	cond, scopeArgs := sc.where(jobTeam)
+	hostCond, hostArgs := sc.where("h.team_id")
+	// with returns the period's bounds, then the scope's teams.
+	with := func(base []any, extra ...any) []any {
+		return append(append(base, scopeArgs...), extra...)
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT r.status, COUNT(*) FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE r.started_at >= ? AND r.started_at < ?`+cond+` GROUP BY r.status`, with([]any{f, t})...)
 	if err != nil {
 		return nil, err
 	}
@@ -91,8 +98,8 @@ func (s *Store) WeekDigest(ctx context.Context, from, to time.Time) (*Digest, er
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE silenced = 1 AND created_at >= ? AND created_at < ?`, f, t).
-		Scan(&d.Silenced); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+alertFrom+` WHERE a.silenced = 1 AND a.created_at >= ? AND a.created_at < ?`+cond,
+		with([]any{f, t})...).Scan(&d.Silenced); err != nil {
 		return nil, err
 	}
 
@@ -112,8 +119,9 @@ func (s *Store) WeekDigest(ctx context.Context, from, to time.Time) (*Digest, er
 		x.Label, x.Hostname = label(typ, cmd, unit, desc, host)
 		d.TopFailing = append(d.TopFailing, x)
 		return nil
-	}, `SELECT r.job_id, COUNT(*) AS n, `+jobRef+` FROM runs r JOIN jobs j ON j.id = r.job_id LEFT JOIN hosts h ON h.id = j.host_id
-		WHERE r.status = 'failed' AND r.started_at >= ? AND r.started_at < ? GROUP BY r.job_id ORDER BY n DESC, r.job_id LIMIT ?`, f, t, digestJobs); err != nil {
+	}, `SELECT r.job_id, COUNT(*) AS n, `+jobRef+` FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE r.status = 'failed' AND r.started_at >= ? AND r.started_at < ?`+cond+` GROUP BY r.job_id ORDER BY n DESC, r.job_id LIMIT ?`,
+		with([]any{f, t}, digestJobs)...); err != nil {
 		return nil, err
 	}
 	if err := s.each(ctx, func(sc *sql.Rows) error {
@@ -125,9 +133,9 @@ func (s *Store) WeekDigest(ctx context.Context, from, to time.Time) (*Digest, er
 		x.Label, x.Hostname = label(typ, cmd, unit, desc, host)
 		d.Slowest = append(d.Slowest, x)
 		return nil
-	}, `SELECT r.job_id, MAX(r.duration_ms) AS longest, `+jobRef+` FROM runs r JOIN jobs j ON j.id = r.job_id LEFT JOIN hosts h ON h.id = j.host_id
-		WHERE r.duration_ms IS NOT NULL AND r.status IN ('success', 'failed') AND r.started_at >= ? AND r.started_at < ?
-		GROUP BY r.job_id ORDER BY longest DESC, r.job_id LIMIT ?`, f, t, digestJobs); err != nil {
+	}, `SELECT r.job_id, MAX(r.duration_ms) AS longest, `+jobRef+` FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE r.duration_ms IS NOT NULL AND r.status IN ('success', 'failed') AND r.started_at >= ? AND r.started_at < ?`+cond+`
+		GROUP BY r.job_id ORDER BY longest DESC, r.job_id LIMIT ?`, with([]any{f, t}, digestJobs)...); err != nil {
 		return nil, err
 	}
 	for i := range d.Slowest {
@@ -153,8 +161,8 @@ func (s *Store) WeekDigest(ctx context.Context, from, to time.Time) (*Digest, er
 		d.OfflineHosts = append(d.OfflineHosts, x)
 		return nil
 	}, `SELECT a.host_id, h.hostname, COUNT(*) AS n FROM alerts a JOIN hosts h ON h.id = a.host_id
-		WHERE a.type = 'host_offline' AND a.job_id IS NULL AND a.created_at >= ? AND a.created_at < ?
-		GROUP BY a.host_id ORDER BY n DESC, h.hostname LIMIT ?`, f, t, digestHosts); err != nil {
+		WHERE a.type = 'host_offline' AND a.job_id IS NULL AND a.created_at >= ? AND a.created_at < ?`+hostCond+`
+		GROUP BY a.host_id ORDER BY n DESC, h.hostname LIMIT ?`, append(append([]any{f, t}, hostArgs...), digestHosts)...); err != nil {
 		return nil, err
 	}
 	return d, nil

@@ -84,6 +84,14 @@ var auditActions = map[string]string{
 	"DELETE /api/ssh-hosts/{id}":                "ssh_host.delete",
 	"POST /api/ssh-hosts/{id}/confirm-host-key": "ssh_host.confirm_host_key",
 	"POST /api/ssh-hosts/{id}/test":             "ssh_host.test",
+
+	// Teams and owners.
+	"POST /api/teams":                       "team.create",
+	"PATCH /api/teams/{id}":                 "team.rename",
+	"DELETE /api/teams/{id}":                "team.delete",
+	"PUT /api/teams/{id}/members":           "team.member_set",
+	"DELETE /api/teams/{id}/members/{user}": "team.member_remove",
+	"PUT /api/tag-owners/{tag}":             "tag_owner.set",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit

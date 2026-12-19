@@ -9,12 +9,12 @@ import (
 	"github.com/achedon12/croncrow/internal/store"
 )
 
-// runNow asks the job's agent to start it at its next heartbeat. Admins
-// only (the route table), never an API token; the agent must allow it
+// runNow asks the job's agent to start it at its next heartbeat. The
+// editors of the job's team only, never an API token; the agent must allow it
 // (allow_run_now in agent.yml) and runs the job from its own copy of the
 // crontab or timer: the server only names the job.
 func (s *Server) runNow(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamEditor)
 	if j == nil {
 		return
 	}

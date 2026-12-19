@@ -5,6 +5,8 @@ import (
 	"net/http/cookiejar"
 	"strings"
 	"testing"
+
+	"github.com/achedon12/croncrow/internal/store"
 )
 
 // as logs in as another user, with its own cookies.
@@ -36,7 +38,7 @@ func TestUsersAPI(t *testing.T) {
 	expect(t, r, 201)
 	var viewer userDTO
 	r.json(t, &viewer)
-	if viewer.Role != "viewer" || viewer.Owner || viewer.Self || !viewer.HasPassword {
+	if viewer.Role != "member" || len(viewer.Teams) != 1 || viewer.Teams[0].TeamID != store.DefaultTeamID || viewer.Teams[0].Role != store.TeamViewer || viewer.Owner || viewer.Self || !viewer.HasPassword {
 		t.Fatalf("viewer = %+v", viewer)
 	}
 	if strings.Contains(string(r.body), "hash") || strings.Contains(string(r.body), "long enough") {
@@ -57,7 +59,7 @@ func TestUsersAPI(t *testing.T) {
 	v := e.as("v@example.com", "long enough pw")
 	var vs sessionDTO
 	v.do("GET", "/api/session", nil).json(t, &vs)
-	if vs.Role != "viewer" {
+	if vs.Role != "member" || len(vs.Teams) != 1 {
 		t.Fatalf("viewer session = %+v", vs)
 	}
 	expect(t, v.do("GET", "/api/jobs", nil), 200)
@@ -159,6 +161,12 @@ func TestRouteTableAuthorization(t *testing.T) {
 				t.Errorf("%s: changes something but any signed-in user may call it", rt.pattern)
 			}
 		case accessAdmin:
+		case accessTeam:
+			// Checked against the caller's role in the object's team by
+			// the handler: TestTeamAuthorization covers each of them.
+			if !teamRoutes[rt.pattern] {
+				t.Errorf("%s: a team route missing from teamRoutes", rt.pattern)
+			}
 		default:
 			t.Errorf("%s: unknown access level", rt.pattern)
 		}
@@ -180,11 +188,22 @@ func TestRouteTableAuthorization(t *testing.T) {
 		}
 		r := v.do(method, concrete, body)
 		viewerAllowed := rt.access == accessRead || (rt.access == accessUser && (!mutates || selfServiceRoutes[rt.pattern]))
-		if viewerAllowed {
+		switch {
+		case rt.access == accessTeam && mutates:
+			// A viewer of the default team, on an object that does not
+			// exist or with an empty body: never a success.
+			if r.status < 400 || r.status == http.StatusUnauthorized {
+				t.Errorf("%s viewer: %d, want a refusal", rt.pattern, r.status)
+			}
+		case rt.access == accessTeam:
+			if r.status == http.StatusUnauthorized {
+				t.Errorf("%s viewer: %d", rt.pattern, r.status)
+			}
+		case viewerAllowed:
 			if r.status == http.StatusUnauthorized || r.status == http.StatusForbidden && !selfServiceRoutes[rt.pattern] {
 				t.Errorf("%s viewer: %d, want access", rt.pattern, r.status)
 			}
-		} else if r.status != http.StatusForbidden {
+		case r.status != http.StatusForbidden:
 			t.Errorf("%s viewer: %d, want 403", rt.pattern, r.status)
 		}
 		// A mutation without the CSRF token is refused before anything else.

@@ -89,10 +89,10 @@ func TestJobAndHostTags(t *testing.T) {
 			t.Errorf("tag %s: %d jobs %v, want %d", tag, total, err, want)
 		}
 	}
-	if counts, _ := s.StatusCounts(ctx, "backups"); counts[JobUnknown] != 1 {
+	if counts, _ := s.StatusCounts(ctx, "backups", AllTeams()); counts[JobUnknown] != 1 {
 		t.Errorf("status counts = %v", counts)
 	}
-	if counts, _ := s.StatusCounts(ctx, ""); counts[JobUnknown] != 2 {
+	if counts, _ := s.StatusCounts(ctx, "", AllTeams()); counts[JobUnknown] != 2 {
 		t.Errorf("status counts = %v", counts)
 	}
 

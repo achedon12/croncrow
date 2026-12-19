@@ -18,6 +18,8 @@ type PushCheck struct {
 	Timezone      string // IANA zone of the schedule, empty for UTC
 	PeriodSeconds int    // 0 with a schedule
 	GraceSeconds  int
+	// TeamID: the check's team (0: the default team).
+	TeamID int64
 }
 
 // NewUUID returns a random (version 4) UUID.
@@ -62,9 +64,13 @@ func (s *Store) CreatePushCheck(ctx context.Context, c PushCheck) (*Job, error) 
 		return nil, err
 	}
 	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, schedule, timezone, description, grace_seconds, first_seen_at, checked_until)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		hostID, "check-"+hex.EncodeToString(key), JobPush, c.Schedule, c.Timezone, c.Name, c.GraceSeconds, now, now)
+	team := c.TeamID
+	if team == 0 {
+		team = DefaultTeamID
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, schedule, timezone, description, grace_seconds, first_seen_at, checked_until, team_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		hostID, "check-"+hex.EncodeToString(key), JobPush, c.Schedule, c.Timezone, c.Name, c.GraceSeconds, now, now, team)
 	if err != nil {
 		return nil, err
 	}

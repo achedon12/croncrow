@@ -86,13 +86,23 @@ func (s *Server) sendDigest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	msg, err := s.Monitor.Digest(ctx, time.Now().UTC())
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
+	now := time.Now().UTC()
+	// The whole fleet's digest, and each team's for its own channels.
+	digests := map[int64]notify.Message{}
 	for i := range channels {
 		c := &channels[i]
+		var key int64
+		if c.TeamID != nil {
+			key = *c.TeamID
+		}
+		msg, ok := digests[key]
+		if !ok {
+			if msg, err = s.Monitor.Digest(ctx, now, c.TeamID); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			digests[key] = msg
+		}
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		err := s.Monitor.Sender.Send(sctx, c, msg)
 		cancel()

@@ -54,6 +54,22 @@ type configFile struct {
 	Tags        *configTags         `yaml:"tags,omitempty"`
 	Retention   *[]configRetention  `yaml:"retention,omitempty"`
 	StatusPages *[]configStatusPage `yaml:"status_pages,omitempty"`
+	Teams       *[]configTeam       `yaml:"teams,omitempty"`
+	Owners      *configOwners       `yaml:"owners,omitempty"`
+}
+
+// configTeam is a team, by name, and its members (email: role) when the
+// file lists them.
+type configTeam struct {
+	Name    string            `yaml:"name"`
+	Members map[string]string `yaml:"members,omitempty"`
+}
+
+// configOwners are the owners of jobs (by reference) and tags: an
+// account's email or "team:<name>".
+type configOwners struct {
+	Jobs map[string]string `yaml:"jobs,omitempty"`
+	Tags map[string]string `yaml:"tags,omitempty"`
 }
 
 type configChannel struct {
@@ -64,6 +80,8 @@ type configChannel struct {
 	Tags        []string          `yaml:"tags,flow,omitempty"`
 	ExcludeTags []string          `yaml:"exclude_tags,flow,omitempty"`
 	Config      map[string]string `yaml:"config,omitempty"`
+	// Team limits the channel to one team's alerts.
+	Team string `yaml:"team,omitempty"`
 }
 
 type configEscalation struct {
@@ -92,6 +110,8 @@ type configSilence struct {
 	StartsAt *time.Time    `yaml:"starts_at,omitempty"`
 	EndsAt   *time.Time    `yaml:"ends_at,omitempty"`
 	Weekly   *configWeekly `yaml:"weekly,omitempty"`
+	// Team limits a silence on a tag or on everything to one team.
+	Team string `yaml:"team,omitempty"`
 }
 
 // configTags are the tags of hosts (by hostname) and jobs (by reference).
@@ -115,6 +135,8 @@ type configStatusItem struct {
 type configStatusPage struct {
 	Title string             `yaml:"title"`
 	Items []configStatusItem `yaml:"items"`
+	// Team: the page's team (default: the default team).
+	Team string `yaml:"team,omitempty"`
 }
 
 // --- what the server holds ------------------------------------------------------
@@ -170,6 +192,10 @@ type configState struct {
 	jobs        *jobIndex
 	retention   []store.RetentionRule
 	pages       []store.StatusPage
+	teams       []store.Team
+	members     map[int64][]store.TeamMember
+	users       []store.User
+	tagOwners   []store.TagOwner
 }
 
 func (s *Server) loadConfigState(ctx context.Context) (*configState, error) {
@@ -198,6 +224,18 @@ func (s *Server) loadConfigState(ctx context.Context) (*configState, error) {
 	if st.pages, err = s.Store.StatusPages(ctx); err != nil {
 		return nil, err
 	}
+	if st.teams, err = s.Store.Teams(ctx, store.AllTeams()); err != nil {
+		return nil, err
+	}
+	if st.members, err = s.Store.Memberships(ctx); err != nil {
+		return nil, err
+	}
+	if st.users, err = s.Store.Users(ctx); err != nil {
+		return nil, err
+	}
+	if st.tagOwners, err = s.Store.TagOwners(ctx); err != nil {
+		return nil, err
+	}
 	cur := s.Monitor.Settings(ctx)
 	grace, slow := int(cur.DefaultGrace/time.Minute), cur.SlowFactor
 	zone := cur.DigestZone().String()
@@ -209,6 +247,40 @@ func (s *Server) loadConfigState(ctx context.Context) (*configState, error) {
 		st.settings[v.key] = v.value
 	}
 	return st, nil
+}
+
+// teamName names a team ("" for none or an unknown one).
+func (st *configState) teamName(id *int64) string {
+	if id == nil {
+		return ""
+	}
+	for _, t := range st.teams {
+		if t.ID == *id {
+			return t.Name
+		}
+	}
+	return ""
+}
+
+// userEmail is the email of an account ("" if unknown).
+func (st *configState) userEmail(id int64) string {
+	for _, u := range st.users {
+		if u.ID == id {
+			return u.Email
+		}
+	}
+	return ""
+}
+
+// ownerRef writes an owner as a file has it: an email or "team:<name>".
+func (st *configState) ownerRef(user, team *int64) string {
+	switch {
+	case user != nil:
+		return st.userEmail(*user)
+	case team != nil:
+		return "team:" + st.teamName(team)
+	}
+	return ""
 }
 
 func (st *configState) channelName(id int64) string {
@@ -312,7 +384,8 @@ func (st *configState) export(now time.Time) *configFile {
 	channels := []configChannel{}
 	for _, c := range st.channels {
 		enabled := c.Enabled
-		cc := configChannel{Name: c.Name, Type: c.Type, Enabled: &enabled, Events: c.Events, Tags: c.Tags, ExcludeTags: c.ExcludeTags, Config: map[string]string{}}
+		cc := configChannel{Name: c.Name, Type: c.Type, Enabled: &enabled, Events: c.Events, Tags: c.Tags, ExcludeTags: c.ExcludeTags, Config: map[string]string{},
+			Team: st.teamName(c.TeamID)}
 		for k, v := range c.Config {
 			if v == "" {
 				continue
@@ -382,6 +455,9 @@ func (st *configState) export(now time.Time) *configFile {
 	pages := []configStatusPage{}
 	for _, p := range st.pages {
 		cp := configStatusPage{Title: p.Title, Items: []configStatusItem{}}
+		if p.TeamID != store.DefaultTeamID {
+			cp.Team = st.teamName(&p.TeamID)
+		}
 		for _, it := range p.Items {
 			item := configStatusItem{Tag: it.Tag, Label: it.Label}
 			if it.JobID != nil {
@@ -392,11 +468,41 @@ func (st *configState) export(now time.Time) *configFile {
 		pages = append(pages, cp)
 	}
 	f.StatusPages = &pages
+
+	teams := []configTeam{}
+	for _, t := range st.teams {
+		ct := configTeam{Name: t.Name, Members: map[string]string{}}
+		for _, list := range st.members {
+			for _, m := range list {
+				if m.TeamID == t.ID {
+					ct.Members[m.Email] = m.Role
+				}
+			}
+		}
+		teams = append(teams, ct)
+	}
+	f.Teams = &teams
+
+	owners := &configOwners{Jobs: map[string]string{}, Tags: map[string]string{}}
+	for ref, list := range st.jobs.byRef {
+		for _, j := range list {
+			if st.jobs.refOf[j.ID] != ref {
+				continue
+			}
+			if o := st.ownerRef(j.OwnerUserID, j.OwnerTeamID); o != "" {
+				owners.Jobs[ref] = o
+			}
+		}
+	}
+	for _, o := range st.tagOwners {
+		owners.Tags[o.Tag] = st.ownerRef(o.UserID, o.TeamID)
+	}
+	f.Owners = owners
 	return f
 }
 
 func (st *configState) exportSilence(si *store.Silence, now time.Time) configSilence {
-	cs := configSilence{Scope: silenceScopeAll, Reason: si.Reason}
+	cs := configSilence{Scope: silenceScopeAll, Reason: si.Reason, Team: st.teamName(si.Team)}
 	switch {
 	case si.Tag != "":
 		cs.Scope, cs.Tag = silenceScopeTag, si.Tag
@@ -505,6 +611,27 @@ type configPlan struct {
 	retention   []*store.RetentionRule
 	pages       []*store.StatusPage
 	problems    []string
+	// Teams by lowercase name: the server's, and the file's new ones with
+	// a placeholder id (-1, -2...), the index in newTeams.
+	teamIDs     map[string]int64
+	newTeams    []string
+	teamMembers map[int64]map[int64]string
+	jobOwners   map[int64]store.Owner
+	tagOwners   map[string]store.Owner
+}
+
+// team resolves a team name of the file: nil for "", an error for a team
+// neither the server nor the file has.
+func (p *configPlan) team(name string) (*int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, nil
+	}
+	id, ok := p.teamIDs[strings.ToLower(name)]
+	if !ok {
+		return nil, fmt.Errorf("unknown team %q", name)
+	}
+	return &id, nil
 }
 
 func (p *configPlan) problem(where string, err error) {
@@ -551,10 +678,13 @@ func parseConfig(data []byte) (*configFile, error) {
 		return nil, fmt.Errorf("version must be %d", configVersion)
 	}
 	for name, n := range map[string]int{"channels": lenOf(f.Channels), "escalations": lenOf(f.Escalations), "silences": lenOf(f.Silences),
-		"retention": lenOf(f.Retention), "status_pages": lenOf(f.StatusPages)} {
+		"retention": lenOf(f.Retention), "status_pages": lenOf(f.StatusPages), "teams": lenOf(f.Teams)} {
 		if n > maxConfigItems {
 			return nil, fmt.Errorf("%s: at most %d", name, maxConfigItems)
 		}
+	}
+	if f.Owners != nil && (len(f.Owners.Jobs) > maxConfigItems*10 || len(f.Owners.Tags) > store.MaxTagOwners) {
+		return nil, fmt.Errorf("owners: at most %d jobs and %d tags", maxConfigItems*10, store.MaxTagOwners)
 	}
 	if f.Tags != nil && (len(f.Tags.Hosts) > maxConfigItems*10 || len(f.Tags.Jobs) > maxConfigItems*10) {
 		return nil, fmt.Errorf("tags: at most %d hosts and %d jobs", maxConfigItems*10, maxConfigItems*10)
@@ -574,10 +704,17 @@ func lenOf[T any](list *[]T) int {
 // with prune, the objects of the sections it has but not the file are
 // deleted.
 func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune bool, lookup func(string) (string, bool), now time.Time) (*configPlan, error) {
-	p := &configPlan{hostTags: map[int64][]string{}, jobTags: map[int64][]string{}}
+	p := &configPlan{hostTags: map[int64][]string{}, jobTags: map[int64][]string{}, teamIDs: map[string]int64{},
+		teamMembers: map[int64]map[int64]string{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{}}
 	p.result.Prune = prune
 	if f.Settings != nil {
 		p.planSettings(st, f.Settings)
+	}
+	for _, t := range st.teams {
+		p.teamIDs[strings.ToLower(t.Name)] = t.ID
+	}
+	if f.Teams != nil {
+		p.planTeams(st, *f.Teams)
 	}
 	// Channel names, known once the import is applied: the existing ids,
 	// and placeholders for the new ones.
@@ -612,7 +749,232 @@ func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune
 			return nil, err
 		}
 	}
+	if f.Owners != nil {
+		p.planOwners(st, f.Owners, prune)
+	}
 	return p, nil
+}
+
+// planTeams creates the file's new teams and, for the teams that list
+// members, replaces them. Teams are never deleted by an import (their
+// hosts and jobs would have nowhere to go).
+func (p *configPlan) planTeams(st *configState, list []configTeam) {
+	byEmail := map[string]*store.User{}
+	for i := range st.users {
+		byEmail[strings.ToLower(st.users[i].Email)] = &st.users[i]
+	}
+	seen := map[string]bool{}
+	for i, ct := range list {
+		name := strings.TrimSpace(ct.Name)
+		where := fmt.Sprintf("teams[%d] (%s)", i+1, name)
+		if err := validTeamName(name); err != nil {
+			p.problem(where, err)
+			continue
+		}
+		key := strings.ToLower(name)
+		if seen[key] {
+			p.problem(where, errors.New("two teams have this name"))
+			continue
+		}
+		seen[key] = true
+		id, exists := p.teamIDs[key]
+		if !exists {
+			p.newTeams = append(p.newTeams, name)
+			id = -int64(len(p.newTeams))
+			p.teamIDs[key] = id
+			p.change("team", name, actionCreate, nil)
+		}
+		if ct.Members == nil {
+			if exists {
+				p.result.Unchanged++
+			}
+			continue
+		}
+		members := map[int64]string{}
+		var names []string
+		failed := false
+		for email, role := range ct.Members {
+			u := byEmail[strings.ToLower(strings.TrimSpace(email))]
+			switch {
+			case u == nil:
+				p.problem(where, fmt.Errorf("unknown account %q", email))
+				failed = true
+			case u.IsAdmin():
+				p.problem(where, fmt.Errorf("%s is a server administrator, who sees every team", email))
+				failed = true
+			case !store.ValidTeamRole(role):
+				p.problem(where, fmt.Errorf("%s: role must be admin, editor or viewer", email))
+				failed = true
+			default:
+				members[u.ID] = role
+				names = append(names, u.Email+" ("+role+")")
+			}
+		}
+		if failed {
+			continue
+		}
+		sort.Strings(names)
+		p.teamMembers[id] = members
+		if !exists {
+			continue
+		}
+		var old []string
+		for _, m := range st.members {
+			for _, tm := range m {
+				if tm.TeamID == id {
+					old = append(old, tm.Email+" ("+tm.Role+")")
+				}
+			}
+		}
+		sort.Strings(old)
+		if old == nil {
+			old = []string{}
+		}
+		if names == nil {
+			names = []string{}
+		}
+		var fields []fieldChange
+		diff(&fields, "members", old, names)
+		p.change("team", name, actionUpdate, fields)
+	}
+}
+
+// owner resolves an owner of the file: an account's email or
+// "team:<name>"; "" is none.
+func (p *configPlan) owner(st *configState, ref string) (store.Owner, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return store.Owner{}, nil
+	}
+	if name, ok := strings.CutPrefix(ref, "team:"); ok {
+		id, err := p.team(name)
+		if err != nil || id == nil {
+			return store.Owner{}, fmt.Errorf("unknown team %q", name)
+		}
+		return store.Owner{TeamID: id}, nil
+	}
+	for i := range st.users {
+		if strings.EqualFold(st.users[i].Email, ref) {
+			return store.Owner{UserID: &st.users[i].ID}, nil
+		}
+	}
+	return store.Owner{}, fmt.Errorf("unknown account %q", ref)
+}
+
+// canOwn reports whether an owner may answer for a job of a team: an
+// account that sees the team, or the team itself.
+func (p *configPlan) canOwn(st *configState, o store.Owner, team int64) bool {
+	if o.TeamID != nil {
+		return *o.TeamID == team
+	}
+	if o.UserID == nil {
+		return true
+	}
+	for i := range st.users {
+		if st.users[i].ID == *o.UserID && st.users[i].IsAdmin() {
+			return true
+		}
+	}
+	if m, ok := p.teamMembers[team]; ok {
+		_, in := m[*o.UserID]
+		return in
+	}
+	for _, tm := range st.members[*o.UserID] {
+		if tm.TeamID == team {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *configPlan) planOwners(st *configState, f *configOwners, prune bool) {
+	refs := sortedNames(f.Jobs)
+	listed := map[int64]bool{}
+	for _, ref := range refs {
+		where := "owners.jobs." + ref
+		j, err := st.jobs.find(ref)
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
+		o, err := p.owner(st, f.Jobs[ref])
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
+		if !p.canOwn(st, o, j.TeamID) {
+			p.problem(where, errors.New("the owner must be the job's team or an account that sees it"))
+			continue
+		}
+		listed[j.ID] = true
+		old := st.ownerRef(j.OwnerUserID, j.OwnerTeamID)
+		var fields []fieldChange
+		diff(&fields, "owner", old, strings.TrimSpace(f.Jobs[ref]))
+		if old != "" && strings.EqualFold(old, strings.TrimSpace(f.Jobs[ref])) {
+			fields = nil
+		}
+		if len(fields) > 0 {
+			p.jobOwners[j.ID] = o
+		}
+		p.change("owner", "job "+ref, actionUpdate, fields)
+	}
+	if prune {
+		for ref, list := range st.jobs.byRef {
+			for _, j := range list {
+				if st.jobs.refOf[j.ID] != ref || listed[j.ID] || (j.OwnerUserID == nil && j.OwnerTeamID == nil) {
+					continue
+				}
+				p.jobOwners[j.ID] = store.Owner{}
+				p.change("owner", "job "+ref, actionDelete, nil)
+			}
+		}
+	}
+	current := map[string]string{}
+	for _, o := range st.tagOwners {
+		current[o.Tag] = st.ownerRef(o.UserID, o.TeamID)
+	}
+	for _, tag := range sortedNames(f.Tags) {
+		where := "owners.tags." + tag
+		if !store.ValidTag(tag) {
+			p.problem(where, errors.New("tag must be 1 to 32 lowercase letters, digits, - or _"))
+			continue
+		}
+		o, err := p.owner(st, f.Tags[tag])
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
+		old, had := current[tag]
+		switch {
+		case !had:
+			p.tagOwners[tag] = o
+			p.change("owner", "tag "+tag, actionCreate, nil)
+		case !strings.EqualFold(old, strings.TrimSpace(f.Tags[tag])):
+			p.tagOwners[tag] = o
+			p.change("owner", "tag "+tag, actionUpdate, []fieldChange{{Field: "owner", Old: old, New: strings.TrimSpace(f.Tags[tag])}})
+		default:
+			p.result.Unchanged++
+		}
+	}
+	if prune {
+		for tag := range current {
+			if _, ok := f.Tags[tag]; !ok {
+				p.tagOwners[tag] = store.Owner{}
+				p.change("owner", "tag "+tag, actionDelete, nil)
+			}
+		}
+	}
+	if len(current)+len(f.Tags) > store.MaxTagOwners {
+		n := 0
+		for tag := range current {
+			if _, ok := f.Tags[tag]; !ok && !prune {
+				n++
+			}
+		}
+		if n+len(f.Tags) > store.MaxTagOwners {
+			p.problem("owners.tags", fmt.Errorf("too many tag owners (at most %d)", store.MaxTagOwners))
+		}
+	}
 }
 
 func (p *configPlan) planSettings(st *configState, b *settingsBody) {
@@ -651,7 +1013,13 @@ func (p *configPlan) planChannels(st *configState, list []configChannel, prune b
 			p.problem(where, errors.New("several channels of the server have this name: rename them first"))
 			continue
 		}
-		b := channelBody{Name: cc.Name, Type: cc.Type, Events: cc.Events, Tags: cc.Tags, ExcludeTags: cc.ExcludeTags, Enabled: cc.Enabled, Config: map[string]string{}}
+		team, err := p.team(cc.Team)
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
+		b := channelBody{Name: cc.Name, Type: cc.Type, Events: cc.Events, Tags: cc.Tags, ExcludeTags: cc.ExcludeTags, Enabled: cc.Enabled, Config: map[string]string{},
+			TeamID: team}
 		failed := false
 		for k, v := range cc.Config {
 			val, err := resolveRef(strings.TrimSpace(cc.Name), cc.Type, k, v, lookup)
@@ -708,6 +1076,7 @@ func (p *configPlan) planChannels(st *configState, list []configChannel, prune b
 		diff(&fields, "events", old.Events, c.Events)
 		diff(&fields, "tags", old.Tags, c.Tags)
 		diff(&fields, "exclude_tags", old.ExcludeTags, c.ExcludeTags)
+		diff(&fields, "team", st.teamName(old.TeamID), strings.TrimSpace(cc.Team))
 		keys := map[string]bool{}
 		for k := range old.Config {
 			keys[k] = true
@@ -891,7 +1260,7 @@ func (s *Server) planSilences(ctx context.Context, st *configState, list []confi
 		if d.JobID != nil {
 			name = st.jobs.refOf[*d.JobID]
 		}
-		existing[silenceKey(&st.silences[i], now, silenceTarget(d.Scope, name))] = true
+		existing[silenceKey(&st.silences[i], now, silenceTarget(d.Scope, name))+"|team "+strings.ToLower(st.teamName(st.silences[i].Team))] = true
 	}
 	keys := map[string]bool{}
 	for i, cs := range list {
@@ -926,7 +1295,15 @@ func (s *Server) planSilences(ctx context.Context, st *configState, list []confi
 			p.problem(where, err)
 			continue
 		}
-		key := silenceKey(si, now, silenceTarget(cs.Scope, name))
+		if si.Team, err = p.team(cs.Team); err != nil {
+			p.problem(where, err)
+			continue
+		}
+		if si.Team != nil && (si.HostID != nil || si.JobID != nil) {
+			p.problem(where, errors.New("team is for a silence on a tag or on everything (a host or job has its own)"))
+			continue
+		}
+		key := silenceKey(si, now, silenceTarget(cs.Scope, name)) + "|team " + strings.ToLower(strings.TrimSpace(cs.Team))
 		if keys[key] {
 			p.problem(where, errors.New("the same silence is listed twice"))
 			continue
@@ -949,7 +1326,7 @@ func (s *Server) planSilences(ctx context.Context, st *configState, list []confi
 		}
 		target := silenceTarget(d.Scope, name)
 		switch {
-		case keys[silenceKey(si, now, target)]:
+		case keys[silenceKey(si, now, target)+"|team "+strings.ToLower(st.teamName(si.Team))]:
 			kept++
 		case prune:
 			p.deletes = append(p.deletes, deletion{"silences", si.ID})
@@ -1151,6 +1528,11 @@ func (s *Server) planPages(ctx context.Context, st *configState, list []configSt
 			p.problem(where, errors.New("several status pages of the server have this title: rename them first"))
 			continue
 		}
+		team, err := p.team(cp.Team)
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
 		b := statusPageBody{Title: cp.Title}
 		failed := false
 		for n, it := range cp.Items {
@@ -1175,6 +1557,10 @@ func (s *Server) planPages(ctx context.Context, st *configState, list []configSt
 			old = list[0]
 			*page = *old
 		}
+		page.TeamID = store.DefaultTeamID
+		if team != nil {
+			page.TeamID = *team
+		}
 		if err := s.statusPageFrom(ctx, &b, page); err != nil {
 			var se storeError
 			if errors.As(err, &se) {
@@ -1191,6 +1577,7 @@ func (s *Server) planPages(ctx context.Context, st *configState, list []configSt
 		}
 		var fields []fieldChange
 		diff(&fields, "items", itemsOf(old.Items), itemsOf(page.Items))
+		diff(&fields, "team", st.teamName(&old.TeamID), st.teamName(&page.TeamID))
 		if len(fields) > 0 {
 			p.pages = append(p.pages, page)
 		}
@@ -1216,6 +1603,36 @@ func (s *Server) planPages(ctx context.Context, st *configState, list []configSt
 // apply makes the plan's changes in one transaction.
 func (s *Server) apply(ctx context.Context, p *configPlan) error {
 	return s.Store.ApplyConfig(ctx, func(tx *store.ConfigTx) error {
+		// New teams first: the other objects may name them.
+		created := map[int64]int64{}
+		for i, name := range p.newTeams {
+			id, err := tx.CreateTeam(ctx, name)
+			if err != nil {
+				return err
+			}
+			created[-int64(i+1)] = id
+		}
+		team := func(id *int64) *int64 {
+			if id != nil && *id < 0 {
+				real := created[*id]
+				return &real
+			}
+			return id
+		}
+		for id, members := range p.teamMembers {
+			if err := tx.SetTeamMembers(ctx, *team(&id), members); err != nil {
+				return err
+			}
+		}
+		for _, c := range p.channels {
+			c.TeamID = team(c.TeamID)
+		}
+		for _, si := range p.silences {
+			si.Team = team(si.Team)
+		}
+		for _, pg := range p.pages {
+			pg.TeamID = *team(&pg.TeamID)
+		}
 		for _, d := range p.deletes {
 			if err := tx.Delete(ctx, d.table, d.id); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
@@ -1277,6 +1694,18 @@ func (s *Server) apply(ctx context.Context, p *configPlan) error {
 		}
 		for _, pg := range p.pages {
 			if err := tx.SaveStatusPage(ctx, pg); err != nil {
+				return err
+			}
+		}
+		for id, o := range p.jobOwners {
+			o.TeamID = team(o.TeamID)
+			if err := tx.SetJobOwner(ctx, id, o); err != nil {
+				return err
+			}
+		}
+		for tag, o := range p.tagOwners {
+			o.TeamID = team(o.TeamID)
+			if err := tx.SetTagOwner(ctx, tag, o); err != nil {
 				return err
 			}
 		}

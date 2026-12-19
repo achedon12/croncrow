@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -28,6 +29,15 @@ type sessionDTO struct {
 	// authentication and this session must set it up before anything
 	// else.
 	TwoFactorSetupRequired bool `json:"two_factor_setup_required"`
+	// Teams: the teams the account sees and its role in each (every team,
+	// as admin, for a server administrator).
+	Teams []sessionTeam `json:"teams"`
+}
+
+type sessionTeam struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
 }
 
 type userDTO struct {
@@ -51,6 +61,9 @@ type userDTO struct {
 	// TwoFactor: the account has a second factor (an authenticator app
 	// or a passkey).
 	TwoFactor bool `json:"two_factor"`
+	// Teams: the account's teams and its role in each (none for a server
+	// administrator, who sees them all).
+	Teams []store.TeamMember `json:"teams"`
 }
 
 // withOIDC adds the single sign-on state to an account.
@@ -61,7 +74,7 @@ func (d userDTO) withOIDC(l store.OIDCLink) userDTO {
 
 func toUser(u *store.User, owner, self int64) userDTO {
 	return userDTO{ID: u.ID, Email: u.Email, Role: u.Role, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
-		HasPassword: u.PasswordHash != "", Owner: u.ID == owner, Self: u.ID == self}
+		HasPassword: u.PasswordHash != "", Owner: u.ID == owner, Self: u.ID == self, Teams: []store.TeamMember{}}
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -85,11 +98,19 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	members, err := s.Store.Memberships(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	self := sessionFrom(r.Context()).user.ID
 	out := make([]userDTO, 0, len(list))
 	for i := range list {
 		d := toUser(&list[i], owner, self).withOIDC(links[list[i].ID])
 		d.TwoFactor = tfa[list[i].ID]
+		if m := members[list[i].ID]; m != nil {
+			d.Teams = m
+		}
 		out = append(out, d)
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -105,8 +126,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Role     string `json:"role"`
 		Password string `json:"password"`
+		// Teams: a member's teams and roles (default: a viewer of the
+		// default team).
+		Teams *[]store.TeamRole `json:"teams"`
 	}
-	if !readJSON(w, r, 4096, &body) {
+	if !readJSON(w, r, 16384, &body) {
 		return
 	}
 	body.Email = strings.TrimSpace(body.Email)
@@ -114,8 +138,12 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a valid email is required")
 		return
 	}
+	body.Role = store.NormalizeRole(body.Role)
 	if !store.ValidRole(body.Role) {
-		writeError(w, http.StatusBadRequest, "role must be admin or viewer")
+		writeError(w, http.StatusBadRequest, "role must be admin or member")
+		return
+	}
+	if !s.validMemberships(w, r, body.Teams) {
 		return
 	}
 	// Without a password, the account can only sign in through single
@@ -148,6 +176,13 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if body.Teams != nil && u.Role == store.RoleMember {
+		if err := s.Store.SetMemberships(r.Context(), u.ID, *body.Teams); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "teams: %s", membershipsText(*body.Teams))
+	}
 	// An account created without a password is for single sign-on: the
 	// first sign-in with this verified email links it.
 	var link store.OIDCLink
@@ -165,7 +200,9 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "single sign-on only")
 	}
 	owner, _ := s.Store.OwnerID(r.Context())
-	writeJSON(w, http.StatusCreated, toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link))
+	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link)
+	d.Teams = s.userTeams(r, u.ID)
+	writeJSON(w, http.StatusCreated, d)
 }
 
 // loadOtherUser reads the {id} account, refusing the caller's own (an
@@ -204,17 +241,23 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		// SSOLink true unlinks the account's identity and lets the next
 		// single sign-on with its verified email link it; false unlinks.
 		SSOLink *bool `json:"sso_link"`
+		// Teams replaces a member's teams and roles.
+		Teams *[]store.TeamRole `json:"teams"`
 	}
-	if !readJSON(w, r, 4096, &body) {
+	if !readJSON(w, r, 16384, &body) {
 		return
 	}
 	u, owner, ok := s.loadOtherUser(w, r)
 	if !ok {
 		return
 	}
+	if !s.validMemberships(w, r, body.Teams) {
+		return
+	}
 	if body.Role != nil {
+		*body.Role = store.NormalizeRole(*body.Role)
 		if !store.ValidRole(*body.Role) {
-			writeError(w, http.StatusBadRequest, "role must be admin or viewer")
+			writeError(w, http.StatusBadRequest, "role must be admin or member")
 			return
 		}
 		if u.ID == owner && *body.Role != store.RoleAdmin {
@@ -250,6 +293,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		u.Role = *body.Role
 		auditDetail(r, "role: %s", u.Role)
 		s.Log.Info("account role changed", "id", u.ID, "role", logsafe.String(u.Role), "by", sessionFrom(r.Context()).user.ID)
+	}
+	if body.Teams != nil {
+		if err := s.Store.SetMemberships(r.Context(), u.ID, *body.Teams); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "teams: %s", membershipsText(*body.Teams))
 	}
 	if body.Password != nil {
 		// A new password signs the account out everywhere.
@@ -288,7 +338,9 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link))
+	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link)
+	d.Teams = s.userTeams(r, u.ID)
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
@@ -311,3 +363,54 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 
 // oidcEnabled reports whether single sign-on is configured.
 func (s *Server) oidcEnabled() bool { return s.oidc != nil }
+
+// validMemberships checks the teams of an account: known teams, each once,
+// with a known role.
+func (s *Server) validMemberships(w http.ResponseWriter, r *http.Request, list *[]store.TeamRole) bool {
+	if list == nil {
+		return true
+	}
+	if len(*list) > store.MaxTeamsPerMember {
+		writeError(w, http.StatusBadRequest, "an account is in at most 100 teams")
+		return false
+	}
+	seen := map[int64]bool{}
+	for _, m := range *list {
+		if !store.ValidTeamRole(m.Role) {
+			writeError(w, http.StatusBadRequest, "a team role must be admin, editor or viewer")
+			return false
+		}
+		if seen[m.TeamID] {
+			writeError(w, http.StatusBadRequest, "a team is listed twice")
+			return false
+		}
+		seen[m.TeamID] = true
+		id := m.TeamID
+		if !s.knownTeam(w, r, &id) {
+			return false
+		}
+	}
+	return true
+}
+
+// userTeams lists an account's memberships ([] on failure: the account
+// was saved).
+func (s *Server) userTeams(r *http.Request, id int64) []store.TeamMember {
+	out := []store.TeamMember{}
+	if m, err := s.Store.Memberships(r.Context()); err == nil && m[id] != nil {
+		out = m[id]
+	}
+	return out
+}
+
+// membershipsText describes memberships for the audit log.
+func membershipsText(list []store.TeamRole) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(list))
+	for _, m := range list {
+		parts = append(parts, fmt.Sprintf("%d (%s)", m.TeamID, m.Role))
+	}
+	return strings.Join(parts, ", ")
+}

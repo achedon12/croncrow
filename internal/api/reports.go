@@ -115,7 +115,11 @@ func (s *Server) buildReport(w http.ResponseWriter, r *http.Request) (*reportDTO
 	}
 	now := time.Now().UTC()
 	from := now.AddDate(0, 0, -days)
-	reports, err := s.Store.JobReports(r.Context(), from)
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return nil, false
+	}
+	reports, err := s.Store.JobReports(r.Context(), from, sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return nil, false

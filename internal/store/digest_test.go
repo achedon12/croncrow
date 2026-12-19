@@ -45,7 +45,7 @@ func TestWeekDigest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	d, err := s.WeekDigest(ctx, from, to)
+	d, err := s.WeekDigest(ctx, from, to, AllTeams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestWeekDigest(t *testing.T) {
 	if len(d.OfflineHosts) != 1 || d.OfflineHosts[0].Times != 2 || d.OfflineHosts[0].Hostname != "web-1" {
 		t.Fatalf("offline = %+v", d.OfflineHosts)
 	}
-	empty, err := s.WeekDigest(ctx, to.AddDate(1, 0, 0), to.AddDate(1, 0, 7))
+	empty, err := s.WeekDigest(ctx, to.AddDate(1, 0, 0), to.AddDate(1, 0, 7), AllTeams())
 	if err != nil || !empty.Quiet() || empty.Runs != 0 || empty.TopFailing == nil {
 		t.Fatalf("empty = %+v %v", empty, err)
 	}

@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/achedon12/croncrow/internal/store"
 )
 
 // At most this many runs in one export (newest first), in pages of 500.
@@ -19,7 +21,7 @@ var unsafeFileChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // runsCSV exports a job's runs (without their output), newest first.
 func (s *Server) runsCSV(w http.ResponseWriter, r *http.Request) {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamViewer)
 	if j == nil {
 		return
 	}

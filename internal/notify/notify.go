@@ -65,6 +65,10 @@ type Message struct {
 	// SkipUsers: accounts whose notification preferences turn this
 	// message down; web push leaves their browsers out.
 	SkipUsers map[int64]bool `json:"-"`
+	// OnlyUsers, when set: the only accounts that may see what the message
+	// is about (the team's members and the server administrators); web
+	// push leaves out every other browser.
+	OnlyUsers map[int64]bool `json:"-"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
 	// ServerURL is the server's public URL, for body templates.

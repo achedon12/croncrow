@@ -98,7 +98,7 @@ func setup(t *testing.T, e Env) *env {
 
 func TestPingsOnceADayWithoutIdentifyingData(t *testing.T) {
 	v := setup(t, Env{})
-	if _, err := v.st.CreateEnrollmentToken(ctx, "t", "tok", "ccen_ab", nil, 0); err != nil {
+	if _, err := v.st.CreateEnrollmentToken(ctx, "t", "tok", "ccen_ab", nil, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	h, err := v.st.RegisterHost(ctx, "tok", protocol.HostInfo{Hostname: "secret-db-host.internal", Timezone: "UTC"}, "key", 60, "127.0.0.1")

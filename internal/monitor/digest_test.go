@@ -118,7 +118,7 @@ func TestWeeklyDigestIsSentOncePerWeek(t *testing.T) {
 
 func TestQuietDigest(t *testing.T) {
 	e := setup(t)
-	msg, err := e.m.Digest(ctx, e.now)
+	msg, err := e.m.Digest(ctx, e.now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -83,7 +83,7 @@ func TestUpgradeFrom040(t *testing.T) {
 	if rules, err := s.EscalationRules(ctx); err != nil || len(rules) != 1 {
 		t.Fatalf("escalation rules = %+v %v", rules, err)
 	}
-	if hits, err := s.SearchOutput(ctx, "locked", 5); err != nil || len(hits) != 1 {
+	if hits, err := s.SearchOutput(ctx, "locked", 5, AllTeams()); err != nil || len(hits) != 1 {
 		t.Fatalf("search = %+v %v", hits, err)
 	}
 }

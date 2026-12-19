@@ -56,12 +56,15 @@ type RunBucket struct {
 	Failed int
 }
 
-// HostRunBuckets counts the host's runs since, by quarter of an hour: at
-// most 96 rows a day, whatever the number of runs.
-func (s *Store) HostRunBuckets(ctx context.Context, hostID int64, since time.Time) ([]RunBucket, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT (started_at / 900) * 900, COUNT(*),
-		SUM(CASE WHEN status IN ('failed', 'missed') THEN 1 ELSE 0 END)
-		FROM runs WHERE host_id = ? AND started_at >= ? GROUP BY started_at / 900`, hostID, since.Unix())
+// HostRunBuckets counts the runs since of the host's jobs of the teams a
+// scope sees, by quarter of an hour: at most 96 rows a day, whatever the
+// number of runs.
+func (s *Store) HostRunBuckets(ctx context.Context, hostID int64, since time.Time, sc Scope) ([]RunBucket, error) {
+	cond, args := sc.where(jobTeam)
+	rows, err := s.DB.QueryContext(ctx, `SELECT (r.started_at / 900) * 900, COUNT(*),
+		SUM(CASE WHEN r.status IN ('failed', 'missed') THEN 1 ELSE 0 END)
+		FROM runs r JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE r.host_id = ? AND r.started_at >= ?`+cond+` GROUP BY r.started_at / 900`, append([]any{hostID, since.Unix()}, args...)...)
 	if err != nil {
 		return nil, err
 	}

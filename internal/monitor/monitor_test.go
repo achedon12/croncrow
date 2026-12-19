@@ -62,7 +62,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	_, _ = s.CreateEnrollmentToken(ctx, "t", "th", "p", nil, 0)
+	_, _ = s.CreateEnrollmentToken(ctx, "t", "th", "p", nil, 0, 0)
 	h, err := s.RegisterHost(ctx, "th", protocol.HostInfo{Hostname: "db-1", Timezone: "UTC"}, "kh", 60, "")
 	if err != nil {
 		t.Fatal(err)

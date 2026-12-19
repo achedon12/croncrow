@@ -298,7 +298,7 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if err != nil {
 		m.log().Error("tags", "err", err)
 	}
-	m.dispatch(ctx, msg, a.HostID, tags)
+	m.dispatchTo(ctx, msg, a.HostID, tags, m.audienceOf(ctx, a))
 }
 
 // describe adds the job and the run an alert is about to its message,
@@ -324,18 +324,37 @@ func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
 }
 
 func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64, tags []string) {
+	m.dispatchTo(ctx, msg, hostID, tags, audience{})
+}
+
+// dispatchTo sends a message to the channels and accounts of its
+// audience: the channels of every team and of the alert's team whose
+// filters take it, the channels its owners want it on, and the personal
+// routes of the accounts that may see it.
+func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *int64, tags []string, aud audience) {
 	channels, err := m.Store.Channels(ctx)
 	if err != nil {
 		m.log().Error("channels", "err", err)
 		return
 	}
 	deliveries := make([]delivery, 0, len(channels))
-	personal := m.personal(ctx, &msg, tags)
+	personal, ownerChannels := m.personalFor(ctx, &msg, tags, aud)
 	for i := range channels {
 		c := channels[i]
-		// The weekly digest is about the whole fleet: a channel that asked
-		// for it gets it, whatever its tags.
-		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
+		if !c.Enabled || !c.Wants(msg.Type) {
+			continue
+		}
+		switch {
+		case msg.Digest != nil:
+			// The weekly digest is about a whole team, or the whole fleet:
+			// a channel that asked for it gets its team's, whatever its
+			// tags.
+			if !sameTeam(c.TeamID, aud.team) {
+				continue
+			}
+		case ownerChannels[c.ID] && c.ForTeam(aud.team):
+			// An owner wants the alerts of the jobs they own there.
+		case !c.ForTeam(aud.team) || !c.Routes(tags):
 			continue
 		}
 		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})

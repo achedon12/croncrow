@@ -97,15 +97,30 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	hosts, err := s.Store.Hosts(ctx)
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag, Scope: sc})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
+	// The hosts of the caller's teams, and those of the jobs they see.
+	all, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	withJobs := map[int64]bool{}
+	for i := range jobs {
+		withJobs[jobs[i].HostID] = true
+	}
+	hosts := all[:0]
+	for _, h := range all {
+		if sc.Allows(h.TeamID) || withJobs[h.ID] {
+			hosts = append(hosts, h)
+		}
 	}
 	from := time.Now().UTC().Truncate(time.Minute)
 	to := from.Add(time.Duration(hours) * time.Hour)

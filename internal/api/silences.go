@@ -49,11 +49,14 @@ type silenceDTO struct {
 	// The window open now, or the next one.
 	WindowStart *time.Time `json:"window_start"`
 	WindowEnd   *time.Time `json:"window_end"`
+	// TeamID: the silence's team (that of its job or host, or the one a
+	// tag or everything silence is limited to); nil: every team.
+	TeamID *int64 `json:"team_id"`
 }
 
 func toSilence(si *store.Silence, now time.Time) silenceDTO {
 	d := silenceDTO{ID: si.ID, Scope: silenceScopeAll, HostID: si.HostID, JobID: si.JobID, Reason: si.Reason, StartsAt: si.StartsAt,
-		EndsAt: si.EndsAt, CreatedAt: si.CreatedAt, Active: si.ActiveAt(now), Hostname: si.Hostname}
+		EndsAt: si.EndsAt, CreatedAt: si.CreatedAt, Active: si.ActiveAt(now), Hostname: si.Hostname, TeamID: si.TeamID}
 	switch {
 	case si.Tag != "":
 		d.Scope, d.Tag = silenceScopeTag, si.Tag
@@ -84,7 +87,11 @@ func toSilence(si *store.Silence, now time.Time) silenceDTO {
 }
 
 func (s *Server) listSilences(w http.ResponseWriter, r *http.Request) {
-	list, err := s.Store.Silences(r.Context())
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.Store.SilencesIn(r.Context(), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -107,6 +114,8 @@ type silenceBody struct {
 	EndsAt          *time.Time `json:"ends_at"`
 	DurationMinutes *int       `json:"duration_minutes"`
 	Weekly          *weeklyDTO `json:"weekly"`
+	// TeamID limits a silence on a tag or on everything to one team.
+	TeamID *int64 `json:"team_id"`
 }
 
 // parseHHMM reads "HH:MM" as minutes after midnight.
@@ -232,6 +241,9 @@ func (s *Server) createSilence(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.allowSilence(w, r, si, b.TeamID) {
+		return
+	}
 	if n, err := s.Store.CountSilences(r.Context()); err != nil {
 		s.internalError(w, r, err)
 		return
@@ -267,6 +279,24 @@ func (s *Server) deleteSilence(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	list, err := s.Store.Silences(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	var si *store.Silence
+	for i := range list {
+		if list[i].ID == id {
+			si = &list[i]
+		}
+	}
+	if si == nil {
+		writeError(w, http.StatusNotFound, "silence not found")
+		return
+	}
+	if !s.silenceTeamAllows(w, r, si.TeamID, si.HostID != nil || si.JobID != nil) {
+		return
+	}
 	if err := s.Store.DeleteSilence(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "silence not found")
@@ -287,4 +317,62 @@ func silenceName(d silenceDTO) string {
 		return d.Hostname
 	}
 	return d.Tag
+}
+
+// allowSilence checks the caller may create a silence: editor of the team
+// of its job or host, or of the team a tag or everything silence is
+// limited to (team). A silence of every team is for server administrators.
+// Something of a team the caller does not see is unknown, as when it does
+// not exist.
+func (s *Server) allowSilence(w http.ResponseWriter, r *http.Request, si *store.Silence, team *int64) bool {
+	if si.HostID != nil || si.JobID != nil {
+		t, err := s.Store.TeamOf(r.Context(), si.HostID, si.JobID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return false
+		}
+		c, err := s.callerOf(r)
+		if err != nil {
+			s.internalError(w, r, err)
+			return false
+		}
+		if t == nil || !c.sees(*t) {
+			what := "unknown host"
+			if si.JobID != nil {
+				what = "unknown job"
+			}
+			writeError(w, http.StatusBadRequest, what)
+			return false
+		}
+		return s.silenceTeamAllows(w, r, t, true)
+	}
+	if team != nil {
+		if !s.allow(w, r, *team, store.TeamEditor, "team") {
+			return false
+		}
+		si.Team = team
+	}
+	return s.silenceTeamAllows(w, r, team, false)
+}
+
+// silenceTeamAllows checks the caller is an editor of a silence's team,
+// or a server administrator for a silence of every team.
+func (s *Server) silenceTeamAllows(w http.ResponseWriter, r *http.Request, team *int64, ofObject bool) bool {
+	if team == nil {
+		if ofObject {
+			writeError(w, http.StatusNotFound, "silence not found")
+			return false
+		}
+		c, err := s.callerOf(r)
+		if err != nil {
+			s.internalError(w, r, err)
+			return false
+		}
+		if !c.admin || c.team != nil {
+			writeError(w, http.StatusForbidden, "only server administrators silence every team: give team_id")
+			return false
+		}
+		return true
+	}
+	return s.allow(w, r, *team, store.TeamEditor, "silence")
 }

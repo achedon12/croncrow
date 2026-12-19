@@ -49,7 +49,7 @@ func TestTokenScopeRoutes(t *testing.T) {
 		for _, rt := range s.routes() {
 			if rt.pattern == pattern {
 				found = true
-				if rt.access != accessAdmin && !(pattern == "GET /api/runs/{id}" && rt.access == accessUser) {
+				if rt.access != accessAdmin && rt.access != accessTeam && !(pattern == "GET /api/runs/{id}" && rt.access == accessUser) {
 					t.Errorf("%s: access %d", pattern, rt.access)
 				}
 			}

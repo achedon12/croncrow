@@ -73,6 +73,9 @@ type checkBody struct {
 	Schedule      *string         `json:"schedule"`
 	Timezone      *string         `json:"timezone"`
 	GraceMinutes  *int            `json:"grace_minutes"`
+	// TeamID: the team of a new check (optional when the caller edits
+	// only one team).
+	TeamID *int64 `json:"team_id"`
 }
 
 // apply validates the body over c (the current definition when editing).
@@ -137,7 +140,11 @@ func (b *checkBody) apply(c *store.PushCheck) error {
 }
 
 func (s *Server) listChecks(w http.ResponseWriter, r *http.Request) {
-	jobs, err := s.Store.Jobs(r.Context(), store.JobFilter{Type: store.JobPush})
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	jobs, err := s.Store.Jobs(r.Context(), store.JobFilter{Type: store.JobPush, Scope: sc})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -162,6 +169,11 @@ func (s *Server) createCheck(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	team, ok := s.newTeamID(w, r, b.TeamID, store.TeamEditor)
+	if !ok {
+		return
+	}
+	c.TeamID = team
 	_, total, err := s.Store.JobsPage(r.Context(), store.JobFilter{Type: store.JobPush, Limit: 1})
 	if err != nil {
 		s.internalError(w, r, err)
@@ -181,7 +193,7 @@ func (s *Server) createCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) loadCheck(w http.ResponseWriter, r *http.Request) *store.Job {
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamEditor)
 	if j != nil && !j.IsPush() {
 		writeError(w, http.StatusNotFound, "push check not found")
 		return nil
