@@ -135,9 +135,10 @@ export function teamHandlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
     ),
     http.patch(
       '/api/teams/:id',
-      adminOnly(async ({ params, request }) => {
+      authed(async ({ params, request }) => {
         const team = teamOf(params)
-        if (!team) return error(404, 'not found')
+        if (!team || roleIn(db, team.id) === '') return error(404, 'not found')
+        if (!allowed(db, team.id, 'admin')) return error(403, 'only the admins of the team rename it')
         const name = validName(((await request.json()) as { name?: unknown }).name)
         if (!name) return error(400, 'a team name has 1 to 60 characters')
         if (db.state.teams.some((t) => t.id !== team.id && t.name.toLowerCase() === name.toLowerCase())) return error(409, 'a team with this name already exists')

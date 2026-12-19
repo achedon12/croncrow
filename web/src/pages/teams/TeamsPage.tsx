@@ -352,12 +352,12 @@ export function TeamsPage() {
                     </span>
                   </button>
                   <Badge tone={team.my_role === 'admin' ? 'accent' : 'neutral'}>{t(`teams.role.${team.my_role}`)}</Badge>
-                  {isAdmin ? (
+                  {isAdmin || team.my_role === 'admin' ? (
                     <div className="flex items-center" role="group" aria-label={t('teams.actions', { name: team.name })}>
                       <IconButton label={t('teams.renameNamed', { name: team.name })} size="sm" onClick={() => setEditing({ team, key: Date.now() })}>
                         <Pencil className="size-4" aria-hidden="true" />
                       </IconButton>
-                      {team.id !== 1 ? (
+                      {isAdmin && team.id !== 1 ? (
                         <IconButton
                           label={t('teams.deleteNamed', { name: team.name })}
                           size="sm"
