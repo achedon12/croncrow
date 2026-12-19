@@ -5,9 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -67,7 +65,8 @@ type DuplicateGroup struct {
 	Timezone string         `json:"timezone"`
 	Hosts    int            `json:"hosts"`
 	Jobs     []DuplicateJob `json:"jobs"`
-	// Intended is set when every job of the group was marked as intended.
+	// Intended is set when every job of the group listed was marked as
+	// intended; its note and author are those of the latest of their marks.
 	Intended *DuplicateIntent `json:"intended"`
 }
 
@@ -191,12 +190,8 @@ func (s *Store) DuplicateGroups(ctx context.Context, sc Scope, withIntended bool
 			continue
 		}
 		g.Hosts = len(hosts)
-		if in, ok := intents[fp]; ok && in.covers(g.Jobs) {
-			intent := in.DuplicateIntent
-			g.Intended = &intent
-			if !withIntended {
-				continue
-			}
+		if g.Intended = intentOf(intents[fp], g.Jobs); g.Intended != nil && !withIntended {
+			continue
 		}
 		out = append(out, *g)
 	}
@@ -223,122 +218,89 @@ func (s *Store) DuplicateGroup(ctx context.Context, sc Scope, fingerprint string
 	return nil, ErrNotFound
 }
 
-type duplicateIntent struct {
-	DuplicateIntent
-	jobs map[int64]bool
-}
-
-// covers reports whether every job was marked as intended: a job that
-// joined the group since (a new host, a new line) shows it again.
-func (in duplicateIntent) covers(jobs []DuplicateJob) bool {
-	for _, j := range jobs {
-		if !in.jobs[j.ID] {
-			return false
-		}
-	}
-	return true
-}
-
-func (s *Store) duplicateIntents(ctx context.Context) (map[string]duplicateIntent, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT fingerprint, job_ids, note, actor, created_at FROM duplicate_intents`)
+// duplicateIntents returns the marks of a fingerprint's jobs, by job.
+func (s *Store) duplicateIntents(ctx context.Context) (map[string]map[int64]DuplicateIntent, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT fingerprint, job_id, note, actor, created_at FROM duplicate_intents`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]duplicateIntent{}
+	out := map[string]map[int64]DuplicateIntent{}
 	for rows.Next() {
-		var fp, ids string
-		var in duplicateIntent
-		var at int64
-		if err := rows.Scan(&fp, &ids, &in.Note, &in.Actor, &at); err != nil {
+		var fp string
+		var job, at int64
+		var in DuplicateIntent
+		if err := rows.Scan(&fp, &job, &in.Note, &in.Actor, &at); err != nil {
 			return nil, err
 		}
 		in.At = time.Unix(at, 0).UTC()
-		in.jobs = parseIDSet(ids)
-		out[fp] = in
+		if out[fp] == nil {
+			out[fp] = map[int64]DuplicateIntent{}
+		}
+		out[fp][job] = in
 	}
 	return out, rows.Err()
 }
 
-func parseIDSet(s string) map[int64]bool {
-	out := map[int64]bool{}
-	for _, part := range strings.Split(s, ",") {
-		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
-			out[id] = true
+// intentOf is a group's mark as the listed jobs show it: set when every
+// one of them was marked (a job that joined the group since shows it
+// again), with the note, author and time of the latest of their marks.
+// Marks of jobs not listed, those of teams the caller does not see, are
+// never looked at.
+func intentOf(marks map[int64]DuplicateIntent, jobs []DuplicateJob) *DuplicateIntent {
+	var latest *DuplicateIntent
+	for _, j := range jobs {
+		in, ok := marks[j.ID]
+		if !ok {
+			return nil
+		}
+		if latest == nil || in.At.After(latest.At) {
+			in := in
+			latest = &in
 		}
 	}
-	return out
+	return latest
 }
 
-func formatIDSet(set map[int64]bool) string {
-	ids := make([]int64, 0, len(set))
-	for id := range set {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(a, b int) bool { return ids[a] < ids[b] })
-	parts := make([]string, len(ids))
-	for i, id := range ids {
-		parts[i] = strconv.FormatInt(id, 10)
-	}
-	return strings.Join(parts, ",")
-}
-
-// MarkDuplicateIntended marks the jobs of a group as intended, adding them
-// to those marked before (by people who see other jobs of it), with the
-// note and who did it.
+// MarkDuplicateIntended marks jobs of a group as intended, with the note
+// and who did it: one row per job, so a mark only ever covers the jobs
+// given (those the caller sees and may change) and leaves the marks of
+// the group's other jobs as they are.
 func (s *Store) MarkDuplicateIntended(ctx context.Context, fingerprint string, jobs []DuplicateJob, note, actor string, now time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	set := map[int64]bool{}
-	var ids string
-	err = tx.QueryRowContext(ctx, `SELECT job_ids FROM duplicate_intents WHERE fingerprint = ?`, fingerprint).Scan(&ids)
-	switch {
-	case err == nil:
-		set = parseIDSet(ids)
-	case !errors.Is(err, sql.ErrNoRows):
-		return err
-	}
 	for _, j := range jobs {
-		set[j.ID] = true
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO duplicate_intents (fingerprint, job_ids, note, actor, created_at) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (fingerprint) DO UPDATE SET job_ids = excluded.job_ids, note = excluded.note, actor = excluded.actor,
-			created_at = excluded.created_at`,
-		fingerprint, formatIDSet(set), cut(note, MaxDuplicateNote), cut(actor, 320), unix(now)); err != nil {
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO duplicate_intents (fingerprint, job_id, note, actor, created_at) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT (fingerprint, job_id) DO UPDATE SET note = excluded.note, actor = excluded.actor, created_at = excluded.created_at`,
+			fingerprint, j.ID, cut(note, 4*MaxDuplicateNote), cut(actor, 320), unix(now)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-// UnmarkDuplicateIntended takes jobs out of a group's intended ones (those
-// the caller sees); the mark goes when none is left.
+// UnmarkDuplicateIntended takes the marks of jobs of a group away (those
+// the caller sees and may change); ErrNotFound when none was marked.
 func (s *Store) UnmarkDuplicateIntended(ctx context.Context, fingerprint string, jobs []DuplicateJob) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var ids string
-	if err := tx.QueryRowContext(ctx, `SELECT job_ids FROM duplicate_intents WHERE fingerprint = ?`, fingerprint).Scan(&ids); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	}
-	set := parseIDSet(ids)
+	var removed int64
 	for _, j := range jobs {
-		delete(set, j.ID)
+		res, err := tx.ExecContext(ctx, `DELETE FROM duplicate_intents WHERE fingerprint = ? AND job_id = ?`, fingerprint, j.ID)
+		if err != nil {
+			return err
+		}
+		n, _ := res.RowsAffected()
+		removed += n
 	}
-	if len(set) == 0 {
-		_, err = tx.ExecContext(ctx, `DELETE FROM duplicate_intents WHERE fingerprint = ?`, fingerprint)
-	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE duplicate_intents SET job_ids = ? WHERE fingerprint = ?`, formatIDSet(set), fingerprint)
-	}
-	if err != nil {
-		return err
+	if removed == 0 {
+		return ErrNotFound
 	}
 	return tx.Commit()
 }

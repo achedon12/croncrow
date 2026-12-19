@@ -52,9 +52,15 @@ note (up to 500 characters) saying why, and the group leaves the list. The
 switch at the top shows these groups again, with who marked them, when and
 their note; **Show again** puts one back in the list.
 
-A group is marked with the jobs it had then. When a job joins it later (a new
-host gets the same line, a line is edited back), the group shows again: what
-was intended for two hosts may not be for three.
+A mark is kept on each job of the group, as it is then. When a job joins it
+later (a new host gets the same line, a line is edited back), the group shows
+again: what was intended for two hosts may not be for three.
+
+With teams, a group can have jobs of several teams. Each team marks the jobs
+it sees, and only those: a team's mark never changes nor removes another
+team's, and its note and author are only shown to those who see its jobs.
+A group is intended for you when every job of it you see is marked; when
+they carry different notes, the latest one is shown.
 
 Marking needs the **editor** role (or more) in the team of every job of the
 group, as for the jobs' other settings. Marks and their removals are in the

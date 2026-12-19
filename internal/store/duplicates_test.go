@@ -164,3 +164,70 @@ func TestValidFingerprint(t *testing.T) {
 		}
 	}
 }
+
+// TestDuplicateIntentsPerJob: marks are per job, so a scope only ever
+// sees the marks of its own jobs, and a mark never overwrites another
+// scope's.
+func TestDuplicateIntentsPerJob(t *testing.T) {
+	s := newStore(t)
+	a1 := dupHost(t, s, "a1", "UTC", dupJob("0 3 * * *", "backup"))
+	dupHost(t, s, "a2", "UTC", dupJob("0 3 * * *", "backup"))
+	b1 := dupHost(t, s, "b1", "UTC", dupJob("0 3 * * *", "backup"))
+	b2 := dupHost(t, s, "b2", "UTC", dupJob("0 3 * * *", "backup"))
+	team, err := s.CreateTeam(ctx, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []int64{b1, b2} {
+		if err := s.SetHostTeam(ctx, h, team.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, b := OnlyTeams(DefaultTeamID), OnlyTeams(team.ID)
+	ga, err := s.DuplicateGroups(ctx, a, true)
+	if err != nil || len(ga) != 1 || len(ga[0].Jobs) != 2 {
+		t.Fatalf("a = %+v %v", ga, err)
+	}
+	gb, _ := s.DuplicateGroups(ctx, b, true)
+	if len(gb) != 1 || gb[0].Fingerprint != ga[0].Fingerprint {
+		t.Fatalf("b = %+v", gb)
+	}
+	fp := ga[0].Fingerprint
+	t1, t2 := time.Unix(1_800_000_000, 0).UTC(), time.Unix(1_800_000_100, 0).UTC()
+	if err := s.MarkDuplicateIntended(ctx, fp, ga[0].Jobs, "a note", "a@example.com", t1); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.DuplicateGroup(ctx, b, fp); g == nil || g.Intended != nil {
+		t.Fatalf("b sees a's mark: %+v", g)
+	}
+	if err := s.MarkDuplicateIntended(ctx, fp, gb[0].Jobs, "b note", "b@example.com", t2); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.DuplicateGroup(ctx, a, fp); g == nil || g.Intended == nil || g.Intended.Note != "a note" || g.Intended.Actor != "a@example.com" {
+		t.Fatalf("a after b = %+v", g)
+	}
+	if g, _ := s.DuplicateGroup(ctx, b, fp); g == nil || g.Intended == nil || g.Intended.Note != "b note" {
+		t.Fatalf("b = %+v", g)
+	}
+	// Everyone's view: every job marked, the latest mark shown.
+	if g, _ := s.DuplicateGroup(ctx, AllTeams(), fp); g == nil || g.Intended == nil || g.Intended.Note != "b note" {
+		t.Fatalf("all = %+v", g)
+	}
+	if err := s.UnmarkDuplicateIntended(ctx, fp, gb[0].Jobs); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.DuplicateGroup(ctx, a, fp); g == nil || g.Intended == nil || g.Intended.Note != "a note" {
+		t.Fatalf("a after b unmarks = %+v", g)
+	}
+	if g, _ := s.DuplicateGroup(ctx, AllTeams(), fp); g == nil || g.Intended != nil {
+		t.Fatalf("all after b unmarks = %+v", g)
+	}
+	// Marks go with their job.
+	if err := s.DeleteHost(ctx, a1); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM duplicate_intents`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("intents = %d %v", n, err)
+	}
+}

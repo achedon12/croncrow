@@ -24,7 +24,13 @@ describe('duplicates across hosts', () => {
     await user.type(within(dialog).getByLabelText(/Why/), 'Both nodes until the cut-over')
     await user.click(within(dialog).getByRole('button', { name: 'Mark as intended' }))
     expect(await screen.findByText('No duplicates')).toBeInTheDocument()
-    expect(Object.values(db.state.duplicateIntents ?? {})).toEqual([expect.objectContaining({ note: 'Both nodes until the cut-over', jobs: [1, 40] })])
+    const marks = Object.values(db.state.duplicateIntents ?? {})
+    expect(marks).toHaveLength(1)
+    expect(Object.keys(marks[0]!)).toEqual(['1', '40'])
+    expect(Object.values(marks[0]!)).toEqual([
+      expect.objectContaining({ note: 'Both nodes until the cut-over' }),
+      expect.objectContaining({ note: 'Both nodes until the cut-over' }),
+    ])
 
     await user.click(screen.getByRole('switch', { name: 'Show the groups marked as intended' }))
     const intended = await screen.findByRole('article', { name: ARTISAN })

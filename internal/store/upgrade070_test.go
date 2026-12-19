@@ -216,4 +216,8 @@ func TestUpgradeFrom070Duplicates(t *testing.T) {
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM duplicate_intents`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("intents = %d %v", n, err)
 	}
+	// Marks are kept per job, and go with it.
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('duplicate_intents') WHERE name = 'job_id' AND pk > 0`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("job_id in the key: %d %v", n, err)
+	}
 }

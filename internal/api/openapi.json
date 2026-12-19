@@ -10267,7 +10267,7 @@
           "Jobs"
         ],
         "summary": "Mark a duplicate as intended",
-        "description": "Marks the jobs of a group the caller sees as intended, with an optional note: the group leaves the list until a job joins it (another host, another line). The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Marks the jobs of a group the caller sees as intended, with an optional note, leaving the marks of other teams' jobs as they are: the group leaves the list until a job joins it (another host, another line). The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "markDuplicateIntended",
         "x-croncrow-access": "team",
         "parameters": [
@@ -17464,7 +17464,7 @@
       },
       "DuplicateIntent": {
         "type": "object",
-        "description": "Who marked a group as intended, when and why.",
+        "description": "Who marked a group as intended, when and why: the latest mark of the jobs of the group the caller sees (marks are kept per job, never shown for a job the caller does not see).",
         "properties": {
           "note": {
             "type": "string"

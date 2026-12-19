@@ -8,10 +8,8 @@ import type { MockDb } from './db'
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
 
-/** A group marked as intended: the jobs it had then. */
-export interface MockDuplicateIntent extends DuplicateIntent {
-  jobs: number[]
-}
+/** The marks of a group, per job: each team marks its own jobs. */
+export type MockDuplicateIntent = Record<number, DuplicateIntent>
 
 const COMPARED: JobType[] = ['cron', 'anacron', 'run-parts', 'timer']
 const MACROS: Record<string, string> = {
@@ -70,7 +68,10 @@ export function v08DuplicateHandlers(db: MockDb, authed: Wrap) {
     for (const { group, jobs } of byKey.values()) {
       const hosts = new Set(jobs.map((j) => j.host_id))
       if (hosts.size < 2) continue
-      const intent = intents()[group.fingerprint]
+      const marks = intents()[group.fingerprint] ?? {}
+      const latest = jobs.every((j) => marks[j.id])
+        ? jobs.map((j) => marks[j.id]!).reduce((a, b) => (b.at > a.at ? b : a))
+        : null
       out.push({
         ...group,
         hosts: hosts.size,
@@ -86,7 +87,7 @@ export function v08DuplicateHandlers(db: MockDb, authed: Wrap) {
           last_run_at: j.last_run?.started_at ?? null,
           team_id: j.team_id ?? 1,
         })),
-        intended: intent && jobs.every((j) => intent.jobs.includes(j.id)) ? { note: intent.note, actor: intent.actor, at: intent.at } : null,
+        intended: latest,
       })
     }
     return out.sort((a, b) => b.hosts - a.hosts || a.command.localeCompare(b.command))
@@ -114,11 +115,11 @@ export function v08DuplicateHandlers(db: MockDb, authed: Wrap) {
         const body = (await request.json().catch(() => ({}))) as { note?: string }
         const note = (body.note ?? '').trim()
         if ([...note].length > 500) return error(400, 'note must be at most 500 characters')
-        const before = intents()[group.fingerprint]?.jobs ?? []
-        const intent: MockDuplicateIntent = { note, actor: actor(), at: db.now().toISOString(), jobs: [...new Set([...before, ...group.jobs.map((j) => j.id)])] }
-        intents()[group.fingerprint] = intent
+        const intent: DuplicateIntent = { note, actor: actor(), at: db.now().toISOString() }
+        const marks = (intents()[group.fingerprint] ??= {})
+        for (const j of group.jobs) marks[j.id] = intent
         db.save()
-        return HttpResponse.json({ note: intent.note, actor: intent.actor, at: intent.at })
+        return HttpResponse.json(intent)
       }),
     ),
     http.delete(
@@ -126,8 +127,12 @@ export function v08DuplicateHandlers(db: MockDb, authed: Wrap) {
       authed(({ params }) => {
         const group = find(params.fingerprint)
         if (!group) return error(404, 'duplicate not found')
-        if (!intents()[group.fingerprint]) return error(404, 'this duplicate is not marked as intended')
-        db.state.duplicateIntents = Object.fromEntries(Object.entries(intents()).filter(([fp]) => fp !== group.fingerprint))
+        const marks = intents()[group.fingerprint] ?? {}
+        if (!group.jobs.some((j) => marks[j.id])) return error(404, 'this duplicate is not marked as intended')
+        const left = Object.entries(marks).filter(([id]) => !group.jobs.some((j) => j.id === Number(id)))
+        const all = intents()
+        if (left.length) all[group.fingerprint] = Object.fromEntries(left)
+        else db.state.duplicateIntents = Object.fromEntries(Object.entries(all).filter(([fp]) => fp !== group.fingerprint))
         db.save()
         return new HttpResponse(null, { status: 204 })
       }),

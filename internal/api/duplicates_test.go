@@ -118,3 +118,89 @@ func TestDuplicates(t *testing.T) {
 	expect(t, e.do("POST", path, map[string]any{}), 200)
 	expect(t, both.do("DELETE", path, nil), 403)
 }
+
+// TestDuplicateIntentsStayInTheirTeam: a group with jobs of two teams,
+// each on two hosts. Each team marks its own part: neither sees the
+// other's note or author, nor changes or removes the other's mark.
+func TestDuplicateIntentsStayInTheirTeam(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	e.dupAgent("web-1")
+	e.dupAgent("web-2")
+	data1 := e.dupAgent("data-1")
+	data2 := e.dupAgent("data-2")
+	r := e.do("POST", "/api/teams", map[string]string{"name": "Data"})
+	expect(t, r, 201)
+	var team teamDTO
+	r.json(t, &team)
+	for _, h := range []int64{data1, data2} {
+		if err := e.server.Store.SetHostTeam(t.Context(), h, team.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for email, teams := range map[string][]map[string]any{
+		"alice@example.com": {{"team_id": store.DefaultTeamID, "role": store.TeamEditor}},
+		"bob@example.com":   {{"team_id": team.ID, "role": store.TeamEditor}},
+		"carol@example.com": {{"team_id": store.DefaultTeamID, "role": store.TeamViewer}},
+	} {
+		expect(t, e.do("POST", "/api/users", map[string]any{"email": email, "role": "member", "password": "long enough pw", "teams": teams}), 201)
+	}
+	alice := e.as("alice@example.com", "long enough pw")
+	bob := e.as("bob@example.com", "long enough pw")
+	carol := e.as("carol@example.com", "long enough pw")
+
+	all := e.duplicates("")
+	if len(all.Items) != 1 || len(all.Items[0].Jobs) != 4 {
+		t.Fatalf("admin = %+v", all)
+	}
+	path := "/api/duplicates/" + all.Items[0].Fingerprint + "/intended"
+
+	// A viewer cannot mark.
+	expect(t, carol.do("POST", path, map[string]any{"note": "nope"}), 403)
+
+	expect(t, alice.do("POST", path, map[string]any{"note": "alpha note"}), 200)
+	if list := alice.duplicates("?include_intended=1"); len(list.Items) != 1 || list.Items[0].Intended == nil ||
+		list.Items[0].Intended.Note != "alpha note" || list.Items[0].Intended.Actor != "alice@example.com" {
+		t.Fatalf("alice = %+v", list)
+	}
+	// Bob's part is not marked, and nothing of Alice's mark shows to him.
+	r = bob.do("GET", "/api/duplicates?include_intended=1", nil)
+	expect(t, r, 200)
+	if strings.Contains(string(r.body), "alpha note") || strings.Contains(string(r.body), "alice@") {
+		t.Fatalf("bob sees alice's mark: %s", r.body)
+	}
+	var list duplicatesDTO
+	r.json(t, &list)
+	if len(list.Items) != 1 || list.Items[0].Intended != nil || len(list.Items[0].Jobs) != 2 {
+		t.Fatalf("bob = %+v", list)
+	}
+	// The admin sees the group as not intended yet: data's jobs are not marked.
+	if list := e.duplicates(""); len(list.Items) != 1 || list.Items[0].Intended != nil {
+		t.Fatalf("admin after alice = %+v", list)
+	}
+
+	// Bob's mark does not replace Alice's.
+	expect(t, bob.do("POST", path, map[string]any{"note": "beta note"}), 200)
+	if list := alice.duplicates("?include_intended=1"); len(list.Items) != 1 || list.Items[0].Intended == nil ||
+		list.Items[0].Intended.Note != "alpha note" || list.Items[0].Intended.Actor != "alice@example.com" {
+		t.Fatalf("alice after bob = %+v", list)
+	}
+	r = bob.do("GET", "/api/duplicates?include_intended=1", nil)
+	if strings.Contains(string(r.body), "alpha note") || !strings.Contains(string(r.body), "beta note") {
+		t.Fatalf("bob after marking: %s", r.body)
+	}
+	if list := e.duplicates(""); len(list.Items) != 0 || list.Intended != 1 {
+		t.Fatalf("admin after both = %+v", list)
+	}
+
+	// Bob unmarking takes only his part away.
+	expect(t, bob.do("DELETE", path, nil), 204)
+	if list := alice.duplicates(""); len(list.Items) != 0 || list.Intended != 1 {
+		t.Fatalf("alice after bob unmarks = %+v", list)
+	}
+	if list := bob.duplicates(""); len(list.Items) != 1 || list.Items[0].Intended != nil {
+		t.Fatalf("bob after unmarking = %+v", list)
+	}
+	expect(t, bob.do("DELETE", path, nil), 404)
+	expect(t, carol.do("DELETE", path, nil), 403)
+}
