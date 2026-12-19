@@ -18,7 +18,7 @@ The chart is not published in a chart repository yet: install it from a copy
 of the repository, at the tag of the version you want.
 
 ```bash
-git clone --depth 1 --branch v0.7.0 https://github.com/achedon12/croncrow.git
+git clone --depth 1 --branch v0.8.0 https://github.com/achedon12/croncrow.git
 helm install croncrow ./croncrow/deploy/helm/croncrow \
   --namespace croncrow --create-namespace \
   --set config.publicUrl=https://croncrow.example.com
