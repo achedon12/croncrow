@@ -21,7 +21,7 @@ import { StatsNotice } from '../components/overview/StatsNotice'
 import { TagFilter } from '../components/tags/TagFilter'
 
 function Row({ children }: { children: ReactNode }) {
-  return <li className="relative flex items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-2/60 sm:px-5">{children}</li>
+  return <li className="relative flex items-center gap-3 px-4 py-3 transition-colors duration-150 hover:bg-surface-2/60 has-[[data-shortcut-item]:focus-visible]:bg-surface-2/60 sm:px-5">{children}</li>
 }
 
 /** Host and job type on one line; the type gives way first on narrow screens. */
@@ -76,6 +76,7 @@ function RecentFailures({ data, runsByJob }: { data: Overview; runsByJob: Map<nu
               <div className="min-w-0 flex-1">
                 <Link
                   to={`/jobs/${run.job.id}?run=${run.id}`}
+                  data-shortcut-item=""
                   className="block truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline"
                   translate="no"
                 >
@@ -120,7 +121,8 @@ function MissedRuns({ data }: { data: Overview }) {
             <Row key={job.id}>
               <Hourglass className="size-4 shrink-0 text-warning" aria-label={t('run.missed')} />
               <div className="min-w-0 flex-1">
-                <Link to={`/jobs/${job.id}`} className="block truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline" translate="no">
+                <Link to={`/jobs/${job.id}`} data-shortcut-item=""
+                  className="block truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline" translate="no">
                   {job.label}
                 </Link>
                 <JobMeta hostname={job.hostname} type={job.type} />
@@ -153,7 +155,8 @@ function OfflineHosts({ data }: { data: Overview }) {
             <Row key={host.id}>
               <ServerOff className="size-4 shrink-0 text-danger" aria-label={t('host.offline')} />
               <div className="min-w-0 flex-1">
-                <Link to={`/hosts/${host.id}`} className="block truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline" translate="no">
+                <Link to={`/hosts/${host.id}`} data-shortcut-item=""
+                  className="block truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline" translate="no">
                   {host.hostname}
                 </Link>
                 <p className="mt-0.5 text-xs text-fg-3">

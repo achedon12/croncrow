@@ -45,6 +45,7 @@ export function SearchField({ value, onChange, label, placeholder, className, de
       <input
         id={id}
         type="search"
+        data-shortcut-search=""
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {

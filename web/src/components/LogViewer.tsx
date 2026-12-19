@@ -131,6 +131,7 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output' 
           <input
             id={searchId}
             type="search"
+            data-shortcut-search=""
             value={query}
             onChange={(event) => {
               setQuery(event.target.value)

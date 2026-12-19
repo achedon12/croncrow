@@ -1497,6 +1497,27 @@ export const en = {
   'ssh.publicKeyHelp': 'Add this line to ~/.ssh/authorized_keys of the account, ideally with restrict and from= in front (see the documentation). The private key never leaves the server.',
   'ssh.noEdits': 'Never over SSH',
   'ssh.deleteBody': 'Croncrow forgets this host, its jobs, their whole run history and its key. Nothing changes on the host: remove the key from authorized_keys there too.',
+
+  'palette.help': 'Help',
+  'shortcuts.title': 'Keyboard shortcuts',
+  'shortcuts.lead': 'Move around Croncrow without the mouse. Shortcuts are off while you type in a field.',
+  'shortcuts.keywords': 'keyboard keys hotkeys help',
+  'shortcuts.navigation': 'Go to a page',
+  'shortcuts.lists': 'Lists',
+  'shortcuts.general': 'Everywhere',
+  'shortcuts.goOverview': 'Overview',
+  'shortcuts.goJobs': 'Jobs',
+  'shortcuts.goHosts': 'Hosts',
+  'shortcuts.next': 'Next item',
+  'shortcuts.previous': 'Previous item',
+  'shortcuts.open': 'Open the selected item',
+  'shortcuts.search': 'Search the page, or open the command palette',
+  'shortcuts.palette': 'Command palette',
+  'shortcuts.help': 'Show these shortcuts',
+  'shortcuts.close': 'Close a dialog or the palette',
+  'shortcuts.then': 'then',
+  'shortcuts.pending': 'Go to: press o for the overview, j for jobs or h for hosts.',
+  'shortcuts.pendingHint': 'then o, j or h',
 } as const
 
 export type MessageKey = keyof typeof en

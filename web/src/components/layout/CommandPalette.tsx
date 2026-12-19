@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { CornerDownLeft, FileSearch, Palette, Search, Server, Tag } from 'lucide-react'
+import { CornerDownLeft, FileSearch, Keyboard, Palette, Search, Server, Tag } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { useHosts } from '../../lib/queries'
@@ -37,7 +37,7 @@ function matches(text: string, query: string) {
 
 /** True on Apple platforms, where the shortcut is ⌘K rather than Ctrl+K. */
 /** Search jobs and hosts, jump to a page, or switch the theme, from the keyboard. */
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; onClose: () => void; onShortcuts?: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const listId = useId()
@@ -186,12 +186,29 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         },
       })),
     ]
+    const help: Command[] = onShortcuts
+      ? [
+          {
+            id: 'shortcuts',
+            group: t('palette.help'),
+            label: t('shortcuts.title'),
+            hint: '?',
+            keywords: t('shortcuts.keywords'),
+            icon: <Keyboard className="size-4 text-fg-3" aria-hidden="true" />,
+            run: () => {
+              onClose()
+              onShortcuts()
+            },
+          },
+        ]
+      : []
     list.push(...pages.filter((c) => !q || matches(c.label, q)))
     list.push(...appearance.filter((c) => (q ? matches(c.label, q) : false)))
+    list.push(...help.filter((c) => (q ? matches(`${c.label} ${c.keywords}`, q) : true)))
     return list
     // `go` only depends on navigate and onClose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recent.data, found.data, searching, hosts.data, query, t, tn, setMode, setTheme, onClose, navigate, isAdmin])
+  }, [recent.data, found.data, searching, hosts.data, query, t, tn, setMode, setTheme, onClose, onShortcuts, navigate, isAdmin])
 
   const current = Math.min(active, Math.max(0, commands.length - 1))
 
