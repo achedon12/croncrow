@@ -48,7 +48,8 @@ What Croncrow defends against, and how:
 | A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
 | A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
 | A monitored host polled over SSH, or someone in the middle | run commands of its choice through the server, impersonate the host, or reach internal addresses | only fixed, read-only commands, never built from data; host keys pinned and confirmed by an admin before anything runs, a changed key stops polling and raises an alert; time and output limits; the outbound address policy of notification channels, metadata addresses always refused ([agentless SSH hosts](./ssh.md)) |
-| Someone who gets a copy of the database or a backup | use the SSH keys it holds | private keys are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
+| Someone who gets a copy of the database or a backup | use the SSH keys or GitHub tokens it holds | private keys and tokens are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM, each kind under its own key), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
+| A team admin, or whoever takes over that account | use a GitHub token given for one repository to read another, or make the server request internal addresses | a token only ever reads the repository it was given for (changing the repository takes a new token), with `GET` requests sent only to the configured API host; the API URL is set by whoever runs the server (`CRONCROW_GITHUB_API_URL`), `https` only, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITHUB_ALLOW_PRIVATE` ([GitHub Actions](./github-actions.md)) |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -544,6 +545,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Resource alert thresholds | memory 1 MB to 1 TB, CPU time 1 s to 30 days, per job | per job |
 | Crontab backups | the 10 newest per crontab | fixed |
 | SSH hosts | 200 per server, polled 4 at a time and never one twice at once, every 60 to 3600 seconds; 10 s to connect and sign in, 30 s and 4 MiB of output per command, 2 minutes per poll; a pasted key 16 KiB | per host: `interval_seconds` |
+| GitHub repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when fewer than 10 API requests are left or GitHub asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; 300 workflows and 100 jobs per repository, 20 crons and 512 KiB per workflow file, 4 MiB per API answer, 5 pages of 100 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -552,7 +554,9 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_SECURE_COOKIES`, `CRONCROW_SESSION_DAYS`, the four limits above,
 `CRONCROW_NOTIFY_ALLOW_LOOPBACK`, `CRONCROW_NOTIFY_BLOCK_PRIVATE` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
-(which encrypts the private keys of [SSH hosts](./ssh.md)), the `CRONCROW_CFG_…`
+(which encrypts the private keys of [SSH hosts](./ssh.md) and the tokens of
+[GitHub repositories](./github-actions.md)), `CRONCROW_GITHUB_API_URL` and
+`CRONCROW_GITHUB_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to
 (the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
