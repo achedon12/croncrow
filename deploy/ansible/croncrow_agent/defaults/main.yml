@@ -1,0 +1,39 @@
+---
+# Croncrow server URL (https://...). Required.
+croncrow_agent_server_url: ""
+
+# Enrollment token (Settings -> Agents in Croncrow), used once to register
+# the host. Keep it in Ansible Vault. Only needed while the host has no
+# configuration yet (or with croncrow_agent_force_register).
+croncrow_agent_enrollment_token: ""
+
+# Agent version to install: X.Y.Z (recommended: the server's version), or
+# "latest" for the newest release.
+croncrow_agent_version: latest
+
+# Where the release assets are downloaded from: <url>/download/vX.Y.Z/... or
+# <url>/latest/download/... (same as CRONCROW_AGENT_DOWNLOAD_URL).
+croncrow_agent_download_url: https://github.com/achedon12/croncrow/releases
+
+# Register again even if a configuration exists (gets a new API key).
+croncrow_agent_force_register: false
+
+# Name reported to the server instead of the system hostname, at
+# registration ("" keeps the hostname).
+croncrow_agent_hostname: ""
+
+# Settings of /etc/croncrow/agent.yml, kept in line on every run.
+# Lets the server switch full tracking on and off for a cron line.
+croncrow_agent_allow_crontab_edits: true
+# Lets admins start a job now from Croncrow.
+croncrow_agent_allow_run_now: false
+# Lets admins update the agent from Croncrow. The binary is then writable by
+# the service; use croncrow_agent_version: latest so that a later run of the
+# role does not put an older version back.
+croncrow_agent_self_update: false
+# Allow a plain http:// server URL (testing only).
+croncrow_agent_insecure: false
+
+# Allow downloading the agent over plain http:// (testing only: the checksum
+# is still verified).
+croncrow_agent_insecure_download: false

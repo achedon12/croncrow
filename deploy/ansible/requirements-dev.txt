@@ -1,0 +1,3 @@
+# Tools for the role's checks (CI and tests/run.sh), not needed to use it.
+ansible-core==2.22.1
+ansible-lint==26.11.1

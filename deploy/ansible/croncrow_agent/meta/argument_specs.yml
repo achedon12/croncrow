@@ -1,0 +1,54 @@
+---
+argument_specs:
+  main:
+    short_description: Install the Croncrow agent on Linux hosts with systemd
+    description:
+      - Downloads croncrow-agent for the host's architecture from the GitHub release,
+        checks it against the release's checksums.txt, registers the host with an
+        enrollment token, and installs the hardened systemd service.
+    options:
+      croncrow_agent_server_url:
+        type: str
+        required: true
+        description: Croncrow server URL (https://...).
+      croncrow_agent_enrollment_token:
+        type: str
+        default: ""
+        no_log: true
+        description: Enrollment token, needed while the host is not registered. Keep it in Ansible Vault.
+      croncrow_agent_version:
+        type: str
+        default: latest
+        description: Agent version (X.Y.Z), or latest.
+      croncrow_agent_download_url:
+        type: str
+        default: https://github.com/achedon12/croncrow/releases
+        description: Base URL of the releases.
+      croncrow_agent_force_register:
+        type: bool
+        default: false
+        description: Register again even if a configuration exists.
+      croncrow_agent_hostname:
+        type: str
+        default: ""
+        description: Name reported instead of the system hostname, at registration.
+      croncrow_agent_allow_crontab_edits:
+        type: bool
+        default: true
+        description: Let the server switch full tracking on and off.
+      croncrow_agent_allow_run_now:
+        type: bool
+        default: false
+        description: Let admins start a job now from Croncrow.
+      croncrow_agent_self_update:
+        type: bool
+        default: false
+        description: Let admins update the agent from Croncrow.
+      croncrow_agent_insecure:
+        type: bool
+        default: false
+        description: Allow a plain http:// server URL (testing only).
+      croncrow_agent_insecure_download:
+        type: bool
+        default: false
+        description: Allow downloading the agent over plain http:// (testing only).

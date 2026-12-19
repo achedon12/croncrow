@@ -184,6 +184,26 @@ spreading them (`17 3 * * *` rather than `0 3 * * *`) is an easy win.
 Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
 stops reporting reaches you.
 
+## Other ways to install
+
+The repository's [`deploy`](https://github.com/achedon12/croncrow/tree/develop/deploy)
+folder has ready-made files for other platforms:
+
+| Platform | For | |
+|---|---|---|
+| Kubernetes | the server | [Helm chart](./helm.md) |
+| Ansible | the agent, on a fleet | [Ansible role](./ansible.md) |
+| Unraid | the server | [`deploy/unraid/croncrow.xml`](https://github.com/achedon12/croncrow/blob/develop/deploy/unraid/croncrow.xml), a container template |
+| TrueNAS SCALE | the server | [`deploy/truenas/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/truenas/croncrow), an app in the format of the TrueNAS apps catalog |
+| CasaOS | the server | [`deploy/casaos/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/casaos/croncrow), a compose app (**App Store → Custom Install → Import**) |
+| Umbrel | the server | [`deploy/umbrel/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/umbrel/croncrow), an app in the format of the Umbrel app store |
+
+The Unraid, TrueNAS, CasaOS and Umbrel files run the same image, with its data
+folder and port 8080, and are not yet in those stores: see the
+[folder's README](https://github.com/achedon12/croncrow/blob/develop/deploy/README.md)
+for how to use them. Whatever the platform, the agents still need the server
+behind [HTTPS](#_2-put-it-behind-https).
+
 ## Removing the agent
 
 Installed from a package? See [Remove](./agent.md#remove). Installed with the

@@ -1,0 +1,12 @@
+---
+# Handlers run in this order: systemd reads the unit again before the restart.
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Restart croncrow-agent
+  ansible.builtin.systemd_service:
+    name: croncrow-agent
+    state: restarted
+  # In check mode, on a host without the agent, the unit does not exist yet.
+  ignore_errors: "{{ ansible_check_mode }}"

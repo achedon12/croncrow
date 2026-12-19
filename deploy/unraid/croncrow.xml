@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>croncrow</Name>
+  <Repository>achedon12/croncrow:latest</Repository>
+  <Registry>https://hub.docker.com/r/achedon12/croncrow</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/achedon12/croncrow/issues</Support>
+  <Project>https://github.com/achedon12/croncrow</Project>
+  <ReadMe>https://achedon12.github.io/croncrow/getting-started</ReadMe>
+  <Overview>Every scheduled job on every server, on one screen. Croncrow finds the cron jobs and systemd timers that already run on your Linux servers and shows when each job ran, whether it failed, which runs were missed, and their logs, with alerts by email, webhooks and push services. This template runs the server; install the agent on each server to watch from Settings, Agents.[br][br]On the first start, the log (the container's icon, Logs) prints a one-time setup address to create the admin account, unless a setup token is set below. Agents only talk to the server over HTTPS: put it behind your reverse proxy and set the public URL.[br][br]The container runs as uid and gid 10001: give the data folder to that user before the first start (see Requires).</Overview>
+  <Requires>Before the first start, in a terminal: mkdir -p /mnt/user/appdata/croncrow &amp;&amp; chown 10001:10001 /mnt/user/appdata/croncrow</Requires>
+  <Category>Tools: Status:Stable</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/achedon12/croncrow/main/deploy/unraid/croncrow.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/achedon12/croncrow/main/assets/brand/logo-512.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Config Name="WebUI port" Target="8080" Default="8080" Mode="tcp" Description="Port of the web interface and the API. Behind a reverse proxy on the same server, it does not need to be reachable from the network." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/croncrow" Mode="rw" Description="The SQLite database, its backups and the setup token: back up this folder. Owned by uid and gid 10001 (chown 10001:10001)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/croncrow</Config>
+  <Config Name="Public URL" Target="CRONCROW_PUBLIC_URL" Default="" Mode="" Description="The HTTPS address Croncrow is reached at through your reverse proxy, like https://croncrow.example.com. Install commands and alert links use it." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Trusted proxies" Target="CRONCROW_TRUSTED_PROXIES" Default="" Mode="" Description="Addresses or ranges of your reverse proxy, comma-separated (172.16.0.0/12 for a proxy in Docker): only then is the client address read from X-Forwarded-For." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Setup token" Target="CRONCROW_SETUP_TOKEN" Default="" Mode="" Description="Optional, 16 characters or more: the admin account is then created at &lt;public URL&gt;/setup?token=&lt;this token&gt; instead of the address printed in the log." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="SMTP host" Target="CRONCROW_SMTP_HOST" Default="" Mode="" Description="SMTP server for email alerts." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="SMTP port" Target="CRONCROW_SMTP_PORT" Default="" Mode="" Description="Empty: 587 with STARTTLS, 465 with TLS, 25 without." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="SMTP TLS" Target="CRONCROW_SMTP_TLS" Default="starttls|tls|none" Mode="" Description="starttls (the default), tls (implicit, port 465) or none." Type="Variable" Display="advanced" Required="false" Mask="false">starttls</Config>
+  <Config Name="SMTP user" Target="CRONCROW_SMTP_USERNAME" Default="" Mode="" Description="SMTP user name, if the server needs one." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="SMTP password" Target="CRONCROW_SMTP_PASSWORD" Default="" Mode="" Description="SMTP password." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="SMTP sender" Target="CRONCROW_SMTP_FROM" Default="" Mode="" Description="Sender address of email alerts, like croncrow@example.com." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Retention (days)" Target="CRONCROW_RETENTION_DAYS" Default="" Mode="" Description="Days runs and alerts are kept by default (30 when empty; also in Settings, Retention)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Anonymous statistics" Target="CRONCROW_ANONYMOUS_STATS" Default="" Mode="" Description="Empty: on, with an off switch in Settings, Server. false never shares the anonymous usage statistics (version, architecture, ranges of hosts and jobs) and deletes their identifier; true or false makes the switch read-only." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Time zone" Target="TZ" Default="" Mode="" Description="Time zone of the server, like Europe/Paris." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

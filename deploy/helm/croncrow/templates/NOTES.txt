@@ -1,0 +1,33 @@
+Croncrow {{ .Values.image.tag | default .Chart.AppVersion }} is installed as {{ include "croncrow.fullname" . }} in the {{ .Release.Namespace }} namespace.
+
+1. Open the interface:
+{{- if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+   http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}
+{{- end }}
+{{- else }}
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "croncrow.fullname" . }} 8080:{{ .Values.service.port }}
+   then browse to http://localhost:8080
+{{- end }}
+
+2. Create the admin account with the one-time setup address:
+{{- if include "croncrow.secretName" . }}
+   if CRONCROW_SETUP_TOKEN is in the Secret {{ include "croncrow.secretName" . }}, open
+   <public URL>/setup?token=<that token>; otherwise:
+{{- end }}
+   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "croncrow.fullname" . }} | grep setup
+
+3. Agents refuse plain HTTP: expose the server over HTTPS (an Ingress with TLS,
+   or your own proxy){{ if not .Values.config.publicUrl }}, and set config.publicUrl to its address
+   (install commands and alert links use it){{ end }}.
+{{- if and .Values.ingress.enabled (not .Values.config.trustedProxies) }}
+   Set config.trustedProxies to the addresses of the ingress controller's pods,
+   so that the login limits see the real client address.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is off. The database is in an emptyDir and is lost
+whenever the pod is replaced.
+{{- end }}
+
+Documentation: https://achedon12.github.io/croncrow/helm

@@ -1,0 +1,204 @@
+---
+- name: Check the platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.system == "Linux"
+      - ansible_facts.service_mgr == "systemd"
+      - ansible_facts.architecture in croncrow_agent_arch_map
+    fail_msg: >-
+      The role supports Linux hosts with systemd on x86_64, aarch64 and armv7l
+      (this host: {{ ansible_facts.system }}, {{ ansible_facts.service_mgr }},
+      {{ ansible_facts.architecture }}).
+    quiet: true
+
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - croncrow_agent_server_url is match('^https://')
+        or (croncrow_agent_insecure and croncrow_agent_server_url is match('^http://'))
+      - croncrow_agent_download_url is match('^https://')
+        or (croncrow_agent_insecure_download and croncrow_agent_download_url is match('^http://'))
+      - croncrow_agent_version == "latest" or croncrow_agent_version is match('^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$')
+    fail_msg: >-
+      croncrow_agent_server_url and croncrow_agent_download_url must be https:// URLs
+      (http:// only with croncrow_agent_insecure and croncrow_agent_insecure_download),
+      and croncrow_agent_version X.Y.Z or latest.
+    quiet: true
+
+- name: Look for an agent installed from a package
+  ansible.builtin.stat:
+    path: "{{ croncrow_agent_bin }}"
+    get_checksum: false
+  register: croncrow_agent_bin_stat
+
+- name: Refuse to replace the package's agent
+  ansible.builtin.fail:
+    msg: "The agent is installed from a package on this host (.deb or .rpm): upgrade it with apt or dnf."
+  when: (croncrow_agent_bin_stat.stat.lnk_source | default('')) == "/usr/bin/croncrow-agent"
+
+- name: Set the release asset
+  ansible.builtin.set_fact:
+    croncrow_agent_asset: "croncrow-agent-linux-{{ croncrow_agent_arch_map[ansible_facts.architecture] }}"
+    croncrow_agent_release_url: >-
+      {{ croncrow_agent_download_url | regex_replace('/+$', '') }}/{{
+      'latest/download' if croncrow_agent_version == 'latest'
+      else 'download/v' ~ (croncrow_agent_version | regex_replace('^v', '')) }}
+
+# The checksum list is read on every run (also in check mode): the binary is
+# only downloaded when the installed one does not match it.
+- name: Download checksums.txt
+  ansible.builtin.uri:
+    url: "{{ croncrow_agent_release_url }}/checksums.txt"
+    return_content: true
+    follow_redirects: safe
+  register: croncrow_agent_checksums
+  check_mode: false
+
+- name: Find the asset's checksum
+  ansible.builtin.set_fact:
+    croncrow_agent_sha256: >-
+      {{ croncrow_agent_checksums.content
+      | regex_findall('(?m)^([0-9a-f]{64}) [ *]' ~ (croncrow_agent_asset | regex_escape) ~ '\s*$')
+      | first | default('') }}
+
+- name: Stop when checksums.txt has no entry for the asset
+  ansible.builtin.assert:
+    that:
+      - croncrow_agent_sha256 | length == 64
+    fail_msg: No valid checksum for {{ croncrow_agent_asset }} in {{ croncrow_agent_release_url }}/checksums.txt.
+    quiet: true
+
+# get_url checks the SHA-256 of the download before it replaces the binary,
+# and downloads nothing when the installed binary already has it.
+- name: Install the agent binary
+  ansible.builtin.get_url:
+    url: "{{ croncrow_agent_release_url }}/{{ croncrow_agent_asset }}"
+    dest: "{{ croncrow_agent_bin }}"
+    checksum: "sha256:{{ croncrow_agent_sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart croncrow-agent
+
+- name: Create the state directory
+  ansible.builtin.file:
+    path: "{{ croncrow_agent_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Wrapped jobs running as other users drop their results in the inbox: sticky
+# and write-only for others, as install.sh makes it.
+- name: Create the inbox
+  ansible.builtin.file:
+    path: "{{ croncrow_agent_state_dir }}/inbox"
+    state: directory
+    owner: root
+    group: root
+    mode: "1733"
+
+- name: Look for a configuration
+  ansible.builtin.stat:
+    path: "{{ croncrow_agent_config }}"
+    get_checksum: false
+  register: croncrow_agent_config_stat
+
+- name: Register with the server
+  when: not croncrow_agent_config_stat.stat.exists or croncrow_agent_force_register
+  block:
+    - name: Check that an enrollment token is set
+      ansible.builtin.assert:
+        that:
+          - croncrow_agent_enrollment_token | length > 0
+        fail_msg: The host is not registered yet; set croncrow_agent_enrollment_token (in a vault).
+        quiet: true
+      no_log: true
+
+    # The token goes through the environment of this one command, never its
+    # arguments, and nothing of this task is logged.
+    - name: Register the agent
+      ansible.builtin.command:
+        argv: >-
+          {{ [croncrow_agent_bin, 'register', '--server', croncrow_agent_server_url, '--config', croncrow_agent_config]
+          + (['--insecure'] if croncrow_agent_insecure else [])
+          + (['--no-crontab-edits'] if not croncrow_agent_allow_crontab_edits else [])
+          + (['--self-update'] if croncrow_agent_self_update else [])
+          + (['--hostname', croncrow_agent_hostname] if croncrow_agent_hostname | length > 0 else []) }}
+      environment:
+        CRONCROW_TOKEN: "{{ croncrow_agent_enrollment_token }}"
+      changed_when: true
+      no_log: true
+      notify: Restart croncrow-agent
+
+# The rest of the file (server URL, API key) is left as registration wrote it.
+# diff: false keeps the file's content, and its API key, out of --diff.
+- name: Set the agent's options
+  ansible.builtin.lineinfile:
+    path: "{{ croncrow_agent_config }}"
+    regexp: "^{{ item.key }}:"
+    line: "{{ item.key }}: {{ item.value | bool | lower }}"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  # In check mode, a host not registered yet has no file to change.
+  when: croncrow_agent_config_stat.stat.exists or not ansible_check_mode
+  loop:
+    - { key: allow_crontab_edits, value: "{{ croncrow_agent_allow_crontab_edits }}" }
+    - { key: allow_run_now, value: "{{ croncrow_agent_allow_run_now }}" }
+    - { key: self_update, value: "{{ croncrow_agent_self_update }}" }
+    - { key: insecure, value: "{{ croncrow_agent_insecure }}" }
+  loop_control:
+    label: "{{ item.key }}"
+  notify: Restart croncrow-agent
+
+- name: Install the systemd unit
+  ansible.builtin.copy:
+    src: croncrow-agent.service
+    dest: "{{ croncrow_agent_unit }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart croncrow-agent
+
+- name: Create the unit's drop-in directory
+  ansible.builtin.file:
+    path: "{{ croncrow_agent_unit }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Point the unit at the binary in /usr/local/bin
+  ansible.builtin.template:
+    src: croncrow.conf.j2
+    dest: "{{ croncrow_agent_unit }}.d/croncrow.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart croncrow-agent
+
+# Written by install.sh: this role's drop-in above replaces it.
+- name: Remove the drop-in of install.sh
+  ansible.builtin.file:
+    path: "{{ croncrow_agent_unit }}.d/self-update.conf"
+    state: absent
+  notify:
+    - Reload systemd
+    - Restart croncrow-agent
+
+- name: Apply the changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the service
+  ansible.builtin.systemd_service:
+    name: croncrow-agent
+    enabled: true
+    state: started
+  # In check mode, on a host without the agent, the unit does not exist yet.
+  ignore_errors: "{{ ansible_check_mode }}"
