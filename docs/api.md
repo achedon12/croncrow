@@ -1374,6 +1374,41 @@ RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
 kept `audit_retention_days` (365 by default).
 
+### Saved views
+
+Named filters of the jobs and runs lists (0.8.0, see
+[Saved views](./saved-views.md)). These routes are for the interface's
+session only (not API tokens): a view belongs to the account that saved it.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/views?kind=jobs\|runs` | | `[SavedView]`: the caller's own views and those shared with their teams, by name |
+| POST | `/api/views` | `{"kind","name","filters","team_id"}` | `201` `SavedView`. `team_id` (optional) shares it with a team where the caller is at least editor (`403` below editor, `404` for a team they don't see); `409` past 100 views per account |
+| PATCH | `/api/views/{id}` | `{"name","filters","team_id","unshare"}`, each optional | `200` `SavedView`; its owner or a server administrator only (`403` for a member of the team it is shared with, `404` for anyone else). `unshare: true` makes it private; the kind cannot change |
+| DELETE | `/api/views/{id}` | | `204`; same rights |
+
+`SavedView`: `{"id","user_id","owner","team_id","team_name","kind","name","filters","created_at","updated_at"}`.
+`kind` is `jobs` or `runs`; `owner` is the owner's email; `team_id` is
+null for a private view. `filters` is an object of the list's query
+parameters: `host`, `type`, `status`, `tag`, `q` for the jobs, the same and
+`anomaly`, `range` for the runs; at most 20, values of at most 200
+characters without control characters, empty ones dropped; any other
+parameter (`page` included) is a `400`. `name` is 1 to 80 characters. A
+view goes with its owner's account; when its team is deleted it becomes
+private. Changes are recorded in the audit log as `view.create`,
+`view.update` and `view.delete`.
+
+#### The runs list
+
+`GET /api/runs?host=&type=&status=&tag=&q=&anomaly=&range=&page=&per_page=&team=`
+(any API token) lists the runs of the present jobs the caller sees, across
+hosts, newest first: `{"items": [Run], "total"}`, each run with its `job`
+(`JobRef`) and without its output. `status` is a run status (`success`,
+`failed`, `missed`, `running`, `unknown`); `anomaly` is `any`, `long` or
+`short` (runs with a [duration anomaly](./alerts.md#duration-anomalies));
+`range` is `24h`, `7d` (default) or `30d`; `q` (200 characters at most)
+searches the job's command, unit and description and the host name.
+
 ### Search
 
 `GET /api/search?q=&scope=all|jobs|hosts|tags|output&limit=` (signed-in

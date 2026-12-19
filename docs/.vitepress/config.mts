@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|github-actions|gitlab-ci|push-checks|importers|chains|schedule-history|duplicates|alerts|runbooks|live-output|resource-usage|host-health|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|github-actions|gitlab-ci|push-checks|importers|chains|schedule-history|duplicates|saved-views|alerts|runbooks|live-output|resource-usage|host-health|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -130,6 +130,7 @@ export default defineConfig({
           { text: 'Job chains', link: '/chains' },
           { text: 'Schedule history', link: '/schedule-history' },
           { text: 'Duplicates across hosts', link: '/duplicates' },
+          { text: 'Saved views', link: '/saved-views' },
           { text: 'Alerts', link: '/alerts' },
           { text: 'Runbooks', link: '/runbooks' },
           { text: 'Monitoring backups', link: '/backup-monitoring' },

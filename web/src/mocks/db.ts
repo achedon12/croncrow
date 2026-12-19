@@ -79,6 +79,7 @@ import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam
 import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
+import type { MockSavedView } from './v08views'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -175,6 +176,8 @@ export interface MockState {
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
+  /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
+  savedViews?: MockSavedView[]
   duplicateIntents?: Record<string, MockDuplicateIntent>
 }
 

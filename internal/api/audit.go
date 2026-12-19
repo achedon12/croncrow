@@ -112,6 +112,9 @@ var auditActions = map[string]string{
 	"PUT /api/tag-runbooks/{tag}":                   "runbook.update",
 	"POST /api/duplicates/{fingerprint}/intended":   "duplicate.intended",
 	"DELETE /api/duplicates/{fingerprint}/intended": "duplicate.unintended",
+	"POST /api/views":                               "view.create",
+	"PATCH /api/views/{id}":                         "view.update",
+	"DELETE /api/views/{id}":                        "view.delete",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit

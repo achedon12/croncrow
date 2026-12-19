@@ -21,6 +21,7 @@ import { TagFilter } from '../components/tags/TagFilter'
 import { BulkBar } from '../components/jobs/BulkActions'
 import { atLeast, teamRoleIn, useCanAny, useSession } from '../lib/session'
 import { toggleAll, toggleSelection } from '../lib/bulk'
+import { ViewsMenu } from '../components/views/ViewsMenu'
 
 function useJobFilters() {
   const [params, setParams] = useSearchParams()
@@ -170,7 +171,16 @@ export function JobsPage() {
 
   return (
     <>
-      <PageHeader title={t('jobs.title')} lead={t('jobs.lead')} actions={<DuplicatesLink />} />
+      <PageHeader
+        title={t('jobs.title')}
+        lead={t('jobs.lead')}
+        actions={
+          <>
+            <ViewsMenu kind="jobs" params={jobFiltersToParams({ ...filters, page: 1 })} />
+            <DuplicatesLink />
+          </>
+        }
+      />
 
       <div role="search" aria-label={t('jobs.filters')} className="mb-4 space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row">

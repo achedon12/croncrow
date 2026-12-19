@@ -90,6 +90,16 @@ always run on their own at startup; back up the data folder first all the same.
   updated, already that way or refused. Every job changed gets its own
   entry in the audit log. Scripts can use `POST /api/jobs/bulk`. See
   [Bulk actions](https://achedon12.github.io/croncrow/teams#bulk-actions).
+- **Runs list and saved views**: the new **Runs** page lists every run of
+  your jobs across hosts, newest first, filtered by host, type, status,
+  tag, text, unusual duration and period (24 hours, 7 or 30 days). On the
+  Jobs and Runs lists, **Views** saves the current filters under a name, to
+  open them again in one click, from the menu or the command palette
+  (**View: …**). A view is private, or shared with one of your teams where
+  you are at least editor: its members can open it, only you (or a server
+  admin) change or delete it. At most 100 views per account; changes are
+  in the audit log. Scripts can read the runs list with `GET /api/runs`.
+  See [Saved views](https://achedon12.github.io/croncrow/saved-views).
 
 ### Upgrading
 

@@ -30,6 +30,9 @@ What is recorded, when it succeeds:
 - [duplicates](./duplicates.md) marked as intended or listed again
   (`duplicate.intended`, `duplicate.unintended`, with the command, the
   hosts and the note);
+- [saved views](./saved-views.md) saved, changed or deleted (`view.create`,
+  `view.update`, `view.delete`, with the list, the filters and whom the view
+  is shared with);
 - [runbooks](./runbooks.md) of jobs and tags saved or deleted
   (`runbook.update`, `runbook.delete`, with the version and its size); the
   entry links to the runbook, whose history holds that version.

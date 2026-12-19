@@ -38,6 +38,11 @@ import type {
   Calendar,
   JobSettingsInput,
   BulkJobsInput,
+  RunFilters,
+  JobRef,
+  SavedView,
+  SavedViewInput,
+  SavedViewKind,
   BulkJobsResult,
   PushCheckInput,
   PushDevice,
@@ -316,6 +321,22 @@ export const api = {
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
+  runs: (filters: RunFilters, perPage: number) =>
+    request<Paginated<Run & { job: JobRef }>>('GET', '/api/runs', undefined, {
+      host: filters.host,
+      type: filters.type,
+      status: filters.status,
+      tag: filters.tag,
+      q: filters.q,
+      anomaly: filters.anomaly,
+      range: filters.range,
+      page: filters.page,
+      per_page: perPage,
+    }),
+  views: (kind?: SavedViewKind) => request<SavedView[]>('GET', '/api/views', undefined, { kind }),
+  createView: (body: SavedViewInput) => request<SavedView>('POST', '/api/views', body),
+  updateView: (id: number, body: SavedViewInput) => request<SavedView>('PATCH', `/api/views/${id}`, body),
+  deleteView: (id: number) => request<undefined>('DELETE', `/api/views/${id}`),
   jobChanges: (id: number, page: number, perPage: number) =>
     request<Paginated<JobChange>>('GET', `/api/jobs/${id}/changes`, undefined, { page, per_page: perPage }),
   scheduleChanges: (params: { page?: number; per_page?: number; host?: number; job?: number; kind?: JobChangeKind; since?: string; team?: number }) =>

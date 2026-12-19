@@ -2,9 +2,11 @@ import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, ReportFilters, Run, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
+/** Rows of the runs list. */
+export const RUN_LIST_PER_PAGE = 50
 /** Runs shown as ticks on a job row. */
 export const STRIP_RUNS = 20
 /** Runs plotted on a job's page. */
@@ -31,6 +33,8 @@ export const keys = {
   dayRuns: (id: number) => ['jobs', id, 'day'] as const,
   allJobs: ['jobs', 'all'] as const,
   run: (id: number) => ['runs', id] as const,
+  runList: (filters: RunFilters) => ['runs', 'list', filters] as const,
+  views: ['views'] as const,
   alerts: (page: number) => ['alerts', page] as const,
   channels: ['channels'] as const,
   tokens: ['enrollment-tokens'] as const,
@@ -120,6 +124,23 @@ export const useRun = (id: number | null) =>
     queryFn: () => api.run(id!),
     enabled: id !== null,
     refetchInterval: (query) => (query.state.data?.status === 'running' ? 5_000 : false),
+  })
+/** The runs list, across the jobs the caller sees. */
+export const useRunList = (filters: RunFilters) =>
+  useQuery({
+    queryKey: keys.runList(filters),
+    queryFn: () => api.runs(filters, RUN_LIST_PER_PAGE),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  })
+/** The caller's saved views and those shared with their teams (all kinds, filtered here). */
+export const useSavedViews = (kind?: SavedViewKind, enabled = true) =>
+  useQuery({
+    queryKey: keys.views,
+    queryFn: () => api.views(),
+    select: (views) => (kind ? views.filter((view) => view.kind === kind) : views),
+    staleTime: 30_000,
+    enabled,
   })
 export const useAlerts = (page: number) =>
   useQuery({

@@ -102,6 +102,10 @@
       "description": "Search jobs, hosts, tags and run output."
     },
     {
+      "name": "Saved views",
+      "description": "Named filters of the jobs and runs lists, per account, optionally shared with a team."
+    },
+    {
       "name": "Enrollment",
       "description": "Tokens that register new agents."
     },
@@ -3869,6 +3873,144 @@
         ]
       }
     },
+    "/api/runs": {
+      "get": {
+        "tags": [
+          "Runs"
+        ],
+        "summary": "List runs across jobs",
+        "description": "The runs of the jobs the caller sees (present jobs only), across hosts, newest first, with their job.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listAllRuns",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only the runs of this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "description": "Only the runs of jobs of this type.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cron",
+                "anacron",
+                "run-parts",
+                "timer",
+                "k8s-cronjob",
+                "ofelia",
+                "schtask",
+                "launchd",
+                "push",
+                "github",
+                "gitlab"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only runs with this status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failed",
+                "missed",
+                "running",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Tag"
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Searches the job's command, unit and description, and the host name (at most 200 characters).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "anomaly",
+            "in": "query",
+            "description": "Only the runs marked with a duration anomaly: `any`, or only `long` or `short` ones.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "any",
+                "long",
+                "short"
+              ]
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "How far back: the last 24 hours, 7 days (default) or 30 days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PerPage"
+          },
+          {
+            "$ref": "#/components/parameters/Team"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/runs/{id}": {
       "get": {
         "tags": [
@@ -4040,6 +4182,220 @@
             "apiToken": [
               "read"
             ]
+          }
+        ]
+      }
+    },
+    "/api/views": {
+      "get": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "List saved views",
+        "description": "The caller's own views and those shared with their teams, by name.\n\nAccess: Any signed-in user.",
+        "operationId": "listViews",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only the views of this list.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "jobs",
+                "runs"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedView"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Save a view",
+        "description": "Sharing it with a team needs the editor role there. At most 100 views per account.\n\nAccess: Any signed-in user.",
+        "operationId": "createView",
+        "x-croncrow-access": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The account already has 100 views.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/views/{id}": {
+      "patch": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Change a view",
+        "description": "Only its owner or a server administrator. Fields left out are kept; `unshare` makes it private.\n\nAccess: Any signed-in user.",
+        "operationId": "updateView",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SavedViewInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Saved views"
+        ],
+        "summary": "Delete a view",
+        "description": "Only its owner or a server administrator.\n\nAccess: Any signed-in user.",
+        "operationId": "deleteView",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
           }
         ]
       }
@@ -17672,6 +18028,98 @@
                 }
               }
             }
+          }
+        }
+      },
+      "SavedView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The owner's account."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner's email."
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The team the view is shared with; null: private."
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "jobs",
+              "runs"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object",
+            "description": "The list's filters, as its query parameters. Jobs: host, type, status, tag, q. Runs: the same and anomaly, range. At most 20, values of at most 200 characters.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SavedViewInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "jobs",
+              "runs"
+            ],
+            "description": "Required to create; cannot change."
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "filters": {
+            "type": "object",
+            "description": "The list's filters, as its query parameters. Jobs: host, type, status, tag, q. Runs: the same and anomaly, range. At most 20, values of at most 200 characters.",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Share with this team (the editor role there is needed)."
+          },
+          "unshare": {
+            "type": "boolean",
+            "description": "PATCH only: make the view private."
           }
         }
       }

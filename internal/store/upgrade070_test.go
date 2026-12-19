@@ -221,3 +221,34 @@ func TestUpgradeFrom070Duplicates(t *testing.T) {
 		t.Fatalf("job_id in the key: %d %v", n, err)
 	}
 }
+
+func TestUpgradeFrom070SavedViews(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var user int64
+	if err := s.DB.QueryRow(`SELECT id FROM users ORDER BY id LIMIT 1`).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	team := DefaultTeamID
+	v, err := s.CreateSavedView(ctx, &SavedView{UserID: user, TeamID: &team, Kind: ViewJobs, Name: "Failing", Filters: map[string]string{"status": "failing"}})
+	if err != nil || v.Filters["status"] != "failing" || v.TeamID == nil || v.Owner == "" {
+		t.Fatalf("view = %+v %v", v, err)
+	}
+	views, err := s.SavedViews(ctx, user+1000, OnlyTeams(DefaultTeamID), "")
+	if err != nil || len(views) != 1 {
+		t.Fatalf("shared views = %+v %v", views, err)
+	}
+	if views, err := s.SavedViews(ctx, user+1000, OnlyTeams(), ""); err != nil || len(views) != 0 {
+		t.Fatalf("views of no team = %+v %v", views, err)
+	}
+	// Views go with their owner.
+	if _, err := s.DB.Exec(`DELETE FROM users WHERE id = ?`, user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SavedViewByID(ctx, v.ID); err != ErrNotFound {
+		t.Fatalf("view of a deleted account: %v", err)
+	}
+}

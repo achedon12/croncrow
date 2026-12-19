@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { CornerDownLeft, FileSearch, Keyboard, Palette, Search, Server, Tag } from 'lucide-react'
+import { Bookmark, CornerDownLeft, FileSearch, Keyboard, Palette, Search, Server, Tag, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
-import { useHosts } from '../../lib/queries'
+import { useHosts, useSavedViews } from '../../lib/queries'
+import { viewHref } from '../../lib/views'
 import { useI18n } from '../../i18n/useI18n'
 import { useTheme } from '../../theme/useTheme'
 import { THEMES, THEME_LABELS } from '../../theme/themes'
@@ -50,6 +51,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
   const [debounced, setDebounced] = useState('')
   const [active, setActive] = useState(0)
   const hosts = useHosts(open)
+  const views = useSavedViews(undefined, open)
 
   useEffect(() => {
     const dialog = ref.current
@@ -152,6 +154,17 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
         run: go(`/search?${new URLSearchParams({ q }).toString()}`),
       })
     }
+    // Saved views: by name, the caller's own and those shared with their teams.
+    const savedViews: Command[] = (views.data ?? []).map((view) => ({
+      id: `view-${view.id}`,
+      group: t('palette.views'),
+      label: t('palette.view', { name: view.name }),
+      hint: t(view.kind === 'jobs' ? 'nav.jobs' : 'nav.runs'),
+      keywords: `${view.name} ${view.team_name ?? ''}`,
+      icon: view.team_id ? <Users className="size-4 text-fg-3" aria-hidden="true" /> : <Bookmark className="size-4 text-fg-3" aria-hidden="true" />,
+      run: go(viewHref(view)),
+    }))
+    list.push(...savedViews.filter((c) => !q || matches(`${c.label} ${c.keywords}`, q)))
     const pages: Command[] = [...visibleItems(ALL_NAV_ITEMS, isAdmin, isTeamAdmin), ...PALETTE_PAGES].map((item) => {
       const Icon = item.icon
       return {
@@ -209,7 +222,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
     return list
     // `go` only depends on navigate and onClose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recent.data, found.data, searching, hosts.data, query, t, tn, setMode, setTheme, onClose, onShortcuts, navigate, isAdmin, isTeamAdmin])
+  }, [recent.data, found.data, searching, hosts.data, views.data, query, t, tn, setMode, setTheme, onClose, onShortcuts, navigate, isAdmin, isTeamAdmin])
 
   const current = Math.min(active, Math.max(0, commands.length - 1))
 

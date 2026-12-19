@@ -535,6 +535,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Runbooks | 64 KB of Markdown each, 50 versions kept per runbook, 500 tag runbooks; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
 | Duplicates across hosts | worked out over 50000 jobs at most; a note of 500 characters, request 4 KB | fixed |
 | Bulk actions on jobs | 500 jobs per request, request 32 KB; a silence per job within the 200 silences | fixed |
+| Saved views | 100 per account; a name of 80 characters, 20 filters of 200 characters, request 16 KB | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |

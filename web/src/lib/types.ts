@@ -1406,3 +1406,46 @@ export interface LiveEnd {
   ended_at: string | null
   duration_ms: number | null
 }
+
+// Runs list and saved views (0.8)
+
+export type RunRange = '24h' | '7d' | '30d'
+export type RunAnomalyFilter = 'any' | DurationAnomaly
+
+/** The filters of the runs list, as in its URL. */
+export interface RunFilters {
+  host?: number
+  type?: JobType
+  status?: RunStatus
+  tag?: string
+  q?: string
+  anomaly?: RunAnomalyFilter
+  range?: RunRange
+  page: number
+}
+
+export type SavedViewKind = 'jobs' | 'runs'
+
+/** A named set of filters of the jobs or the runs list. */
+export interface SavedView {
+  id: number
+  user_id: number
+  /** The owner's email. */
+  owner: string
+  /** The team it is shared with; null: private to its owner. */
+  team_id: number | null
+  team_name?: string
+  kind: SavedViewKind
+  name: string
+  filters: Record<string, string>
+  created_at: string
+  updated_at: string
+}
+
+export interface SavedViewInput {
+  kind?: SavedViewKind
+  name?: string
+  filters?: Record<string, string>
+  team_id?: number | null
+  unshare?: boolean
+}
