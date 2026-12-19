@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -49,6 +50,31 @@ type incidentDTO struct {
 	Owner *store.Owner `json:"owner,omitempty"`
 	// HasRunbook: the incident's job has a runbook (its own or a tag's).
 	HasRunbook bool `json:"has_runbook"`
+	// Tickets: the issues ticket channels opened for it (incident detail).
+	Tickets []ticketDTO `json:"tickets,omitempty"`
+}
+
+// ticketDTO is an issue a ticket channel opened for an incident.
+type ticketDTO struct {
+	ChannelID   int64      `json:"channel_id"`
+	ChannelName string     `json:"channel_name"`
+	Service     string     `json:"service"`
+	State       string     `json:"state"`
+	Key         string     `json:"key"`
+	URL         string     `json:"url"`
+	Comments    int        `json:"comments"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ClosedAt    *time.Time `json:"closed_at"`
+}
+
+// ticketURL keeps the page of an issue only when it is an http(s) URL:
+// it comes from the service's answer, and the interface links to it.
+func ticketURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(raw) > 2048 {
+		return ""
+	}
+	return raw
 }
 
 // actorDTO is who did something: an account (by its email), or the
@@ -192,6 +218,15 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 	d.Events = make([]eventDTO, 0, len(events))
 	for _, e := range events {
 		d.Events = append(d.Events, eventDTO{ID: e.ID, At: e.At, Kind: e.Kind, RunID: e.RunID, Actor: toActor(e.Actor), Text: e.Text})
+	}
+	tickets, err := s.Store.IncidentTickets(r.Context(), inc.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for _, t := range tickets {
+		d.Tickets = append(d.Tickets, ticketDTO{ChannelID: t.ChannelID, ChannelName: t.ChannelName, Service: t.Service, State: t.State,
+			Key: t.Key, URL: ticketURL(t.URL), Comments: t.Comments, CreatedAt: t.CreatedAt, ClosedAt: t.ClosedAt})
 	}
 	writeJSON(w, http.StatusOK, d)
 }

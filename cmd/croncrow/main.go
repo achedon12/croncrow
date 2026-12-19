@@ -92,6 +92,8 @@ func run() error {
 	sender := notify.NewSender(cfg.Notify)
 	sender.SMTP = cfg.SMTP
 	sender.Log = log
+	sender.Store = st
+	sender.TicketAllowPrivate = cfg.TicketAllowPrivate()
 	mon := &monitor.Monitor{
 		Store: st, Sender: sender, Log: log,
 		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL,

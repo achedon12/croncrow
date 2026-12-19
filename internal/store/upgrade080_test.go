@@ -326,3 +326,77 @@ func TestUpgradeFrom080Hygiene(t *testing.T) {
 		t.Fatalf("again = %v", err)
 	}
 }
+
+// TestUpgradeFrom080Tickets checks a 0.8 database with an open incident
+// and an incident service alert gets the incident tickets: one per
+// incident and channel, claimed once, and forgotten with the channel.
+func TestUpgradeFrom080Tickets(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO channels (id, name, type, config, events, enabled, created_at) VALUES (3, 'pd', 'pagerduty', '{}', '["failure"]', 1, 0)`,
+		`INSERT INTO incidents (id, job_id, host_id, kind, status, title, failures, missed, opened_at, last_event_at) VALUES (9, 1, 5, 'failure', 'open', 'vacuum on db-1', 1, 0, 0, 0)`,
+		`INSERT INTO incident_service_alerts (incident_id, channel_id, created_at) VALUES (9, 3, 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if ids, err := s.TakeIncidentServiceAlerts(ctx, 9); err != nil || len(ids) != 1 || ids[0] != 3 {
+		t.Fatalf("service alerts = %v %v", ids, err)
+	}
+	if list, err := s.IncidentTickets(ctx, 9); err != nil || len(list) != 0 {
+		t.Fatalf("tickets = %+v %v", list, err)
+	}
+	gh := &Channel{Name: "issues", Type: "github_issues", Config: map[string]string{"repository": "acme/ops"}, Events: []string{"failure"}, Enabled: true}
+	if err := s.SaveChannel(ctx, gh); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if _, claimed, err := s.ClaimTicket(ctx, 9, gh.ID, "github_issues", "t", now, time.Minute); err != nil || !claimed {
+		t.Fatalf("claim = %v %v", claimed, err)
+	}
+	if _, claimed, err := s.ClaimTicket(ctx, 9, gh.ID, "github_issues", "t", now, time.Minute); err != nil || claimed {
+		t.Fatalf("second claim = %v %v", claimed, err)
+	}
+	if resolved, err := s.TicketCreated(ctx, 9, gh.ID, "acme/ops#1", "1", "https://github.com/acme/ops/issues/1"); err != nil || resolved {
+		t.Fatalf("created = %v %v", resolved, err)
+	}
+	if ok, err := s.ClaimTicketComment(ctx, 9, gh.ID, now, 10*time.Minute, 20); err != nil || !ok {
+		t.Fatalf("comment = %v %v", ok, err)
+	}
+	if ok, err := s.ClaimTicketComment(ctx, 9, gh.ID, now.Add(time.Minute), 10*time.Minute, 20); err != nil || ok {
+		t.Fatalf("comment within the gap = %v %v", ok, err)
+	}
+	if ids, err := s.FollowedTickets(ctx, 9); err != nil || len(ids) != 1 {
+		t.Fatalf("followed = %v %v", ids, err)
+	}
+	if tk, closing, err := s.ResolveTicket(ctx, 9, gh.ID, now); err != nil || !closing || tk.Key != "acme/ops#1" {
+		t.Fatalf("resolve = %+v %v %v", tk, closing, err)
+	}
+	if _, closing, err := s.ResolveTicket(ctx, 9, gh.ID, now); err != nil || closing {
+		t.Fatalf("resolve again = %v %v", closing, err)
+	}
+	list, err := s.IncidentTickets(ctx, 9)
+	if err != nil || len(list) != 1 || list[0].State != TicketClosed || list[0].ChannelName != "issues" || list[0].ClosedAt == nil {
+		t.Fatalf("tickets = %+v %v", list, err)
+	}
+	if ids, err := s.FollowedTickets(ctx, 9); err != nil || len(ids) != 0 {
+		t.Fatalf("followed after = %v %v", ids, err)
+	}
+	if err := s.DeleteChannel(ctx, gh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := s.IncidentTickets(ctx, 9); err != nil || len(list) != 0 {
+		t.Fatalf("tickets after the channel = %+v %v", list, err)
+	}
+}

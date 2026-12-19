@@ -15514,6 +15514,80 @@
               "$ref": "#/components/schemas/Note"
             },
             "description": "What people wrote about the incident, oldest first; only on a single incident. Notes were `note` events of the timeline until 0.7."
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentTicket"
+            },
+            "description": "The issues ticket channels (GitHub Issues, GitLab Issues, Jira) opened for the incident; incident detail only, left out when there is none."
+          }
+        }
+      },
+      "IncidentTicket": {
+        "type": "object",
+        "description": "An issue a ticket channel opened for an incident.",
+        "required": [
+          "channel_id",
+          "channel_name",
+          "service",
+          "state",
+          "key",
+          "url",
+          "comments",
+          "created_at",
+          "closed_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Empty when the channel is gone."
+          },
+          "service": {
+            "type": "string",
+            "enum": [
+              "github_issues",
+              "gitlab_issues",
+              "jira"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "open",
+              "closed",
+              "failed",
+              "unknown"
+            ],
+            "description": "pending: being created; failed: not created, tried again by the next event; unknown: the answer was lost, looked up before trying again."
+          },
+          "key": {
+            "type": "string",
+            "description": "owner/repo#12, group/project#12 or OPS-34; empty until created."
+          },
+          "url": {
+            "type": "string",
+            "description": "The issue's page (an http(s) URL), empty until created."
+          },
+          "comments": {
+            "type": "integer",
+            "description": "Comments Croncrow added while the incident lasted (20 at most)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -15698,7 +15772,10 @@
               "webpush",
               "pagerduty",
               "opsgenie",
-              "apprise"
+              "apprise",
+              "github_issues",
+              "gitlab_issues",
+              "jira"
             ]
           },
           "config": {

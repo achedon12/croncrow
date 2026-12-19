@@ -57,6 +57,7 @@ func newEnvWith(t *testing.T, edit func(*Config)) *testEnv {
 		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
 	cfg.SetupToken = testSetupToken
 	mon.Sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string { return VAPIDSubject(cfg.WebPushSubject, mon.Settings(ctx).PublicURL) })
+	mon.Sender.Store, mon.Sender.TicketAllowPrivate = st, cfg.TicketAllowPrivate()
 	s := New(cfg, st, mon, nil)
 	if _, _, err := s.PrepareSetup(t.Context()); err != nil {
 		t.Fatal(err)

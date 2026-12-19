@@ -365,6 +365,7 @@ func (m *Monitor) describe(ctx context.Context, msg *notify.Message, a *store.Al
 		}
 	}
 	if a.RunID != nil {
+		msg.RunID = *a.RunID
 		if r, err := m.Store.RunByID(ctx, *a.RunID, false); err == nil {
 			started := r.StartedAt
 			msg.Status, msg.ExitCode, msg.StartedAt, msg.EndedAt, msg.DurationMs = r.Status, r.ExitCode, &started, r.EndedAt, r.DurationMs
@@ -624,6 +625,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		}
 		inc := m.recordIncident(ctx, job, store.EventFailure, run.ID)
 		if job.AlertState == "failing" {
+			m.followTickets(ctx, job, inc, store.EventFailure, run)
 			return
 		}
 		_ = m.Store.SetJobAlertState(ctx, job.ID, "failing")
@@ -972,6 +974,7 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	}
 	inc := m.recordIncident(ctx, j, store.EventMissed, run.ID)
 	if j.AlertState == "missed" {
+		m.followTickets(ctx, j, inc, store.EventMissed, run)
 		return
 	}
 	j.AlertState = "missed"

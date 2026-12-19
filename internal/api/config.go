@@ -98,6 +98,11 @@ type Config struct {
 	// private network. Without it, their repositories are read from
 	// public addresses only, whatever address a team admin gives.
 	GiteaAllowPrivate bool
+	// JiraAllowPrivate lets Jira ticket channels reach private addresses
+	// (CRONCROW_JIRA_ALLOW_PRIVATE): a Jira Server or Data Center on a
+	// private network. GitHub and GitLab ticket channels follow
+	// GitHubAllowPrivate and GitLabAllowPrivate.
+	JiraAllowPrivate bool
 	// Tests only: the Gitea client reaches this machine, and trusts their
 	// fake forge's certificate.
 	giteaLoopback bool
@@ -163,6 +168,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
 		{"CRONCROW_GITLAB_ALLOW_PRIVATE", &c.GitLabAllowPrivate},
 		{"CRONCROW_GITEA_ALLOW_PRIVATE", &c.GiteaAllowPrivate},
+		{"CRONCROW_JIRA_ALLOW_PRIVATE", &c.JiraAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {
@@ -229,6 +235,12 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("CRONCROW_AGENT_DOWNLOAD_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
 	}
 	return c, nil
+}
+
+// TicketAllowPrivate says which ticket channel types may reach private
+// addresses.
+func (c *Config) TicketAllowPrivate() map[string]bool {
+	return map[string]bool{notify.TypeGitHubIssues: c.GitHubAllowPrivate, notify.TypeGitLabIssues: c.GitLabAllowPrivate, notify.TypeJira: c.JiraAllowPrivate}
 }
 
 func str(getenv func(string) string, key, def string) string {

@@ -1,7 +1,8 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
 // Discord, Slack, ntfy, Microsoft Teams, Mattermost), push services
 // (Telegram, Gotify, Matrix, Pushover), incident management services
-// (PagerDuty, Opsgenie), Apprise API servers and web push to browsers.
+// (PagerDuty, Opsgenie), issue trackers (GitHub Issues, GitLab Issues,
+// Jira), Apprise API servers and web push to browsers.
 package notify
 
 import (
@@ -25,6 +26,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,11 +50,13 @@ type Message struct {
 	// it in the app.
 	Link string `json:"-"`
 	// The job and the run the alert is about, when there is one.
-	JobID      int64      `json:"job_id,omitempty"`
-	JobType    string     `json:"job_type,omitempty"`
-	Schedule   string     `json:"schedule,omitempty"`
-	Status     string     `json:"status,omitempty"` // of the run
-	ExitCode   *int       `json:"exit_code,omitempty"`
+	JobID    int64  `json:"job_id,omitempty"`
+	JobType  string `json:"job_type,omitempty"`
+	Schedule string `json:"schedule,omitempty"`
+	Status   string `json:"status,omitempty"` // of the run
+	ExitCode *int   `json:"exit_code,omitempty"`
+	// RunID: the run, for the output excerpt of a ticket.
+	RunID      int64      `json:"-"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
@@ -169,7 +173,7 @@ const (
 
 // Types lists every channel type.
 var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush,
-	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie, TypeApprise}
+	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie, TypeApprise, TypeGitHubIssues, TypeGitLabIssues, TypeJira}
 
 // SecretURL reports whether a channel type's whole URL is a secret (its
 // webhook URL lets anyone post): the API never shows it and keeps it when
@@ -220,6 +224,17 @@ type Sender struct {
 	IncidentHTTP *http.Client
 	PagerDutyAPI string
 	OpsgenieAPI  string
+	// Store keeps the issues the ticket channels opened (nil: no tickets
+	// but the test).
+	Store *store.Store
+	// TicketAllowPrivate lets the ticket channels of a type reach private
+	// addresses (CRONCROW_GITHUB_ALLOW_PRIVATE, CRONCROW_GITLAB_ALLOW_PRIVATE,
+	// CRONCROW_JIRA_ALLOW_PRIVATE); public addresses only otherwise.
+	// TicketHTTP replaces their client (tests).
+	TicketAllowPrivate map[string]bool
+	TicketHTTP         *http.Client
+	ticketMu           sync.Mutex
+	ticketClients      map[bool]*http.Client
 }
 
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
@@ -414,8 +429,10 @@ func Validate(c *store.Channel) error {
 		}
 	case TypePagerDuty, TypeOpsgenie:
 		return validateIncidentService(c)
+	case TypeGitHubIssues, TypeGitLabIssues, TypeJira:
+		return validateTicket(c)
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie, apprise")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie, apprise, github_issues, gitlab_issues, jira")
 	}
 	return nil
 }
@@ -460,6 +477,8 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.sendIncident(ctx, c, m)
 	case TypeApprise:
 		return s.sendApprise(ctx, c, m)
+	case TypeGitHubIssues, TypeGitLabIssues, TypeJira:
+		return s.sendTicket(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }
