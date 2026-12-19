@@ -26,6 +26,13 @@ type Run struct {
 	Output          *string    `json:"output,omitempty"`
 	// Manual: started by "Run now", not by the schedule.
 	Manual bool `json:"manual"`
+	// Resource usage of a fully tracked run (0.7.0), nil when not
+	// reported.
+	CPUUserMs    *int64 `json:"cpu_user_ms"`
+	CPUSystemMs  *int64 `json:"cpu_system_ms"`
+	MaxRSSBytes  *int64 `json:"max_rss_bytes"`
+	IOReadBytes  *int64 `json:"io_read_bytes"`
+	IOWriteBytes *int64 `json:"io_write_bytes"`
 	// FailureReason: why an output assertion failed the run
 	// ("<rule>:<pattern>", see SplitReason), empty otherwise.
 	FailureReason string `json:"-"`
@@ -38,14 +45,16 @@ type Run struct {
 }
 
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
-	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason`
+	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason,
+	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes`
 
 func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var r Run
-	var sched, ended, exit, dur sql.NullInt64
+	var sched, ended, exit, dur, cpuUser, cpuSys, rss, ioRead, ioWrite sql.NullInt64
 	var started int64
 	var trunc, manual int
-	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason}
+	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason,
+		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err
@@ -54,6 +63,8 @@ func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	r.StartedAt = time.Unix(started, 0).UTC()
 	r.ExitCode, r.DurationMs = intPtr(exit), int64Ptr(dur)
 	r.OutputTruncated, r.Manual = trunc != 0, manual != 0
+	r.CPUUserMs, r.CPUSystemMs, r.MaxRSSBytes = int64Ptr(cpuUser), int64Ptr(cpuSys), int64Ptr(rss)
+	r.IOReadBytes, r.IOWriteBytes = int64Ptr(ioRead), int64Ptr(ioWrite)
 	return &r, nil
 }
 
@@ -243,6 +254,14 @@ func (s *Store) ApplyRunEvent(ctx context.Context, hostID, jobID int64, ev proto
 			return nil, err
 		}
 	}
+	if u := ev.Usage; u != nil {
+		// Only the numbers reported are set: the others keep their value.
+		if _, err := tx.ExecContext(ctx, `UPDATE runs SET cpu_user_ms = COALESCE(?, cpu_user_ms), cpu_system_ms = COALESCE(?, cpu_system_ms),
+			max_rss_bytes = COALESCE(?, max_rss_bytes), io_read_bytes = COALESCE(?, io_read_bytes), io_write_bytes = COALESCE(?, io_write_bytes) WHERE id = ?`,
+			nullInt64(u.CPUUserMs), nullInt64(u.CPUSystemMs), nullInt64(u.MaxRSSBytes), nullInt64(u.IOReadBytes), nullInt64(u.IOWriteBytes), id); err != nil {
+			return nil, err
+		}
+	}
 	if err := refreshJobStatus(ctx, tx, jobID); err != nil {
 		return nil, err
 	}
@@ -319,6 +338,17 @@ func (s *Store) RunByID(ctx context.Context, id int64, withOutput bool) (*Run, e
 		r.Output = &out
 	}
 	return r, nil
+}
+
+// RunByAgentID returns the run an agent calls agentRunID, among the runs of
+// its own host's jobs.
+func (s *Store) RunByAgentID(ctx context.Context, hostID int64, agentRunID string) (*Run, error) {
+	r, err := scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs r JOIN jobs j ON j.id = r.job_id
+		WHERE r.host_id = ? AND j.host_id = ? AND r.agent_run_id = ? ORDER BY r.id DESC LIMIT 1`, hostID, hostID, agentRunID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
 }
 
 // RunsForJob lists runs of a job, newest first, and their total.

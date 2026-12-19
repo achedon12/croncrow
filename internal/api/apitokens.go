@@ -31,6 +31,7 @@ func apiTokenFrom(ctx context.Context) *store.APIToken {
 // tokens, whatever their scopes. The tests check this exact list.
 var tokenScopes = map[string]string{
 	"GET /api/runs/{id}":             store.ScopeRunOutput,
+	"GET /api/runs/{id}/live":        store.ScopeRunOutput,
 	"POST /api/incidents/{id}/ack":   store.ScopeIncidentsAck,
 	"POST /api/incidents/{id}/notes": store.ScopeIncidentsAck,
 	"GET /api/config/export":         store.ScopeConfigWrite,

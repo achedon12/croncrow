@@ -153,6 +153,12 @@ type runDTO struct {
 	Manual bool `json:"manual"`
 	// FailureReason: the output assertion that failed the run.
 	FailureReason *failureReason `json:"failure_reason"`
+	// Resource usage of a fully tracked run (null: not reported).
+	CPUUserMs    *int64 `json:"cpu_user_ms"`
+	CPUSystemMs  *int64 `json:"cpu_system_ms"`
+	MaxRSSBytes  *int64 `json:"max_rss_bytes"`
+	IOReadBytes  *int64 `json:"io_read_bytes"`
+	IOWriteBytes *int64 `json:"io_write_bytes"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -168,6 +174,7 @@ func toRun(r *store.Run) runDTO {
 		ID: r.ID, JobID: r.JobID, Source: r.Source, Status: r.Status, ScheduledAt: r.ScheduledAt, StartedAt: r.StartedAt,
 		EndedAt: r.EndedAt, DurationMs: r.DurationMs, ExitCode: r.ExitCode, OutputSize: r.OutputSize,
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
+		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -219,6 +226,10 @@ type jobDTO struct {
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
 	SlowFactor          float64 `json:"slow_factor"`
 	SlowFactorIsDefault bool    `json:"slow_factor_is_default"`
+	// Resource alerts: the most memory (MB) and CPU time (seconds) a run
+	// may use (null: no limit).
+	MaxMemoryMB   *int `json:"max_memory_mb"`
+	MaxCPUSeconds *int `json:"max_cpu_seconds"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -329,6 +340,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		d.MaxRuntimeMinutes = &m
 	}
 	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
+	d.MaxMemoryMB, d.MaxCPUSeconds = j.MaxMemoryMB, j.MaxCPUSeconds
 	n := 1
 	if withNext {
 		n = 5
@@ -737,7 +749,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "success must contain: %s", orNone(success))
 		auditDetail(r, "failure if contains: %s", orNone(failure))
 	}
-	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "muted"} {
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "muted"} {
 		if raw, ok := body[k]; ok && len(raw) <= 32 {
 			auditDetail(r, "%s: %s", k, raw)
 		}
@@ -773,6 +785,29 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			secs = &v
 		}
 		if err := s.Store.SetJobMaxRuntime(r.Context(), j.ID, secs); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	for _, l := range []struct {
+		key string
+		max int
+		set func(context.Context, int64, *int) error
+	}{{"max_memory_mb", maxMemoryMB, s.Store.SetJobMaxMemory}, {"max_cpu_seconds", maxCPUSeconds, s.Store.SetJobMaxCPU}} {
+		raw, ok := body[l.key]
+		if !ok {
+			continue
+		}
+		var v *int
+		if string(raw) != "null" {
+			var n int
+			if err := json.Unmarshal(raw, &n); err != nil || n < 1 || n > l.max {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("%s must be between 1 and %d, or null for none", l.key, l.max))
+				return
+			}
+			v = &n
+		}
+		if err := l.set(r.Context(), j.ID, v); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -826,6 +861,12 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 // maxRuntimeMinutes is the longest maximum runtime a job can be given (7
 // days).
 const maxRuntimeMinutes = 7 * 24 * 60
+
+// Bounds of the resource alerts: 1 TB of memory, 30 days of CPU time.
+const (
+	maxMemoryMB   = 1024 * 1024
+	maxCPUSeconds = 30 * 24 * 3600
+)
 
 func validSlowFactor(f float64) bool { return f == 0 || (f >= 1.5 && f <= 100) }
 

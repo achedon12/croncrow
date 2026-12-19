@@ -167,6 +167,14 @@ func int64Ptr(v sql.NullInt64) *int64 {
 	return &n
 }
 
+// nullInt64 is a nullable number as an argument: NULL for nil.
+func nullInt64(v *int64) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func boolPtr(v sql.NullInt64) *bool {
 	if !v.Valid {
 		return nil

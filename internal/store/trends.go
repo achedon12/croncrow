@@ -13,6 +13,12 @@ type TrendPoint struct {
 	Status      string    `json:"status"`
 	DurationMs  *int64    `json:"duration_ms"`
 	OutputBytes int64     `json:"output_bytes"`
+	// Resource usage (0.7.0), nil when the run did not report it. CPUMs
+	// is user and system time together.
+	CPUMs        *int64 `json:"cpu_ms"`
+	MaxRSSBytes  *int64 `json:"max_rss_bytes"`
+	IOReadBytes  *int64 `json:"io_read_bytes"`
+	IOWriteBytes *int64 `json:"io_write_bytes"`
 }
 
 // MaxTrendPoints bounds the runs of one trend: the latest are kept.
@@ -21,8 +27,9 @@ const MaxTrendPoints = 2000
 // JobTrend returns the job's finished runs started since, oldest first,
 // at most MaxTrendPoints (the latest ones).
 func (s *Store) JobTrend(ctx context.Context, jobID int64, since time.Time) ([]TrendPoint, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, started_at, status, duration_ms, length(output) FROM (
-		SELECT id, started_at, status, duration_ms, output FROM runs
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, started_at, status, duration_ms, length(output),
+		cpu_user_ms + cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes FROM (
+		SELECT id, started_at, status, duration_ms, output, cpu_user_ms, cpu_system_ms, max_rss_bytes, io_read_bytes, io_write_bytes FROM runs
 		WHERE job_id = ? AND started_at >= ? AND status != 'running'
 		ORDER BY started_at DESC, id DESC LIMIT ?) ORDER BY started_at, id`, jobID, since.Unix(), MaxTrendPoints)
 	if err != nil {
@@ -33,8 +40,8 @@ func (s *Store) JobTrend(ctx context.Context, jobID int64, since time.Time) ([]T
 	for rows.Next() {
 		var p TrendPoint
 		var started int64
-		var dur, size sql.NullInt64
-		if err := rows.Scan(&p.RunID, &started, &p.Status, &dur, &size); err != nil {
+		var dur, size, cpu, rss, ioRead, ioWrite sql.NullInt64
+		if err := rows.Scan(&p.RunID, &started, &p.Status, &dur, &size, &cpu, &rss, &ioRead, &ioWrite); err != nil {
 			return nil, err
 		}
 		p.StartedAt = time.Unix(started, 0).UTC()
@@ -43,6 +50,7 @@ func (s *Store) JobTrend(ctx context.Context, jobID int64, since time.Time) ([]T
 			p.DurationMs = &d
 		}
 		p.OutputBytes = size.Int64
+		p.CPUMs, p.MaxRSSBytes, p.IOReadBytes, p.IOWriteBytes = int64Ptr(cpu), int64Ptr(rss), int64Ptr(ioRead), int64Ptr(ioWrite)
 		out = append(out, p)
 	}
 	return out, rows.Err()
