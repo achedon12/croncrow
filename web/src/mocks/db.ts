@@ -82,6 +82,7 @@ import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
 import type { MockSLO } from './v09slo'
+import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
@@ -119,6 +120,7 @@ interface JobPatch {
   output_failure_pattern?: string
   team_id?: number | null
   owner?: { user_id?: number | null; team_id?: number | null } | null
+  skip_holidays?: boolean
 }
 
 export interface MockStats {
@@ -185,6 +187,8 @@ export interface MockState {
   savedViews?: MockSavedView[]
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
+  /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */
+  holidayCalendars?: MockHolidayCalendar[]
   /** Notes on runs and incidents (0.8.0), made from the fixtures' incident notes on first use. */
   notes?: MockNote[]
   duplicateIntents?: Record<string, MockDuplicateIntent>
@@ -524,6 +528,7 @@ export class MockDb {
       output_success_pattern: patch.output_success_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_success_pattern ?? '',
       output_failure_pattern: patch.output_failure_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_failure_pattern ?? '',
       schedule_warnings: this.warnings(job),
+      skip_holidays: patch.skip_holidays ?? INITIAL_SKIP_HOLIDAYS.has(job.id),
       ...this.teamOf(job, patch),
       ...this.tagsOf(job),
     }

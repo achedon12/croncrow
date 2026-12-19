@@ -23,6 +23,7 @@ import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
 import { DurationAnomalyBadge } from '../../components/runs/DurationAnomalyBadge'
+import { FreezeBadge } from '../../components/runs/FreezeBadge'
 import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
 import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
@@ -77,6 +78,7 @@ function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: bool
           <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
           {run.manual ? <ManualBadge /> : null}
           <DurationAnomalyBadge run={run} />
+          <FreezeBadge run={run} />
           {run.note_count ? (
             <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-fg-3 tabular-nums" title={tn('notes.onRun', run.note_count)}>
               <MessageSquare className="size-3.5" aria-hidden="true" />
@@ -138,6 +140,7 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
             <span key="duration" className="flex flex-wrap items-center gap-1.5">
               {f.duration(run.duration_ms)}
               <DurationAnomalyBadge run={run} />
+              <FreezeBadge run={run} />
             </span>,
           ],
           [

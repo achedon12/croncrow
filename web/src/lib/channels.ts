@@ -41,9 +41,9 @@ export const CHAT_TEMPLATE_TYPES: ChannelType[] = ['teams', 'mattermost']
 export const ALERT_EVENTS: AlertEvent[] = ['failure', 'missed', 'duration', 'host_offline', 'recovered']
 /**
  * Every event a channel can receive; disk space, duration anomalies (also sent with the duration
- * alerts), reliability objectives, the weekly digest and schedule changes are opt-in.
+ * alerts), reliability objectives, runs during a freeze period, the weekly digest and schedule changes are opt-in.
  */
-export const CHANNEL_EVENTS: ChannelEvent[] = [...ALERT_EVENTS, 'duration_anomaly', 'disk_space', 'slo', 'schedule_changed', 'digest']
+export const CHANNEL_EVENTS: ChannelEvent[] = [...ALERT_EVENTS, 'duration_anomaly', 'disk_space', 'slo', 'freeze', 'schedule_changed', 'digest']
 export const SECRET_MASK = '••••'
 
 /** Optional custom body of the generic webhook (config keys), and their limits (docs/api.md). */

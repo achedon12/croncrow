@@ -70,6 +70,10 @@ to touch a single job:
   time for a job, a tag or a team over 7 to 90 days, and follow the
   [error budget](https://achedon12.github.io/croncrow/slo) left and how fast
   it burns, with an alert before it runs out.
+- 🏖️ **Holidays and freeze periods.** Calendars of public holidays, typed in
+  or imported from an `.ics` file, so jobs that don't run on holidays aren't
+  missed; runs during a [freeze period](https://achedon12.github.io/croncrow/holidays)
+  are flagged, and can alert.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
   Microsoft Teams, Mattermost, ntfy), or as notifications on your phone through the installable app, with

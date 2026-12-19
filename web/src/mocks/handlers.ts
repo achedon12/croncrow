@@ -29,6 +29,7 @@ import { v08ViewHandlers } from './v08views'
 import { v08HealthHandlers } from './v08health'
 import { v08NoteHandlers } from './v08notes'
 import { sloHandlers } from './v09slo'
+import { holidayHandlers, withHolidays } from './v09calendars'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -205,6 +206,7 @@ export function createHandlers(db: MockDb) {
     ...v08NoteHandlers(db, authed),
     ...v08ChainGraphHandlers(db, authed),
     ...sloHandlers(db, authed),
+    ...holidayHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -453,6 +455,7 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
+        if (body.skip_holidays !== undefined && typeof body.skip_holidays !== 'boolean') return error(400, 'skip_holidays must be a boolean')
         const usageError = usageLimitError(body) ?? anomalyAlertError(body)
         if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
@@ -624,7 +627,7 @@ export function createHandlers(db: MockDb) {
             return seed && job.host_status !== 'offline' ? nextRuns(seed, db.runsOf(job.id), now, count) : []
           },
         }))
-        return HttpResponse.json(buildCalendar(now, hours, hosts, jobs))
+        return HttpResponse.json(withHolidays(db, buildCalendar(now, hours, hosts, jobs)))
       }),
     ),
 

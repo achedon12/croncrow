@@ -57,6 +57,9 @@ export const keys = {
   jobSLOs: (id: number) => ['slos', 'job', id] as const,
   slo: (id: number) => ['slos', id] as const,
   sloHistory: (id: number) => ['slos', id, 'history'] as const,
+  holidayCalendars: ['holiday-calendars'] as const,
+  jobHolidayCalendars: (id: number) => ['holiday-calendars', 'job', id] as const,
+  holidayCalendar: (id: number) => ['holiday-calendars', id] as const,
   jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
   tagRunbooks: ['runbooks', 'tags'] as const,
   runbookVersions: (of: { job?: number; tag?: string }) => ['runbooks', 'versions', of.job ?? 0, of.tag ?? ''] as const,
@@ -189,6 +192,9 @@ export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], que
 export const useSLOs = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobSLOs(job) : keys.slos, queryFn: () => api.slos(job), refetchInterval: 60_000 })
 export const useSLO = (id: number) => useQuery({ queryKey: keys.slo(id), queryFn: () => api.slo(id), refetchInterval: 60_000 })
+export const useHolidayCalendars = (job?: number) =>
+  useQuery({ queryKey: job ? keys.jobHolidayCalendars(job) : keys.holidayCalendars, queryFn: () => api.holidayCalendars(job) })
+export const useHolidayCalendar = (id: number) => useQuery({ queryKey: keys.holidayCalendar(id), queryFn: () => api.holidayCalendar(id) })
 export const useSLOHistory = (id: number) => useQuery({ queryKey: keys.sloHistory(id), queryFn: () => api.sloHistory(id), refetchInterval: 5 * 60_000 })
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })

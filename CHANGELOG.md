@@ -55,6 +55,23 @@ always run on their own at startup; back up the data folder first all the same.
   channels; PagerDuty and Opsgenie open and resolve an alert of their own.
   Editors of the team manage them, changes are in the audit log, and
   scripts can use `/api/slos`. See [Reliability objectives](https://achedon12.github.io/croncrow/slo).
+- **Holidays and freeze periods**: holiday calendars of a team, with a time
+  zone, from the new **Holidays** page. A calendar holds holidays (a day or
+  several in a row, typed in or imported from an uploaded iCalendar `.ics`
+  file, with a preview of what will be imported: all-day and timed events,
+  `TZID`, folded lines, yearly recurrences expanded over the coming years,
+  the rest skipped and counted) and freeze periods (a start and an end to
+  the minute). It covers the jobs of its team attached to it from their page
+  and those carrying one of its tags. A job set to **Does not run on public
+  holidays** is not expected on the holidays of its calendars, in their time
+  zone: no missed run, no alert, nothing counted in reliability objectives or
+  reports. A run that starts during a freeze period is flagged in the run
+  history and the runs list, and can raise a **Freeze** alert, for the
+  calendars that ask for it and the channels that take the new **Runs
+  during a freeze period** event (both off by default). The calendar of the
+  next days shows holidays and freeze periods as bands and the skipped
+  starts. Editors of the team manage them, changes are in the audit log, and
+  scripts can use `/api/holiday-calendars`. See [Holidays and freeze periods](https://achedon12.github.io/croncrow/holidays).
 
 ### Upgrading
 
@@ -67,6 +84,11 @@ always run on their own at startup; back up the data folder first all the same.
 - Migration 044 adds the table of reliability objectives, and to alerts the
   objective and the team they are about. Existing channels don't receive
   the new **Reliability objectives** event: tick it on those that should.
+- Migration 045 adds the holiday calendars, their entries and attachments,
+  `skip_holidays` on jobs (off) and `in_freeze` on runs (earlier runs are
+  never flagged). Nothing changes until a calendar covers a job set to skip
+  holidays. Existing channels don't receive the new **Runs during a freeze
+  period** event: tick it on those that should.
 
 ## [0.8.0] - 2026-12-19
 

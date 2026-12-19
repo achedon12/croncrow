@@ -549,6 +549,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Bulk actions on jobs | 500 jobs per request, request 32 KB; a silence per job within the 200 silences | fixed |
 | Saved views | 100 per account; a name of 80 characters, 20 filters of 200 characters, request 16 KB | fixed |
 | Notes on runs and incidents | 10,000 characters of Markdown each, request 128 KB, 200 per run or incident; 30 at once then 1 every 2 seconds per account; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
+| Holiday calendars (0.9.0) | 500 per server, 2000 entries, 1000 attached jobs and 50 tags each; a name of 100 characters, a label of 200, an entry of 366 days at most; an iCalendar import of 1 MB (request 3 MB), lines of 8 KB, 5000 events and 2000 holidays, yearly events expanded over 7 years, 8 nested components; upload only, never fetched from a URL | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |

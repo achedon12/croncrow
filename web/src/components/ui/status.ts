@@ -21,6 +21,7 @@ import {
   RotateCcw,
   ServerOff,
   ShipWheel,
+  Snowflake,
   Target,
   Timer,
   type LucideIcon,
@@ -104,6 +105,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   disk_space: { tone: 'warning', icon: HardDrive },
   duration_anomaly: { tone: 'warning', icon: ChartSpline },
   slo: { tone: 'warning', icon: Target },
+  freeze: { tone: 'info', icon: Snowflake },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

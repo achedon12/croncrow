@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { CalendarRange, RadioTower, Server, ServerOff, TriangleAlert } from 'lucide-react'
+import { CalendarOff, CalendarRange, RadioTower, Server, ServerOff, Snowflake, TriangleAlert } from 'lucide-react'
 import { GitHubMark } from '../components/ui/GitHubMark'
 import { GitLabMark } from '../components/ui/GitLabMark'
 import { GiteaMark } from '../components/ui/GiteaMark'
@@ -11,7 +11,8 @@ import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
 import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
-import type { Calendar, CalendarHost, CalendarJob } from '../lib/types'
+import { bandBox, bandsOf } from '../lib/holidays'
+import type { Calendar, CalendarBand, CalendarHost, CalendarJob } from '../lib/types'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -73,11 +74,34 @@ function Gridlines({ calendar, hours }: { calendar: Calendar; hours: number }) {
   )
 }
 
+/** Holidays and freeze periods as background bands of a track. */
+function Bands({ calendar, bands }: { calendar: Calendar; bands: CalendarBand[] }) {
+  return (
+    <>
+      {bands.map((b) => {
+        const box = bandBox(calendar.from, calendar.to, b)
+        return (
+          <span
+            key={`${b.calendar_id}-${b.kind}-${b.start}`}
+            aria-hidden="true"
+            className={cn(
+              'absolute inset-y-0',
+              b.kind === 'holiday' ? 'bg-accent/12' : 'bg-[repeating-linear-gradient(135deg,var(--color-info)_0_1px,transparent_1px_6px)] opacity-30',
+            )}
+            style={{ left: `${box.left}%`, width: `${box.width}%` }}
+          />
+        )
+      })}
+    </>
+  )
+}
+
 function JobTrack({ calendar, job, hours, collisionMinutes }: { calendar: Calendar; job: CalendarJob; hours: number; collisionMinutes: Set<number> }) {
   const { t, tn } = useI18n()
   const f = useFormat()
   const tone = JOB_STATUS[job.status].tone
   const next = job.runs[0]
+  const skipped = job.skipped ?? []
   const summary = job.frequent
     ? tn('calendar.frequent', job.count)
     : job.runs.length
@@ -92,10 +116,20 @@ function JobTrack({ calendar, job, hours, collisionMinutes }: { calendar: Calend
         <p className="truncate text-xs text-fg-3">
           {summary}
           {job.next_only ? ` · ${t('calendar.nextOnly')}` : ''}
+          {skipped.length ? ` · ${tn('holidays.skippedRuns', skipped.length)}` : ''}
         </p>
       </div>
       <div className="relative h-6 overflow-hidden rounded-md bg-surface-2/70" aria-hidden="true">
+        <Bands calendar={calendar} bands={bandsOf(calendar, job)} />
         <Gridlines calendar={calendar} hours={hours} />
+        {skipped.map((run) => (
+          <span
+            key={`skipped-${run}`}
+            title={`${f.shortDateTime(run)} · ${t('holidays.skippedRun')}`}
+            className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-fg-3 bg-surface"
+            style={{ left: `${position(calendar, run)}%` }}
+          />
+        ))}
         {job.frequent ? (
           <span className="absolute inset-y-2 inset-x-0 rounded-full bg-[repeating-linear-gradient(90deg,var(--fg-3)_0_2px,transparent_2px_6px)] opacity-40" />
         ) : (
@@ -116,6 +150,33 @@ function JobTrack({ calendar, job, hours, collisionMinutes }: { calendar: Calend
         )}
       </div>
     </li>
+  )
+}
+
+/** The holidays and freeze periods of the visible calendars over the window, in words. */
+function HolidaysPanel({ bands }: { bands: CalendarBand[] }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  return (
+    <Panel id="holidays" title={t('holidays.onCalendar')} description={t('holidays.onCalendarLead')} icon={<CalendarOff className="size-4" aria-hidden="true" />}>
+      <ul className="space-y-1.5 text-13">
+        {bands.map((b) => {
+          const Icon = b.kind === 'holiday' ? CalendarOff : Snowflake
+          return (
+            <li key={`${b.calendar_id}-${b.kind}-${b.start}`} className="flex min-w-0 flex-wrap items-center gap-x-2">
+              <Icon className={cn('size-3.5 shrink-0', b.kind === 'holiday' ? 'text-accent' : 'text-info')} aria-hidden="true" />
+              <span className="font-medium text-fg">{b.label}</span>
+              <span className="tabular text-fg-3">
+                {f.shortDateTime(b.start)} – {f.shortDateTime(b.end)}
+              </span>
+              <Link to={`/holidays/${b.calendar_id}`} className="text-fg-3 hover:underline">
+                {b.calendar}
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
   )
 }
 
@@ -220,6 +281,7 @@ export function CalendarPage() {
         <div className="space-y-5">
           {total ? <Callout tone="warning">{t('calendar.collisionsLead')}</Callout> : null}
           {calendar.data.truncated ? <Callout>{t('calendar.truncated')}</Callout> : null}
+          {calendar.data.holidays?.length ? <HolidaysPanel bands={calendar.data.holidays} /> : null}
           {calendar.data.hosts.map((host) => (
             <HostCalendar key={`${host.push}-${host.id}`} calendar={calendar.data} host={host} hours={hours} />
           ))}

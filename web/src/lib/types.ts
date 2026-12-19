@@ -113,7 +113,7 @@ export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo' | 'freeze'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -348,6 +348,8 @@ export interface Run {
   expected_duration_ms?: number | null
   /** How many notes the run has (0.8). */
   note_count?: number
+  /** Started during a freeze period of a holiday calendar covering its job (0.9). */
+  in_freeze?: boolean
 }
 
 export type DurationAnomaly = 'long' | 'short'
@@ -412,6 +414,8 @@ export interface Job {
   max_cpu_seconds?: number | null
   /** Which duration anomalies of the job's runs raise an alert. */
   anomaly_alert?: AnomalyAlert
+  /** Not expected on the holidays of the calendars covering the job (0.9). */
+  skip_holidays?: boolean
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
@@ -598,6 +602,7 @@ export interface JobSettingsInput {
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
   anomaly_alert?: AnomalyAlert
+  skip_holidays?: boolean
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -758,7 +763,7 @@ export interface Note {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo' | 'freeze'
 
 export interface Channel {
   id: number
@@ -948,6 +953,20 @@ export interface CalendarJob {
   next_only: boolean
   count: number
   runs: string[]
+  /** The starts on a holiday of a calendar covering the job, which skips holidays (not in runs). */
+  skipped?: string[]
+  /** The holiday calendars covering the job. */
+  calendars?: number[]
+}
+
+/** A holiday or a freeze period of a calendar on the calendar page, from start to end. */
+export interface CalendarBand {
+  calendar_id: number
+  calendar: string
+  kind: HolidayKind
+  label: string
+  start: string
+  end: string
 }
 
 export interface CalendarHost {
@@ -971,6 +990,71 @@ export interface Calendar {
   to: string
   truncated: boolean
   hosts: CalendarHost[]
+  /** Holidays and freeze periods of the visible holiday calendars over the window (0.9). */
+  holidays?: CalendarBand[]
+}
+
+export type HolidayKind = 'holiday' | 'freeze'
+
+/**
+ * A holiday (start and end dates, YYYY-MM-DD, end included) or a freeze period (date-times,
+ * YYYY-MM-DDTHH:MM, end excluded), in its calendar's time zone.
+ */
+export interface HolidayEntry {
+  id: number
+  calendar_id: number
+  kind: HolidayKind
+  label: string
+  start: string
+  end: string
+  source: 'manual' | 'ical'
+  created_at: string
+}
+
+export interface HolidayEntryInput {
+  kind?: HolidayKind
+  label?: string
+  start?: string
+  end?: string
+}
+
+/** Public holidays and freeze periods of a team (0.9). */
+export interface HolidayCalendar {
+  id: number
+  team_id: number
+  name: string
+  description: string
+  timezone: string
+  /** A run during one of its freeze periods raises a freeze alert. */
+  alert_freeze: boolean
+  /** It covers the jobs of its team carrying one of these tags (or whose host does). */
+  tags: string[]
+  jobs: { id: number; label: string; hostname: string; host_id: number }[]
+  holidays: number
+  freezes: number
+  created_by: string
+  created_at: string
+  updated_at: string
+  /** One calendar only. */
+  entries?: HolidayEntry[]
+}
+
+export interface HolidayCalendarInput {
+  team_id?: number
+  name?: string
+  description?: string
+  timezone?: string
+  alert_freeze?: boolean
+  tags?: string[]
+}
+
+export interface HolidayImportResult {
+  holidays: { start: string; end: string; label: string }[]
+  events: number
+  skipped: number
+  skipped_reasons: Record<string, number>
+  added: number
+  dry_run: boolean
 }
 
 /** The server's VAPID public key, for PushManager.subscribe. */

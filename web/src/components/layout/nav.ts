@@ -2,6 +2,7 @@ import {
   Bell,
   BellOff,
   CalendarCog,
+  CalendarOff,
   CalendarRange,
   Copy,
   ChartNoAxesColumn,
@@ -62,6 +63,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
     label: 'nav.configuration',
     items: [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
+      { to: '/holidays', label: 'nav.holidays', icon: CalendarOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
       { to: '/github', label: 'nav.github', icon: GitHubMark },

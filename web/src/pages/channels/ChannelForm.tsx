@@ -247,6 +247,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
           {events.includes('schedule_changed') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.scheduleChangedHelp')}</p> : null}
           {events.includes('disk_space') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.diskSpaceHelp')}</p> : null}
           {events.includes('slo') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.sloHelp')}</p> : null}
+          {events.includes('freeze') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.freezeHelp')}</p> : null}
           {events.includes('duration_anomaly') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.durationAnomalyHelp')}</p> : null}
           {errors.events ? <p className="mt-1.5 text-[0.8125rem] font-medium text-danger">{errors.events}</p> : null}
         </fieldset>

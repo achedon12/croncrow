@@ -588,6 +588,7 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     disk_space: (subject) => `Disk space low on ${subject}`,
     duration_anomaly: (subject) => `${subject} took much longer than usual`,
     slo: (subject) => `Error budget of ${subject} running low`,
+    freeze: (subject) => `${subject} ran during a freeze period`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,

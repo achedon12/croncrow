@@ -86,6 +86,11 @@ import type {
   SLO,
   SLOHistory,
   SLOInput,
+  HolidayCalendar,
+  HolidayCalendarInput,
+  HolidayEntry,
+  HolidayEntryInput,
+  HolidayImportResult,
   Team,
   TeamMember,
   TeamRole,
@@ -293,6 +298,19 @@ export const api = {
   createSLO: (body: SLOInput) => request<SLO>('POST', '/api/slos', body),
   updateSLO: (id: number, body: SLOInput) => request<SLO>('PATCH', `/api/slos/${id}`, body),
   deleteSLO: (id: number) => request<undefined>('DELETE', `/api/slos/${id}`),
+  holidayCalendars: (job?: number) => request<HolidayCalendar[]>('GET', '/api/holiday-calendars', undefined, job ? { job: String(job) } : undefined),
+  holidayCalendar: (id: number) => request<HolidayCalendar>('GET', `/api/holiday-calendars/${id}`),
+  createHolidayCalendar: (body: HolidayCalendarInput) => request<HolidayCalendar>('POST', '/api/holiday-calendars', body),
+  updateHolidayCalendar: (id: number, body: HolidayCalendarInput) => request<HolidayCalendar>('PATCH', `/api/holiday-calendars/${id}`, body),
+  deleteHolidayCalendar: (id: number) => request<undefined>('DELETE', `/api/holiday-calendars/${id}`),
+  addHolidayEntry: (id: number, body: HolidayEntryInput) => request<HolidayEntry>('POST', `/api/holiday-calendars/${id}/entries`, body),
+  updateHolidayEntry: (id: number, entry: number, body: HolidayEntryInput) =>
+    request<HolidayEntry>('PATCH', `/api/holiday-calendars/${id}/entries/${entry}`, body),
+  deleteHolidayEntry: (id: number, entry: number) => request<undefined>('DELETE', `/api/holiday-calendars/${id}/entries/${entry}`),
+  importHolidays: (id: number, body: { content: string; dry_run?: boolean; replace?: boolean }) =>
+    request<HolidayImportResult>('POST', `/api/holiday-calendars/${id}/import`, body),
+  attachHolidayJob: (id: number, job: number) => request<HolidayCalendar>('POST', `/api/holiday-calendars/${id}/jobs`, { job_id: job }),
+  detachHolidayJob: (id: number, job: number) => request<HolidayCalendar>('DELETE', `/api/holiday-calendars/${id}/jobs/${job}`),
 
   jobRunbooks: (id: number) => request<JobRunbooks>('GET', `/api/jobs/${id}/runbook`),
   /** Saves a new version; an empty body deletes the runbook (undefined then). */

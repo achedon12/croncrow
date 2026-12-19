@@ -17,6 +17,7 @@ Croncrow alerts you when something needs a look:
 | **Schedule changes** | (0.8.0) Off by default, for the channels that ask for it: jobs whose schedule, command, user or unit changed, that appeared or disappeared, one message per host and inventory (see [schedule history](./schedule-history.md#notifications)). |
 | **Disk space** | (0.8.0) For the channels that ask for it: a file system of a host is fuller than the host's disk alert threshold, and again when the disks are back under it (see [host health](./host-health.md#disk-alert)). |
 | **Reliability objectives** | (0.9.0) For the channels that ask for it: a [reliability objective](./slo.md#alerts) has little error budget left, or burns it too fast, and again when it recovers. |
+| **Runs during a freeze period** | (0.9.0) For the channels that ask for it: a job started during a freeze period of a [holiday calendar](./holidays.md#freeze-periods) whose freeze alerts are on. |
 | **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
@@ -99,7 +100,7 @@ How they work:
   `croncrow-slo-<id>-budget` or `croncrow-slo-<id>-burn_rate` (severity
   `warning`, priority P3), resolved when the objective recovers, for
   channels that receive *reliability objectives*.
-- **Other events** (durations, chains, the weekly digest, recoveries) are
+- **Other events** (durations, chains, runs during a freeze, the weekly digest, recoveries) are
   not sent: they don't page anyone. Use another channel for them.
 - **The test button** opens an alert and resolves it at once, with a key of
   its own (`croncrow-test-…`).
@@ -213,7 +214,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 
 | Field | Value |
 |---|---|
-| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `digest`, or `test` for the test button |
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `freeze`, `digest`, or `test` for the test button |
 | `.title` | One line, like `backup failed on db-1` |
 | `.message` | The text of the alert, several lines |
 | `.host` | The host's name (empty for a push check or the digest) |

@@ -300,6 +300,55 @@ the share of bad events over the period divided by `1 - objective` (0 without
 events, at most 1000). An objective is `at_risk` with less than 25 % of its
 budget left or an alert raised, `exhausted` with none left.
 
+### Holiday calendars
+
+Public holidays and freeze periods of a team, covering the jobs attached to
+a calendar and those carrying one of its tags; see
+[holidays and freeze periods](./holidays.md). Since 0.9.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/holiday-calendars?team=&job=` | | `[HolidayCalendar]` of the teams the caller sees, by name; `?team=` keeps one team's (`404` for a team the caller doesn't see), `?job=` those covering a job (`404` for a job the caller doesn't see) |
+| GET | `/api/holiday-calendars/{id}` | | `HolidayCalendar` with its `entries` |
+| POST | `/api/holiday-calendars` | `HolidayCalendarInput` | `201` `HolidayCalendar`; editors of `team_id` (it may be left out by an editor of a single team); `409` past 500 calendars |
+| PATCH | `/api/holiday-calendars/{id}` | `HolidayCalendarInput`, every field optional | `HolidayCalendar`; editors of its team, and of the new one when `team_id` changes (its attached jobs are then detached) |
+| DELETE | `/api/holiday-calendars/{id}` | | `204`; editors of its team |
+| POST | `/api/holiday-calendars/{id}/entries` | `HolidayEntryInput` | `201` `HolidayEntry`; `409` past 2000 entries |
+| PATCH | `/api/holiday-calendars/{id}/entries/{entry}` | `HolidayEntryInput`, every field optional but `kind` (which doesn't change) | `HolidayEntry` |
+| DELETE | `/api/holiday-calendars/{id}/entries/{entry}` | | `204` |
+| POST | `/api/holiday-calendars/{id}/import` | `{"content","dry_run"?,"replace"?}` | `HolidayImport`; `content` is the text of an iCalendar file (1 MB at most, else `413`); `dry_run` saves nothing (and isn't audited); `replace` deletes the holidays imported before first; `400` for a file that isn't iCalendar or is malformed |
+| POST | `/api/holiday-calendars/{id}/jobs` | `{"job_id"}` | `HolidayCalendar`; the job must be of the calendar's team (`400`), `404` for a job the caller doesn't see; `409` past 1000 jobs |
+| DELETE | `/api/holiday-calendars/{id}/jobs/{job}` | | `HolidayCalendar` |
+
+Changes need the editor role in the calendar's team: `404` for a calendar of
+a team the caller doesn't see, `403` for a viewer.
+
+`HolidayCalendarInput` is `{"team_id"?,"name","description"?,"timezone"?,
+"alert_freeze"?,"tags"?}`: `name` up to 100 characters, `description` up to
+1000, `timezone` an IANA zone (`UTC` by default), `alert_freeze` raises a
+`freeze` alert for the runs during its freeze periods (`false` by default),
+`tags` up to 50 tags whose jobs (of the team, or on a host carrying the tag)
+it covers.
+
+`HolidayCalendar` is those fields plus `id`, `jobs` (the attached jobs of its
+team: `[{"id","label","hostname","host_id"}]`), `holidays` and `freezes`
+(how many entries of each kind), `created_by`, `created_at`, `updated_at`,
+and for one calendar `entries`, by start.
+
+`HolidayEntryInput` and `HolidayEntry`: `{"id","calendar_id","kind":"holiday"|"freeze",
+"label","start","end","source":"manual"|"ical","created_at"}`. A holiday's
+`start` and `end` are dates (`2026-12-25`, `end` included and `start` when
+left out); a freeze period's are times to the minute (`2026-12-20T18:00`,
+`end` excluded), both in the calendar's zone. `label` is up to 200
+characters, an entry spans at most 366 days, between 1970 and 2200.
+
+`HolidayImport` is `{"holidays":[{"start","end","label"}],"events","skipped",
+"skipped_reasons":{"recurrence"|"timezone"|"invalid"|"cancelled"|"too_long"|"out_of_range"|"limit": n},
+"added","dry_run"}`: the holidays read from the file (yearly events from
+last year to five years ahead), how many events it holds and how many were
+skipped and why, and how many holidays were added (`0` for a dry run, or
+those already there).
+
 ### Runbooks
 
 Markdown runbooks of a job or of a tag; see [runbooks](./runbooks.md). Since
@@ -452,7 +501,7 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?,"skip_holidays"?}` | `Job`; `grace_minutes: null` goes back to the default, `skip_holidays` (0.9.0) stops expecting runs on the [holidays](#holiday-calendars) of the calendars covering the job, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
@@ -510,7 +559,7 @@ API tokens of a member act with their owner's roles.
   "command": "/usr/local/bin/vacuum.sh", "unit": null, "service": null, "description": null,
   "status": "failing", "last_run": Run | null, "next_run_at": "…" | null,
   "full_tracking": false, "full_tracking_pending": false, "trackable": true,
-  "grace_minutes": 5, "muted": false
+  "grace_minutes": 5, "muted": false, "skip_holidays": false
 }
 ```
 
@@ -566,12 +615,16 @@ macro. `next_runs` is empty for a spec limited to some years, one with `L`,
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
   "output_size": 2048, "output_truncated": false,
-  "external_url": "https://github.com/acme/backups/actions/runs/123"
+  "external_url": "https://github.com/acme/backups/actions/runs/123",
+  "in_freeze": false
 }
 ```
 
 `external_url` is only there for the runs of [GitHub workflows](#github-repositories): their page on
 GitHub, where their logs are (they have no output in Croncrow).
+
+`in_freeze` (0.9.0) is `true` for a run that started during a freeze period of a
+[holiday calendar](#holiday-calendars) covering its job.
 
 `scheduled_at` is set on `missed` runs (the slot that was missed). `manual`
 is `true` for a run started with [run now](#run-now) (manual runs count in
@@ -826,13 +879,19 @@ without tags.
 | GET | `/api/calendar?hours=24\|168&tag=` | `Calendar` (with `tag`, only the jobs carrying it) |
 
 `Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
-"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
-"collisions":[{"at","jobs":[id]}]}]}`: the upcoming starts of every job over the
+"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time],"skipped"?:[time],"calendars"?:[id]}],
+"collisions":[{"at","jobs":[id]}]}],"holidays":[{"calendar_id","calendar","kind","label","start","end"}]}`: the upcoming starts of every job over the
 next 24 hours (default) or 7 days, by host (push checks in a last group with
 `push: true`). A job starting more often than every 10 minutes is `frequent`:
 its `runs` are left out, `count` says how many. systemd timers have only their
 next start (`next_only`). `collisions` are the minutes where 3 or more jobs of
 a host start together. At most 50000 starts in all (`truncated`).
+
+Since 0.9.0, `holidays` are the holidays and freeze periods over the window
+of the [holiday calendars](#holiday-calendars) covering a listed job, as
+instants; each job's `calendars` are the ids of those covering it, and
+`skipped` the starts left out of `runs` because the job doesn't run on their
+holidays.
 
 ### Push checks
 
@@ -979,7 +1038,7 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space"|"slo","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space"|"slo"|"freeze","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
@@ -1006,7 +1065,7 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","digest"],"enabled",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","freeze","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
