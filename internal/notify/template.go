@@ -639,6 +639,11 @@ func SampleMessage(kind string) Message {
 		m.ExitCode = &zero
 		m.Title = "backup was unusually slow on db-1"
 		m.Text = "backup started at " + started.Format(time.RFC3339) + " and took 1m35s, 3.2 times its usual 30s."
+	case store.AlertChain:
+		m.Job, m.JobID = "upload", 13
+		m.URL = "https://croncrow.example.com/jobs/13"
+		m.Title = "upload didn't run after backup on db-1"
+		m.Text = "backup on db-1 succeeded at " + started.Format(time.RFC3339) + ", and upload on db-1 didn't start within 1h after it."
 	case store.AlertOffline:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"
