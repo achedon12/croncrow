@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 	"github.com/achedon12/croncrow/internal/version"
 )
@@ -156,15 +157,19 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.U
 	return csrf, nil
 }
 
+// secureCookie tells whether a cookie set in reply to r gets the Secure
+// attribute: always with CRONCROW_SECURE_COOKIES=true, never with false,
+// and with auto (the default) when the request came over HTTPS, directly
+// or through a proxy reporting https, so plain-HTTP access (localhost,
+// development) keeps working.
 func (s *Server) secureCookie(r *http.Request) bool {
-	switch s.Config.SecureCookies {
-	case "true":
+	mode := s.Config.SecureCookies
+	if mode == "true" {
 		return true
-	case "false":
-		return false
 	}
 	// Marking a cookie Secure on a client's word only costs that client.
-	return s.isHTTPS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	viaHTTPS := s.isHTTPS(r) || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return mode != "false" && viaHTTPS
 }
 
 func (s *Server) getSetup(w http.ResponseWriter, r *http.Request) {
@@ -373,7 +378,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.Log.Info("admin account created", "email", u.Email)
+	s.Log.Info("admin account created", "email", logsafe.String(u.Email))
 	writeJSON(w, http.StatusCreated, map[string]string{"email": u.Email, "csrf_token": csrf})
 }
 

@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -318,7 +319,7 @@ func (s *Server) warnLimit(hostID int64, inboxUser, msg string, args ...any) {
 	if s.budgets.warnOnce(hostID, inboxUser+"\x00"+msg, time.Now()) {
 		attrs := []any{"host_id", hostID}
 		if inboxUser != "" {
-			attrs = append(attrs, "inbox_user", inboxUser)
+			attrs = append(attrs, "inbox_user", logsafe.String(inboxUser))
 		}
 		s.Log.Warn(msg, append(attrs, args...)...)
 	}

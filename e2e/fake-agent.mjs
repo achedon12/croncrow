@@ -5,7 +5,8 @@
 // CLI:    node e2e/fake-agent.mjs --server http://127.0.0.1:18080 --token ccen_... [--hostname e2e-web-1]
 // Module: import { runFakeAgent } from '../e2e/fake-agent.mjs'
 //
-// It prints (or returns) {"api_key", "agent_id", "hostname", "jobs": {...}}.
+// It returns {"api_key", "agent_id", "hostname", "jobs": {...}}; the CLI
+// prints the same without the API key (a live credential).
 
 const API = '/api/agent/v1';
 
@@ -126,7 +127,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(2);
   }
   runFakeAgent({ server, token, hostname: arg('hostname') })
-    .then((r) => console.log(JSON.stringify(r, null, 2)))
+    .then(({ api_key: _apiKey, ...rest }) => console.log(JSON.stringify({ api_key: '(not shown)', ...rest }, null, 2)))
     .catch((e) => {
       console.error(e.message);
       process.exit(1);

@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../../test/render'
 import { db } from '../../test/server'
+import { DEMO_ACCOUNT } from '../../mocks/fixtures'
 import { leaveTo } from '../../lib/sso'
 
 vi.mock('../../lib/sso', async (original) => ({ ...(await original<typeof import('../../lib/sso')>()), leaveTo: vi.fn() }))
@@ -64,7 +65,7 @@ describe('single sign-on', () => {
     const response = await fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: db.state.email, password: db.state.password }),
+      body: JSON.stringify({ email: db.state.email, password: DEMO_ACCOUNT.password }),
     })
     expect(response.status).toBe(403)
   })
@@ -104,7 +105,7 @@ describe('single sign-on', () => {
     expect(leaveTo).not.toHaveBeenCalled()
 
     await user.clear(within(panel).getByLabelText('Current password'))
-    await user.type(within(panel).getByLabelText('Current password'), db.state.password)
+    await user.type(within(panel).getByLabelText('Current password'), DEMO_ACCOUNT.password)
     await user.click(within(panel).getByRole('button', { name: 'Link my Authentik account' }))
     await waitFor(() => expect(leaveTo).toHaveBeenCalledWith('/settings?tab=account&sso=linked'))
   })

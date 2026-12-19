@@ -27,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -477,7 +478,7 @@ func (s *Sender) pushOne(ctx context.Context, key *ecdsa.PrivateKey, subject str
 	req.Header.Set("User-Agent", "Croncrow")
 	resp, err := s.pushClient().Do(req)
 	if err != nil {
-		s.logger().Warn("web push delivery failed", "target", redact(req.URL), "err", innerError(err))
+		s.logger().Warn("web push delivery failed", "target", redact(req.URL), "err", logsafe.Err(innerError(err)))
 		return innerError(err)
 	}
 	defer resp.Body.Close()

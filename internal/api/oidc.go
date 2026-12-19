@@ -17,6 +17,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -377,7 +378,7 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		s.Log.Info("single sign-on refused by the provider", "error", shorten(e, 64))
+		s.Log.Info("single sign-on refused by the provider", "error", logsafe.String(shorten(e, 64)))
 		ssoRedirect(w, r, ssoDenied, flow, flow.next)
 		return
 	}

@@ -1,7 +1,7 @@
 // MSW handlers implementing docs/api.md against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { Channel, ChannelEvent, ChannelType, JobSettingsInput, JobStatus, JobType, PushCheckInput, Role, SilenceInput, StatsState, User } from '../lib/types'
-import { MockDb, normalizeTags, type MockState } from './db'
+import { MockDb, mockPasswordHash, mockPasswordMatches, normalizeTags, type MockState } from './db'
 import { isValidTag } from '../lib/filters'
 import { MOCK_VERSION, PUSH_HOST_ID, badgeSvg, buildCalendar, newBadgeId, newUuid, runsCsv, silenceFromInput, silenceView, validateCheck } from './extras'
 import { HOSTS, JOBS, nextRuns } from './fixtures'
@@ -104,9 +104,9 @@ export function createHandlers(db: MockDb) {
       db.state.signedIn && db.state.role === 'viewer' ? error(403, 'this account can only read') : authed(resolver)(info)
 
   const userView = (u: MockState['users'][number]): User => {
-    const { password, ...rest } = u
+    const { passwordHash, ...rest } = u
     const self = u.id === db.state.users[0]?.id
-    return { ...rest, has_password: password !== '', self, two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor) }
+    return { ...rest, has_password: passwordHash !== '', self, two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor) }
   }
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
@@ -175,7 +175,7 @@ export function createHandlers(db: MockDb) {
       if (body.setup_token !== db.state.setupToken) return error(403, 'invalid setup token')
       if (!body.email?.includes('@')) return error(400, 'a valid email is required')
       if (!body.password || body.password.length < 10) return error(400, 'the password needs at least 10 characters')
-      Object.assign(db.state, { setupDone: true, email: body.email, password: body.password, signedIn: true })
+      Object.assign(db.state, { setupDone: true, email: body.email, passwordHash: mockPasswordHash(body.password), signedIn: true })
       const csrf = db.newCsrf()
       db.save()
       return HttpResponse.json({ email: body.email, csrf_token: csrf }, { status: 201 })
@@ -186,7 +186,7 @@ export function createHandlers(db: MockDb) {
     http.post('/api/login', async ({ request }) => {
       if (!db.state.auth.password && db.state.auth.sso) return error(403, 'password sign-in is turned off: use single sign-on')
       const body = (await request.json()) as { email?: string; password?: string }
-      if (body.email?.toLowerCase() !== db.state.email.toLowerCase() || body.password !== db.state.password) {
+      if (body.email?.toLowerCase() !== db.state.email.toLowerCase() || !mockPasswordMatches(body.password, db.state.passwordHash)) {
         return error(401, 'invalid email or password')
       }
       const second = passwordAccepted(db)
@@ -221,10 +221,10 @@ export function createHandlers(db: MockDb) {
       '/api/account',
       authed(async ({ request }) => {
         const body = (await request.json()) as { current_password: string; email?: string; new_password?: string }
-        if (body.current_password !== db.state.password) return error(403, 'wrong password')
+        if (!mockPasswordMatches(body.current_password, db.state.passwordHash)) return error(403, 'wrong password')
         if (body.new_password && body.new_password.length < 10) return error(400, 'the password needs at least 10 characters')
         if (body.email) db.state.email = body.email
-        if (body.new_password) db.state.password = body.new_password
+        if (body.new_password) db.state.passwordHash = mockPasswordHash(body.new_password)
         db.save()
         return new HttpResponse(null, { status: 204 })
       }),
@@ -235,7 +235,7 @@ export function createHandlers(db: MockDb) {
       authed(async ({ request }) => {
         if (!db.state.auth.sso) return error(404, 'single sign-on is not configured')
         const body = (await request.json()) as { current_password?: string }
-        if (body.current_password !== db.state.password) return error(403, 'the current password is wrong')
+        if (!mockPasswordMatches(body.current_password, db.state.passwordHash)) return error(403, 'the current password is wrong')
         // The demo has no identity provider: the address comes straight back, linked.
         db.state.ssoLinked = true
         db.save()
@@ -263,7 +263,7 @@ export function createHandlers(db: MockDb) {
         const password = body.password ?? ''
         if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
         if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
-        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, password, sso_link_allowed: password === '' }
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, passwordHash: mockPasswordHash(password), sso_link_allowed: password === '' }
         db.state.users.push(user)
         db.save()
         return HttpResponse.json(userView(user), { status: 201 })
@@ -278,7 +278,7 @@ export function createHandlers(db: MockDb) {
         const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean }
         if (body.sso_link !== undefined) {
           if (!db.state.auth.sso) return error(400, 'single sign-on is not configured')
-          if (!body.sso_link && user.password === '' && body.password === undefined) {
+          if (!body.sso_link && user.passwordHash === '' && body.password === undefined) {
             return error(409, 'an account without a password needs single sign-on: set a password first')
           }
           user.sso_linked = false
@@ -291,7 +291,7 @@ export function createHandlers(db: MockDb) {
         }
         if (body.password !== undefined) {
           if (body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
-          user.password = body.password
+          user.passwordHash = mockPasswordHash(body.password)
         }
         db.save()
         return HttpResponse.json(userView(user))
