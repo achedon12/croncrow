@@ -32,6 +32,20 @@ always run on their own at startup; back up the data folder first all the same.
   what changed in their output, line by line (colours aside): side by side on
   a computer, in one column on a phone.
 - The interface in **Polish** and **Japanese**.
+- **Helm chart** for the server, in `deploy/helm/croncrow`: one replica with a
+  persistent volume for `/data`, an optional Ingress, every setting as a value,
+  secrets from an existing Secret, and a locked-down pod. See the new *Server
+  on Kubernetes (Helm)* page.
+- **Ansible role** to install the agent on a fleet (`deploy/ansible`). It
+  checks the release binary against `checksums.txt`, keeps the enrollment
+  token in Ansible Vault and out of the output, installs the hardened systemd
+  service, and changes nothing on a second run. See *Deploy with Ansible*.
+- **Templates for Unraid, TrueNAS SCALE, CasaOS and Umbrel** in `deploy/`,
+  listed on the getting started page.
+- **Guide: monitor restic, borg and rsync backups**: a restic cron job with
+  full tracking, a borgmatic systemd timer, an rsync script, push checks for
+  hosts without the agent, recommended settings, and alerts when a backup did
+  not run at all.
 - **Two-factor authentication** for accounts that sign in with a password:
   an authenticator app (any TOTP app, set up from a QR code) and passkeys
   (security keys, or a device's fingerprint, face or PIN), with ten one-time
