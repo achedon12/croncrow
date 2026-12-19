@@ -1772,4 +1772,6 @@ export const de: Messages = {
 
   'prefs.ownerChannels': 'Kanäle für die Jobs, für die du verantwortlich bist',
   'prefs.ownerChannelsHelp': 'Warnungen der Jobs, für die du oder dein Team verantwortlich seid, gehen auch an diese Kanäle, unabhängig von deren Tag-Filtern. Ist niemand Verantwortliches erreichbar, werden stattdessen die Admins des Teams benachrichtigt.',
+
+  'channels.teamHelp': 'Ein Kanal eines Teams erhält nur die Warnungen dieses Teams.',
 }

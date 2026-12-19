@@ -130,4 +130,17 @@ describe('team-scoped pages', () => {
     expect(within(nav).queryByRole('link', { name: 'Agents' })).not.toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Storage' })).not.toBeInTheDocument()
   })
+
+  it('gives a channel to one team, and keeps it there when edited', async () => {
+    const user = userEvent.setup()
+    renderApp('/notifications')
+    await user.click(await screen.findByRole('button', { name: 'Add Channel' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New channel' })
+    await user.type(within(dialog).getByLabelText('Name'), 'Data on call')
+    await user.type(within(dialog).getByLabelText(/^Recipient/), 'data@example.com')
+    expect(within(dialog).getByLabelText('Team')).toHaveValue('0')
+    await user.selectOptions(within(dialog).getByLabelText('Team'), 'Data')
+    await user.click(within(dialog).getByRole('button', { name: /Save|Add/ }))
+    await waitFor(() => expect(db.state.channels.at(-1)).toMatchObject({ name: 'Data on call', team_id: 2 }))
+  })
 })

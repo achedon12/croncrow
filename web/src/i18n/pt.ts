@@ -1772,4 +1772,6 @@ export const pt: Messages = {
 
   'prefs.ownerChannels': 'Canais para as tarefas de que é responsável',
   'prefs.ownerChannelsHelp': 'Os alertas das tarefas de que é responsável, você ou a sua equipa, vão também para estes canais, sejam quais forem os filtros de etiquetas. Se nenhum responsável puder ser contactado, são avisados os administradores da equipa.',
+
+  'channels.teamHelp': 'Um canal de uma equipa só recebe os alertas dessa equipa.',
 }

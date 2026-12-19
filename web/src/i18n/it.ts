@@ -1772,4 +1772,6 @@ export const it: Messages = {
 
   'prefs.ownerChannels': 'Canali per i job di cui sei responsabile',
   'prefs.ownerChannelsHelp': 'Gli avvisi dei job di cui sei responsabile, tu o il tuo team, vanno anche a questi canali, qualunque siano i loro filtri per etichetta. Se nessun responsabile è raggiungibile, vengono avvisati gli amministratori del team.',
+
+  'channels.teamHelp': 'Un canale di un team riceve solo gli avvisi di quel team.',
 }

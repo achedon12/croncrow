@@ -766,6 +766,7 @@ export function createHandlers(db: MockDb) {
           events: (body.events ?? []) as ChannelEvent[],
           enabled: body.enabled ?? true,
           ...routing,
+          team_id: body.team_id ?? null,
           created_at: db.now().toISOString(),
           last_sent_at: null,
           last_error: null,

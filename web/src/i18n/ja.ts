@@ -1707,4 +1707,6 @@ export const ja: Messages = {
 
   'prefs.ownerChannels': '担当ジョブのチャネル',
   'prefs.ownerChannelsHelp': 'あなた（またはあなたのチーム）が担当するジョブのアラートは、タグフィルターに関係なくこれらのチャネルにも送られます。担当者に連絡できない場合は、代わりにチームの管理者に通知されます。',
+
+  'channels.teamHelp': 'チームのチャネルには、そのチームのアラートだけが届きます。',
 }

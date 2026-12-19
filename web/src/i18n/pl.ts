@@ -1902,4 +1902,6 @@ export const pl: Messages = {
 
   'prefs.ownerChannels': 'Kanały dla zadań, których jesteś właścicielem',
   'prefs.ownerChannelsHelp': 'Alerty zadań, których jesteś właścicielem (ty lub twój zespół), trafiają też do tych kanałów, niezależnie od ich filtrów tagów. Gdy nie da się dotrzeć do żadnego właściciela, powiadamiani są administratorzy zespołu.',
+
+  'channels.teamHelp': 'Kanał jednego zespołu otrzymuje tylko alerty tego zespołu.',
 }
