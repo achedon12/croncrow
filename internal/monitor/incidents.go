@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -175,12 +176,12 @@ func (m *Monitor) escalate(ctx context.Context, inc *store.Incident, j *store.Jo
 	msg = m.withAckLink(ctx, msg, target)
 	hostID := inc.HostID
 	if !m.enqueue(delivery{channel: *target, msg: msg, hostID: &hostID}) {
-		m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", target.Name)
+		m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", logsafe.String(target.Name))
 	}
 	if err := m.Store.AddIncidentEvent(ctx, store.IncidentEvent{IncidentID: inc.ID, At: now, Kind: store.EventEscalated, Text: target.Name + " (" + r.Name + ")"}); err != nil {
 		m.log().Error("incident timeline", "err", err)
 	}
-	m.log().Info("incident escalated", "incident", inc.ID, "rule", r.ID, "channel", target.Name)
+	m.log().Info("incident escalated", "incident", inc.ID, "rule", r.ID, "channel", logsafe.String(target.Name))
 }
 
 // enqueue delivers d, at once when Sync is set, else through the queue;
@@ -244,7 +245,7 @@ func (m *Monitor) IncidentClosed(ctx context.Context, incidentID int64) {
 			continue
 		}
 		if !m.enqueue(delivery{channel: *c, msg: msg, hostID: &hostID}) {
-			m.log().Warn("notification queue full: incident resolution dropped", "incident", inc.ID, "channel", c.Name)
+			m.log().Warn("notification queue full: incident resolution dropped", "incident", inc.ID, "channel", logsafe.String(c.Name))
 		}
 	}
 }
@@ -292,7 +293,7 @@ func (m *Monitor) followTickets(ctx context.Context, j *store.Job, inc *store.In
 			continue
 		}
 		if !m.enqueue(delivery{channel: *c, msg: msg, hostID: &hostID}) {
-			m.log().Warn("notification queue full: ticket comment dropped", "incident", inc.ID, "channel", c.Name)
+			m.log().Warn("notification queue full: ticket comment dropped", "incident", inc.ID, "channel", logsafe.String(c.Name))
 		}
 	}
 }

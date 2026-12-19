@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -302,7 +303,7 @@ func (m *Monitor) raiseWith(ctx context.Context, a *store.Alert, notifyChannels 
 		m.log().Error("alert not recorded", "err", err)
 		return
 	}
-	m.log().Info("alert", "kind", a.Type, "title", a.Title, "silenced", a.Silenced)
+	m.log().Info("alert", "kind", a.Type, "title", logsafe.String(a.Title), "silenced", a.Silenced)
 	if !notifyChannels {
 		return
 	}
@@ -429,7 +430,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 		m.wg.Add(1)
 		if !m.queue.push(d) {
 			m.wg.Done()
-			m.log().Warn("notification queue full for this host: notification replaced by a summary", "channel", c.Name, "host", msg.Hostname, "title", msg.Title)
+			m.log().Warn("notification queue full for this host: notification replaced by a summary", "channel", logsafe.String(c.Name), "host", logsafe.String(msg.Hostname), "title", logsafe.String(msg.Title))
 		}
 	}
 }
@@ -465,7 +466,7 @@ func (m *Monitor) deliver(d delivery) {
 	defer cancel()
 	err := m.Sender.Send(sctx, &d.channel, d.msg)
 	if err != nil {
-		m.log().Warn("notification failed", "channel", d.channel.Name, "err", err)
+		m.log().Warn("notification failed", "channel", logsafe.String(d.channel.Name), "err", logsafe.Err(err))
 	}
 	// Personal email routes are not channels.
 	if d.channel.ID != 0 {

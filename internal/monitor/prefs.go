@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -49,7 +50,7 @@ func (m *Monitor) personalFor(ctx context.Context, msg *notify.Message, tags []s
 	if owners != nil && (len(owners) == 0 || !m.reachable(ctx, owners, byUser, msg.Type, now, smtp)) {
 		owners = aud.fallback
 		if len(owners) > 0 {
-			m.log().Info("no owner of the job can be reached: notifying the team's admins", "title", msg.Title)
+			m.log().Info("no owner of the job can be reached: notifying the team's admins", "title", logsafe.String(msg.Title))
 		}
 	}
 	var out []store.Channel
