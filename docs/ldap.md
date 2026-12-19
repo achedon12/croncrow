@@ -227,15 +227,19 @@ they are.
 | `CRONCROW_LDAP_CREATE_USERS` | `false` | Create accounts at first sign-in. |
 | `CRONCROW_LDAP_NAME` | `LDAP` | The form's label: "Sign in with *name*". 40 characters at most. |
 | `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then for each operation (1s to 1m). |
+| `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine (`127.0.0.1`, `::1`). Private networks are always allowed; link-local and cloud metadata addresses never. |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs LDAP or single sign-on). |
 
 The server refuses to start with an invalid value (a filter that does not
 parse, a URL that is not `ldap://` or `ldaps://`, a CA file without a
 certificate…), or with an `LDAP` variable without `CRONCROW_LDAP_URL`.
 Croncrow only connects to the directory when someone signs in: a directory
-that is down does not stop Croncrow. The directory is configured by whoever
-runs the server and is usually on a private network: its address is not
-restricted like the addresses users enter.
+that is down does not stop Croncrow. Every connection to the directory is checked
+after DNS resolution, like Croncrow's other outgoing connections: private
+networks (RFC 1918, fc00::/7, 100.64.0.0/10) are allowed, as a directory
+usually is on one; this machine (loopback) only with
+`CRONCROW_LDAP_ALLOW_LOOPBACK=true`, for a directory in the same host
+network or a tunnel; link-local and cloud metadata addresses never.
 
 ## When it goes wrong
 

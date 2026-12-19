@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/ldap/ldaptest"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -45,7 +46,8 @@ func TestLDAPConfigFromEnv(t *testing.T) {
 	}
 	c, err := ldapConfigFromEnv(envOf(base))
 	if err != nil || c.UserFilter != defaultLDAPUserFilter || c.IDAttribute != "entryUUID" || c.EmailAttribute != "mail" ||
-		c.Name != "LDAP" || c.TLS.ServerName != "dc1.example.com" || c.Timeout != 10*time.Second || c.GroupMapping() || c.TeamMapping() {
+		c.Name != "LDAP" || c.TLS.ServerName != "dc1.example.com" || c.Timeout != 10*time.Second || c.GroupMapping() || c.TeamMapping() ||
+		c.AllowLoopback || c.network() != (netguard.Policy{AllowPrivate: true}) {
 		t.Fatalf("defaults = %+v %v", c, err)
 	}
 	if strings.Contains(c.String(), "secret") {
@@ -57,8 +59,8 @@ func TestLDAPConfigFromEnv(t *testing.T) {
 		"CRONCROW_LDAP_ADMIN_GROUPS", "CN=Croncrow Admins,OU=Groups,DC=example,DC=com; cn=root,dc=example,dc=com",
 		"CRONCROW_LDAP_TEAM_GROUPS", "cn=ops,ou=groups,dc=example,dc=com=ops:editor; cn=dba,ou=groups,dc=example,dc=com = Databases : Admin",
 		"CRONCROW_LDAP_GROUP_BASE", "ou=groups,dc=example,dc=com", "CRONCROW_LDAP_CREATE_USERS", "true", "CRONCROW_LDAP_TIMEOUT", "5s",
-		"CRONCROW_LDAP_NAME", "Active Directory")))
-	if err != nil || c.BindPassword != "from-file" || c.TLS.RootCAs == nil || c.TLS.ServerName != "ldap.internal" || !c.CreateUsers ||
+		"CRONCROW_LDAP_NAME", "Active Directory", "CRONCROW_LDAP_ALLOW_LOOPBACK", "true")))
+	if err != nil || c.BindPassword != "from-file" || c.network() != (netguard.Policy{AllowPrivate: true, AllowLoopback: true}) || c.TLS.RootCAs == nil || c.TLS.ServerName != "ldap.internal" || !c.CreateUsers ||
 		len(c.AdminGroups) != 2 || c.AdminGroups[0] != "cn=croncrow admins,ou=groups,dc=example,dc=com" || c.GroupFilter != "(member={dn})" ||
 		len(c.TeamGroups) != 2 || c.TeamGroups[1] != (ldapTeamGroup{Group: "cn=dba,ou=groups,dc=example,dc=com", Team: "Databases", Role: "admin"}) {
 		t.Fatalf("full = %+v %v", c, err)
@@ -89,6 +91,8 @@ func TestLDAPConfigFromEnv(t *testing.T) {
 		"team no DN":            with("CRONCROW_LDAP_TEAM_GROUPS", "ops:editor"),
 		"group not a DN":        with("CRONCROW_LDAP_ADMIN_GROUPS", "admins"),
 		"create users not bool": with("CRONCROW_LDAP_CREATE_USERS", "maybe"),
+		"loopback not bool":     with("CRONCROW_LDAP_ALLOW_LOOPBACK", "yes please"),
+		"loopback without URL":  {"CRONCROW_LDAP_ALLOW_LOOPBACK": "true"},
 		"timeout too long":      with("CRONCROW_LDAP_TIMEOUT", "5m"),
 		"name too long":         with("CRONCROW_LDAP_NAME", strings.Repeat("x", 41)),
 		"template and bind":     with("CRONCROW_LDAP_USER_DN", "uid={username},dc=x"),
@@ -140,7 +144,7 @@ func newLDAPEnv(t *testing.T, d *ldaptest.Server, edit func(*LDAPConfig)) *testE
 	e := newEnvWith(t, func(c *Config) {
 		c.LDAP = LDAPConfig{URL: d.URL, TLS: d.TLS, BindDN: "cn=svc,dc=example,dc=com", BindPassword: "svc-secret",
 			UserBase: ldapPeople, UserFilter: defaultLDAPUserFilter, IDAttribute: "entryUUID", EmailAttribute: "mail",
-			NameAttribute: "cn", GroupAttribute: "memberOf", GroupFilter: "(member={dn})", Name: "Corp LDAP", Timeout: 5 * time.Second}
+			NameAttribute: "cn", GroupAttribute: "memberOf", GroupFilter: "(member={dn})", Name: "Corp LDAP", Timeout: 5 * time.Second, AllowLoopback: true}
 		if edit != nil {
 			edit(&c.LDAP)
 		}
@@ -212,6 +216,22 @@ func TestLDAPSignIn(t *testing.T) {
 			t.Fatalf("second sign-in = %+v", s)
 		}
 	}
+}
+
+// The directory is dialed through netguard: on this machine only with
+// CRONCROW_LDAP_ALLOW_LOOPBACK, and never on a link-local address.
+func TestLDAPNetworkPolicy(t *testing.T) {
+	d := newDirectory(t, false)
+	e := newLDAPEnv(t, d, func(c *LDAPConfig) { c.AllowLoopback = false })
+	d.Requests()
+	expect(t, ldapLogin(e.fresh(), "jane", "jane-password"), 503)
+	if r := d.Requests(); len(r) != 0 {
+		t.Fatalf("the loopback directory was reached: %+v", r)
+	}
+	e = newLDAPEnv(t, d, func(c *LDAPConfig) { c.URL = "ldaps://169.254.169.254:636" })
+	expect(t, ldapLogin(e.fresh(), "jane", "jane-password"), 503)
+	e = newLDAPEnv(t, d, func(c *LDAPConfig) { c.CreateUsers = true })
+	expect(t, ldapLogin(e.fresh(), "jane", "jane-password"), 204)
 }
 
 func TestLDAPSignInRefusals(t *testing.T) {

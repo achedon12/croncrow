@@ -2346,6 +2346,7 @@ The server is configured with environment variables.
 | `CRONCROW_LDAP_CREATE_USERS` | `false` | Create an account at the first LDAP sign-in. |
 | `CRONCROW_LDAP_NAME` | `LDAP` | The sign-in form's label, 40 characters at most. |
 | `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting to the directory, then for each operation (1s to 1m). |
+| `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine (`127.0.0.1`, `::1`). Private networks are always allowed; link-local and cloud metadata addresses never. |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on or LDAP). Set it back to `true` and restart if the provider or the directory is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |

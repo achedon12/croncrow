@@ -108,6 +108,7 @@ is in [LDAP and Active Directory](./ldap.md#all-the-variables):
 | `CRONCROW_LDAP_CREATE_USERS` | `false` | Create accounts at first sign-in. |
 | `CRONCROW_LDAP_NAME` | `LDAP` | The form's label. |
 | `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then each operation. |
+| `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine. Private networks are always allowed; link-local and metadata addresses never. |
 
 ## SSH hosts
 

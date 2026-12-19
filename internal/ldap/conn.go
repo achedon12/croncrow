@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/achedon12/croncrow/internal/netguard"
 )
 
 // Errors a caller tells apart.
@@ -76,9 +78,12 @@ type Conn struct {
 
 // Dial connects to an ldaps:// URL with TLS from the start, or to an
 // ldap:// URL with StartTLS before anything else: a connection never
-// carries a password in clear. timeout bounds the connection and then
-// each operation. tlsConfig's ServerName defaults to the URL's host.
-func Dial(ctx context.Context, rawURL string, tlsConfig *tls.Config, timeout time.Duration) (*Conn, error) {
+// carries a password in clear. Every address the host resolves to is
+// checked against policy before connecting (netguard): link-local and
+// metadata addresses are always refused, loopback and private ones as the
+// policy says. timeout bounds the connection and then each operation.
+// tlsConfig's ServerName defaults to the URL's host.
+func Dial(ctx context.Context, rawURL string, tlsConfig *tls.Config, policy netguard.Policy, timeout time.Duration) (*Conn, error) {
 	host, port, ldaps, err := ParseURL(rawURL)
 	if err != nil {
 		return nil, err
@@ -93,13 +98,13 @@ func Dial(ctx context.Context, rawURL string, tlsConfig *tls.Config, timeout tim
 	dctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	addr := net.JoinHostPort(host, port)
+	nd := netguard.Dialer(policy, timeout)
 	var nc net.Conn
 	if ldaps {
-		d := tls.Dialer{NetDialer: &net.Dialer{}, Config: cfg}
+		d := tls.Dialer{NetDialer: nd, Config: cfg}
 		nc, err = d.DialContext(dctx, "tcp", addr)
 	} else {
-		var d net.Dialer
-		nc, err = d.DialContext(dctx, "tcp", addr)
+		nc, err = nd.DialContext(dctx, "tcp", addr)
 	}
 	if err != nil {
 		return nil, err

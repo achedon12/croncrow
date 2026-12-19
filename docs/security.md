@@ -245,6 +245,10 @@ against the directory:
 - Over **TLS only**: `ldaps://`, or `ldap://` with StartTLS before anything
   else; there is no setting to send a password in clear. The certificate is
   checked against the system's authorities or `CRONCROW_LDAP_CA_FILE`.
+- Every address the directory's name resolves to is **checked before
+  connecting**: private networks are allowed (a directory usually is on
+  one), loopback only with `CRONCROW_LDAP_ALLOW_LOOPBACK=true`, link-local
+  and cloud metadata addresses never.
 - The username is **escaped** wherever it goes (RFC 4515 in filters, RFC 4514
   in a DN template), so it can only be compared, never change what a filter
   tests (`*)(uid=*` is searched as that name). The user search must find
@@ -590,7 +594,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
 | Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
-| LDAP sign-in (0.9.0) | the login attempts above, shared with password sign-ins (per username instead of email); a failure answered after 750 ms at least; 8 sign-ins talking to the directory at once; a username of 256 bytes, a password of 1024; a message from the directory 1 MB, 32 levels of nesting; 1 user entry, 1000 groups; each operation within `CRONCROW_LDAP_TIMEOUT` | `CRONCROW_LDAP_TIMEOUT` (1s to 1m) |
+| LDAP sign-in (0.9.0) | the login attempts above, shared with password sign-ins (per username instead of email); a failure answered after 750 ms at least; 8 sign-ins talking to the directory at once; a username of 256 bytes, a password of 1024; a message from the directory 1 MB, 32 levels of nesting; 1 user entry, 1000 groups; each operation within `CRONCROW_LDAP_TIMEOUT`; private addresses, not loopback, link-local nor metadata | `CRONCROW_LDAP_TIMEOUT` (1s to 1m), `CRONCROW_LDAP_ALLOW_LOOPBACK` |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect, public addresses only | private networks: `CRONCROW_IMPORT_ALLOW_PRIVATE` |

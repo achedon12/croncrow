@@ -155,7 +155,9 @@ always run on their own at startup; back up the data folder first all the same.
   instead of it, set up with the new `CRONCROW_LDAP_*` variables. Croncrow
   searches the person's entry with a read-only service account (exactly one
   must match) or builds its DN from a template, then binds as it, over TLS
-  only (`ldaps://`, or `ldap://` with StartTLS: there is no cleartext mode).
+  only (`ldaps://`, or `ldap://` with StartTLS: there is no cleartext mode),
+  to private or public addresses (loopback only with
+  `CRONCROW_LDAP_ALLOW_LOOPBACK`, link-local and metadata addresses never).
   Accounts are linked by the entry's `entryUUID` or `objectGUID`; an existing
   account is only linked when its owner links it from **Settings → Account**
   or an admin allows it, as with single sign-on, and accounts can be created

@@ -88,7 +88,7 @@ func validUsername(u string) bool {
 // open connects to the directory and, to search it, binds as the service
 // account.
 func (c *ldapClient) open(ctx context.Context) (*ldapSession, error) {
-	conn, err := ldap.Dial(ctx, c.cfg.URL, c.cfg.TLS, c.cfg.Timeout)
+	conn, err := ldap.Dial(ctx, c.cfg.URL, c.cfg.TLS, c.cfg.network(), c.cfg.Timeout)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errLDAPUnavailable, err)
 	}

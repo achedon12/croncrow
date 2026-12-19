@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/achedon12/croncrow/internal/ldap"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -63,6 +64,16 @@ type LDAPConfig struct {
 	// Name labels the sign-in form.
 	Name    string
 	Timeout time.Duration
+	// AllowLoopback lets the directory be on this machine (127.0.0.1,
+	// ::1). Private networks are always allowed (a directory usually is
+	// on one); link-local and cloud metadata addresses never are.
+	AllowLoopback bool
+}
+
+// network is the policy every connection to the directory is checked
+// against, after DNS resolution.
+func (c LDAPConfig) network() netguard.Policy {
+	return netguard.Policy{AllowPrivate: true, AllowLoopback: c.AllowLoopback}
 }
 
 // ldapTeamGroup gives the members of a group a role in a team, by the
@@ -154,7 +165,8 @@ func ldapConfigFromEnv(getenv func(string) string) (LDAPConfig, error) {
 	if c.URL == "" {
 		for _, k := range []string{"CRONCROW_LDAP_BIND_DN", "CRONCROW_LDAP_BIND_PASSWORD", "CRONCROW_LDAP_BIND_PASSWORD_FILE",
 			"CRONCROW_LDAP_USER_DN", "CRONCROW_LDAP_USER_BASE", "CRONCROW_LDAP_USER_FILTER", "CRONCROW_LDAP_ADMIN_GROUPS",
-			"CRONCROW_LDAP_MEMBER_GROUPS", "CRONCROW_LDAP_TEAM_GROUPS", "CRONCROW_LDAP_CREATE_USERS", "CRONCROW_LDAP_CA_FILE"} {
+			"CRONCROW_LDAP_MEMBER_GROUPS", "CRONCROW_LDAP_TEAM_GROUPS", "CRONCROW_LDAP_CREATE_USERS", "CRONCROW_LDAP_CA_FILE",
+			"CRONCROW_LDAP_ALLOW_LOOPBACK"} {
 			if getenv(k) != "" {
 				return LDAPConfig{}, fmt.Errorf("%s is set but CRONCROW_LDAP_URL is not: set the directory's URL to turn LDAP sign-in on", k)
 			}
@@ -246,6 +258,11 @@ func ldapConfigFromEnv(getenv func(string) string) (LDAPConfig, error) {
 	if v := getenv("CRONCROW_LDAP_CREATE_USERS"); v != "" {
 		if c.CreateUsers, err = strconv.ParseBool(v); err != nil {
 			return LDAPConfig{}, fmt.Errorf("CRONCROW_LDAP_CREATE_USERS: %q is not a boolean", v)
+		}
+	}
+	if v := getenv("CRONCROW_LDAP_ALLOW_LOOPBACK"); v != "" {
+		if c.AllowLoopback, err = strconv.ParseBool(v); err != nil {
+			return LDAPConfig{}, fmt.Errorf("CRONCROW_LDAP_ALLOW_LOOPBACK: %q is not a boolean", v)
 		}
 	}
 	if v := getenv("CRONCROW_LDAP_TIMEOUT"); v != "" {

@@ -2,6 +2,7 @@ package netguard
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -70,4 +71,32 @@ func TestClient(t *testing.T) {
 	if _, err := c.Get("http://169.254.169.254/latest/meta-data/"); !errors.Is(err, ErrBlocked) {
 		t.Fatalf("metadata: %v", err)
 	}
+}
+
+func TestDialer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	if _, err := Dialer(Policy{AllowPrivate: true}, time.Second).Dial("tcp", ln.Addr().String()); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("loopback: %v", err)
+	}
+	if _, err := Dialer(Policy{AllowPrivate: true, AllowLoopback: true}, time.Second).Dial("tcp", "169.254.169.254:80"); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("metadata: %v", err)
+	}
+	c, err := Dialer(Policy{AllowLoopback: true}, time.Second).Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
 }

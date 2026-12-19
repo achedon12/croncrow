@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net"
 	"strings"
@@ -14,7 +15,11 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/ldap/ldaptest"
+	"github.com/achedon12/croncrow/internal/netguard"
 )
+
+// loopback is the policy of the tests: the fake directory is on 127.0.0.1.
+var loopback = netguard.Policy{AllowLoopback: true}
 
 func TestBERRoundTrip(t *testing.T) {
 	for _, v := range []int64{0, 1, 127, 128, 255, 256, 65535, 1 << 31, -1, -128, -129} {
@@ -267,7 +272,7 @@ func TestConnBindSearch(t *testing.T) {
 	for _, startTLS := range []bool{false, true} {
 		srv := directory(t, startTLS)
 		ctx := t.Context()
-		c, err := Dial(ctx, srv.URL, srv.TLS, 5*time.Second)
+		c, err := Dial(ctx, srv.URL, srv.TLS, loopback, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +293,7 @@ func TestConnBindSearch(t *testing.T) {
 			t.Fatalf("two entries, limit 1 = %v %v", got, err)
 		}
 		_ = c.Close()
-		c, err = Dial(ctx, srv.URL, srv.TLS, 5*time.Second)
+		c, err = Dial(ctx, srv.URL, srv.TLS, loopback, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -320,16 +325,66 @@ func TestConnBindSearch(t *testing.T) {
 	}
 }
 
+// Every address is checked before connecting: loopback only when the
+// policy allows it, link-local (metadata services) never.
+func TestDialPolicy(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan struct{}, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- struct{}{}
+			_ = c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	for _, u := range []string{"ldaps://127.0.0.1:%d", "ldap://127.0.0.1:%d", "ldaps://localhost:%d"} {
+		for _, p := range []netguard.Policy{{}, {AllowPrivate: true}} {
+			_, err := Dial(t.Context(), fmt.Sprintf(u, port), nil, p, 2*time.Second)
+			if !errors.Is(err, netguard.ErrBlocked) {
+				t.Errorf("%s %+v: %v", u, p, err)
+			}
+		}
+	}
+	for _, u := range []string{"ldaps://169.254.169.254", "ldap://[fe80::1]:389", "ldaps://0.0.0.0:636"} {
+		_, err := Dial(t.Context(), u, nil, netguard.Policy{AllowPrivate: true, AllowLoopback: true}, 2*time.Second)
+		if !errors.Is(err, netguard.ErrBlocked) {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	select {
+	case <-accepted:
+		t.Fatal("a refused address was connected to")
+	default:
+	}
+	// Allowed, the connection is made (and fails at TLS here).
+	if _, err := Dial(t.Context(), fmt.Sprintf("ldaps://127.0.0.1:%d", port), nil, loopback, 2*time.Second); err == nil || errors.Is(err, netguard.ErrBlocked) {
+		t.Fatalf("allowed: %v", err)
+	}
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the allowed address was not connected to")
+	}
+}
+
 func TestConnTLSRequired(t *testing.T) {
 	srv := directory(t, true)
 	// StartTLS refused: no bind is ever sent in clear.
 	srv.RefuseStartTLS()
-	if _, err := Dial(t.Context(), srv.URL, srv.TLS, 5*time.Second); err == nil {
+	if _, err := Dial(t.Context(), srv.URL, srv.TLS, loopback, 5*time.Second); err == nil {
 		t.Fatal("connected without StartTLS")
 	}
 	// A certificate nobody trusts.
 	srv2 := directory(t, false)
-	if _, err := Dial(t.Context(), srv2.URL, &tls.Config{MinVersion: tls.VersionTLS12}, 5*time.Second); err == nil {
+	if _, err := Dial(t.Context(), srv2.URL, &tls.Config{MinVersion: tls.VersionTLS12}, loopback, 5*time.Second); err == nil {
 		t.Fatal("connected to an untrusted certificate")
 	}
 	for _, r := range append(srv.Requests(), srv2.Requests()...) {
