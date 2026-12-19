@@ -36,7 +36,8 @@ func TestWrapperStreamsLiveOutput(t *testing.T) {
 		}
 		got += c.Data
 	}
-	if !strings.HasPrefix(got, "one\r\n\x1b[31mred\x1b[0m\n") || !strings.Contains(got, "err\n") {
+	// stdout and stderr are two pipes: their order is not fixed.
+	if !strings.Contains(got, "one\r\n\x1b[31mred\x1b[0m\n") || !strings.Contains(got, "err\n") {
 		t.Fatalf("live output = %q", got)
 	}
 	if len(fs.runs) != 2 || fs.runs[1].ExitCode == nil || !strings.Contains(fs.runs[1].Output, "two") {
