@@ -440,3 +440,82 @@ owners:
 		}
 	}
 }
+
+// TestConfigRunbooks checks runbooks are exported, imported (a new
+// version only when the text changes), listed in the dry run and pruned.
+func TestConfigRunbooks(t *testing.T) {
+	v := configEnv(t)
+	t.Setenv("CRONCROW_CFG_OPS_URL", slackURL)
+	job := "# Backup\n\n1. Check the disk: `df -h /var`\n   - nested: \"yes\" #not-a-comment\n\n```sh\nrestic check\n```\n\n<b>raw HTML</b> stays text: 'quoted'"
+	expect(t, v.do("PUT", "/api/jobs/"+itoa(v.backupID)+"/runbook", map[string]any{"body": job}), 200)
+	expect(t, v.do("PUT", "/api/tag-runbooks/db", map[string]any{"body": "Call the DBA."}), 200)
+	out := v.export()
+	for _, want := range []string{"runbooks:\n  jobs:\n    web-1/backup: |-\n      # Backup\n", "  tags:\n    db: Call the DBA.\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("export lacks %q:\n%s", want, out)
+		}
+	}
+	// Exported, then imported again: nothing to change.
+	var res configResult
+	r := v.yamlReq("POST", "/api/config/import?dry_run=true", out)
+	expect(t, r, 200)
+	r.json(t, &res)
+	if len(res.Changes) != 0 {
+		t.Fatalf("round trip = %s", r.body)
+	}
+	file := "version: 1\nrunbooks:\n  jobs:\n    web-1/backup: |\n      # Backup\r\n      Restore from the bucket.\n  tags:\n    db: Call the DBA.\n    nightly: '# Nightly'\n"
+	r = v.yamlReq("POST", "/api/config/import?dry_run=true", file)
+	expect(t, r, 200)
+	r.json(t, &res)
+	byKey := map[string]configChange{}
+	for _, c := range res.Changes {
+		byKey[c.Kind+" "+c.Key] = c
+	}
+	upd := byKey["runbook job web-1/backup"]
+	if len(res.Changes) != 2 || upd.Action != "update" || len(upd.Fields) != 1 || upd.Fields[0].Field != "body" || upd.Fields[0].New != "2 lines, 33 bytes" ||
+		byKey["runbook tag nightly"].Action != "create" || res.Unchanged != 1 {
+		t.Fatalf("dry run = %s", r.body)
+	}
+	if rb, _ := v.server.Store.Runbook(t.Context(), store.RunbookKey{JobID: v.backupID}); rb.Version != 1 {
+		t.Fatalf("a dry run saved: %+v", rb)
+	}
+	r = v.yamlReq("POST", "/api/config/import", file)
+	expect(t, r, 200)
+	versions, _ := v.server.Store.RunbookVersions(t.Context(), store.RunbookKey{JobID: v.backupID})
+	if len(versions) != 2 || versions[0].Body != "# Backup\nRestore from the bucket." || versions[0].Email != "admin@example.com" {
+		t.Fatalf("versions = %+v", versions)
+	}
+	if rb, err := v.server.Store.Runbook(t.Context(), store.RunbookKey{Tag: "db"}); err != nil || rb.Version != 1 {
+		t.Fatalf("unchanged tag runbook = %+v %v", rb, err)
+	}
+	if acts := v.auditActions(); acts[0] != "config.import" {
+		t.Fatalf("audit = %v", acts)
+	}
+	// Prune: the runbooks the file leaves out are deleted.
+	r = v.yamlReq("POST", "/api/config/import?prune=true", "version: 1\nrunbooks:\n  tags:\n    db: Call the DBA.\n")
+	expect(t, r, 200)
+	r.json(t, &res)
+	if res.Deleted != 2 || res.Unchanged != 1 {
+		t.Fatalf("prune = %s", r.body)
+	}
+	if list, _ := v.server.Store.Runbooks(t.Context()); len(list) != 1 || list[0].Tag != "db" {
+		t.Fatalf("runbooks = %+v", list)
+	}
+	// Merge: an empty text deletes.
+	r = v.yamlReq("POST", "/api/config/import", "version: 1\nrunbooks:\n  tags:\n    db: ''\n")
+	expect(t, r, 200)
+	if list, _ := v.server.Store.Runbooks(t.Context()); len(list) != 0 {
+		t.Fatalf("runbooks = %+v", list)
+	}
+	for _, bad := range []struct{ file, where string }{
+		{"version: 1\nrunbooks:\n  jobs:\n    web-1/nope: x\n", "runbooks.jobs.web-1/nope"},
+		{"version: 1\nrunbooks:\n  tags:\n    Not A Tag: x\n", "runbooks.tags.Not A Tag"},
+		{"version: 1\nrunbooks:\n  tags:\n    db: \"a\\0b\"\n", "NUL"},
+		{"version: 1\nrunbooks:\n  tags:\n    db: " + strings.Repeat("a", store.MaxRunbookBytes+1) + "\n", "too long"},
+	} {
+		r := v.yamlReq("POST", "/api/config/import?dry_run=true", bad.file)
+		if r.status != 400 || !strings.Contains(string(r.body), bad.where) {
+			t.Errorf("%.60q: %d %s", bad.file, r.status, r.body)
+		}
+	}
+}

@@ -74,6 +74,7 @@ import {
 } from './v04'
 import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
 import { initialChains, type MockChain } from './v07chains'
+import type { MockRunbook } from './v07runbooks'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -164,6 +165,8 @@ export interface MockState {
   sshHosts?: MockSshHost[]
   /** GitHub repositories (mocks/github.ts); seeded on first use. */
   githubRepos?: MockGitHubRepo[]
+  /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
+  runbooks?: MockRunbook[]
 }
 
 function randomToken(length: number) {

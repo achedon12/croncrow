@@ -18,6 +18,7 @@ import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
 import { chainHandlers } from './v07chains'
+import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
@@ -750,7 +751,7 @@ export function createHandlers(db: MockDb) {
 
     http.get(
       '/api/alerts',
-      authed(({ request }) => HttpResponse.json(paginate(db.alertList(), new URL(request.url)))),
+      authed(({ request }) => HttpResponse.json(paginate(withRunbookFlags(db, db.alertList()), new URL(request.url)))),
     ),
 
     ...notifyHandlers(db, authed),
@@ -883,6 +884,7 @@ export function createHandlers(db: MockDb) {
     ...v07LiveHandlers(db, authed),
     ...teamHandlers(db, authed, adminOnly),
     ...chainHandlers(db, authed),
+    ...runbookHandlers(db, authed, adminOnly),
     ...importerHandlers(db, authed),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(

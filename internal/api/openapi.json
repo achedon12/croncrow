@@ -90,6 +90,10 @@
       "description": "Incidents and escalation rules."
     },
     {
+      "name": "Runbooks",
+      "description": "What to do when a job fails, in Markdown, per job or per tag, with their versions."
+    },
+    {
       "name": "Trends and reports",
       "description": "Run trends, heatmaps and reliability reports."
     },
@@ -3187,6 +3191,190 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/runbook": {
+      "get": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "A job's runbooks",
+        "description": "The job's own runbook (`null` when it has none) and those of its tags (its own and its host's), by tag. Whoever sees the job sees them.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getJobRunbook",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobRunbooks"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "Save a job's runbook",
+        "description": "A new version of the job's Markdown runbook, at most 64 KB once trimmed, UTF-8 without NUL; an empty body deletes it. The text the runbook already has saves nothing. The team's editors. Recorded in the audit log as `runbook.update` or `runbook.delete`, with the version.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "putJobRunbook",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunbookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runbook"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The runbook was deleted (an empty body); no body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/runbook/versions": {
+      "get": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "A job's runbook versions",
+        "description": "The 50 latest versions of the job's runbook, newest first, with their text (empty: a deletion); `[]` when it never had one.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "jobRunbookVersions",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunbookVersion"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -8762,6 +8950,239 @@
         ]
       }
     },
+    "/api/tag-runbooks": {
+      "get": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "List tag runbooks",
+        "description": "The runbooks of the tags carried by a job the caller sees (a server admin: all), by tag.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listTagRunbooks",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Runbook"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/tag-runbooks/{tag}": {
+      "get": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "A tag's runbook",
+        "description": "`404` when the tag has none, or no job the caller sees carries it.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getTagRunbook",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "required": true,
+            "description": "The tag.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runbook"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "Save a tag's runbook",
+        "description": "A new version of the Markdown runbook of every job carrying the tag (its own or its host's), as for a job's. At most 500 tags (`409`).\n\nAccess: A server admin.",
+        "operationId": "putTagRunbook",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "required": true,
+            "description": "The tag.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunbookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Runbook"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The runbook was deleted (an empty body); no body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Too many tag runbooks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/tag-runbooks/{tag}/versions": {
+      "get": {
+        "tags": [
+          "Runbooks"
+        ],
+        "summary": "A tag's runbook versions",
+        "description": "As for a job's runbook; `404` when no job the caller sees carries the tag.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "tagRunbookVersions",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "path",
+            "required": true,
+            "description": "The tag.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RunbookVersion"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/github/repos": {
       "get": {
         "tags": [
@@ -10090,6 +10511,116 @@
           }
         }
       },
+      "Runbook": {
+        "type": "object",
+        "required": [
+          "body",
+          "version",
+          "updated_at",
+          "updated_by"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The job's runbook; left out for a tag's."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag's runbook; left out for a job's."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown, at most 64 KB. Never rendered by the server: the interface renders it without HTML."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The number of the latest version."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_by": {
+            "type": "string",
+            "description": "The email of who saved the latest version (or the name of an API token)."
+          }
+        }
+      },
+      "RunbookInput": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string",
+            "description": "Markdown, at most 64 KB once trimmed; empty deletes the runbook."
+          }
+        }
+      },
+      "RunbookVersion": {
+        "type": "object",
+        "required": [
+          "version",
+          "body",
+          "saved_at",
+          "user_id",
+          "email"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "string",
+            "description": "Empty: the runbook was deleted."
+          },
+          "saved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` once the account is deleted, or for an API token without an owner."
+          },
+          "email": {
+            "type": "string",
+            "description": "Who saved it, at the time."
+          }
+        }
+      },
+      "JobRunbooks": {
+        "type": "object",
+        "required": [
+          "runbook",
+          "tags"
+        ],
+        "properties": {
+          "runbook": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Runbook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job's own runbook."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Runbook"
+            },
+            "description": "The runbooks of the job's tags and its host's, by tag."
+          }
+        }
+      },
       "TagCount": {
         "type": "object",
         "required": [
@@ -11291,7 +11822,8 @@
           "resolved_at",
           "resolved_by",
           "tags",
-          "team_id"
+          "team_id",
+          "has_runbook"
         ],
         "properties": {
           "id": {
@@ -11409,6 +11941,10 @@
           "github": {
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
+          },
+          "has_runbook": {
+            "type": "boolean",
+            "description": "The job has a runbook: its own or one of its tags'."
           }
         }
       },
@@ -11429,7 +11965,8 @@
           "silenced",
           "push",
           "incident_id",
-          "team_id"
+          "team_id",
+          "has_runbook"
         ],
         "properties": {
           "id": {
@@ -11520,6 +12057,10 @@
           "github": {
             "type": "boolean",
             "description": "Set (true) when the job is a GitHub workflow; left out otherwise."
+          },
+          "has_runbook": {
+            "type": "boolean",
+            "description": "The job has a runbook: its own or one of its tags'."
           }
         }
       },

@@ -42,6 +42,8 @@ type incidentDTO struct {
 	TeamID         int64      `json:"team_id"`
 	// Owner: who answers for the incident's job (incident detail).
 	Owner *store.Owner `json:"owner,omitempty"`
+	// HasRunbook: the incident's job has a runbook (its own or a tag's).
+	HasRunbook bool `json:"has_runbook"`
 }
 
 // actorDTO is who did something: an account (by its email), or the
@@ -129,8 +131,18 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]incidentDTO, 0, len(list))
+	ids := make([]int64, 0, len(list))
 	for i := range list {
 		items = append(items, toIncident(&list[i]))
+		ids = append(ids, list[i].JobID)
+	}
+	has, err := s.Store.JobsWithRunbook(r.Context(), ids)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for i := range items {
+		items[i].HasRunbook = has[items[i].JobID]
 	}
 	writeJSON(w, http.StatusOK, paged[incidentDTO]{Items: items, Total: total})
 }
@@ -157,6 +169,12 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 		return
 	}
 	d := toIncident(inc)
+	has, err := s.Store.JobsWithRunbook(r.Context(), []int64{inc.JobID})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	d.HasRunbook = has[inc.JobID]
 	if j, err := s.Store.JobByID(r.Context(), inc.JobID); err == nil {
 		if o, err := s.Store.OwnerOf(r.Context(), j); err == nil && !o.IsZero() && s.ownerVisible(r, o) {
 			d.Owner = &o

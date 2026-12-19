@@ -387,6 +387,7 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
+		"runbook_url": m.RunbookURL,
 	}
 	if m.IncidentID != 0 {
 		d["incident_id"] = m.IncidentID
@@ -623,6 +624,7 @@ func SampleMessage(kind string) Message {
 		m.Text = "backup failed with exit code 1 at " + started.Format(time.RFC3339) + ".\nHost: db-1\nSchedule: 30 3 * * *"
 		m.IncidentID, m.IncidentURL = 7, "https://croncrow.example.com/incidents/7"
 		m.AckURL = "https://croncrow.example.com/ack/sample-link-0123456789abcdefghijk"
+		m.RunbookURL = "https://croncrow.example.com/jobs/12#runbook"
 	case store.AlertMissed:
 		run(store.StatusMissed)
 		m.Title = "backup missed a run on db-1"

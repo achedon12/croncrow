@@ -23,7 +23,10 @@ What is recorded, when it succeeds:
 - incidents acknowledged (in the interface or with a notification's link),
   resolved or annotated, escalation rules;
 - retention rules and manual cleanups, backups made, downloaded or deleted,
-  status pages.
+  status pages;
+- [runbooks](./runbooks.md) of jobs and tags saved or deleted
+  (`runbook.update`, `runbook.delete`, with the version and its size); the
+  entry links to the runbook, whose history holds that version.
 
 **No secret is ever written**: channel settings (webhook URLs, tokens,
 passwords), API and enrollment tokens and passwords never appear, only names

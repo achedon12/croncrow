@@ -116,3 +116,24 @@ func TestChatFailureHidesTheURL(t *testing.T) {
 		t.Fatalf("loopback: %v", err)
 	}
 }
+
+// TestRunbookLink checks the runbook's link reaches templates and the
+// Teams card, and is absent when the job has none.
+func TestRunbookLink(t *testing.T) {
+	m := SampleMessage(store.AlertFailure)
+	out, err := RenderTemplate(`{{.runbook_url}}`, "text/plain", m)
+	if err != nil || string(out) != "https://croncrow.example.com/jobs/12#runbook" {
+		t.Fatalf("template = %q %v", out, err)
+	}
+	body, err := ChatBody(TypeTeams, map[string]string{}, m)
+	if err != nil || !strings.Contains(string(body), `"title":"Runbook","type":"Action.OpenUrl","url":"https://croncrow.example.com/jobs/12#runbook"`) {
+		t.Fatalf("teams card = %s %v", body, err)
+	}
+	m.RunbookURL = ""
+	if body, _ := ChatBody(TypeTeams, map[string]string{}, m); strings.Contains(string(body), "Runbook") {
+		t.Fatalf("teams card without a runbook = %s", body)
+	}
+	if out, _ := RenderTemplate(`[{{.runbook_url}}]`, "text/plain", m); string(out) != "[]" {
+		t.Fatalf("template without a runbook = %q", out)
+	}
+}

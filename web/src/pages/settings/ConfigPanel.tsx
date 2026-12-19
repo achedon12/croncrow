@@ -25,6 +25,7 @@ const KIND_LABEL = {
   retention: 'config.kind.retention',
   status_page: 'config.kind.statusPage',
   settings: 'config.kind.settings',
+  runbook: 'runbooks.configKind',
 } as const
 
 const ACTION = {

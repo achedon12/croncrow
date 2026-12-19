@@ -99,6 +99,13 @@ func (t *ConfigTx) SetTagOwner(ctx context.Context, tag string, o Owner) error {
 	return setTagOwner(ctx, t.tx, tag, o)
 }
 
+// SaveRunbook saves a new version of a runbook (empty: deletes it) when
+// its body changes.
+func (t *ConfigTx) SaveRunbook(ctx context.Context, k RunbookKey, body string, user *int64, email string, at time.Time) error {
+	_, _, err := saveRunbook(ctx, t.tx, k, body, user, email, at)
+	return err
+}
+
 // SetSetting stores a setting.
 func (t *ConfigTx) SetSetting(ctx context.Context, key, value string) error {
 	_, err := t.tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)

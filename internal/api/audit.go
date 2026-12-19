@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -101,6 +102,8 @@ var auditActions = map[string]string{
 	"POST /api/chains":                      "chain.create",
 	"PATCH /api/chains/{id}":                "chain.update",
 	"DELETE /api/chains/{id}":               "chain.delete",
+	"PUT /api/jobs/{id}/runbook":            "runbook.update",
+	"PUT /api/tag-runbooks/{tag}":           "runbook.update",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit
@@ -112,6 +115,9 @@ type auditNote struct {
 	details    []string
 	// skip: the request changed nothing after all (a dry run).
 	skip bool
+	// action, when set, replaces the route's action (a save that turned
+	// out to be a deletion).
+	action string
 }
 
 type auditKey struct{}
@@ -125,6 +131,13 @@ func noteFrom(r *http.Request) *auditNote {
 func auditTarget(r *http.Request, typ string, id int64, name string) {
 	if n := noteFrom(r); n != nil {
 		n.targetType, n.targetID, n.target = typ, id, name
+	}
+}
+
+// auditAction records the request as another action than its route's.
+func auditAction(r *http.Request, action string) {
+	if n := noteFrom(r); n != nil {
+		n.action = action
 	}
 }
 
@@ -188,7 +201,7 @@ func (s *Server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 				note.targetType, note.targetID = strings.SplitN(action, ".", 2)[0], id
 			}
 		}
-		s.recordAudit(r, action, note)
+		s.recordAudit(r, cmp.Or(note.action, action), note)
 	}
 }
 

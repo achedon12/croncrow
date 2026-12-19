@@ -56,6 +56,14 @@ type configFile struct {
 	StatusPages *[]configStatusPage `yaml:"status_pages,omitempty"`
 	Teams       *[]configTeam       `yaml:"teams,omitempty"`
 	Owners      *configOwners       `yaml:"owners,omitempty"`
+	Runbooks    *configRunbooks     `yaml:"runbooks,omitempty"`
+}
+
+// configRunbooks are the runbooks of jobs (by reference) and tags, in
+// Markdown.
+type configRunbooks struct {
+	Jobs map[string]string `yaml:"jobs,omitempty"`
+	Tags map[string]string `yaml:"tags,omitempty"`
 }
 
 // configTeam is a team, by name, and its members (email: role) when the
@@ -196,6 +204,7 @@ type configState struct {
 	members     map[int64][]store.TeamMember
 	users       []store.User
 	tagOwners   []store.TagOwner
+	runbooks    []store.Runbook
 }
 
 func (s *Server) loadConfigState(ctx context.Context) (*configState, error) {
@@ -234,6 +243,9 @@ func (s *Server) loadConfigState(ctx context.Context) (*configState, error) {
 		return nil, err
 	}
 	if st.tagOwners, err = s.Store.TagOwners(ctx); err != nil {
+		return nil, err
+	}
+	if st.runbooks, err = s.Store.Runbooks(ctx); err != nil {
 		return nil, err
 	}
 	cur := s.Monitor.Settings(ctx)
@@ -498,6 +510,19 @@ func (st *configState) export(now time.Time) *configFile {
 		owners.Tags[o.Tag] = st.ownerRef(o.UserID, o.TeamID)
 	}
 	f.Owners = owners
+
+	runbooks := &configRunbooks{Jobs: map[string]string{}, Tags: map[string]string{}}
+	for _, rb := range st.runbooks {
+		switch {
+		case rb.Tag != "":
+			runbooks.Tags[rb.Tag] = rb.Body
+		case rb.JobID != nil:
+			if ref, ok := st.jobs.refOf[*rb.JobID]; ok {
+				runbooks.Jobs[ref] = rb.Body
+			}
+		}
+	}
+	f.Runbooks = runbooks
 	return f
 }
 
@@ -618,6 +643,11 @@ type configPlan struct {
 	teamMembers map[int64]map[int64]string
 	jobOwners   map[int64]store.Owner
 	tagOwners   map[string]store.Owner
+	// runbooks: the new bodies of runbooks (empty: deleted), saved as a
+	// new version by the account that imports.
+	runbooks   map[store.RunbookKey]string
+	actorID    *int64
+	actorEmail string
 }
 
 // team resolves a team name of the file: nil for "", an error for a team
@@ -686,6 +716,9 @@ func parseConfig(data []byte) (*configFile, error) {
 	if f.Owners != nil && (len(f.Owners.Jobs) > maxConfigItems*10 || len(f.Owners.Tags) > store.MaxTagOwners) {
 		return nil, fmt.Errorf("owners: at most %d jobs and %d tags", maxConfigItems*10, store.MaxTagOwners)
 	}
+	if f.Runbooks != nil && (len(f.Runbooks.Jobs) > maxConfigItems*10 || len(f.Runbooks.Tags) > store.MaxTagRunbooks) {
+		return nil, fmt.Errorf("runbooks: at most %d jobs and %d tags", maxConfigItems*10, store.MaxTagRunbooks)
+	}
 	if f.Tags != nil && (len(f.Tags.Hosts) > maxConfigItems*10 || len(f.Tags.Jobs) > maxConfigItems*10) {
 		return nil, fmt.Errorf("tags: at most %d hosts and %d jobs", maxConfigItems*10, maxConfigItems*10)
 	}
@@ -705,7 +738,8 @@ func lenOf[T any](list *[]T) int {
 // deleted.
 func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune bool, lookup func(string) (string, bool), now time.Time) (*configPlan, error) {
 	p := &configPlan{hostTags: map[int64][]string{}, jobTags: map[int64][]string{}, teamIDs: map[string]int64{},
-		teamMembers: map[int64]map[int64]string{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{}}
+		teamMembers: map[int64]map[int64]string{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{},
+		runbooks: map[store.RunbookKey]string{}}
 	p.result.Prune = prune
 	if f.Settings != nil {
 		p.planSettings(st, f.Settings)
@@ -751,6 +785,9 @@ func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune
 	}
 	if f.Owners != nil {
 		p.planOwners(st, f.Owners, prune)
+	}
+	if f.Runbooks != nil {
+		p.planRunbooks(st, f.Runbooks, prune)
 	}
 	return p, nil
 }
@@ -974,6 +1011,88 @@ func (p *configPlan) planOwners(st *configState, f *configOwners, prune bool) {
 		if n+len(f.Tags) > store.MaxTagOwners {
 			p.problem("owners.tags", fmt.Errorf("too many tag owners (at most %d)", store.MaxTagOwners))
 		}
+	}
+}
+
+// runbookSize describes a runbook in a diff: its lines and size.
+func runbookSize(body string) string {
+	return fmt.Sprintf("%d lines, %s", strings.Count(body, "\n")+1, sizeText(len(body)))
+}
+
+// planRunbooks saves the runbooks whose text changes; with prune, those
+// of the jobs and tags the file leaves out are deleted.
+func (p *configPlan) planRunbooks(st *configState, f *configRunbooks, prune bool) {
+	current := map[store.RunbookKey]string{}
+	tags := 0
+	for _, rb := range st.runbooks {
+		if rb.Tag != "" {
+			current[store.RunbookKey{Tag: rb.Tag}] = rb.Body
+			tags++
+		} else if rb.JobID != nil {
+			current[store.RunbookKey{JobID: *rb.JobID}] = rb.Body
+		}
+	}
+	listed := map[store.RunbookKey]bool{}
+	plan := func(k store.RunbookKey, where, key, text string) {
+		body, err := store.NormalizeRunbook(text)
+		if err != nil {
+			p.problem(where, err)
+			return
+		}
+		listed[k] = true
+		old, had := current[k]
+		switch {
+		case old == body:
+			p.result.Unchanged++
+		case body == "":
+			p.runbooks[k] = ""
+			p.change("runbook", key, actionDelete, nil)
+		case !had:
+			p.runbooks[k] = body
+			p.change("runbook", key, actionCreate, nil)
+			if k.Tag != "" {
+				tags++
+			}
+		default:
+			p.runbooks[k] = body
+			p.change("runbook", key, actionUpdate, []fieldChange{{Field: "body", Old: runbookSize(old), New: runbookSize(body)}})
+		}
+	}
+	for _, ref := range sortedNames(f.Jobs) {
+		where := "runbooks.jobs." + ref
+		j, err := st.jobs.find(ref)
+		if err != nil {
+			p.problem(where, err)
+			continue
+		}
+		plan(store.RunbookKey{JobID: j.ID}, where, "job "+ref, f.Jobs[ref])
+	}
+	for _, tag := range sortedNames(f.Tags) {
+		where := "runbooks.tags." + tag
+		if !store.ValidTag(tag) {
+			p.problem(where, errors.New("tag must be 1 to 32 lowercase letters, digits, - or _"))
+			continue
+		}
+		plan(store.RunbookKey{Tag: tag}, where, "tag "+tag, f.Tags[tag])
+	}
+	if prune {
+		for _, rb := range st.runbooks {
+			k, key := store.RunbookKey{Tag: rb.Tag}, "tag "+rb.Tag
+			if rb.Tag == "" {
+				ref, ok := st.jobs.refOf[*rb.JobID]
+				if !ok {
+					continue
+				}
+				k, key = store.RunbookKey{JobID: *rb.JobID}, "job "+ref
+			}
+			if !listed[k] {
+				p.runbooks[k] = ""
+				p.change("runbook", key, actionDelete, nil)
+			}
+		}
+	}
+	if tags > store.MaxTagRunbooks {
+		p.problem("runbooks.tags", fmt.Errorf("too many tag runbooks (at most %d)", store.MaxTagRunbooks))
 	}
 }
 
@@ -1709,6 +1828,12 @@ func (s *Server) apply(ctx context.Context, p *configPlan) error {
 				return err
 			}
 		}
+		now := time.Now().UTC()
+		for k, body := range p.runbooks {
+			if err := tx.SaveRunbook(ctx, k, body, p.actorID, p.actorEmail, now); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -1791,8 +1916,9 @@ func (s *Server) runImport(w http.ResponseWriter, r *http.Request, dryRun, prune
 		writeJSON(w, http.StatusOK, p.result)
 		return
 	}
+	p.actorID, p.actorEmail = actor(r)
 	if err := s.apply(ctx, p); err != nil {
-		if errors.Is(err, store.ErrConflict) {
+		if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrTooMany) {
 			writeError(w, http.StatusConflict, "too many objects: the import would pass a limit")
 			return
 		}

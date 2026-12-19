@@ -294,12 +294,32 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 		}
 	}
 	m.describe(ctx, &msg, a)
+	if a.JobID != nil {
+		m.withRunbook(ctx, &msg, *a.JobID)
+	}
 	// The tags of the job (its own and its host's), or of the host.
 	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
 	if err != nil {
 		m.log().Error("tags", "err", err)
 	}
 	m.dispatchTo(ctx, msg, a.HostID, tags, m.audienceOf(ctx, a))
+}
+
+// withRunbook adds the link to a job's runbook to a message, when the job
+// has one and the server has a public URL.
+func (m *Monitor) withRunbook(ctx context.Context, msg *notify.Message, jobID int64) {
+	if msg.ServerURL == "" {
+		return
+	}
+	has, err := m.Store.JobsWithRunbook(ctx, []int64{jobID})
+	if err != nil {
+		m.log().Error("runbooks", "err", err)
+		return
+	}
+	if has[jobID] {
+		msg.RunbookURL = fmt.Sprintf("%s/jobs/%d#runbook", msg.ServerURL, jobID)
+		msg.Text += "\nRunbook: " + msg.RunbookURL
+	}
 }
 
 // describe adds the job and the run an alert is about to its message,
