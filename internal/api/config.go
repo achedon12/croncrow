@@ -63,8 +63,12 @@ type Config struct {
 	// OIDC is the single sign-on configuration (CRONCROW_OIDC_*); off
 	// without an issuer.
 	OIDC OIDCConfig
+	// LDAP is the LDAP sign-in configuration (CRONCROW_LDAP_*); off
+	// without a URL.
+	LDAP LDAPConfig
 	// PasswordLogin: whether accounts may sign in with a password
-	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on.
+	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on or
+	// LDAP.
 	PasswordLogin bool
 	// WebPushSubject is the contact given to push services with web push
 	// messages, a mailto: or https: URL (CRONCROW_WEBPUSH_SUBJECT); empty:
@@ -216,8 +220,11 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN: %q is not a boolean", v)
 		}
 	}
-	if !c.PasswordLogin && !c.OIDC.Enabled() {
-		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER): nobody could sign in")
+	if c.LDAP, err = ldapConfigFromEnv(getenv); err != nil {
+		return nil, err
+	}
+	if !c.PasswordLogin && !c.OIDC.Enabled() && !c.LDAP.Enabled() {
+		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER) or LDAP (CRONCROW_LDAP_URL): nobody could sign in")
 	}
 	if c.WebPushSubject != "" && !validVAPIDSubject(c.WebPushSubject) {
 		return nil, fmt.Errorf("CRONCROW_WEBPUSH_SUBJECT must be a mailto: address (mailto:ops@example.com) or an https URL")

@@ -439,20 +439,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if tf.Enabled() {
 		// The password is right: the second factor finishes the sign-in,
 		// and only then are the address's attempts forgiven.
-		s.startTwoFactorLogin(w, r, u, tf, ipKey, ipEmailKey)
+		s.startTwoFactorLogin(w, r, u, tf, store.SessionPassword, ipKey, ipEmailKey)
 		return
 	}
 	s.loginLimiter.Reset(ipKey)
 	s.loginLimiter.Reset(ipEmailKey)
-	s.finishLogin(w, r, u)
+	s.finishLoginVia(w, r, u, store.SessionPassword)
 }
 
-// finishLogin opens the session of a password sign-in once every factor
-// has been checked.
-func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, u *store.User) {
+// finishLoginVia opens the session of a password or LDAP sign-in once
+// every factor has been checked.
+func (s *Server) finishLoginVia(w http.ResponseWriter, r *http.Request, u *store.User, method string) {
 	_ = s.Store.TouchUserLogin(r.Context(), u.ID, time.Now())
 	s.setDeviceCookie(w, r, u)
-	if _, err := s.startSession(w, r, u, store.SessionPassword); err != nil {
+	if _, err := s.startSession(w, r, u, method); err != nil {
 		s.internalError(w, r, err)
 		return
 	}
@@ -485,13 +485,18 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	ldapLink, err := s.Store.UserLDAP(r.Context(), sess.user.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	teams, err := s.sessionTeams(r, sess.user)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf,
-		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked(),
+		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked(), LDAPLinked: ldapLink.Linked(),
 		TwoFactorSetupRequired: s.twoFactorSetupNeeded(r.Context(), sess), Teams: teams})
 }
 

@@ -25,6 +25,8 @@ type sessionDTO struct {
 	HasPassword bool `json:"has_password"`
 	// SSOLinked: an identity at the provider is linked to the account.
 	SSOLinked bool `json:"sso_linked"`
+	// LDAPLinked: a directory entry is linked to the account.
+	LDAPLinked bool `json:"ldap_linked"`
 	// TwoFactorSetupRequired: the server requires two-factor
 	// authentication and this session must set it up before anything
 	// else.
@@ -58,6 +60,14 @@ type userDTO struct {
 	// SSOLinkAllowed: the next single sign-on with the account's
 	// verified email links it.
 	SSOLinkAllowed bool `json:"sso_link_allowed"`
+	// LDAPLinked: a directory entry is linked to the account; LDAPDN and
+	// LDAPName are what the directory said at its last sign-in.
+	LDAPLinked bool   `json:"ldap_linked"`
+	LDAPDN     string `json:"ldap_dn,omitempty"`
+	LDAPName   string `json:"ldap_name,omitempty"`
+	// LDAPLinkAllowed: the next LDAP sign-in with the account's email
+	// links it.
+	LDAPLinkAllowed bool `json:"ldap_link_allowed"`
 	// TwoFactor: the account has a second factor (an authenticator app
 	// or a passkey).
 	TwoFactor bool `json:"two_factor"`
@@ -69,6 +79,12 @@ type userDTO struct {
 // withOIDC adds the single sign-on state to an account.
 func (d userDTO) withOIDC(l store.OIDCLink) userDTO {
 	d.SSOLinked, d.SSOLinkAllowed = l.Linked(), l.LinkableBy(d.Email, d.Email)
+	return d
+}
+
+// withLDAP adds the LDAP state to an account.
+func (d userDTO) withLDAP(l store.LDAPLink) userDTO {
+	d.LDAPLinked, d.LDAPLinkAllowed, d.LDAPDN, d.LDAPName = l.Linked(), l.LinkableBy(d.Email, d.Email), l.DN, l.Name
 	return d
 }
 
@@ -93,6 +109,11 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	ldapLinks, err := s.Store.LDAPLinks(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	tfa, err := s.Store.TwoFactorUsers(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
@@ -106,7 +127,7 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 	self := sessionFrom(r.Context()).user.ID
 	out := make([]userDTO, 0, len(list))
 	for i := range list {
-		d := toUser(&list[i], owner, self).withOIDC(links[list[i].ID])
+		d := toUser(&list[i], owner, self).withOIDC(links[list[i].ID]).withLDAP(ldapLinks[list[i].ID])
 		d.TwoFactor = tfa[list[i].ID]
 		if m := members[list[i].ID]; m != nil {
 			d.Teams = m
@@ -147,9 +168,9 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Without a password, the account can only sign in through single
-	// sign-on.
+	// sign-on or LDAP.
 	hash := ""
-	if body.Password != "" || !s.oidcEnabled() {
+	if body.Password != "" || (!s.oidcEnabled() && s.ldap == nil) {
 		if !validPassword(body.Password) {
 			writeError(w, http.StatusBadRequest, "the password must be at least 10 characters long")
 			return
@@ -183,24 +204,32 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		}
 		auditDetail(r, "teams: %s", membershipsText(*body.Teams))
 	}
-	// An account created without a password is for single sign-on: the
-	// first sign-in with this verified email links it.
+	// An account created without a password is for single sign-on or
+	// LDAP: the first sign-in with this verified email links it.
 	var link store.OIDCLink
-	if hash == "" {
+	var ldapLink store.LDAPLink
+	if hash == "" && s.oidcEnabled() {
 		if err := s.Store.AllowUserOIDCLink(r.Context(), u.ID, u.Email); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
 		link.LinkEmail = u.Email
 	}
+	if hash == "" && s.ldap != nil {
+		if err := s.Store.AllowUserLDAPLink(r.Context(), u.ID, u.Email); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		ldapLink.LinkEmail = u.Email
+	}
 	s.Log.Info("account created", "id", u.ID, "role", logsafe.String(u.Role), "by", sessionFrom(r.Context()).user.ID)
 	auditTarget(r, "user", u.ID, u.Email)
 	auditDetail(r, "role: %s", u.Role)
 	if hash == "" {
-		auditDetail(r, "single sign-on only")
+		auditDetail(r, "single sign-on or LDAP only")
 	}
 	owner, _ := s.Store.OwnerID(r.Context())
-	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link)
+	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link).withLDAP(ldapLink)
 	d.Teams = s.userTeams(r, u.ID)
 	writeJSON(w, http.StatusCreated, d)
 }
@@ -241,6 +270,9 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		// SSOLink true unlinks the account's identity and lets the next
 		// single sign-on with its verified email link it; false unlinks.
 		SSOLink *bool `json:"sso_link"`
+		// LDAPLink true unlinks the account's directory entry and lets the
+		// next LDAP sign-in with its email link it; false unlinks.
+		LDAPLink *bool `json:"ldap_link"`
 		// Teams replaces a member's teams and roles.
 		Teams *[]store.TeamRole `json:"teams"`
 	}
@@ -271,6 +303,14 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.SSOLink != nil && !*body.SSOLink && u.PasswordHash == "" && body.Password == nil {
 		writeError(w, http.StatusConflict, "an account without a password needs single sign-on: set a password first")
+		return
+	}
+	if body.LDAPLink != nil && s.ldap == nil {
+		writeError(w, http.StatusBadRequest, "LDAP sign-in is not configured")
+		return
+	}
+	if body.LDAPLink != nil && !*body.LDAPLink && u.PasswordHash == "" && body.Password == nil {
+		writeError(w, http.StatusConflict, "an account without a password needs LDAP: set a password first")
 		return
 	}
 	var hash string
@@ -317,6 +357,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if body.LDAPLink == nil {
+			if err := s.Store.ClearUserLDAPLinkEmail(r.Context(), u.ID); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+		}
 		auditDetail(r, "password reset")
 		s.Log.Info("account password reset", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
 	}
@@ -332,13 +378,30 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "single sign-on link allowed: %t", *body.SSOLink)
 		s.Log.Info("account single sign-on link reset", "id", u.ID, "allowed", email != "", "by", sessionFrom(r.Context()).user.ID)
 	}
+	if body.LDAPLink != nil {
+		email := ""
+		if *body.LDAPLink {
+			email = u.Email
+		}
+		if err := s.Store.AllowUserLDAPLink(r.Context(), u.ID, email); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		auditDetail(r, "LDAP link allowed: %t", *body.LDAPLink)
+		s.Log.Info("account LDAP link reset", "id", u.ID, "allowed", email != "", "by", sessionFrom(r.Context()).user.ID)
+	}
 	auditTarget(r, "user", u.ID, u.Email)
 	link, err := s.Store.UserOIDC(r.Context(), u.ID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link)
+	ldapLink, err := s.Store.UserLDAP(r.Context(), u.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	d := toUser(u, owner, sessionFrom(r.Context()).user.ID).withOIDC(link).withLDAP(ldapLink)
 	d.Teams = s.userTeams(r, u.ID)
 	writeJSON(w, http.StatusOK, d)
 }

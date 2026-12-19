@@ -400,3 +400,41 @@ func TestUpgradeFrom080Tickets(t *testing.T) {
 		t.Fatalf("tickets after the channel = %+v %v", list, err)
 	}
 }
+
+// TestUpgradeFrom080LDAP checks a 0.8 database keeps its accounts and
+// memberships, set by an admin, and links accounts to directory entries.
+func TestUpgradeFrom080LDAP(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO users (id, email, password_hash, created_at, role) VALUES (2, 'jane@example.com', 'hash', 0, 'member')`,
+		`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (1, 2, 'editor', 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if l, err := s.UserLDAP(ctx, 2); err != nil || l.Linked() || l.LinkEmail != "" {
+		t.Fatalf("0.8 account = %+v %v", l, err)
+	}
+	if err := s.LinkUserLDAP(ctx, 2, "uuid-jane", "uid=jane,dc=example,dc=com", "Jane"); err != nil {
+		t.Fatal(err)
+	}
+	// The 0.8 membership is an admin's: the directory leaves it.
+	ch, err := s.SyncLDAPAccess(ctx, 2, LDAPAccess{ManageTeams: true, Teams: map[int64]string{}})
+	if err != nil || !ch.Empty() {
+		t.Fatalf("sync = %+v %v", ch, err)
+	}
+	if roles, _ := s.UserTeamRoles(ctx, 2); roles[DefaultTeamID] != TeamEditor {
+		t.Fatalf("roles = %v", roles)
+	}
+}

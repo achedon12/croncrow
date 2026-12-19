@@ -404,6 +404,109 @@
         "security": []
       }
     },
+    "/api/login/ldap": {
+      "post": {
+        "tags": [
+          "Setup and session"
+        ],
+        "summary": "Sign in with LDAP",
+        "description": "Checks a directory name and password against the LDAP directory (CRONCROW_LDAP_*), with the same limits as the password sign-in, then opens a session, or, for an account with a second factor, answers its methods and sets the `croncrow_2fa` cookie for one of the `/api/login/2fa` routes. An unknown name, a name that matches several entries and a wrong password get the same answer.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "loginLDAP",
+        "x-croncrow-access": "public",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LDAPCredentials"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A second factor is needed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "two_factor"
+                  ],
+                  "properties": {
+                    "two_factor": {
+                      "$ref": "#/components/schemas/TwoFactorMethods"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Signed in: the session cookie is set."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "description": "Wrong username or password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The directory checked the password, but the account cannot sign in: `code` says why (`not_allowed`, `no_account`, `link_required`, `identity_taken`, `no_email`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "code"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LDAP sign-in is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "The directory is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/api/login/2fa": {
       "post": {
         "tags": [
@@ -877,6 +980,123 @@
         "summary": "Unlink one's identity",
         "description": "Access: Any signed-in user.",
         "operationId": "unlinkOIDC",
+        "x-croncrow-access": "user",
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The account has no password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/account/ldap": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Link one's directory entry",
+        "description": "Links the caller's account to their LDAP directory entry: the account's current password, then the directory name and password, checked with the limits of the LDAP sign-in.\n\nAccess: Any signed-in user.",
+        "operationId": "linkLDAP",
+        "x-croncrow-access": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LDAPLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Wrong current password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LDAP sign-in is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has no password, or the entry is linked to another account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "The directory is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Unlink one's directory entry",
+        "description": "Access: Any signed-in user.",
+        "operationId": "unlinkLDAP",
         "x-croncrow-access": "user",
         "responses": {
           "204": {
@@ -12993,7 +13213,8 @@
         "type": "object",
         "required": [
           "password",
-          "sso"
+          "sso",
+          "ldap"
         ],
         "properties": {
           "password": {
@@ -13007,6 +13228,52 @@
           "sso_name": {
             "type": "string",
             "description": "The single sign-on button's label; left out without single sign-on."
+          },
+          "ldap": {
+            "type": "boolean",
+            "description": "LDAP sign-in is on."
+          },
+          "ldap_name": {
+            "type": "string",
+            "description": "The LDAP sign-in form's label; left out without LDAP."
+          }
+        }
+      },
+      "LDAPCredentials": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "The directory name (uid, sAMAccountName…), as the user filter expects it."
+          },
+          "password": {
+            "type": "string",
+            "description": "Never empty: an empty password is refused before reaching the directory."
+          }
+        }
+      },
+      "LDAPLink": {
+        "type": "object",
+        "required": [
+          "current_password",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "The account's current password."
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "The directory password."
           }
         }
       },
@@ -13081,6 +13348,7 @@
           "csrf_token",
           "has_password",
           "sso_linked",
+          "ldap_linked",
           "two_factor_setup_required",
           "teams"
         ],
@@ -13111,6 +13379,10 @@
           "sso_linked": {
             "type": "boolean",
             "description": "An identity of the identity provider is linked."
+          },
+          "ldap_linked": {
+            "type": "boolean",
+            "description": "An LDAP directory entry is linked."
           },
           "two_factor_setup_required": {
             "type": "boolean",
@@ -13642,6 +13914,8 @@
           "self",
           "sso_linked",
           "sso_link_allowed",
+          "ldap_linked",
+          "ldap_link_allowed",
           "two_factor",
           "teams"
         ],
@@ -13689,6 +13963,22 @@
           "sso_link_allowed": {
             "type": "boolean",
             "description": "The next single sign-on with its email links it."
+          },
+          "ldap_linked": {
+            "type": "boolean",
+            "description": "An LDAP directory entry is linked."
+          },
+          "ldap_dn": {
+            "type": "string",
+            "description": "The linked entry's DN at its last sign-in."
+          },
+          "ldap_name": {
+            "type": "string",
+            "description": "The linked entry's display name at its last sign-in."
+          },
+          "ldap_link_allowed": {
+            "type": "boolean",
+            "description": "The next LDAP sign-in with its email links it."
           },
           "two_factor": {
             "type": "boolean"
@@ -13752,6 +14042,10 @@
           "sso_link": {
             "type": "boolean",
             "description": "`true` lets the next single sign-on link the account; `false` unlinks it."
+          },
+          "ldap_link": {
+            "type": "boolean",
+            "description": "`true` lets the next LDAP sign-in with its email link the account; `false` unlinks it."
           },
           "teams": {
             "type": "array",

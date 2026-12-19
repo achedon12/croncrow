@@ -224,7 +224,7 @@ type Session struct {
 	CSRFToken string
 	ExpiresAt time.Time
 	// Method is how the session was opened: SessionPassword, SessionSSO,
-	// SessionSetup, or "" for a session opened before 0.5.0.
+	// SessionLDAP, SessionSetup, or "" for a session opened before 0.5.0.
 	Method string
 }
 
@@ -232,6 +232,7 @@ type Session struct {
 const (
 	SessionPassword = "password"
 	SessionSSO      = "sso"
+	SessionLDAP     = "ldap"
 	SessionSetup    = "setup"
 )
 

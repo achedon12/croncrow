@@ -97,6 +97,10 @@ var selfServiceRoutes = map[string]bool{
 	// link needs the current password, then signing in at the provider.
 	"POST /api/account/sso":   true,
 	"DELETE /api/account/sso": true,
+	// The same for the caller's own LDAP entry; the link needs the
+	// current password, then the directory name and password.
+	"POST /api/account/ldap":   true,
+	"DELETE /api/account/ldap": true,
 	// A user turns web push on or off for their own browsers: the
 	// subscription belongs to their account, and only their own can be
 	// removed through this route.
@@ -152,6 +156,8 @@ func TestRouteTableAuthorization(t *testing.T) {
 				!map[string]bool{"/api/health": true, "/api/openapi.json": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true,
 					// Signing in through single sign-on, before any session.
 					"/api/auth/methods": true, "/api/oidc/login": true, "/api/oidc/callback": true,
+					// Signing in with a directory name and password.
+					"/api/login/ldap": true,
 					// The second factor of a password sign-in, with the
 					// pending sign-in cookie the password gave.
 					"/api/login/2fa": true, "/api/login/2fa/passkey/options": true, "/api/login/2fa/passkey": true}[path] {

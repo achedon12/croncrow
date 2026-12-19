@@ -52,7 +52,9 @@ type Server struct {
 	// ssoLimiter counts single sign-on starts and returns per address.
 	ssoLimiter *auth.Limiter
 	// oidc is the single sign-on client; nil when it is off.
-	oidc       *oidcClient
+	oidc *oidcClient
+	// ldap signs in against the directory; nil when LDAP is off.
+	ldap       *ldapClient
 	loginGuard loginGuard
 	// Public endpoints: per client address, and per push check.
 	pingIPLimiter    *bucketLimiter
@@ -132,6 +134,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		// A sign-in is two requests: 15 sign-ins per window.
 		ssoLimiter: auth.NewLimiter(30, loginWindow),
 		oidc:       newOIDCClient(cfg.OIDC),
+		ldap:       newLDAPClient(cfg.LDAP),
 		// 60 requests at once then 1 per second per address (IPv6: /64),
 		// 20 at once then 1 every 2 seconds per check.
 		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
@@ -204,6 +207,7 @@ func (s *Server) routes() []route {
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
+		{"POST /api/login/ldap", accessPublic, s.loginLDAP},
 		{"POST /api/login/2fa", accessPublic, s.loginTwoFactor},
 		{"POST /api/login/2fa/passkey/options", accessPublic, s.loginPasskeyOptions},
 		{"POST /api/login/2fa/passkey", accessPublic, s.loginPasskey},
@@ -215,6 +219,8 @@ func (s *Server) routes() []route {
 		{"PUT /api/account", accessUser, s.putAccount},
 		{"POST /api/account/sso", accessUser, s.linkOIDC},
 		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+		{"POST /api/account/ldap", accessUser, s.linkLDAP},
+		{"DELETE /api/account/ldap", accessUser, s.unlinkLDAP},
 		{"GET /api/account/notifications", accessUser, s.getNotifyPrefs},
 		{"PUT /api/account/notifications", accessUser, s.putNotifyPrefs},
 		{"POST /api/account/notifications/verify", accessUser, s.sendEmailVerification},

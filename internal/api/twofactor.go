@@ -57,7 +57,10 @@ type twoFactorFlow struct {
 	// keys only reset once the second factor is right.
 	ip       string
 	limitKey []string
-	created  time.Time
+	// method: how the session is opened once the second factor is right
+	// (store.SessionPassword, store.SessionLDAP).
+	method  string
+	created time.Time
 }
 
 // twoFactorFlows holds flows by key, expiring strictly. Pending sign-ins
@@ -208,13 +211,14 @@ type twoFactorMethods struct {
 	Recovery bool `json:"recovery"`
 }
 
-// startTwoFactorLogin opens a pending sign-in. limitKeys are the login
+// startTwoFactorLogin opens a pending sign-in, of a session opened by
+// method once done. limitKeys are the login
 // limiter keys of the password step: they are reset only once the second
 // factor is right, so abandoned or failed second steps count against the
 // address.
-func (s *Server) startTwoFactorLogin(w http.ResponseWriter, r *http.Request, u *store.User, tf store.TwoFactor, limitKeys ...string) {
+func (s *Server) startTwoFactorLogin(w http.ResponseWriter, r *http.Request, u *store.User, tf store.TwoFactor, method string, limitKeys ...string) {
 	tok := auth.Token("")
-	fl := &twoFactorFlow{userID: u.ID, expires: time.Now().Add(twoFactorTTL), ip: limitKey(s.clientIP(r)), limitKey: limitKeys}
+	fl := &twoFactorFlow{userID: u.ID, expires: time.Now().Add(twoFactorTTL), ip: limitKey(s.clientIP(r)), limitKey: limitKeys, method: method}
 	if !s.loginFlows.putLogin("login:"+auth.HashToken(tok), fl) {
 		writeError(w, http.StatusServiceUnavailable, "too many sign-ins in progress, try again in a few minutes")
 		return
@@ -295,14 +299,18 @@ func (s *Server) loginTwoFactor(w http.ResponseWriter, r *http.Request) {
 
 // twoFactorDone ends a pending sign-in whose second factor was right.
 func (s *Server) twoFactorDone(w http.ResponseWriter, r *http.Request, key string, u *store.User) {
+	method := store.SessionPassword
 	if fl, ok := s.loginFlows.take(key); ok {
 		for _, k := range fl.limitKey {
 			s.loginLimiter.Reset(k)
 		}
+		if fl.method != "" {
+			method = fl.method
+		}
 	}
 	s.clearTwoFactorCookie(w, r)
 	s.loginLimiter.Reset("2fa:" + strconv.FormatInt(u.ID, 10))
-	s.finishLogin(w, r, u)
+	s.finishLoginVia(w, r, u, method)
 }
 
 // checkSecondFactor checks an authenticator code (each accepted once) or

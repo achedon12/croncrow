@@ -336,7 +336,7 @@ func (s *Store) SetTeamMember(ctx context.Context, teamID, userID int64, role st
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix()); err != nil {
+		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role, `+keepSource, teamID, userID, role, time.Now().Unix()); err != nil {
 		return err
 	}
 	if err := unshareLostViews(ctx, tx); err != nil {
@@ -453,6 +453,11 @@ type TeamRole struct {
 	Role   string `json:"role"`
 }
 
+// keepSource ends an upsert of team_members: a membership the directory
+// gave stays the directory's while its role is the same; an admin giving
+// it another role makes it theirs.
+const keepSource = `source = CASE WHEN team_members.role = excluded.role THEN team_members.source ELSE '' END`
+
 // SetMemberships replaces an account's memberships, all at once.
 func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRole) error {
 	if len(list) > MaxTeamsPerMember {
@@ -463,8 +468,20 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE user_id = ?`, userID); err != nil {
+	keep := map[int64]bool{}
+	for _, m := range list {
+		keep[m.TeamID] = true
+	}
+	current, err := teamRolesTx(ctx, tx, userID)
+	if err != nil {
 		return err
+	}
+	for id := range current {
+		if !keep[id] {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE user_id = ? AND team_id = ?`, userID, id); err != nil {
+				return err
+			}
+		}
 	}
 	now := time.Now().Unix()
 	for _, m := range list {
@@ -472,7 +489,7 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 			return errors.New("unknown team role")
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) SELECT id, ?, ?, ? FROM teams WHERE id = ?
-			ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, userID, m.Role, now, m.TeamID)
+			ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role, `+keepSource, userID, m.Role, now, m.TeamID)
 		if err != nil {
 			return err
 		}
