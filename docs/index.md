@@ -36,7 +36,7 @@ features:
     linkText: Install it
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/><path d="m4 4 16 16"/></svg>'
     title: Missed runs, flagged
-    details: The server knows each schedule. When a run that should have started did not, it says so, and can alert you.
+    details: The server knows each schedule. When a run that should have started did not, it says so, and can alert you. Crontab hygiene points out the lines that will go wrong, with the corrected line.
     link: /alerts
     linkText: Alerts
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>'

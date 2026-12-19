@@ -33,6 +33,9 @@ What is recorded, when it succeeds:
 - [duplicates](./duplicates.md) marked as intended or listed again
   (`duplicate.intended`, `duplicate.unintended`, with the command, the
   hosts and the note);
+- [crontab hygiene](./hygiene.md) checks ignored for a job or checked again
+  (`job.hygiene_ignore`, `job.hygiene_unignore`, with the check and the
+  note);
 - [saved views](./saved-views.md) saved, changed or deleted (`view.create`,
   `view.update`, `view.delete`, with the list, the filters and whom the view
   is shared with);

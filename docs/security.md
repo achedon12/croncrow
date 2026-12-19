@@ -453,6 +453,9 @@ hashed keys, every job definition (including its full command line), the run
 history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
+Of the variables a crontab sets (`MAILTO`, `PATH`, a token…), agents 0.9 send
+only the values of `PATH` and `SHELL`, for the [crontab hygiene](./hygiene.md)
+checks, and the names of the others, never their values.
 With web push, it also holds the VAPID private key (in the settings table) and
 each subscribed browser's endpoint and encryption keys: together, they let
 whoever has them send notifications to those browsers.

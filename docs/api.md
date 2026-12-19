@@ -755,6 +755,50 @@ and the latest mark of those jobs is shown: never one of a job the caller
 does not see). Marks are recorded in the audit log as
 `duplicate.intended` and `duplicate.unintended`.
 
+#### Crontab hygiene
+
+The usual mistakes of the crontab lines and anacron entries the caller sees
+(0.9.0, see [Crontab hygiene](./hygiene.md)), worked out from the stored
+inventory and run history when read, and kept 30 seconds per set of teams.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/hygiene?host=&check=&severity=&include_ignored=&team=` | | `HygieneList`: the findings, the most serious first, then by check, host and job; `include_ignored=1` adds those of ignored checks. `400` for an unknown check or severity. Any API token |
+| GET | `/api/jobs/{id}/hygiene` | | `{"checked","items","skipped"}`: the job's findings, ignored ones included; `checked` is `false` for the types that are not checked (only `cron` and `anacron` are), `skipped` lists the checks that could not look at the job (`path` with an agent older than 0.9.0). Viewer of the job's team (or more), any API token |
+| POST | `/api/jobs/{id}/hygiene/{check}/ignore` | `{"note"}` (optional, at most 500 characters) | `200` `HygieneIgnore` `{"note","actor","at"}`: the check's finding of this job leaves the list (again: note and author replaced). Editor (or more) of the job's team, else `403`; a job the caller does not see is `404`, an unknown check `404` |
+| DELETE | `/api/jobs/{id}/hygiene/{check}/ignore` | | `204`: the check is looked at again; `404` when it was not ignored. Editor (or more) of the job's team |
+
+`HygieneList`: `{"items","total","ignored","truncated","by_check","by_severity","by_host","jobs","skipped"}`.
+`total` counts the findings matching the filters (`items` stops at 2000,
+`truncated` is then set, as when more than 20,000 jobs of a type are seen),
+`ignored` how many of them are ignored. `by_check`, `by_severity` (objects of
+counts) and `by_host` (`[{"host_id","hostname","count"}]`, most first) count
+the findings that are not ignored, whatever the filters. `jobs` is the number
+of jobs checked and `skipped` the jobs each check could not look at
+(`{"path": 3}`).
+
+A finding: `{"job_id","job_label","host_id","hostname","team_id","type","source","line","user","schedule","command","full_tracking","check","severity","code","params","fix"?,"fix_kind"?,"ignored"}`.
+`severity` is `info`, `warning` or `error`; `fix` is what could be written
+instead, after `fix_kind`: `line` (the whole crontab line), `command` (the
+command only, for a fully tracked line or an anacron entry), `schedule` (the
+schedule only, for a fully tracked line) or `env` (a line to add at the top
+of the crontab). `ignored` is `null` or a `HygieneIgnore`. Checks, codes and
+parameters (a client should word the codes it knows and fall back on the
+check otherwise):
+
+| `check` | `code` | Parameters |
+|---|---|---|
+| `percent` | `percent` | `runs` (what cron runs), `input` (what it passes as input) |
+| `schedule` | `invalid`, `date_never`, `date_leap_year`, `date_skips_months` | those of the [schedule hints](#schedule-hints); `schedule` for `invalid` |
+| `output_discarded` | `devnull` | `program`, `log` (the suggested log file), `bashism` (`&>` with a shell that is not bash), `trackable` |
+| `path` | `path` | `programs`, `dirs` (where they usually are), `path` (`/usr/bin:/bin`) |
+| `overlap` | `overlap` | `median_seconds`, `interval_seconds`, `lock` |
+| `same_minute` | `same_minute` | `count`, `at` (the first such start), `time` (`HH:MM` in the job's zone), `minute` (the suggested one, when the minute is a single number) |
+| `root_user` | `home`, `www`, `switches_user` | `user`, `system` (`/etc/crontab` or `/etc/cron.d`), `anacron` |
+
+Ignoring and checking again are recorded in the audit log as
+`job.hygiene_ignore` and `job.hygiene_unignore`, with the check and the note.
+
 ### Schedule hints
 
 `schedule_warnings` points out the usual traps of a cron expression. They are
@@ -2000,7 +2044,7 @@ older server ignores the field.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
-"full_tracking","trackable","suspended"?,"container"?,"image"?,"prohibit_overlap"?}`. The last
+"full_tracking","trackable","suspended"?,"container"?,"image"?,"prohibit_overlap"?,"cron_env"?}`. The last
 three (0.3.0) are left out when empty: an agent without the Kubernetes or
 Docker sources sends exactly what earlier agents sent. `container` is cut to
 256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`, `schtask` (a disabled task), `launchd` and `nomad`.
@@ -2011,7 +2055,13 @@ the cron spec as Nomad reads it (5 fields, 6 with a year last, 7 with
 seconds first and a year last, or a macro; several specs joined by `; `), its
 `timezone` the job's `time_zone` (`UTC` when unset), `suspended` set when the
 job is stopped or its periodic launches are disabled, and `prohibit_overlap`
-(0.9.0, kept for `nomad` jobs only) its `prohibit_overlap`. Runs are expected
+(0.9.0, kept for `nomad` jobs only) its `prohibit_overlap`. `cron_env`
+(0.9.0, `cron` jobs only, sent for each line) is the environment the crontab
+sets before the line, for the [crontab hygiene](./hygiene.md) checks:
+`{"path"?,"shell"?,"names"?}`, the values of `PATH` and `SHELL` and the names
+only of the other variables (at most 64, each a valid name of at most 64
+bytes; `PATH` is cut to 1024 bytes, `SHELL` to 256). Without it (an older
+agent) the `PATH` check is skipped; an older server ignores it. Runs are expected
 from a spec whose year is `*`; none from one limited to some years, using
 `L`, `W` or `#`, or from several specs. An older server leaves `nomad` jobs
 out and ignores their runs. A `schtask`'s `schedule` is a go-cron expression (as for

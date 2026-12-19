@@ -102,6 +102,22 @@ always run on their own at startup; back up the data folder first all the same.
   and PagerDuty and Opsgenie open and resolve an alert per file system.
   Scripts read the forecasts in `GET /api/hosts/{id}/health` and set the
   alert with `disk_forecast_days`. See [Host health](https://achedon12.github.io/croncrow/host-health#disk-forecast).
+- **Crontab hygiene**: the new **Crontab hygiene** page (under Tools, and
+  in the command palette) lists the usual mistakes of the crontab lines you
+  see, grouped by check and by host, with filters by host, check and
+  severity: a `%` that cron turns into a new line (`date +%F`), errors sent
+  to `/dev/null` on a line that is not fully tracked, programs out of cron's
+  default `PATH` in a crontab that sets none (`logrotate`, `node`…), runs
+  that last longer than their interval without a lock, schedules that never
+  run (30 February, the 31st of short months), five jobs or more of a host
+  starting in the same minute, and root jobs that only work in a user's
+  files (a cautious guess). Each finding says what is wrong and what to do,
+  with the corrected line to copy when there is one; anacron entries get the
+  checks that apply to them, systemd timers none. Each job's page shows its
+  own findings. An editor of the job's team can ignore a check for a job,
+  with a note, and take it back; both go to the audit log. Computed when
+  read from what the agents reported, nothing changes on the hosts. Scripts
+  can use `GET /api/hygiene`. See [Crontab hygiene](https://achedon12.github.io/croncrow/hygiene).
 
 ### Upgrading
 
@@ -124,6 +140,11 @@ always run on their own at startup; back up the data folder first all the same.
   computed from the samples already kept: hosts with agents 0.8 show them
   right away. Channels taking the **Disk space** event also get forecast
   alerts once a host's forecast alert is turned on.
+- Migration 047 adds the crontab environment of jobs (unknown until their
+  agent reports it) and the table of ignored hygiene checks. The `PATH`
+  check needs agents 0.9: lines of older agents are skipped, and the page
+  says how many. Agents 0.9 send the values of `PATH` and `SHELL` and only
+  the names of the other crontab variables; an older server ignores them.
 
 ## [0.8.0] - 2026-12-19
 

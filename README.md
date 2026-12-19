@@ -67,6 +67,11 @@ to touch a single job:
   output by words or regular expression, by job, host, tag, status and period.
 - ⏰ **Missed runs.** The server knows every schedule and flags a run that
   should have happened and didn't.
+- 🧹 **Crontab hygiene.** The usual mistakes of your crontab lines, found for
+  you: a `%` that cron cuts, errors sent to `/dev/null`, programs out of
+  cron's `PATH`, runs that overlap, schedules that never run, root jobs that
+  need not be, each with the
+  [corrected line](https://achedon12.github.io/croncrow/hygiene).
 - 🎯 **Full tracking, opt-in per cron job.** One click wraps a single crontab
   line to capture its output, exit code and duration. The crontab is backed up
   first, output passes through unchanged (`MAILTO` and redirections keep
