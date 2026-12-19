@@ -268,6 +268,19 @@ func directory(t *testing.T, startTLS bool) *ldaptest.Server {
 	return srv
 }
 
+// waitRequests returns the next n requests the server records: it
+// records a connection's last unbind after the client has closed it.
+func waitRequests(srv *ldaptest.Server, n int) []ldaptest.Request {
+	var reqs []ldaptest.Request
+	for deadline := time.Now().Add(2 * time.Second); len(reqs) < n && time.Now().Before(deadline); {
+		reqs = append(reqs, srv.Requests()...)
+		if len(reqs) < n {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	return reqs
+}
+
 func TestConnBindSearch(t *testing.T) {
 	for _, startTLS := range []bool{false, true} {
 		srv := directory(t, startTLS)
@@ -293,6 +306,11 @@ func TestConnBindSearch(t *testing.T) {
 			t.Fatalf("two entries, limit 1 = %v %v", got, err)
 		}
 		_ = c.Close()
+		first := 5
+		if startTLS {
+			first = 6
+		}
+		reqs := waitRequests(srv, first)
 		c, err = Dial(ctx, srv.URL, srv.TLS, loopback, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
@@ -304,7 +322,11 @@ func TestConnBindSearch(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = c.Close()
-		reqs := srv.Requests()
+		want := "bind bind search search unbind bind unbind"
+		if startTLS {
+			want = "starttls bind bind search search unbind starttls bind unbind"
+		}
+		reqs = append(reqs, waitRequests(srv, len(strings.Fields(want))-len(reqs))...)
 		var ops []string
 		for _, r := range reqs {
 			if r.Op == "bind" && r.Password == "" {
@@ -314,10 +336,6 @@ func TestConnBindSearch(t *testing.T) {
 				t.Errorf("aliases dereferenced: %+v", r)
 			}
 			ops = append(ops, r.Op)
-		}
-		want := "bind bind search search unbind bind unbind"
-		if startTLS {
-			want = "starttls bind bind search search unbind starttls bind unbind"
 		}
 		if strings.Join(ops, " ") != want {
 			t.Errorf("startTLS=%v ops = %s", startTLS, strings.Join(ops, " "))
