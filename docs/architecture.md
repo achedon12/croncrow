@@ -35,7 +35,10 @@ runs were missed, and their logs. It does not schedule anything itself.
 - Discovering Windows tasks or macOS launchd jobs (they can report themselves
   through [push checks](./push-checks.md)). Kubernetes CronJobs, a non-goal of
   0.1, are discovered since 0.3 by the agent in
-  [cluster mode](./kubernetes.md).
+  [cluster mode](./kubernetes.md), Windows tasks since 0.5
+  ([Windows servers](./windows.md)) and macOS launchd jobs since 0.6
+  ([macOS](./macos.md)). The agent also runs on [FreeBSD](./freebsd.md)
+  since 0.6.
 - Agentless SSH mode (kept possible for later).
 
 ## Anti-goals
@@ -109,8 +112,10 @@ runs were missed, and their logs. It does not schedule anything itself.
   if `allow_crontab_edits` is true in its config (default true, documented).
 - Also shipped in the server image (`/usr/local/bin/croncrow-agent`), which
   runs it in Kubernetes.
-- Distributed as release binaries (linux amd64, arm64, armv7); `install.sh` downloads
-  the matching one from GitHub Releases, writes the config and the unit file.
+- Distributed as release binaries (linux amd64, arm64, armv7; windows amd64;
+  macOS arm64 and amd64; freebsd amd64); `install.sh` downloads the matching
+  one from GitHub Releases, writes the config and the systemd unit, rc.d
+  script or LaunchDaemon.
 
 ### UI (`web/`)
 

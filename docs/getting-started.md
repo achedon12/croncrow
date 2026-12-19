@@ -149,6 +149,11 @@ Arch…). For a host without systemd, see the
 Prefer apt or dnf? Each release also has `.deb` and `.rpm` packages of the
 agent: see [Install from a package](./agent.md#install-from-a-package).
 
+The same command installs the agent on [macOS](./macos.md) (as a
+LaunchDaemon, reporting launchd jobs too) and on [FreeBSD](./freebsd.md)
+(with an rc.d script). Windows has its own installer: see
+[Windows servers](./windows.md).
+
 ## 5. See your jobs
 
 Within a minute the host appears under **Hosts**, and its jobs under **Jobs**:

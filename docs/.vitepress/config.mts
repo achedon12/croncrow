@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|windows|macos|freebsd|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -118,6 +118,8 @@ export default defineConfig({
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
           { text: 'Windows servers', link: '/windows' },
+          { text: 'macOS', link: '/macos' },
+          { text: 'FreeBSD', link: '/freebsd' },
           { text: 'Agentless SSH hosts', link: '/ssh' },
           { text: 'Kubernetes CronJobs', link: '/kubernetes' },
           { text: 'Push checks', link: '/push-checks' },
