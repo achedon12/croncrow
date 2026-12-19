@@ -33,6 +33,8 @@ import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
 import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
+import { CronHelperButton } from './CronHelperButton'
+import { hasCronSchedule } from '../../lib/cron'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
 import { useIsAdmin } from '../../lib/session'
@@ -188,7 +190,12 @@ function SchedulePanel({ job }: { job: JobDetail }) {
   const human = useScheduleText(job)
   const period = Boolean(job.check?.period_seconds)
   return (
-    <Panel id="schedule" title={t('job.schedule')} icon={<CalendarClock className="size-4" aria-hidden="true" />}>
+    <Panel
+      id="schedule"
+      title={t('job.schedule')}
+      icon={<CalendarClock className="size-4" aria-hidden="true" />}
+      actions={hasCronSchedule(job) ? <CronHelperButton job={job} /> : undefined}
+    >
       <p className="text-[0.9375rem] font-medium text-pretty text-fg">{human ?? t('job.noPlainWords')}</p>
       {period ? (
         <p className="mt-1.5 text-13 text-fg-3">{t('checks.periodNote')}</p>

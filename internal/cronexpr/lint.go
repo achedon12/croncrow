@@ -204,28 +204,15 @@ func (s *Schedule) lintDates(domField, monthField string) *Warning {
 func (s *Schedule) lintDST(loc *time.Location, now time.Time) []Warning {
 	var out []Warning
 	seen := map[string]bool{}
-	t := now.Truncate(time.Hour)
-	for day := 0; day < 366 && len(seen) < 2; day++ {
-		a, b := t.Add(time.Duration(day)*24*time.Hour), t.Add(time.Duration(day+1)*24*time.Hour)
-		_, oa := a.In(loc).Zone()
-		_, ob := b.In(loc).Zone()
-		if oa == ob {
-			continue
-		}
-		// The change happens in (a, b]: find its minute.
-		for b.Sub(a) > time.Minute {
-			mid := a.Add(b.Sub(a) / 2).Truncate(time.Minute)
-			if _, om := mid.In(loc).Zone(); om == oa {
-				a = mid
-			} else {
-				b = mid
-			}
+	for _, c := range zoneChanges(loc, now, 366) {
+		if len(seen) == 2 {
+			break
 		}
 		// Wall-clock window: from the change, in the old offset (a gap)
 		// or the new one (a repeat), for the difference.
-		code, start, length := WarnDSTSkipped, b.Add(time.Duration(oa)*time.Second), ob-oa
-		if ob < oa {
-			code, start, length = WarnDSTRepeated, b.Add(time.Duration(ob)*time.Second), oa-ob
+		code, start, length := WarnDSTSkipped, c.at.Add(time.Duration(c.before)*time.Second), c.after-c.before
+		if c.after < c.before {
+			code, start, length = WarnDSTRepeated, c.at.Add(time.Duration(c.after)*time.Second), c.before-c.after
 		}
 		if seen[code] {
 			continue

@@ -1,6 +1,7 @@
 import {
   Bell,
   BellOff,
+  CalendarCog,
   CalendarRange,
   ChartNoAxesColumn,
   Globe,
@@ -54,6 +55,10 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/audit', label: 'nav.audit', icon: ScrollText, adminOnly: true },
       { to: '/settings', label: 'nav.settings', icon: Settings },
     ],
+  },
+  {
+    label: 'nav.tools',
+    items: [{ to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog }],
   },
 ]
 

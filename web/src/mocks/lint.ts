@@ -74,7 +74,7 @@ function dayMatches(p: Parsed, day: number, weekday: number): boolean {
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
 /** The UTC offset of a time zone at an instant, in minutes. */
-function offset(at: number, timeZone: string): number {
+export function offset(at: number, timeZone: string): number {
   let format = formatters.get(timeZone)
   if (!format) {
     format = new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
