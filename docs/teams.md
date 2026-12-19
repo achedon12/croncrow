@@ -54,6 +54,9 @@ members on the **Teams** page, by email: the account must exist.
   [GitHub Actions](./github-actions.md).
 - **Chains** belong to the team of the job that must follow; you see one
   when you see both jobs. See [job chains](./chains.md).
+- **Runbooks** of a job follow its team: its members read it, its editors
+  write it. Runbooks of a tag are written by server admins, and members read
+  those of the tags their jobs carry. See [runbooks](./runbooks.md).
 - **Silences** of a job or a host belong to its team. A silence of a host
   mutes only the jobs of the host's team, not those moved elsewhere. A
   silence of a tag, or of everything, belongs to one team or, set by a

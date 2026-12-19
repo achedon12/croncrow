@@ -253,6 +253,31 @@ default. `state` is `idle`, `waiting`, `ok`, `missed`, `upstream_failed` or
 `downstream_run` the run of B that followed it (`{"id","status",
 "started_at","ended_at"}` or `null`).
 
+### Runbooks
+
+Markdown runbooks of a job or of a tag; see [runbooks](./runbooks.md). Since
+0.7.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/jobs/{id}/runbook` | | `{"runbook": Runbook \| null, "tags": [Runbook]}`: the job's own runbook and those of its tags (its own and its host's), by tag |
+| PUT | `/api/jobs/{id}/runbook` | `{"body"}` | `Runbook`; editors of the job's team; an empty `body` deletes it (`204`) |
+| GET | `/api/jobs/{id}/runbook/versions` | | `[RunbookVersion]`, newest first (`[]` when it never had one) |
+| GET | `/api/tag-runbooks` | | `[Runbook]`, by tag; for members, those of the tags carried by a job they see |
+| GET | `/api/tag-runbooks/{tag}` | | `Runbook`; `404` when there is none, or the caller sees no job with the tag |
+| PUT | `/api/tag-runbooks/{tag}` | `{"body"}` | `Runbook`; server admins; an empty `body` deletes it (`204`); `409` past 500 tag runbooks |
+| GET | `/api/tag-runbooks/{tag}/versions` | | `[RunbookVersion]`, newest first |
+
+`Runbook` is `{"job_id"?,"tag"?,"body","version","updated_at","updated_by"}`
+(`updated_by`: the email of who saved the latest version) and
+`RunbookVersion` `{"version","body","saved_at","user_id","email"}`; a
+deleted runbook leaves a version with an empty `body`. `body` is Markdown,
+trimmed, at most 64 KB once encoded in UTF-8 (`400` beyond, `413` for a
+request over 512 KB), without NUL characters. Saving the same text again
+changes nothing. Each other save is a `runbook.update` or `runbook.delete`
+entry of the audit log; the latest 50 versions are kept. A job the caller
+cannot see answers `404`; a tag that is not valid, `400`.
+
 ### Overview
 
 `GET /api/overview?tag=`
@@ -774,7 +799,8 @@ seconds per check, or past the run limits.
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
-plus `title`, `run_id`, `silenced` (true when it was raised during a
+plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
+own or a tag's), `silenced` (true when it was raised during a
 [silence](#silences) and not sent) and `push` (the alert is about a push
 check, whose `host_id` is not a server; `github` likewise for a GitHub workflow). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
@@ -1070,7 +1096,8 @@ successful run (`recovered` in its timeline) or by an admin.
 
 Event kinds: `opened`, `failure`, `missed`, `acknowledged`, `note`,
 `escalated` (text: the channel and the rule), `resolved`, `recovered`. The
-timeline keeps the latest 200 events. Alerts carry `incident_id`, and their
+timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
+alerts. Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
 
@@ -1305,7 +1332,7 @@ in one transaction, all or nothing. `prune=true` also deletes, in each section
 of the file, what it does not list. `ConfigResult`:
 `{"dry_run","prune","applied","changes":[{"kind","key","action","fields"?}],"created","updated","deleted","unchanged"}`.
 `kind` is `settings`, `channel`, `escalation`, `silence`, `host_tags`,
-`job_tags`, `retention` or `status_page`; `key` the object's natural key;
+`job_tags`, `retention`, `status_page`, `team`, `owner` or `runbook`; `key` the object's natural key;
 `action` `create`, `update` or `delete`; an update lists its
 `fields: [{"field","old","new","secret"?}]`, where a secret has `secret: true`
 and neither value. A file with problems answers `400`

@@ -19,6 +19,15 @@ always run on their own at startup; back up the data folder first all the same.
   **Chains** page lists them with their state, and each job's page shows its
   chains as a small graph. Chain alerts go to the channels that receive
   failures; webhooks see them as the `chain` event.
+- **Runbooks**: write down what to do when a job fails, in Markdown, in the
+  new **Runbook** panel of its page, with a preview. A runbook can also
+  belong to a tag (written by server admins on the **Teams** page) and then
+  shows with every job carrying it. Incidents show the job's runbook, the
+  alerts list links to it, and notifications add a `Runbook:` link (the
+  `runbook_url` field for webhook templates). Every save is kept as a
+  version you can view and restore, and is recorded in the audit log.
+  Runbooks are included in the configuration export and import. HTML and
+  unsafe links are never rendered.
 - **GitHub Actions**: watch the scheduled workflows of your GitHub
   repositories (GitHub in the sidebar). Add a repository with a read-only
   fine-grained access token (Actions and Contents, read-only) and each cron

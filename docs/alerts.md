@@ -186,6 +186,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.incident_id` | The [incident](./incidents) a failure or a missed run belongs to, or null |
 | `.incident_url` | The incident's page (empty when no public URL is set) |
 | `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
+| `.runbook_url` | The job's [runbook](./runbooks.md), `<public url>/jobs/<id>#runbook` (empty when the job and its tags have none, or no public URL is set) |
 | `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
