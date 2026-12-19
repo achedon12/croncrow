@@ -103,7 +103,7 @@ export function ChainsPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <ChainStateBadge state={c.state} />
-                  <span className="text-xs text-fg-3">{t('chains.within', { duration: f.duration(c.window_minutes * 60_000) })}</span>
+                  <span className="text-xs text-fg-3">{t('chains.within', { duration: f.minutes(c.window_minutes) })}</span>
                   {canEdit(c) ? (
                     <div className="flex items-center" role="group" aria-label={t('chains.actions', { name: `${c.upstream.label} → ${c.downstream.label}` })}>
                       <IconButton label={t('chains.edit')} size="sm" onClick={() => setEditing({ chain: c, key: Date.now() })}>

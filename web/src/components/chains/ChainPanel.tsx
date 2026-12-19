@@ -41,7 +41,7 @@ function Edge({ chain }: { chain: Chain }) {
   return (
     <div className="flex flex-col items-center gap-1 text-center">
       <ChainStateBadge state={chain.state} />
-      <span className="text-xs text-fg-3">≤ {f.duration(chain.window_minutes * 60_000)}</span>
+      <span className="text-xs text-fg-3">≤ {f.minutes(chain.window_minutes)}</span>
     </div>
   )
 }
