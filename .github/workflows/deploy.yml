@@ -1,9 +1,10 @@
 name: Deploy
 
 # The deployment files of deploy/: the Helm chart (helm lint and helm template
-# with each values file of ci/), and the agent's Ansible role (ansible-lint,
-# a syntax check, its unit file against the packages' one, and its test in a
-# systemd container against a real server).
+# with each values file of ci/), the agent's Ansible role (ansible-lint, a
+# syntax check, its unit file against the packages' one, and its test in a
+# systemd container against a real server), and the app store templates
+# (well-formed XML and YAML, valid compose files).
 on:
   push:
     branches: [main, develop]
@@ -92,3 +93,39 @@ jobs:
       # systemd, all in Docker.
       - name: Run the role in a systemd container
         run: sh tests/run.sh
+
+  templates:
+    name: App store templates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unraid template is well-formed XML
+        run: python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' unraid/croncrow.xml
+
+      - name: TrueNAS files are valid YAML
+        run: |
+          for f in truenas/croncrow/*.yaml truenas/croncrow/templates/test_values/*.yaml; do
+            python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f"
+          done
+
+      # The variables CasaOS and Umbrel set when they start an app.
+      - name: CasaOS compose file
+        env:
+          AppID: croncrow
+          TZ: Etc/UTC
+        run: docker compose -f casaos/croncrow/docker-compose.yml config --quiet
+
+      # app_proxy is defined by Umbrel itself: give it an image to check the rest.
+      - name: Umbrel compose file and manifest
+        env:
+          APP_DATA_DIR: /tmp/umbrel-app
+        run: |
+          python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' umbrel/croncrow/umbrel-app.yml
+          printf 'services:\n  app_proxy:\n    image: alpine\n' > /tmp/umbrel-proxy.yml
+          docker compose -f umbrel/croncrow/docker-compose.yml -f /tmp/umbrel-proxy.yml config --quiet
