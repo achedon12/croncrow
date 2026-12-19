@@ -96,7 +96,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|push-checks|importers|alerts|live-output|resource-usage|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
-      { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
+      { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
         text: 'Links',
@@ -164,6 +164,7 @@ export default defineConfig({
         text: 'Reference',
         items: [
           { text: 'Configuration and API', link: '/api' },
+          { text: 'API reference', link: '/api-reference' },
           { text: 'Architecture', link: '/architecture' },
           { text: 'Contributing', link: '/contributing' },
           { text: "What's new", link: '/versions' },

@@ -463,6 +463,11 @@ them, and each limited to what it is for:
   rate-limited per address, revocable by changing the address.
 - **Badges** and **push check URLs**, as before.
 
+The [OpenAPI document](./api-reference.md) at `/api/openapi.json` is public
+too, like `/api/health`: it describes the routes, is the same on every server
+of a version (only its version number changes), and holds no data, setting or
+secret of the server.
+
 ## Audit log
 
 Every change made through the API is recorded with the account, the time and
