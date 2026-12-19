@@ -1,4 +1,6 @@
 import type {
+  JobChange,
+  JobChangeKind,
   NotifyPrefs,
   NotifyPrefsInput,
   AgentUpdateInfo,
@@ -306,6 +308,10 @@ export const api = {
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
+  jobChanges: (id: number, page: number, perPage: number) =>
+    request<Paginated<JobChange>>('GET', `/api/jobs/${id}/changes`, undefined, { page, per_page: perPage }),
+  scheduleChanges: (params: { page?: number; per_page?: number; host?: number; job?: number; kind?: JobChangeKind; since?: string; team?: number }) =>
+    request<Paginated<JobChange>>('GET', '/api/schedule-changes', undefined, params),
   /** The Server-Sent Events stream of a running run's output (for EventSource). */
   runLiveUrl: (id: number) => `/api/runs/${id}/live`,
 

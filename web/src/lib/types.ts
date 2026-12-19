@@ -79,7 +79,7 @@ export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -441,6 +441,29 @@ export interface JobDetail extends Job {
   run_now?: RunNowRequest
   /** The job's open or acknowledged incident. */
   active_incident?: { id: number; status: IncidentStatus }
+  /** When the job's definition last changed (left out: never since it is followed). */
+  schedule_changed_at?: string
+}
+
+/** What a change of a job's definition is (docs/schedule-history.md). */
+export type JobChangeKind = 'changed' | 'replaced' | 'appeared' | 'removed' | 'restored'
+
+/** The fields of a job's definition whose changes are recorded. */
+export type JobChangeField = 'schedule' | 'timezone' | 'command' | 'user' | 'unit' | 'service' | 'source' | 'suspended' | 'container' | 'image'
+
+/** A change of a job's definition, as an inventory showed it (GET /api/jobs/{id}/changes). */
+export interface JobChange {
+  id: number
+  job_id: number
+  host_id: number
+  hostname: string
+  job: string
+  kind: JobChangeKind
+  /** changed: the job it replaces (an edited crontab line); replaced: the job replacing it. */
+  related_job_id: number | null
+  fields: Partial<Record<JobChangeField, { old: string; new: string }>>
+  at: string
+  team_id: number
 }
 
 export interface PushCheckInput {
@@ -543,7 +566,7 @@ export interface Alert {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed'
 
 export interface Channel {
   id: number

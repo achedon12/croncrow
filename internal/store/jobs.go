@@ -214,7 +214,8 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 }
 
 // SyncInventory upserts the jobs of a host and marks the ones that
-// disappeared as removed.
+// disappeared as removed. What changed in their definitions is recorded
+// (see recordChanges).
 func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol.Job) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -222,6 +223,10 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
+	before, err := snapshotJobs(ctx, tx, `host_id = ?`, hostID)
+	if err != nil {
+		return err
+	}
 	keys := make([]any, 0, len(jobs)+1)
 	keys = append(keys, hostID)
 	for _, j := range jobs {
@@ -257,7 +262,19 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	after, err := snapshotJobs(ctx, tx, `host_id = ?`, hostID)
+	if err != nil {
+		return err
+	}
+	changes, err := recordChanges(ctx, tx, hostID, before, after, now)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyChanges(ctx, hostID, changes)
+	return nil
 }
 
 // JobFilter selects jobs.

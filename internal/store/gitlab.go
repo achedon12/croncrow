@@ -289,6 +289,10 @@ func (s *Store) SyncGitLabJobs(ctx context.Context, projectID int64, jobs []GitL
 		return err
 	}
 	now := time.Now().Unix()
+	before, err := snapshotJobs(ctx, tx, `id IN (SELECT job_id FROM gitlab_schedules WHERE project_id = ?)`, p.ID)
+	if err != nil {
+		return err
+	}
 	keep := []any{}
 	for _, j := range jobs {
 		label := p.Path + ": " + j.Description
@@ -324,7 +328,19 @@ func (s *Store) SyncGitLabJobs(ctx context.Context, projectID int64, jobs []GitL
 	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
 		return err
 	}
-	return tx.Commit()
+	after, err := snapshotJobs(ctx, tx, `id IN (SELECT job_id FROM gitlab_schedules WHERE project_id = ?)`, p.ID)
+	if err != nil {
+		return err
+	}
+	changes, err := recordChanges(ctx, tx, hostID, before, after, now)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyChanges(ctx, hostID, changes)
+	return nil
 }
 
 // GitLabSchedule says where a job of a pipeline schedule comes from.

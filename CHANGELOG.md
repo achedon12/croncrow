@@ -33,6 +33,20 @@ always run on their own at startup; back up the data folder first all the same.
   per project, encrypted, never shown again and only ever sent to the GitLab
   it was given for: changing the address or the project asks for a new one.
   A GitLab on a private address needs `CRONCROW_GITLAB_ALLOW_PRIVATE=true`.
+- **Schedule history**: Croncrow now keeps the history of each job's
+  definition. When an agent (or an SSH, GitHub or GitLab poll) reports that
+  a job's schedule, time zone, command, user, systemd unit, service, source
+  or container changed, the old and new values are recorded, and so are the
+  jobs that appear, disappear or come back. An edited crontab line, which
+  is a new job for Croncrow, is linked to the job it replaces and takes
+  over its settings (grace period, limits, team, owner, tags), so its
+  history follows the line. The **Run history** panel of a job's page has a
+  **Changes** view with each change field by field, and the job's header
+  says when it last changed. A channel can be told about changes with the
+  new **Schedule changes** event (off by default): one message per host and
+  inventory, the `schedule_changed` webhook event with the old and new
+  values, never a command line. `GET /api/jobs/{id}/changes` and
+  `GET /api/schedule-changes` list them. See [Schedule history](https://achedon12.github.io/croncrow/schedule-history).
 
 ## [0.7.0] - 2026-12-19
 

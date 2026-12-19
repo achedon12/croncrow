@@ -19,10 +19,14 @@ const (
 	// AlertChain: a job didn't follow the job it is chained after, or ran
 	// although that job failed. Channels get it with the failures.
 	AlertChain = "chain"
+	// AlertScheduleChanged: an inventory showed jobs whose definition
+	// changed, appeared or disappeared (0.8.0). Only channels subscribed
+	// to it get it: none by default.
+	AlertScheduleChanged = "schedule_changed"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged}
 
 // Alert is an event worth notifying.
 type Alert struct {

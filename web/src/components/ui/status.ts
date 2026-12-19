@@ -7,6 +7,7 @@ import {
   Clock3,
   Container,
   Eye,
+  FilePenLine,
   FolderCog,
   Gauge,
   Hourglass,
@@ -92,6 +93,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   recovered: { tone: 'success', icon: CircleCheck },
   duration: { tone: 'warning', icon: Gauge },
   chain: { tone: 'danger', icon: Link2 },
+  schedule_changed: { tone: 'info', icon: FilePenLine },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

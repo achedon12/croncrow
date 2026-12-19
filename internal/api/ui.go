@@ -267,6 +267,9 @@ type jobDTO struct {
 	OwnTeam bool  `json:"own_team"`
 	// Owner: who answers for the job, its own or a tag's (job detail).
 	Owner *store.Owner `json:"owner,omitempty"`
+	// ScheduleChangedAt: when the job's definition last changed (job
+	// detail only; left out when it never did).
+	ScheduleChangedAt *time.Time `json:"schedule_changed_at,omitempty"`
 }
 
 // incidentRef points to an incident.
@@ -759,6 +762,10 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if !owner.IsZero() && s.ownerVisible(r, owner) {
 		d.Owner = &owner
+	}
+	if d.ScheduleChangedAt, err = s.Store.LastJobChange(r.Context(), j.ID); err != nil {
+		s.internalError(w, r, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, d)
 }

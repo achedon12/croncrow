@@ -244,6 +244,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
             ))}
           </div>
           {events.includes('digest') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.digestHelp')}</p> : null}
+          {events.includes('schedule_changed') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.scheduleChangedHelp')}</p> : null}
           {errors.events ? <p className="mt-1.5 text-[0.8125rem] font-medium text-danger">{errors.events}</p> : null}
         </fieldset>
 

@@ -238,6 +238,12 @@ func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
 			m.log().Info("retention: old audit log entries deleted", "entries", n)
 		}
 	}
+	// The history of schedule changes is kept as long as the audit log.
+	if st.AuditRetentionDays > 0 {
+		if _, err := m.Store.PruneJobChanges(ctx, m.now().AddDate(0, 0, -st.AuditRetentionDays)); err != nil {
+			return 0, err
+		}
+	}
 	days := st.RetentionDays
 	if days <= 0 {
 		return 0, nil

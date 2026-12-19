@@ -77,10 +77,32 @@ type Message struct {
 	// is about (the team's members and the server administrators); web
 	// push leaves out every other browser.
 	OnlyUsers map[int64]bool `json:"-"`
+	// Changes: what changed, for a "schedule_changed" message (the values
+	// of a command are left out).
+	Changes []ScheduleChange `json:"changes,omitempty"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
 	ServerURL string `json:"-"`
+}
+
+// ScheduleChange is a change of a job's definition, in a
+// "schedule_changed" message.
+type ScheduleChange struct {
+	JobID int64  `json:"job_id"`
+	Job   string `json:"job"`
+	URL   string `json:"url,omitempty"`
+	// Kind: changed, appeared, removed or restored.
+	Kind string `json:"kind"`
+	// Fields: the changed fields, old and new values; a command's are
+	// empty (it can hold secrets).
+	Fields map[string]FieldChange `json:"fields,omitempty"`
+}
+
+// FieldChange is the old and the new value of a field.
+type FieldChange struct {
+	Old string `json:"old"`
+	New string `json:"new"`
 }
 
 // Channel types.
@@ -405,6 +427,8 @@ func emoji(t string) string {
 		return "⏱️"
 	case store.AlertChain:
 		return "🔗"
+	case store.AlertScheduleChanged:
+		return "📝"
 	case EventDigest:
 		return "📊"
 	}
@@ -420,7 +444,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, EventDigest: 0x2563eb}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, EventDigest: 0x2563eb}[m.Type]
 		description := m.Text
 		if m.Digest != nil {
 			description = DigestText(m.Digest, markdownText)
@@ -497,7 +521,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", EventDigest: "bar_chart"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}

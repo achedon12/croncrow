@@ -7,6 +7,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/achedon12/croncrow/internal/protocol"
 )
 
 // openV070 creates a database the way the 0.7.0 release left it: its
@@ -122,5 +124,27 @@ func TestUpgradeFrom070GitLab(t *testing.T) {
 	}
 	if jobs, err := s.Jobs(ctx, JobFilter{}); err != nil || len(jobs) != 2 {
 		t.Fatalf("jobs = %d %v", len(jobs), err)
+	}
+}
+
+// TestUpgradeFrom070JobChanges checks a 0.7 database gets the history of
+// schedule changes, recorded from the next inventory of its hosts.
+func TestUpgradeFrom070JobChanges(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM job_changes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("job_changes: %d %v", n, err)
+	}
+	// The host's job ('a', a crontab line) changes its schedule.
+	if err := s.SyncInventory(ctx, 5, []protocol.Job{{Key: "a", Type: "cron", Schedule: "0 4 * * *", Command: "/usr/local/bin/vacuum.sh"}}); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err := s.JobChanges(ctx, 1, 10, 0)
+	if err != nil || total != 1 || items[0].Fields["schedule"] != (FieldChange{Old: "30 3 * * *", New: "0 4 * * *"}) {
+		t.Fatalf("changes = %+v %d %v", items, total, err)
 	}
 }

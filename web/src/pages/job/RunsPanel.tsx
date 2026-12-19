@@ -19,6 +19,8 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
+import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
+import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
 import { GitLabMark } from '../../components/ui/GitLabMark'
 
@@ -247,7 +249,14 @@ function parseCompare(value: string | null): number[] {
  * in ?run= so it can be linked. In compare mode (?compare=) two runs are picked
  * and their outputs compared.
  */
+/** The job's history: its runs, or (?view=changes) the changes of its definition. Push checks only have runs. */
 export function RunsPanel({ job }: { job: JobDetail }) {
+  const [view] = useHistoryView()
+  if (view === 'changes' && job.type !== 'push') return <ScheduleHistory job={job} />
+  return <RunsHistory job={job} />
+}
+
+function RunsHistory({ job }: { job: JobDetail }) {
   const { t } = useI18n()
   const [params, setParams] = useSearchParams()
   const page = Math.max(1, Number(params.get('runs_page')) || 1)
@@ -292,7 +301,8 @@ export function RunsPanel({ job }: { job: JobDetail }) {
         title={t('job.history')}
         icon={<History className="size-4" aria-hidden="true" />}
         actions={
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            {job.type === 'push' ? null : <HistoryViewSwitch />}
             <Button
               variant="ghost"
               size="xs"

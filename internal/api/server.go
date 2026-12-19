@@ -105,6 +105,11 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 	if log == nil {
 		log = slog.Default()
 	}
+	// What inventories change in the jobs' definitions is notified by the
+	// monitor (to the channels that want it).
+	if st != nil && mon != nil && st.OnJobChanges == nil {
+		st.OnJobChanges = mon.OnJobChanges
+	}
 	return &Server{
 		Config: cfg, Store: st, Monitor: mon, Log: log, Stats: stats.New(st, cfg.Stats, log),
 		loginLimiter:    auth.NewLimiter(10, loginWindow),
@@ -243,6 +248,8 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/runbook", accessRead, s.getJobRunbook},
 		{"PUT /api/jobs/{id}/runbook", accessTeam, s.putJobRunbook},
 		{"GET /api/jobs/{id}/runbook/versions", accessRead, s.jobRunbookVersions},
+		{"GET /api/jobs/{id}/changes", accessRead, s.jobChanges},
+		{"GET /api/schedule-changes", accessRead, s.listScheduleChanges},
 		{"GET /api/runs/{id}", accessUser, s.getRun},
 		{"GET /api/runs/{id}/live", accessUser, s.runLive},
 		{"GET /api/alerts", accessRead, s.listAlerts},

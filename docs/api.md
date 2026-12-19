@@ -368,6 +368,7 @@ false; it is for admins only (never an API token) and is audited as
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes` (the last five empty when not measured) |
+| GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange`, newest first: see [schedule history](#schedule-history) |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
 | GET | `/api/runs/{id}/live` | | the output of a running fully tracked run as it comes, as Server-Sent Events: see [live output](#live-output) |
 
@@ -494,6 +495,27 @@ output of each finished run (so only runs with output: full tracking,
 journal, Kubernetes, Ofelia, push checks with a body). A successful run that
 breaks one becomes `failed`, with its `failure_reason`. Invalid patterns get
 `400` with the parser's message.
+
+#### Schedule history
+
+What inventories showed changed in the jobs' definitions (0.8.0, see
+[Schedule history](./schedule-history.md)). Read-only, for anyone who sees
+the job (any API token); the lists follow the caller's teams.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange` of the job and of the jobs it replaced (edited crontab lines, up to 20), newest first |
+| GET | `/api/schedule-changes?host=&job=&kind=&since=&team=&page=&per_page=` | | paginated `JobChange` of every job the caller sees, newest first; `kind`: `changed`, `replaced`, `appeared`, `removed` or `restored`; `since`: RFC 3339; `400` for anything else |
+
+`JobChange`: `{"id","job_id","host_id","hostname","job","kind","related_job_id","fields","at","team_id"}`.
+`fields` maps each changed field (`schedule`, `timezone`, `command`,
+`user`, `unit`, `service`, `source`, `suspended`, `container`, `image`) to
+`{"old","new"}` (values cut at 2000 bytes; `suspended` is `"yes"` or `""`).
+`related_job_id` is, for `changed`, the job replaced (an edited crontab
+line), for `replaced` the job replacing it; null when there is none, it was
+deleted, or the caller does not see it. `GET /api/jobs/{id}` adds
+`schedule_changed_at`, the last `changed` or `restored` entry (left out when
+there is none). Changes are kept as long as the audit log.
 
 ### Schedule hints
 
@@ -797,7 +819,7 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"chain"|"schedule_changed","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
@@ -821,13 +843,15 @@ again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
 `Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","digest"],"enabled",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","chain","schedule_changed","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
 cannot be in both lists, and left out they are empty.
 `digest` is the [weekly digest](./alerts.md#weekly-digest), which channels
-opt in to (it ignores `tags` and `exclude_tags`). `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+opt in to (it ignores `tags` and `exclude_tags`); `schedule_changed` (0.8.0)
+the [schedule changes](./schedule-history.md#notifications), opt-in too,
+recorded as resolved alerts of that kind. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
 (see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
 `{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
@@ -1001,7 +1025,7 @@ when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
 (`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
-`digest`, `test`).
+`chain`, `schedule_changed`, `digest`, `test`).
 
 `POST /api/digest/send` sends the digest of the past 7 days at once to every
 enabled channel subscribed to it, and returns how many got it and which

@@ -26,6 +26,7 @@ export const keys = {
   jobs: (filters: JobFilters) => ['jobs', 'list', filters] as const,
   job: (id: number) => ['jobs', id] as const,
   jobRuns: (id: number, page: number) => ['jobs', id, 'runs', page] as const,
+  jobChanges: (id: number, page: number) => ['jobs', id, 'changes', page] as const,
   recentRuns: (id: number, count: number) => ['jobs', id, 'recent', count] as const,
   dayRuns: (id: number) => ['jobs', id, 'day'] as const,
   allJobs: ['jobs', 'all'] as const,
@@ -103,6 +104,14 @@ export const useJobRuns = (id: number, page: number) =>
     queryFn: () => api.jobRuns(id, page, RUNS_PER_PAGE),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
+  })
+export const CHANGES_PER_PAGE = 20
+export const useJobChanges = (id: number, page: number, enabled = true) =>
+  useQuery({
+    queryKey: keys.jobChanges(id, page),
+    queryFn: () => api.jobChanges(id, page, CHANGES_PER_PAGE),
+    placeholderData: keepPreviousData,
+    enabled,
   })
 export const useRun = (id: number | null) =>
   useQuery({
