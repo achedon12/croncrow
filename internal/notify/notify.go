@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -29,6 +30,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/netguard"
@@ -648,22 +650,45 @@ func (s *Sender) doWith(client *http.Client, req *http.Request, format string) e
 	return nil
 }
 
-// EmailBody renders the message as an RFC 5322 email.
+// EmailBody renders the message as an RFC 5322 email. Header values lose
+// their line breaks and other control characters, so nothing in a title or
+// an address can add a header, and the body is quoted-printable: its lines
+// stay short and a line break in the text never ends the headers.
 func EmailBody(from string, to []string, m Message) []byte {
-	var b strings.Builder
-	subject := "[Croncrow] " + m.Title
-	fmt.Fprintf(&b, "From: %s\r\n", from)
-	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(to, ", "))
+	var b bytes.Buffer
+	rcpt := make([]string, len(to))
+	for i, t := range to {
+		rcpt[i] = headerValue(t)
+	}
+	subject := "[Croncrow] " + headerValue(m.Title)
+	fmt.Fprintf(&b, "From: %s\r\n", headerValue(from))
+	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(rcpt, ", "))
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", m.Time.UTC().Format(time.RFC1123Z))
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
+	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 	body := m.Text
 	if m.URL != "" {
 		body += "\n\n" + m.URL
 	}
 	body += "\n\n-- \nCroncrow\n"
-	b.WriteString(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n"))
-	return []byte(b.String())
+	qp := quotedprintable.NewWriter(&b)
+	_, _ = qp.Write([]byte(strings.ReplaceAll(body, "\r\n", "\n")))
+	_ = qp.Close()
+	return b.Bytes()
+}
+
+// headerValue makes s safe in an email header: valid UTF-8, without line
+// breaks (which would start a new header) or other control characters.
+func headerValue(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // ErrSMTPNotConfigured is returned when email is used without SMTP settings.

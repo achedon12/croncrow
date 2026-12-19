@@ -2,14 +2,18 @@ package notify
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"net/url"
 	"strings"
 	"sync"
@@ -375,5 +379,68 @@ func TestPushServicesKeepTokensOutOfLogs(t *testing.T) {
 	err := s.Send(context.Background(), &store.Channel{Type: TypeTelegram, Config: map[string]string{"token": "123456:SECRETSECRETSECRETSECRET", "chat_id": "1"}}, msg)
 	if err == nil || strings.Contains(buf.String(), "SECRET") || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("log=%q err=%v", buf.String(), err)
+	}
+}
+
+// A line break in a title or an address never adds a header, and the body
+// is quoted-printable: a blank line in the text does not end the headers.
+func TestEmailBodyHeaderInjection(t *testing.T) {
+	m := Message{Title: "backup failed\r\nBcc: victim@example.net", Text: "line one\r\n\r\nBcc: other@example.net\nline three",
+		Time: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+	raw := EmailBody("Croncrow <cron@example.com>\r\nReply-To: evil@example.net", []string{"ops@example.com\nCc: x@example.net"}, m)
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"Bcc", "Cc", "Reply-To"} {
+		if v := msg.Header.Get(h); v != "" {
+			t.Errorf("injected header %s: %q", h, v)
+		}
+	}
+	if len(msg.Header) != 7 {
+		t.Errorf("headers = %v", msg.Header)
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || subject != "[Croncrow] backup failed  Bcc: victim@example.net" {
+		t.Errorf("subject = %q %v", subject, err)
+	}
+	if got := msg.Header.Get("To"); got != "ops@example.com Cc: x@example.net" {
+		t.Errorf("to = %q", got)
+	}
+	body, err := io.ReadAll(quotedprintable.NewReader(msg.Body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "line one\r\n\r\nBcc: other@example.net\r\nline three") {
+		t.Errorf("body = %q", body)
+	}
+	if !strings.HasSuffix(string(body), "-- \r\nCroncrow\r\n") {
+		t.Errorf("signature = %q", body)
+	}
+	for _, line := range strings.Split(string(raw), "\r\n") {
+		if len(line) > 78 {
+			t.Errorf("line longer than 78 characters: %q", line)
+		}
+	}
+	if strings.Contains(strings.ReplaceAll(string(raw), "\r\n", ""), "\n") || strings.Contains(strings.ReplaceAll(string(raw), "\r\n", ""), "\r") {
+		t.Error("bare CR or LF in the message")
+	}
+}
+
+func TestEmailBodyLongLines(t *testing.T) {
+	m := Message{Title: "t", Text: strings.Repeat("é", 2000)}
+	raw := EmailBody("a@example.com", []string{"b@example.com"}, m)
+	for _, line := range strings.Split(string(raw), "\r\n") {
+		if len(line) > 78 {
+			t.Fatalf("line of %d characters", len(line))
+		}
+	}
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(quotedprintable.NewReader(msg.Body))
+	if !strings.HasPrefix(string(body), strings.Repeat("é", 2000)) {
+		t.Fatal("body changed")
 	}
 }
