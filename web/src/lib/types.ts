@@ -1,11 +1,84 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
+import type { GitHubJobInfo } from './github'
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push'
+/** A chain's state, from the latest runs of its two jobs. */
+export type ChainState = 'idle' | 'waiting' | 'ok' | 'missed' | 'upstream_failed' | 'after_failure'
+
+/** One end of a chain. */
+export interface ChainJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+  team_id: number
+  /** The job's alert state ('ok', 'failing', 'missed' or ''). */
+  status: string
+}
+
+/** The run of a chain's job its state comes from. */
+export interface ChainRun {
+  id: number
+  status: RunStatus
+  started_at: string
+  ended_at: string | null
+}
+
+/** Job B (downstream) must run after job A (upstream) within the window. */
+/** A runbook (docs/runbooks.md): a job's, or every job's carrying a tag. */
+export interface Runbook {
+  job_id?: number
+  tag?: string
+  /** Markdown, at most 64 KB. */
+  body: string
+  version: number
+  updated_at: string
+  updated_by: string
+}
+
+/** One saved version of a runbook; an empty body is a deletion. */
+export interface RunbookVersion {
+  version: number
+  body: string
+  saved_at: string
+  user_id: number | null
+  email: string
+}
+
+/** What a job's page shows: its own runbook and its tags'. */
+export interface JobRunbooks {
+  runbook: Runbook | null
+  tags: Runbook[]
+}
+
+export interface Chain {
+  id: number
+  upstream: ChainJob
+  downstream: ChainJob
+  window_minutes: number
+  alert_missing: boolean
+  alert_after_failure: boolean
+  created_at: string
+  /** The downstream job's team. */
+  team_id: number
+  state: ChainState
+  upstream_run: ChainRun | null
+  downstream_run: ChainRun | null
+}
+
+export interface ChainInput {
+  upstream_job_id?: number
+  downstream_job_id?: number
+  window_minutes?: number
+  alert_missing?: boolean
+  alert_after_failure?: boolean
+}
+
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -30,7 +103,56 @@ export interface Health {
   version: string
 }
 
-export type Role = 'admin' | 'viewer'
+/** An account's role on the server: an admin sees and manages every team, a member what its teams allow. */
+export type Role = 'admin' | 'member'
+
+/** A role in a team. */
+export type TeamRole = 'admin' | 'editor' | 'viewer'
+
+/** A team the signed-in account sees, with its role there. */
+export interface SessionTeam {
+  id: number
+  name: string
+  role: TeamRole
+}
+
+/** A team, as GET /api/teams lists it. */
+export interface Team {
+  id: number
+  name: string
+  created_at: string
+  members: number
+  hosts: number
+  jobs: number
+  /** The caller's role in the team. */
+  my_role: TeamRole
+}
+
+/** A member of a team. */
+export interface TeamMember {
+  team_id: number
+  user_id: number
+  email: string
+  role: TeamRole
+  since: string
+  team_name: string
+}
+
+/** Who answers for a job: an account or a team (set from the job, or from one of its tags). */
+export interface Owner {
+  user_id: number | null
+  team_id: number | null
+  /** Set when the owner comes from a tag. */
+  tag?: string
+  email?: string
+  team_name?: string
+}
+
+/** The owner of every job carrying a tag. */
+export interface TagOwner extends Owner {
+  tag: string
+  created_at: string
+}
 
 /** How one may sign in, for the login page. */
 export interface AuthMethods {
@@ -54,6 +176,8 @@ export interface Session {
   sso_linked?: boolean
   /** The server requires two-factor authentication and this account must set it up first. */
   two_factor_setup_required?: boolean
+  /** The teams the account sees and its role in each (every team, as admin, for a server admin). */
+  teams?: SessionTeam[]
 }
 
 /** The second factors a pending sign-in can finish with. */
@@ -133,12 +257,21 @@ export interface User {
   self: boolean
   /** The account has a second factor (an authenticator app or a passkey). */
   two_factor?: boolean
+  /** A member's teams and roles (none for a server admin, who sees every team). */
+  teams?: TeamMember[]
+}
+
+/** A membership, as an account's teams are set. */
+export interface TeamRoleInput {
+  team_id: number
+  role: TeamRole
 }
 
 export interface UserInput {
   email: string
   role: Role
   password?: string
+  teams?: TeamRoleInput[]
 }
 
 export interface Run {
@@ -158,6 +291,18 @@ export interface Run {
   manual?: boolean
   /** Set when an output assertion failed the run. */
   failure_reason?: FailureReason | null
+  /**
+   * Resource usage of fully tracked runs (agent 0.7+), null when not available:
+   * CPU time of the command and the children it waited for, the largest
+   * resident set of one of its processes, bytes read from and written to storage (Linux).
+   */
+  cpu_user_ms?: number | null
+  cpu_system_ms?: number | null
+  max_rss_bytes?: number | null
+  io_read_bytes?: number | null
+  io_write_bytes?: number | null
+  /** The run's page elsewhere: a workflow run on GitHub. */
+  external_url?: string
 }
 
 /** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
@@ -213,10 +358,15 @@ export interface Job {
   /** The slow-run factor in effect, 0 when off. */
   slow_factor?: number
   slow_factor_is_default?: boolean
+  /** Resource alerts: a run's largest memory in MB, its CPU time in seconds (null: none). */
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
   check?: PushCheckInfo
+  /** GitHub workflows only (job detail): the repository and workflow file. */
+  github?: GitHubJobInfo
   /** The public status badge, while it is on. */
   badge_url?: string
   /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
@@ -236,6 +386,12 @@ export interface Job {
   /** Output assertions: RE2 patterns, "" when unset. */
   output_success_pattern?: string
   output_failure_pattern?: string
+  /** The job's team: its own, or its host's. */
+  team_id?: number
+  /** The job has a team of its own (not its host's). */
+  own_team?: boolean
+  /** Who answers for the job (its own owner or a tag's), when the caller may see them. */
+  owner?: Owner | null
 }
 
 export type RunNowState = 'pending' | 'started' | 'failed'
@@ -288,6 +444,8 @@ export interface PushCheckInput {
   schedule?: string
   timezone?: string
   grace_minutes?: number
+  /** The team of a new check. */
+  team_id?: number
 }
 
 export interface JobSettingsInput {
@@ -295,9 +453,15 @@ export interface JobSettingsInput {
   muted?: boolean
   max_runtime_minutes?: number | null
   slow_factor?: number | null
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
+  /** Move the job to a team (null: back with its host's team). */
+  team_id?: number | null
+  /** Its owner: an account or a team (null: none of its own). */
+  owner?: { user_id?: number; team_id?: number } | null
 }
 
 export interface Host {
@@ -328,6 +492,7 @@ export interface Host {
   allow_run_now?: boolean
   /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
   ssh?: boolean
+  team_id?: number
 }
 
 export interface HostDetail extends Host {
@@ -358,9 +523,14 @@ export interface Alert {
   /** Raised during a silence: recorded, not sent. */
   silenced?: boolean
   /** The alert is about a push check; its host is the virtual one. */
+  /** About a GitHub workflow: its host is GitHub, not a server. */
+  github?: boolean
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
+  team_id?: number
+  /** The job has a runbook: its own or one of its tags'. */
+  has_runbook?: boolean
 }
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
@@ -382,9 +552,11 @@ export interface Channel {
   created_at?: string
   last_sent_at?: string | null
   last_error?: string | null
+  /** Only this team's alerts (null: every team). */
+  team_id?: number | null
 }
 
-export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled' | 'tags' | 'exclude_tags'>
+export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled' | 'tags' | 'exclude_tags' | 'team_id'>
 
 export interface EnrollmentToken {
   id: number
@@ -398,6 +570,8 @@ export interface EnrollmentToken {
   revoked: boolean
   last_used_at?: string | null
   expired?: boolean
+  /** The team the hosts it registers join. */
+  team_id?: number
 }
 
 export interface CreatedEnrollmentToken {
@@ -524,6 +698,8 @@ export interface Silence {
   window_start: string | null
   window_end: string | null
   created_at: string
+  /** The silence's team (null: every team). */
+  team_id?: number | null
 }
 
 export interface SilenceInput {
@@ -536,6 +712,8 @@ export interface SilenceInput {
   ends_at?: string
   duration_minutes?: number
   weekly?: WeeklyWindow
+  /** A silence on a tag or everything: only this team's alerts. */
+  team_id?: number
 }
 
 export interface CalendarJob {
@@ -556,6 +734,8 @@ export interface CalendarHost {
   timezone: string
   offline: boolean
   push: boolean
+  /** The virtual host of GitHub workflows. */
+  github?: boolean
   jobs: CalendarJob[]
   collisions: { at: string; jobs: number[] }[]
 }
@@ -602,9 +782,67 @@ export interface ApiToken {
   owner: string
   /** Only in the answer to its creation. */
   token?: string
+  /** Only this team (null: what its account sees). */
+  team_id?: number | null
 }
 
-export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write'
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import'
+
+// Importing push checks from Healthchecks.io and Cronitor (docs/importers.md)
+
+export type ImportSource = 'healthchecks' | 'cronitor'
+export type ImportAction = 'create' | 'skip' | 'exists'
+
+/** Why a check is skipped, or what changed to import it: `code` is translated, `message` says it in English. */
+export interface ImportNote {
+  code: string
+  detail?: string
+  message: string
+}
+
+export interface ImportItem {
+  source_id: string
+  source_name: string
+  action: ImportAction
+  reason?: ImportNote
+  notes: ImportNote[]
+  /** The push check created, or to create. */
+  check?: {
+    name: string
+    period_seconds: number | null
+    schedule: string
+    timezone: string
+    grace_minutes: number
+    tags: string[]
+  }
+  /** Once applied: the new check's id, and its ping URL. */
+  id?: number
+  ping_url?: string
+}
+
+export interface ImportResult {
+  source: ImportSource
+  team_id: number
+  dry_run: boolean
+  items: ImportItem[]
+  create: number
+  skip: number
+  exists: number
+  created: number
+}
+
+export interface HealthchecksImportInput {
+  api_key: string
+  base_url?: string
+  team_id?: number
+  dry_run: boolean
+}
+
+export interface CronitorImportInput {
+  content: string
+  team_id?: number
+  dry_run: boolean
+}
 
 // Configuration as code (docs/config-as-code.md)
 
@@ -692,6 +930,7 @@ export interface Incident {
   job_label: string
   job_type: JobType
   push: boolean
+  github?: boolean
   kind: 'failure' | 'missed'
   status: IncidentStatus
   title: string
@@ -705,6 +944,10 @@ export interface Incident {
   resolved_by: Actor | null
   tags: string[]
   events?: IncidentEvent[]
+  team_id?: number
+  owner?: Owner | null
+  /** The job has a runbook: its own or one of its tags'. */
+  has_runbook?: boolean
 }
 
 export interface IncidentFilters {
@@ -925,11 +1168,14 @@ export interface StatusPage {
   items: StatusItem[]
   created_at: string
   updated_at: string
+  team_id?: number
 }
 
 export interface StatusPageInput {
   title: string
   items: StatusItem[]
+  /** The team of a new page. */
+  team_id?: number
 }
 
 /** A run on a job's trend charts. */
@@ -942,6 +1188,11 @@ export interface TrendPoint {
   /** How the value compares with the job's previous runs. */
   duration_anomaly: '' | 'high' | 'low'
   output_anomaly: '' | 'high' | 'low'
+  /** Resource usage (null when not available): user + system CPU time, largest memory, storage I/O. */
+  cpu_ms?: number | null
+  max_rss_bytes?: number | null
+  io_read_bytes?: number | null
+  io_write_bytes?: number | null
 }
 
 /** A job's durations and output sizes over 7, 30 or 90 days. */
@@ -979,6 +1230,16 @@ export interface NotifyPrefs {
   /** That address was confirmed with the link sent to it: personal email goes nowhere else. */
   email_verified: boolean
   smtp_configured: boolean
+  /** Channels that also get the alerts of the jobs the account owns. */
+  owner_channels?: number[]
 }
 
 export type NotifyPrefsInput = Omit<NotifyPrefs, 'set' | 'address' | 'email_verified' | 'smtp_configured'>
+
+/** The `end` event of a live output stream: how the run finished. */
+export interface LiveEnd {
+  status: RunStatus
+  exit_code: number | null
+  ended_at: string | null
+  duration_ms: number | null
+}

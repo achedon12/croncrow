@@ -61,6 +61,32 @@ func newFake(t *testing.T) *fake {
 	mux.HandleFunc("GET /api/runs/11", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"id":11,"status":"running","ended_at":null,"output":""}`)
 	})
+	// Run 13 streams its output (0.7.0): the first stream breaks, the
+	// second resumes after the last event id.
+	var run13, live13 atomic.Int32
+	mux.HandleFunc("GET /api/runs/13", func(w http.ResponseWriter, r *http.Request) {
+		if run13.Add(1) == 1 {
+			_, _ = io.WriteString(w, `{"id":13,"status":"running","ended_at":null,"output":""}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":13,"status":"failed","ended_at":"2026-12-18T03:31:35Z","exit_code":4,"output":"a\nb\n"}`)
+	})
+	mux.HandleFunc("GET /api/runs/13/live", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			w.WriteHeader(401)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if live13.Add(1) == 1 {
+			_, _ = io.WriteString(w, "retry: 3000\n\nid: 2-0\nevent: output\ndata: {\"text\":\"a\\n\"}\n\n")
+			return
+		}
+		if r.Header.Get("Last-Event-ID") != "2-0" {
+			t.Errorf("Last-Event-ID = %q", r.Header.Get("Last-Event-ID"))
+		}
+		_, _ = io.WriteString(w, ": ping\n\nid: 2-1\nevent: skipped\ndata: {\"bytes\":3}\n\nid: 4-1\nevent: output\ndata: {\"text\":\"b\\n\"}\n\n"+
+			"event: end\ndata: {\"status\":\"failed\",\"exit_code\":4}\n\n")
+	})
 	mux.HandleFunc("GET /api/runs/12", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		_, _ = io.WriteString(w, `{"error":"this API token does not have the runs:output scope"}`)
@@ -199,6 +225,16 @@ func TestRunsAndLogs(t *testing.T) {
 	}
 	if r := f.run(t, "", "logs", "12"); r.code != ExitAuth || !strings.Contains(r.stderr, "runs:output scope") {
 		t.Fatalf("scope = %+v", r)
+	}
+}
+
+func TestFollowStreamsLiveOutput(t *testing.T) {
+	f := newFake(t)
+	r := f.run(t, "", "logs", "13", "--follow")
+	want(t, r, 0, "a\nb\n")
+	if !strings.Contains(r.stderr, "(3 bytes of output skipped)") || !strings.Contains(r.stderr, "run 13: failed, exit code 4") ||
+		strings.Contains(r.stderr, "missed") {
+		t.Fatalf("stderr = %s", r.stderr)
 	}
 }
 
@@ -367,7 +403,7 @@ func TestUsageAndConfig(t *testing.T) {
 }
 
 func TestIsCommand(t *testing.T) {
-	for _, c := range []string{"jobs", "runs", "logs", "ack", "incidents", "config", "help"} {
+	for _, c := range []string{"jobs", "runs", "logs", "ack", "incidents", "config", "import", "help"} {
 		if !IsCommand(c) {
 			t.Errorf("%s", c)
 		}

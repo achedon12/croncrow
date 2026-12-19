@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, LoaderCircle, RefreshCw } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
 import { useI18n } from '../../i18n/useI18n'
 import type { AgentUpdateInfo, AgentUpdateState, Host } from '../../lib/types'
 import { Panel } from '../ui/Card'
@@ -34,7 +34,7 @@ function relevant(info: AgentUpdateInfo, host: Host) {
  */
 export function AgentUpdatePanel({ host }: { host: Host }) {
   const { t } = useI18n()
-  const isAdmin = useIsAdmin()
+  const isAdmin = useCan(host.team_id, 'admin')
   const queryClient = useQueryClient()
   const key = [...keys.host(host.id), 'agent-update'] as const
   const query = useQuery({

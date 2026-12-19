@@ -20,28 +20,34 @@ type EnrollmentToken struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	Uses       int        `json:"uses"`
 	MaxUses    int        `json:"max_uses"` // 0: no limit
+	// TeamID is the team the hosts enrolled with the token join.
+	TeamID int64 `json:"team_id"`
 }
 
 // CreateEnrollmentToken stores a new token by hash. It can register
 // maxUses hosts (0 for no limit).
-func (s *Store) CreateEnrollmentToken(ctx context.Context, name, hash, prefix string, expires *time.Time, maxUses int) (*EnrollmentToken, error) {
+// The hosts it registers join the team (0: the default team).
+func (s *Store) CreateEnrollmentToken(ctx context.Context, name, hash, prefix string, expires *time.Time, maxUses int, teamID int64) (*EnrollmentToken, error) {
+	if teamID == 0 {
+		teamID = DefaultTeamID
+	}
 	now := time.Now().UTC()
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO enrollment_tokens (name, token_hash, prefix, created_at, expires_at, max_uses) VALUES (?, ?, ?, ?, ?, ?)`,
-		name, hash, prefix, unix(now), nullTime(expires), maxUses)
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO enrollment_tokens (name, token_hash, prefix, created_at, expires_at, max_uses, team_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		name, hash, prefix, unix(now), nullTime(expires), maxUses, teamID)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &EnrollmentToken{ID: id, Name: name, Prefix: prefix, CreatedAt: now, ExpiresAt: expires, MaxUses: maxUses}, nil
+	return &EnrollmentToken{ID: id, Name: name, Prefix: prefix, CreatedAt: now, ExpiresAt: expires, MaxUses: maxUses, TeamID: teamID}, nil
 }
 
-const tokenCols = `id, name, prefix, created_at, expires_at, revoked_at, last_used_at, uses, max_uses`
+const tokenCols = `id, name, prefix, created_at, expires_at, revoked_at, last_used_at, uses, max_uses, team_id`
 
 func scanToken(sc interface{ Scan(...any) error }) (*EnrollmentToken, error) {
 	var t EnrollmentToken
 	var created int64
 	var exp, rev, used sql.NullInt64
-	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &exp, &rev, &used, &t.Uses, &t.MaxUses); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &exp, &rev, &used, &t.Uses, &t.MaxUses, &t.TeamID); err != nil {
 		return nil, err
 	}
 	t.CreatedAt = time.Unix(created, 0).UTC()
@@ -49,9 +55,11 @@ func scanToken(sc interface{ Scan(...any) error }) (*EnrollmentToken, error) {
 	return &t, nil
 }
 
-// EnrollmentTokens lists tokens, newest first.
-func (s *Store) EnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+tokenCols+` FROM enrollment_tokens ORDER BY id DESC`)
+// EnrollmentTokens lists the tokens of the teams a scope sees, newest
+// first.
+func (s *Store) EnrollmentTokens(ctx context.Context, sc Scope) ([]EnrollmentToken, error) {
+	cond, args := sc.where("team_id")
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+tokenCols+` FROM enrollment_tokens WHERE 1 = 1`+cond+` ORDER BY id DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +73,15 @@ func (s *Store) EnrollmentTokens(ctx context.Context) ([]EnrollmentToken, error)
 		out = append(out, *t)
 	}
 	return out, rows.Err()
+}
+
+// EnrollmentTokenByID returns one token.
+func (s *Store) EnrollmentTokenByID(ctx context.Context, id int64) (*EnrollmentToken, error) {
+	t, err := scanToken(s.DB.QueryRowContext(ctx, `SELECT `+tokenCols+` FROM enrollment_tokens WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return t, err
 }
 
 // RevokeEnrollmentToken revokes a token.
@@ -106,6 +123,8 @@ type Host struct {
 	Tags              []string   `json:"tags"`
 	// SSH: polled over SSH by the server, without an agent.
 	SSH bool `json:"ssh"`
+	// TeamID is the team of the host and of its jobs.
+	TeamID int64 `json:"team_id"`
 }
 
 // RegisterHost consumes an enrollment token and creates the host, in one
@@ -117,9 +136,9 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	}
 	defer tx.Rollback()
 	now := time.Now().UTC()
-	var tokenID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM enrollment_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND (max_uses = 0 OR uses < max_uses)`,
-		tokenHash, unix(now)).Scan(&tokenID)
+	var tokenID, teamID int64
+	err = tx.QueryRowContext(ctx, `SELECT id, team_id FROM enrollment_tokens WHERE token_hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND (max_uses = 0 OR uses < max_uses)`,
+		tokenHash, unix(now)).Scan(&tokenID, &teamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTokenInvalid
 	}
@@ -134,10 +153,10 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 		tz = "UTC"
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO hosts (hostname, os, kernel, arch, timezone, agent_version, log_source, allow_crontab_edits, allow_run_now,
-		api_key_hash, enrollment_token_id, created_at, last_seen_at, heartbeat_interval, remote_addr)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		api_key_hash, enrollment_token_id, created_at, last_seen_at, heartbeat_interval, remote_addr, team_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		info.Hostname, info.OS, info.Kernel, info.Arch, tz, info.AgentVersion, info.LogSource, b2i(info.AllowCrontabEdits), b2i(info.AllowRunNow),
-		apiKeyHash, tokenID, unix(now), unix(now), interval, remote)
+		apiKeyHash, tokenID, unix(now), unix(now), interval, remote, teamID)
 	if err != nil {
 		return nil, err
 	}
@@ -148,13 +167,18 @@ func (s *Store) RegisterHost(ctx context.Context, tokenHash string, info protoco
 	return s.HostByID(ctx, id)
 }
 
+// hostTeamJob keeps the jobs of the host's own team: those moved to
+// another team are counted there, never on the host, whose readers may not
+// see that team.
+const hostTeamJob = `(j.team_id IS NULL OR j.team_id = h.team_id)`
+
 const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_version, h.log_source, h.allow_crontab_edits, h.allow_run_now,
 	h.created_at, h.last_seen_at, h.heartbeat_interval, h.offline, h.spool_size, h.remote_addr,
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL),
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'failing'),
-	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND j.status = 'missed'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + `),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'failing'),
+	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'missed'),
 	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = h.id), ''),
-	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id)`
+	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id), h.team_id`
 
 func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 	var h Host
@@ -163,7 +187,7 @@ func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 	var edits, runNow, offline, ssh int
 	var tags string
 	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits, &runNow,
-		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags, &ssh); err != nil {
+		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags, &ssh, &h.TeamID); err != nil {
 		return nil, err
 	}
 	h.Tags = splitTags(tags)
@@ -195,7 +219,13 @@ func (s *Store) HostIDByAPIKey(ctx context.Context, keyHash string) (int64, erro
 // Hosts lists every host running an agent (the virtual host of push checks
 // is left out).
 func (s *Store) Hosts(ctx context.Context) ([]Host, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.kind = 'agent' ORDER BY h.hostname COLLATE NOCASE, h.id`)
+	return s.HostsIn(ctx, AllTeams())
+}
+
+// HostsIn lists the hosts of the teams a scope sees.
+func (s *Store) HostsIn(ctx context.Context, sc Scope) ([]Host, error) {
+	cond, args := sc.where("h.team_id")
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+hostCols+` FROM hosts h WHERE h.kind = 'agent'`+cond+` ORDER BY h.hostname COLLATE NOCASE, h.id`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -39,8 +39,9 @@ const MaxSealSize = 1 << 20
 // Sealer encrypts the private keys of SSH hosts at rest with the server's
 // secret key (CRONCROW_SECRET_KEY).
 type Sealer struct {
-	aead  cipher.AEAD
-	keyID [4]byte
+	aead    cipher.AEAD
+	keyID   [4]byte
+	context []byte
 }
 
 // ParseSecretKey reads CRONCROW_SECRET_KEY: 32 bytes, as base64 (standard
@@ -63,8 +64,14 @@ func ParseSecretKey(s string) ([]byte, error) {
 	return nil, errors.New("CRONCROW_SECRET_KEY must be 32 random bytes, in base64 or hexadecimal (generate one with: openssl rand -base64 32)")
 }
 
-// NewSealer returns a sealer for a 32-byte key.
+// NewSealer returns a sealer of SSH private keys for a 32-byte key.
 func NewSealer(key []byte) (*Sealer, error) {
+	return NewSealerFor(key, sealContext)
+}
+
+// NewSealerFor returns a sealer for a 32-byte key whose values are bound
+// to purpose: a value sealed for one purpose does not open for another.
+func NewSealerFor(key []byte, purpose string) (*Sealer, error) {
 	if len(key) != 32 {
 		return nil, errors.New("the secret key must be 32 bytes long")
 	}
@@ -76,7 +83,7 @@ func NewSealer(key []byte) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Sealer{aead: aead}
+	s := &Sealer{aead: aead, context: []byte(purpose)}
 	// The key id tells a value sealed with another key from a damaged
 	// one; it is a hash, from which nothing about the key can be learned.
 	mac := hmac.New(sha256.New, key)
@@ -97,7 +104,7 @@ func (s *Sealer) Seal(plaintext []byte) ([]byte, error) {
 	size := 1 + len(s.keyID) + len(nonce) + len(plaintext) + s.aead.Overhead()
 	head := make([]byte, 0, size)
 	head = append(append(append(head, sealVersion), s.keyID[:]...), nonce...)
-	return s.aead.Seal(head, nonce, plaintext, []byte(sealContext)), nil
+	return s.aead.Seal(head, nonce, plaintext, s.context), nil
 }
 
 // Open decrypts a value made by Seal. It returns ErrWrongKey for a value
@@ -110,7 +117,7 @@ func (s *Sealer) Open(sealed []byte) ([]byte, error) {
 	if string(sealed[1:1+len(s.keyID)]) != string(s.keyID[:]) {
 		return nil, ErrWrongKey
 	}
-	out, err := s.aead.Open(nil, sealed[1+len(s.keyID):n], sealed[n:], []byte(sealContext))
+	out, err := s.aead.Open(nil, sealed[1+len(s.keyID):n], sealed[n:], s.context)
 	if err != nil {
 		return nil, ErrSealed
 	}

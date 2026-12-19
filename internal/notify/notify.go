@@ -59,12 +59,19 @@ type Message struct {
 	IncidentID  int64  `json:"incident_id,omitempty"`
 	IncidentURL string `json:"incident_url,omitempty"`
 	AckURL      string `json:"ack_url,omitempty"`
+	// RunbookURL is the page of the job's runbook, when it has one (its
+	// own or one of its tags').
+	RunbookURL string `json:"runbook_url,omitempty"`
 	// Escalated: sent by an escalation rule, the incident still not
 	// acknowledged.
 	Escalated bool `json:"escalated,omitempty"`
 	// SkipUsers: accounts whose notification preferences turn this
 	// message down; web push leaves their browsers out.
 	SkipUsers map[int64]bool `json:"-"`
+	// OnlyUsers, when set: the only accounts that may see what the message
+	// is about (the team's members and the server administrators); web
+	// push leaves out every other browser.
+	OnlyUsers map[int64]bool `json:"-"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
@@ -381,6 +388,8 @@ func emoji(t string) string {
 		return "✅"
 	case store.AlertDuration:
 		return "⏱️"
+	case store.AlertChain:
+		return "🔗"
 	case EventDigest:
 		return "📊"
 	}
@@ -396,7 +405,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, EventDigest: 0x2563eb}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, EventDigest: 0x2563eb}[m.Type]
 		description := m.Text
 		if m.Digest != nil {
 			description = DigestText(m.Digest, markdownText)
@@ -473,7 +482,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", EventDigest: "bar_chart"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}

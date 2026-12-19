@@ -575,6 +575,7 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     host_offline: (subject) => `${subject} is offline`,
     recovered: (subject) => `${subject} recovered`,
     duration: (subject) => `${subject} is running long`,
+    chain: (subject) => `${subject} didn't follow the job before it`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,

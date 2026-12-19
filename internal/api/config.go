@@ -3,12 +3,14 @@ package api
 import (
 	"fmt"
 	"github.com/achedon12/croncrow/internal/stats"
+	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 )
@@ -38,6 +40,9 @@ type Config struct {
 	AgentDownloadURL string
 	SMTP             notify.SMTPConfig
 	Notify           notify.Policy
+	// ImportAllowPrivate lets push check imports reach a self-hosted
+	// Healthchecks on a private network (CRONCROW_IMPORT_ALLOW_PRIVATE).
+	ImportAllowPrivate bool
 
 	// Volume limits on what agents may store (0: no limit).
 	MaxRunsPerJobHour     int
@@ -67,6 +72,17 @@ type Config struct {
 	// SecretKey seals the private keys of SSH hosts
 	// (CRONCROW_SECRET_KEY, 32 bytes); nil turns SSH hosts off.
 	SecretKey []byte
+	// GitHubAPIURL is the GitHub API the scheduled workflows are read from
+	// (CRONCROW_GITHUB_API_URL, GitHub Enterprise Server), api.github.com
+	// by default. Only the server's operator sets it.
+	GitHubAPIURL *url.URL
+	// GitHubAllowPrivate lets the GitHub client reach private addresses
+	// (CRONCROW_GITHUB_ALLOW_PRIVATE): a GitHub Enterprise Server on a
+	// private network.
+	GitHubAllowPrivate bool
+	// githubCheckIP replaces the GitHub client's address policy (tests:
+	// their fake GitHub listens on loopback).
+	githubCheckIP func(net.IP) error
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -124,6 +140,8 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}{
 		{"CRONCROW_NOTIFY_ALLOW_LOOPBACK", &c.Notify.AllowLoopback},
 		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
+		{"CRONCROW_IMPORT_ALLOW_PRIVATE", &c.ImportAllowPrivate},
+		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {
@@ -181,6 +199,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		if c.SecretKey, err = sshpoll.ParseSecretKey(v); err != nil {
 			return nil, err
 		}
+	}
+	if c.GitHubAPIURL, err = github.ParseAPIURL(str(getenv, "CRONCROW_GITHUB_API_URL", github.DefaultAPIURL)); err != nil {
+		return nil, err
 	}
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {

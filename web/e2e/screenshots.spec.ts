@@ -136,6 +136,28 @@ const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise
       await dialog.getByText('Custom body and headers').click()
     },
   },
+  { name: 'cron-helper', path: '/tools/cron?expr=30+2+*+*+*&tz=Europe%2FParis' },
+  { name: 'chains', path: '/chains' },
+  {
+    name: 'chain-form',
+    path: '/chains',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'New Chain' }).click()
+      await page.getByRole('dialog', { name: 'New chain' }).waitFor()
+    },
+  },
+  { name: 'job-chain', path: '/jobs/17' },
+  { name: 'teams', path: '/teams' },
+  { name: 'job-owner', path: '/jobs/10' },
+  { name: 'github', path: '/github' },
+  {
+    name: 'checks-import',
+    path: '/checks',
+    prepare: async (page) => {
+      await page.getByRole('button', { name: 'Import' }).click()
+      await page.getByRole('dialog', { name: 'Import push checks' }).waitFor()
+    },
+  },
   { name: 'not-found', path: '/missing' },
   {
     name: 'palette',

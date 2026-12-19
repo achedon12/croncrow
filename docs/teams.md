@@ -1,0 +1,143 @@
+---
+description: Teams in Croncrow group hosts and jobs; each member gets a viewer, editor or admin role per team, and every list, alert, report and status page follows it. Jobs and tags get owners whose channels receive their alerts.
+---
+
+# Teams and owners
+
+A **team** groups hosts and jobs. People see only the teams they belong to,
+and their **role in each team** says what they may change there. Every list,
+search, report, calendar, alert, notification and status page follows it, and
+the server checks it on every request: asking for another team's job, host,
+run or incident by its number answers `404`, as if it didn't exist.
+
+A server with a single team works as before: everything is in the
+**Default** team.
+
+## Accounts and roles
+
+An account is either:
+
+- a **server admin**: sees and changes everything, in every team, and alone
+  manages accounts, teams, settings, storage, backups, the audit log and
+  notification channels;
+- a **member**: sees only their teams, with one role in each:
+
+| Role | In the team, may |
+|---|---|
+| **Viewer** | see the hosts, jobs, runs and their output (live output too), checks, incidents, reports and the calendar |
+| **Editor** | also silence, run now, acknowledge and resolve incidents, change job settings (grace, thresholds, tags, assertions, tracking), set job owners, and create and change push checks |
+| **Admin** | also manage the team's hosts (agentless SSH hosts, agent updates, deletion), enrollment tokens, status pages and members, and move hosts and jobs between the teams they administer |
+
+A member in no team sees no host and no job. Server admins never appear in a
+team's members: they are in every team already.
+
+Server admins set a member's teams in **Settings → Users** (*Edit teams* in
+the account's menu, or when adding it). Team admins manage their own team's
+members on the **Teams** page, by email: the account must exist.
+
+## What belongs to a team
+
+- **Hosts**: an agent joins the team of the enrollment token it registered
+  with (chosen when creating the token, among the teams you administer).
+  Admins of the host's team move it on its page, under **Team**.
+- **Jobs** belong to their host's team, unless moved to another team on
+  their page (*Team and owner*). A moved job stays there when its host moves;
+  *Follow the host's team* undoes it. Moving needs admin rights in both
+  teams.
+- **Push checks** belong to the team chosen when creating them.
+- **Agentless SSH hosts**, **status pages** and **enrollment tokens** belong
+  to the team chosen when creating them. A status page shows jobs of its team
+  only, tags included: a tag item only lists the tag's jobs in the page's
+  team.
+- **GitHub repositories** belong to the team chosen when adding them, and
+  their workflows with them; moving a repository moves its workflows. See
+  [GitHub Actions](./github-actions.md).
+- **Chains** belong to the team of the job that must follow; you see one
+  when you see both jobs. See [job chains](./chains.md).
+- **Runbooks** of a job follow its team: its members read it, its editors
+  write it. Runbooks of a tag are written by server admins, and members read
+  those of the tags their jobs carry. See [runbooks](./runbooks.md).
+- **Silences** of a job or a host belong to its team. A silence of a host
+  mutes only the jobs of the host's team, not those moved elsewhere. A
+  silence of a tag, or of everything, belongs to one team or, set by a
+  server admin, to every team.
+- **Notification channels** belong to every team, or to one: a team's
+  channel only gets that team's alerts.
+- **Incidents** and **alerts** follow their job's team. Reports, the
+  calendar and search only count what you can see.
+
+A host's job counts (and its failing and missed counts) only include the
+jobs of its own team: a job moved to another team counts in that team.
+
+Deleting a host deletes its jobs, those moved to other teams included: it
+needs admin rights in every team that has a job on it.
+
+A team can be deleted only when empty: no host, job, check, status page or
+channel left in it. The Default team cannot be deleted.
+
+## Owners
+
+A job can have an **owner**: an account of its team, or the whole team. Set
+it in the job's *Team and owner* card (editors), or for every job carrying a
+tag on the **Teams** page (*Tag owners*, server admins). A job's own owner
+wins over its tags'; with several tags having one, the first tag in
+alphabetical order does.
+
+The owner is shown on the job, its incidents and alerts. Its alerts and
+incidents are routed to it:
+
+- each owner (each member of an owner team) gets them through their personal
+  notification preferences (**Settings → Notifications → What reaches me**),
+  even when their tag filter would leave the job out;
+- the channels they pick under *Channels for the jobs you own* also get
+  them, whatever those channels' tag filters (at most 10, among the channels
+  they can see);
+- when **no owner can be reached** (no personal email, no owner channel, no
+  browser with notifications on, or quiet hours), the **team's admins** are
+  notified instead, or the server admins when the team has none.
+
+The usual channels still get the alert as their routing says: owners add
+recipients, they never take any away.
+
+## Configuration as code
+
+Teams, members and owners are part of the [exported configuration](./config-as-code.md):
+
+```yaml
+teams:
+  - name: Data
+    members:
+      alice@example.com: editor
+      bob@example.com: viewer
+owners:
+  jobs:
+    web-1/backup: alice@example.com
+  tags:
+    nightly: team:Data
+channels:
+  - name: Data on call
+    team: Data
+    # …
+```
+
+An owner is an account's email or `team:Name`. Channels, silences of a tag
+or of everything, and status pages take a `team:` (left out: every team for
+channels and silences, the Default team for status pages). An import creates
+the teams it lists and gives a team that lists `members` exactly those, but
+never deletes a team.
+
+## API
+
+The [API](./api.md#teams-and-owners) lists teams (`GET /api/teams`, with your
+role in each), their members, and tag owners. Objects that belong to a team
+carry its `team_id`. API tokens (created by server admins) act with their
+creator's rights, and can be limited to one team with `team_id`: such a token
+sees and changes that team only.
+
+## Upgrading from 0.6
+
+The upgrade puts every host, job, check, channel, status page, silence and
+enrollment token in the **Default** team. Admins stay server admins; every
+**viewer** becomes a **member** who is a **viewer of the Default team**, so
+nobody sees more or less than before. Then create teams, add people to them
+and move hosts into them.

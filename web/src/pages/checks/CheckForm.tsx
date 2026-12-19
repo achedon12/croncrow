@@ -13,6 +13,7 @@ import { Button } from '../../components/ui/Button'
 import { Field, Input, Segmented, Select } from '../../components/ui/Form'
 import { InlineError } from '../../components/ui/States'
 import { ScheduleHints } from '../../components/jobs/ScheduleHints'
+import { TeamPicker } from '../../components/teams/TeamPicker'
 
 type Mode = 'period' | 'schedule'
 
@@ -37,6 +38,7 @@ export function CheckForm({ open, onClose, check, onSaved }: { open: boolean; on
   const [timezone, setTimezone] = useState(check?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [grace, setGrace] = useState(check ? String(check.grace_minutes) : '')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [team, setTeam] = useState<number | undefined>(undefined)
   const zones = useMemo(() => timeZones(), [])
   const human = mode === 'schedule' ? humanizeSchedule(schedule, 'cron', locale) : null
   // Hints about the schedule, once typing pauses.
@@ -87,6 +89,7 @@ export function CheckForm({ open, onClose, check, onSaved }: { open: boolean; on
       event.currentTarget.querySelector<HTMLElement>(`[name="${first}"]`)?.focus()
       return
     }
+    if (!check && team !== undefined) body.team_id = team
     save.mutate(body)
   }
 
@@ -110,6 +113,7 @@ export function CheckForm({ open, onClose, check, onSaved }: { open: boolean; on
         <Field label={t('checks.name')} error={errors.name}>
           <Input name="name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('checks.namePlaceholder')} autoComplete="off" required />
         </Field>
+        {check ? null : <TeamPicker value={team} onChange={setTeam} need="editor" />}
         <fieldset className="space-y-3">
           <legend className="mb-2 text-13 font-medium text-fg">{t('checks.expected')}</legend>
           <Segmented<Mode>

@@ -15,6 +15,8 @@ import { CHANNEL_EVENTS, CHANNEL_TYPES, CHAT_TEMPLATE_TYPES, CONFIG_FIELDS, SECR
 import { WebPushRecipients } from './WebPushRecipients'
 import { WebhookBodyFields } from './WebhookBodyFields'
 import { ChatTemplateField } from './ChatTemplateField'
+import { TeamPicker } from '../../components/teams/TeamPicker'
+import { EVERY_TEAM } from '../../lib/teams'
 
 interface ChannelFormProps {
   open: boolean
@@ -36,6 +38,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
   const [enabled, setEnabled] = useState(channel?.enabled ?? true)
   const [tags, setTags] = useState<string[]>(channel?.tags ?? [])
   const [excludeTags, setExcludeTags] = useState<string[]>(channel?.exclude_tags ?? [])
+  const [team, setTeam] = useState<number | undefined>(channel ? (channel.team_id ?? EVERY_TEAM) : undefined)
   const known = useTags(open)
   const [errors, setErrors] = useState<Errors>({})
   const [pushUsers, setPushUsers] = useState(() => parseUserIds(channel?.config.users))
@@ -89,7 +92,9 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
         if (value) cleanConfig[key] = value
       }
     }
-    save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled, tags, exclude_tags: excludeTags })
+    // A PUT replaces the channel: its team is always sent.
+    const team_id = team === undefined || team === EVERY_TEAM ? null : team
+    save.mutate({ type, name: name.trim(), config: cleanConfig, events, enabled, tags, exclude_tags: excludeTags, team_id })
   }
 
   const formId = 'channel-form'
@@ -217,6 +222,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
         <fieldset className="space-y-3">
           <legend className="text-13 font-medium text-fg">{t('channels.routing')}</legend>
           <p className="-mt-1.5 text-xs leading-relaxed text-fg-3">{t('channels.routingHelp')}</p>
+          <TeamPicker value={team} onChange={setTeam} need="admin" allowAll help={t('channels.teamHelp')} />
           <TagInput
             name="tags"
             label={t('channels.onlyTagged')}

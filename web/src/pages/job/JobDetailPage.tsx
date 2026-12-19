@@ -32,11 +32,19 @@ import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
+import { LiveOutputPanel } from './LiveOutput'
+import { UsagePanel } from './UsagePanel'
 import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
+import { CronHelperButton } from './CronHelperButton'
+import { hasCronSchedule } from '../../lib/cron'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
+import { OwnerPanel } from './OwnerPanel'
+import { RunbookPanel } from './RunbookPanel'
+import { ChainPanel } from '../../components/chains/ChainPanel'
 import { isPush } from '../../lib/checks'
+import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
 
 function sourceLocation(job: JobDetail) {
   return job.line ? `${job.source}:${job.line}` : job.source
@@ -188,7 +196,12 @@ function SchedulePanel({ job }: { job: JobDetail }) {
   const human = useScheduleText(job)
   const period = Boolean(job.check?.period_seconds)
   return (
-    <Panel id="schedule" title={t('job.schedule')} icon={<CalendarClock className="size-4" aria-hidden="true" />}>
+    <Panel
+      id="schedule"
+      title={t('job.schedule')}
+      icon={<CalendarClock className="size-4" aria-hidden="true" />}
+      actions={hasCronSchedule(job) ? <CronHelperButton job={job} /> : undefined}
+    >
       <p className="text-[0.9375rem] font-medium text-pretty text-fg">{human ?? t('job.noPlainWords')}</p>
       {period ? (
         <p className="mt-1.5 text-13 text-fg-3">{t('checks.periodNote')}</p>
@@ -238,6 +251,16 @@ function JobTagsPanel({ job, editable }: { job: JobDetail; editable: boolean }) 
   return <TagsPanel kind="job" tags={job.tags ?? []} inherited={hostTagsOf(job)} onSave={editable ? save : undefined} />
 }
 
+/** A fully tracked job's running run, streamed live; it stays once finished, until closed. */
+function LiveSection({ job }: { job: JobDetail }) {
+  const running = job.full_tracking && job.last_run?.status === 'running' && job.last_run.source === 'wrapper' ? job.last_run.id : null
+  const [shown, setShown] = useState<number | null>(running)
+  const [closed, setClosed] = useState<number | null>(null)
+  if (running !== null && running !== shown && running !== closed) setShown(running)
+  if (shown === null || shown === closed) return null
+  return <LiveOutputPanel key={shown} job={job} runId={shown} onClose={() => setClosed(shown)} />
+}
+
 function JobSkeleton() {
   const { t } = useI18n()
   return (
@@ -258,10 +281,11 @@ function JobSkeleton() {
 }
 
 export function JobDetailPage() {
-  const isAdmin = useIsAdmin()
   const { t } = useI18n()
   const id = Number(useParams().id)
   const job = useJob(id)
+  // Editors of the job's team change it; the others read.
+  const isAdmin = useCan(job.data?.team_id, 'editor')
   const hosts = useHosts()
   const [silencing, setSilencing] = useState(0)
   const f = useFormat()
@@ -288,6 +312,7 @@ export function JobDetailPage() {
   const host = hosts.data?.find((h) => h.id === data.host_id)
   const { icon: StatusIcon, tone } = JOB_STATUS[data.status]
   const push = isPush(data)
+  const github = data.type === 'github'
 
   return (
     <>
@@ -326,7 +351,7 @@ export function JobDetailPage() {
               ) : null
             ) : (
               <span className="text-13 text-fg-3" translate="no">
-                <Link to={`/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
+                <Link to={github ? '/github' : `/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
                   {data.hostname}
                 </Link>
               </span>
@@ -347,7 +372,7 @@ export function JobDetailPage() {
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
         {data.suspended ? (
-          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : 'job.suspendedNote')}</Callout>
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : 'job.suspendedNote')}</Callout>
         ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
@@ -373,20 +398,25 @@ export function JobDetailPage() {
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            {push ? isAdmin ? <PingPanel job={data} /> : null : <CommandPanel job={data} />}
+            {push ? isAdmin ? <PingPanel job={data} /> : null : github ? <GitHubWorkflowPanel job={data} /> : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
             <SchedulePanel job={data} />
             {push && !isAdmin && !data.tags?.length ? null : <JobTagsPanel job={data} editable={isAdmin} />}
+            <OwnerPanel key={`${data.id}-${data.team_id ?? 0}-${data.owner?.user_id ?? 0}-${data.owner?.team_id ?? 0}`} job={data} />
           </div>
         </div>
+        <RunbookPanel key={`runbook-${data.id}`} job={data} />
+        <ChainPanel job={data} />
+        <LiveSection key={`live-${data.id}`} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
+        {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            {push ? null : <TrackingCard job={data} host={host} />}
-            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}`} job={data} />
+            {push || github ? null : <TrackingCard job={data} host={host} />}
+            <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}-${data.max_memory_mb ?? 0}-${data.max_cpu_seconds ?? 0}`} job={data} />
             <BadgePanel job={data} />
             <AssertionsCard key={`${data.id}-${data.output_success_pattern ?? ''}-${data.output_failure_pattern ?? ''}`} job={data} editable />
           </div>

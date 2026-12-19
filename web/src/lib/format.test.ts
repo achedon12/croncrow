@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatDateTime, formatDuration, formatRelative } from './format'
+import { formatBytes, formatDateTime, formatDuration, formatMinutes, formatRelative } from './format'
 
 const nbsp = (s: string) => s.replace(/ /g, '\u00a0')
 const norm = (s: string) => s.replace(/[\u00a0\u202f]/g, ' ')
@@ -66,5 +66,17 @@ describe('formatBytes', () => {
     [1_572_864, 'fr', '1,5 Mo'],
   ] as const)('formats %s bytes (%s)', (bytes, locale, text) => {
     expect(norm(formatBytes(bytes, locale))).toBe(text)
+  })
+})
+
+describe('formatMinutes', () => {
+  it('leaves out the zero parts', () => {
+    const n = norm
+    expect(n(formatMinutes(0, 'en'))).toBe('0 min')
+    expect(n(formatMinutes(30, 'en'))).toBe('30 min')
+    expect(n(formatMinutes(120, 'en'))).toBe('2 h')
+    expect(n(formatMinutes(150, 'en'))).toBe('2 h 30 min')
+    expect(n(formatMinutes(1800, 'fr'))).toBe('1 j 6 h')
+    expect(n(formatMinutes(10080, 'en'))).toBe('7 d')
   })
 })

@@ -49,11 +49,18 @@ func (s *Server) putNotifyPrefs(w http.ResponseWriter, r *http.Request) {
 		QuietEnd      string   `json:"quiet_end"`
 		QuietTimezone string   `json:"quiet_timezone"`
 		QuietCritical bool     `json:"quiet_critical"`
+		// OwnerChannels: where the alerts of the jobs the account owns
+		// also go (left out: unchanged).
+		OwnerChannels *[]int64 `json:"owner_channels"`
 	}
 	if !readJSON(w, r, 4096, &b) {
 		return
 	}
 	u := sessionFrom(r.Context()).user
+	owned, ok := s.ownerChannels(w, r, u.ID, b.OwnerChannels)
+	if !ok {
+		return
+	}
 	tags, err := store.NormalizeTags(b.Tags)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "tags: "+err.Error())
@@ -85,7 +92,7 @@ func (s *Server) putNotifyPrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := store.NotifyPrefs{UserID: u.ID, Email: b.Email, Tags: tags, Severities: sev, QuietStart: b.QuietStart,
-		QuietEnd: b.QuietEnd, QuietTimezone: tz, QuietCritical: b.QuietCritical}
+		QuietEnd: b.QuietEnd, QuietTimezone: tz, QuietCritical: b.QuietCritical, OwnerChannels: owned}
 	if err := s.Store.SetNotifyPrefs(r.Context(), p); err != nil {
 		s.internalError(w, r, err)
 		return
@@ -210,4 +217,41 @@ func (s *Server) verifyEmailSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "account.email_verified", "confirmation link", auditNote{targetType: "user", targetID: userID, target: address})
 	s.renderVerify(w, r, http.StatusOK, false, tr(lang, "verify.done"))
+}
+
+// ownerChannels checks the channels an account wants the alerts of its
+// jobs on: channels it sees (those of every team and of its teams), each
+// once, at most store.MaxOwnerChannels. Left out (nil), the saved ones
+// are kept.
+func (s *Server) ownerChannels(w http.ResponseWriter, r *http.Request, userID int64, ids *[]int64) ([]int64, bool) {
+	if ids == nil {
+		cur, err := s.Store.NotifyPrefsOf(r.Context(), userID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return nil, false
+		}
+		return cur.OwnerChannels, true
+	}
+	if len(*ids) > store.MaxOwnerChannels {
+		writeError(w, http.StatusBadRequest, "owner_channels: at most 10 channels")
+		return nil, false
+	}
+	c, err := s.callerOf(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return nil, false
+	}
+	out := []int64{}
+	for _, id := range *ids {
+		if slices.Contains(out, id) {
+			continue
+		}
+		ch, err := s.Store.ChannelByID(r.Context(), id)
+		if err != nil || ch.TeamID != nil && !c.sees(*ch.TeamID) {
+			writeError(w, http.StatusBadRequest, "owner_channels: unknown channel")
+			return nil, false
+		}
+		out = append(out, id)
+	}
+	return out, true
 }

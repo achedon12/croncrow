@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Eye, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, Users } from 'lucide-react'
+import { KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, UserRound, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys, useUsers } from '../../lib/queries'
+import { keys, useTeams, useUsers } from '../../lib/queries'
 import { MIN_PASSWORD } from '../../lib/limits'
 import { useAuthMethods } from '../../lib/session'
 import { useI18n } from '../../i18n/useI18n'
-import type { Role, User } from '../../lib/types'
+import type { Role, TeamRoleInput, User } from '../../lib/types'
+import { TeamRolesEditor } from '../../components/teams/TeamRolesEditor'
 import { Panel } from '../../components/ui/Card'
 import { Badge } from '../../components/ui/Badge'
 import { Button, IconButton } from '../../components/ui/Button'
@@ -30,7 +31,7 @@ function RolePicker({ value, onChange }: { value: Role; onChange: (role: Role) =
       value={value}
       onChange={onChange}
       options={[
-        { value: 'viewer', label: t('users.role.viewer'), icon: Eye },
+        { value: 'member', label: t('users.role.member'), icon: UserRound },
         { value: 'admin', label: t('users.role.admin'), icon: ShieldCheck },
       ]}
       className="w-full [&>button]:flex-1"
@@ -42,7 +43,9 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const { t } = useI18n()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const [role, setRole] = useState<Role>('viewer')
+  const [role, setRole] = useState<Role>('member')
+  const teams = useTeams()
+  const [memberships, setMemberships] = useState<TeamRoleInput[]>([{ team_id: 1, role: 'viewer' }])
   const [errors, setErrors] = useState<Record<string, string>>({})
   // With single sign-on, an account may have no password.
   const passwordOptional = useAuthMethods().data?.sso ?? false
@@ -72,7 +75,8 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
       event.currentTarget.querySelector<HTMLInputElement>(`[name=${first}]`)?.focus()
       return
     }
-    create.mutate(password === '' ? { email, role } : { email, role, password })
+    const teamsBody = role === 'member' ? { teams: memberships } : {}
+    create.mutate(password === '' ? { email, role, ...teamsBody } : { email, role, password, ...teamsBody })
   }
   return (
     <Dialog
@@ -94,9 +98,10 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
         <Field label={t('settings.email')} error={errors.email}>
           <Input name="email" type="email" autoComplete="off" spellCheck={false} autoCapitalize="none" required />
         </Field>
-        <Field label={t('users.role')} help={role === 'admin' ? t('users.role.adminHelp') : t('users.role.viewerHelp')}>
+        <Field label={t('users.role')} help={role === 'admin' ? t('users.role.adminHelp') : t('users.role.memberHelp')}>
           <RolePicker value={role} onChange={setRole} />
         </Field>
+        {role === 'member' && teams.data ? <TeamRolesEditor teams={teams.data} value={memberships} onChange={setMemberships} /> : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('users.password')} help={passwordOptional ? t('users.passwordOptionalHelp') : t('users.passwordHelp')} error={errors.password}>
             <Input name="password" type="password" autoComplete="new-password" required={!passwordOptional} />
@@ -164,6 +169,45 @@ function ResetPasswordDialog({ user, onClose }: { user: User; onClose: () => voi
   )
 }
 
+/** A member's teams and roles, as a server admin sets them. */
+function TeamsDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const teams = useTeams()
+  const [memberships, setMemberships] = useState<TeamRoleInput[]>(() => (user.teams ?? []).map((m) => ({ team_id: m.team_id, role: m.role })))
+  const save = useMutation({
+    mutationFn: () => api.updateUser(user.id, { teams: memberships }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      void queryClient.invalidateQueries({ queryKey: keys.teams })
+      toast.show(t('teams.membershipsSaved', { email: user.email }), 'success')
+      onClose()
+    },
+  })
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={t('teams.membershipsOf', { email: user.email })}
+      icon={<Users className="size-5" aria-hidden="true" />}
+      size="sm"
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button variant="primary" onClick={() => save.mutate()} loading={save.isPending}>
+            {t('common.save')}
+          </Button>
+        </>
+      }
+    >
+      {teams.data ? <TeamRolesEditor teams={teams.data} value={memberships} onChange={setMemberships} /> : null}
+      {memberships.length === 0 ? <Callout className="mt-3">{t('teams.noTeamsNote')}</Callout> : null}
+      {save.isError ? <InlineError>{errorMessage(save.error, t)}</InlineError> : null}
+    </Dialog>
+  )
+}
+
 function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void; onRemove: () => void }) {
   const { t } = useI18n()
   const toast = useToast()
@@ -186,6 +230,7 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
   const [resetting, setResetting] = useState(false)
+  const [editingTeams, setEditingTeams] = useState(false)
   const resetTwoFactor = useMutation({
     mutationFn: () => api.resetUserTwoFactor(user.id),
     onSuccess: () => {
@@ -195,7 +240,7 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
   })
   const locked = user.owner || user.self
-  const other: Role = user.role === 'admin' ? 'viewer' : 'admin'
+  const other: Role = user.role === 'admin' ? 'member' : 'admin'
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5">
       <div className="min-w-0 flex-1">
@@ -217,6 +262,15 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           {sso && user.sso_linked ? <> · {t('users.ssoLinked')}</> : null}
           {sso && !user.sso_linked && user.sso_link_allowed ? <> · {t('users.ssoLinkPending')}</> : null}
         </p>
+        {user.role !== 'admin' && user.teams?.length ? (
+          <p className="mt-1 flex flex-wrap gap-1.5">
+            {user.teams.map((m) => (
+              <Badge key={m.team_id} tone="neutral">
+                <span translate="no">{m.team_name}</span>: {t(`teams.role.${m.role}`)}
+              </Badge>
+            ))}
+          </p>
+        ) : null}
       </div>
       <div className="flex items-center gap-2">
         {user.two_factor ? (
@@ -225,7 +279,7 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           </Badge>
         ) : null}
         {user.owner ? <Badge tone="neutral">{t('users.owner')}</Badge> : null}
-        <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'} icon={user.role === 'admin' ? ShieldCheck : Eye}>
+        <Badge tone={user.role === 'admin' ? 'accent' : 'neutral'} icon={user.role === 'admin' ? ShieldCheck : UserRound}>
           {t(`users.role.${user.role}`)}
         </Badge>
         {locked ? (
@@ -241,10 +295,15 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           >
             <MenuItem
               onSelect={() => setRole.mutate(other)}
-              icon={other === 'admin' ? <ShieldCheck className="size-4 text-fg-3" aria-hidden="true" /> : <Eye className="size-4 text-fg-3" aria-hidden="true" />}
+              icon={other === 'admin' ? <ShieldCheck className="size-4 text-fg-3" aria-hidden="true" /> : <UserRound className="size-4 text-fg-3" aria-hidden="true" />}
             >
-              {other === 'admin' ? t('users.makeAdmin') : t('users.makeViewer')}
+              {other === 'admin' ? t('users.makeAdmin') : t('users.makeMember')}
             </MenuItem>
+            {user.role !== 'admin' ? (
+              <MenuItem onSelect={() => setEditingTeams(true)} icon={<Users className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('teams.editMemberships')}
+              </MenuItem>
+            ) : null}
             <MenuItem onSelect={onReset} icon={<KeyRound className="size-4 text-fg-3" aria-hidden="true" />}>
               {t('users.reset')}
             </MenuItem>
@@ -284,6 +343,7 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
         error={resetTwoFactor.isError ? errorMessage(resetTwoFactor.error, t) : null}
         danger
       />
+      {editingTeams ? <TeamsDialog user={user} onClose={() => setEditingTeams(false)} /> : null}
     </li>
   )
 }

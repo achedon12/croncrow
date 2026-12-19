@@ -62,6 +62,8 @@ type Incident struct {
 	JobDesc    string   `json:"-"`
 	JobTags    []string `json:"-"`
 	HostTags   []string `json:"-"`
+	// TeamID is the job's team.
+	TeamID int64 `json:"team_id"`
 }
 
 // JobLabel is the label of the incident's job.
@@ -89,7 +91,8 @@ const incidentCols = `i.id, i.job_id, i.host_id, i.kind, i.status, i.title, i.fa
 	i.acknowledged_at, i.acknowledged_by, i.acknowledged_name, i.resolved_at, i.resolved_by, i.resolved_name,
 	COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, ''),
 	COALESCE((SELECT group_concat(tag, ',') FROM job_tags t WHERE t.job_id = i.job_id), ''),
-	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = i.host_id), '')`
+	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = i.host_id), ''),
+	COALESCE(j.team_id, h.team_id, 0)`
 
 const incidentFrom = ` FROM incidents i LEFT JOIN jobs j ON j.id = i.job_id LEFT JOIN hosts h ON h.id = i.host_id`
 
@@ -100,7 +103,7 @@ func scanIncident(sc interface{ Scan(...any) error }) (*Incident, error) {
 	var jobTags, hostTags string
 	if err := sc.Scan(&i.ID, &i.JobID, &i.HostID, &i.Kind, &i.Status, &i.Title, &i.Failures, &i.Missed, &opened, &last,
 		&acked, &ackBy, &i.AcknowledgedName, &resolved, &resBy, &i.ResolvedName,
-		&i.Hostname, &i.JobType, &i.JobCommand, &i.JobUnit, &i.JobDesc, &jobTags, &hostTags); err != nil {
+		&i.Hostname, &i.JobType, &i.JobCommand, &i.JobUnit, &i.JobDesc, &jobTags, &hostTags, &i.TeamID); err != nil {
 		return nil, err
 	}
 	i.OpenedAt, i.LastEventAt = time.Unix(opened, 0).UTC(), time.Unix(last, 0).UTC()
@@ -140,6 +143,8 @@ type IncidentFilter struct {
 	Q      string
 	Limit  int
 	Offset int
+	// Scope: the teams whose incidents are listed.
+	Scope Scope
 }
 
 // Incidents lists incidents, newest first, and their total.
@@ -171,10 +176,13 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]Incident, in
 		where = append(where, `(i.title LIKE ? ESCAPE '\' OR h.hostname LIKE ? ESCAPE '\')`)
 		args = append(args, like, like)
 	}
-	cond := ""
+	cond := " WHERE 1 = 1"
 	if len(where) > 0 {
-		cond = " WHERE " + strings.Join(where, " AND ")
+		cond += " AND " + strings.Join(where, " AND ")
 	}
+	scopeCond, scopeArgs := f.Scope.where(jobTeam)
+	cond += scopeCond
+	args = append(args, scopeArgs...)
 	var total int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+incidentFrom+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -198,10 +206,12 @@ func (s *Store) Incidents(ctx context.Context, f IncidentFilter) ([]Incident, in
 	return out, total, rows.Err()
 }
 
-// IncidentCounts counts the open and acknowledged incidents.
-func (s *Store) IncidentCounts(ctx context.Context) (open, acknowledged int, err error) {
-	err = s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(status = 'open'), 0), COALESCE(SUM(status = 'acknowledged'), 0) FROM incidents WHERE status != 'resolved'`).
-		Scan(&open, &acknowledged)
+// IncidentCounts counts the open and acknowledged incidents of the teams a
+// scope sees.
+func (s *Store) IncidentCounts(ctx context.Context, sc Scope) (open, acknowledged int, err error) {
+	cond, args := sc.where(jobTeam)
+	err = s.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(i.status = 'open'), 0), COALESCE(SUM(i.status = 'acknowledged'), 0)`+incidentFrom+
+		` WHERE i.status != 'resolved'`+cond, args...).Scan(&open, &acknowledged)
 	return open, acknowledged, err
 }
 

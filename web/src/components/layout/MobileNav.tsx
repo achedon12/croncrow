@@ -6,7 +6,7 @@ import { useI18n } from '../../i18n/useI18n'
 import { BOTTOM_ITEMS, MORE_ITEMS, visibleItems } from './nav'
 import { useAttention } from './useAttention'
 import { ModePicker } from './Appearance'
-import { useIsAdmin } from '../../lib/session'
+import { useCanAny, useIsAdmin } from '../../lib/session'
 import { IconButton } from '../ui/Button'
 
 /** The phone and tablet navigation: four destinations and "More" at the bottom of the screen. */
@@ -72,6 +72,7 @@ export function MoreSheet({
   onLogout: () => void
 }) {
   const isAdmin = useIsAdmin()
+  const isTeamAdmin = useCanAny('admin')
   const ref = useRef<HTMLDialogElement>(null)
   const { t } = useI18n()
 
@@ -112,7 +113,7 @@ export function MoreSheet({
           </div>
           <nav aria-label={t('nav.configuration')}>
             <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
-              {visibleItems(MORE_ITEMS, isAdmin).map((item) => {
+              {visibleItems(MORE_ITEMS, isAdmin, isTeamAdmin).map((item) => {
                 const Icon = item.icon
                 return (
                   <li key={item.to}>

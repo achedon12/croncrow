@@ -56,6 +56,22 @@ export function Field({ label, help, error, optional, className, children }: Fie
   )
 }
 
+/**
+ * Buttons beside fields in a row aligned to the top (items-start): the
+ * blank line stands for the fields' label, so the buttons line up with the
+ * controls whatever the help text below them.
+ */
+export function FieldActions({ children }: { children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <span className="block text-13 font-medium" aria-hidden="true">
+        {'\u00a0'}
+      </span>
+      <div className="flex flex-wrap gap-3">{children}</div>
+    </div>
+  )
+}
+
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, ...props }, ref) {
   return <input ref={ref} className={cn(control, 'h-10 sm:h-9 pointer-coarse:h-11', className)} {...props} />
 })

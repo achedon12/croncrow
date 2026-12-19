@@ -26,6 +26,11 @@ type Schedule struct {
 	dowStar bool
 	reboot  bool
 	every   time.Duration // @every: a fixed interval, not a calendar
+	// What the expression is made of, for explaining it.
+	macro   string   // the @-macro, lowercase, "" for fields
+	zone    string   // the CRON_TZ= or TZ= prefix of the go-cron syntax
+	seconds bool     // a leading seconds field
+	fields  []string // the fields as written (a macro's, for one)
 }
 
 // ErrReboot is returned by Next for @reboot schedules, which have no
@@ -77,9 +82,15 @@ func ParseExtended(expr string) (*Schedule, error) {
 func parse(expr string, extended bool) (*Schedule, error) {
 	expr = strings.TrimSpace(expr)
 	s := &Schedule{expr: expr, second: 1}
+	// at is where expr starts in the expression as given (after a zone
+	// prefix), for the positions of errors.
+	at := 0
 	if extended {
 		if f := strings.Fields(expr); len(f) > 0 && (strings.HasPrefix(f[0], "CRON_TZ=") || strings.HasPrefix(f[0], "TZ=")) {
-			expr = strings.TrimSpace(strings.TrimPrefix(expr, f[0]))
+			s.zone = f[0][strings.IndexByte(f[0], '=')+1:]
+			rest := strings.TrimSpace(strings.TrimPrefix(expr, f[0]))
+			at = len(expr) - len(rest)
+			expr = rest
 		}
 	}
 	lower := strings.ToLower(expr)
@@ -90,59 +101,113 @@ func parse(expr string, extended bool) (*Schedule, error) {
 	if rest, ok := strings.CutPrefix(lower, "@every "); ok && extended {
 		d, err := time.ParseDuration(strings.TrimSpace(rest))
 		if err != nil || d <= 0 {
-			return nil, fmt.Errorf("cronexpr: bad duration in %q", expr)
+			return nil, &ParseError{Code: ErrDuration, Position: at, Length: len(expr), Text: expr,
+				msg: fmt.Sprintf("cronexpr: bad duration in %q", expr)}
 		}
 		s.every = max(d.Truncate(time.Second), time.Second)
 		return s, nil
 	}
 	if m, ok := macros[lower]; ok {
+		s.macro = lower
 		expr = m
 	} else if strings.HasPrefix(expr, "@") {
-		return nil, fmt.Errorf("cronexpr: unknown macro %q", expr)
+		return nil, &ParseError{Code: ErrMacro, Position: at, Length: len(expr), Text: expr,
+			msg: fmt.Sprintf("cronexpr: unknown macro %q", expr)}
 	}
-	fields := strings.Fields(expr)
+	fields, starts := splitFields(expr)
+	if s.macro != "" {
+		// The fields of a macro are not in the expression as written.
+		starts = make([]int, len(fields))
+	} else {
+		for i := range starts {
+			starts[i] += at
+		}
+	}
+	names := fieldNames[1:]
 	if extended && len(fields) == 6 {
-		var err error
-		if s.second, _, err = parseField(fields[0], 0, 59, nil); err != nil {
-			return nil, fmt.Errorf("cronexpr: second: %w", err)
-		}
-		fields = fields[1:]
+		s.seconds = true
+		names = fieldNames
 	}
-	if len(fields) != 5 {
+	if len(fields) != len(names) {
+		e := &ParseError{Code: ErrFields, Position: at, Length: len(expr), Text: expr, Got: len(fields)}
 		if extended {
-			return nil, fmt.Errorf("cronexpr: expected 5 or 6 fields, got %d in %q", len(fields), expr)
+			e.msg = fmt.Sprintf("cronexpr: expected 5 or 6 fields, got %d in %q", len(fields), expr)
+		} else {
+			e.msg = fmt.Sprintf("cronexpr: expected 5 fields, got %d in %q", len(fields), expr)
 		}
-		return nil, fmt.Errorf("cronexpr: expected 5 fields, got %d in %q", len(fields), expr)
+		return nil, e
 	}
-	if extended {
-		// go-cron: "?" is "*" in the day fields.
-		for _, i := range []int{2, 4} {
-			if fields[i] == "?" {
-				fields[i] = "*"
-			}
+	s.fields = fields
+	day := len(fields) - 3 // index of the day of month
+	targets := []*uint64{&s.minute, &s.hour, &s.dom, &s.month, &s.dow}
+	stars := []*bool{nil, nil, &s.domStar, nil, &s.dowStar}
+	if s.seconds {
+		targets = append([]*uint64{&s.second}, targets...)
+		stars = append([]*bool{nil}, stars...)
+	}
+	for i, f := range fields {
+		info := fieldNames[len(fieldNames)-len(fields)+i]
+		if extended && f == "?" && (i == day || i == day+2) {
+			// go-cron: "?" is "*" in the day fields.
+			f = "*"
 		}
-	}
-	var err error
-	if s.minute, _, err = parseField(fields[0], 0, 59, nil); err != nil {
-		return nil, fmt.Errorf("cronexpr: minute: %w", err)
-	}
-	if s.hour, _, err = parseField(fields[1], 0, 23, nil); err != nil {
-		return nil, fmt.Errorf("cronexpr: hour: %w", err)
-	}
-	if s.dom, s.domStar, err = parseField(fields[2], 1, 31, nil); err != nil {
-		return nil, fmt.Errorf("cronexpr: day of month: %w", err)
-	}
-	if s.month, _, err = parseField(fields[3], 1, 12, monthNames); err != nil {
-		return nil, fmt.Errorf("cronexpr: month: %w", err)
-	}
-	if s.dow, s.dowStar, err = parseField(fields[4], 0, 7, dayNames); err != nil {
-		return nil, fmt.Errorf("cronexpr: day of week: %w", err)
+		var names map[string]int
+		switch info.name {
+		case "month":
+			names = monthNames
+		case "day_of_week":
+			names = dayNames
+		}
+		bits, star, err := parseField(f, info.lo, info.hi, names)
+		if err != nil {
+			err.Field = info.name
+			err.Position += starts[i]
+			err.msg = fmt.Sprintf("cronexpr: %s: %s", info.label, err.msg)
+			return nil, err
+		}
+		*targets[i] = bits
+		if stars[i] != nil {
+			*stars[i] = star
+		}
 	}
 	// 7 is Sunday too.
 	if s.dow&(1<<7) != 0 {
 		s.dow = (s.dow | 1) &^ (1 << 7)
 	}
 	return s, nil
+}
+
+// fieldNames describes the fields of an expression in order, the optional
+// seconds first: the name of the API (lint warnings, explanations), the
+// one of error messages and the range (7 is a Sunday too).
+var fieldNames = []struct {
+	name, label string
+	lo, hi      int
+}{
+	{"second", "second", 0, 59}, {"minute", "minute", 0, 59}, {"hour", "hour", 0, 23},
+	{"day_of_month", "day of month", 1, 31}, {"month", "month", 1, 12}, {"day_of_week", "day of week", 0, 7},
+}
+
+// splitFields splits s on white space like strings.Fields, with the byte
+// offset of each field.
+func splitFields(s string) ([]string, []int) {
+	var fields []string
+	var starts []int
+	start := -1
+	for i, r := range s {
+		space := r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f'
+		switch {
+		case !space && start < 0:
+			start = i
+		case space && start >= 0:
+			fields, starts = append(fields, s[start:i]), append(starts, start)
+			start = -1
+		}
+	}
+	if start >= 0 {
+		fields, starts = append(fields, s[start:]), append(starts, start)
+	}
+	return fields, starts
 }
 
 // MustParse is Parse that panics on error, for tests and constants.
@@ -165,12 +230,16 @@ func (s *Schedule) IsReboot() bool { return s.reboot }
 // scheduler started, so callers anchor them on a known run.
 func (s *Schedule) Every() time.Duration { return s.every }
 
-func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, error) {
+func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, *ParseError) {
 	var bits uint64
 	star := false
+	at := 0
 	for _, part := range strings.Split(f, ",") {
+		fail := func(code, format string, args ...any) (uint64, bool, *ParseError) {
+			return 0, false, &ParseError{Code: code, Position: at, Length: len(part), Text: part, Min: lo, Max: hi, msg: fmt.Sprintf(format, args...)}
+		}
 		if part == "" {
-			return 0, false, fmt.Errorf("empty list item in %q", f)
+			return fail(ErrEmptyItem, "empty list item in %q", f)
 		}
 		step := 1
 		rng := part
@@ -178,7 +247,7 @@ func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, error
 			rng = part[:i]
 			n, err := strconv.Atoi(part[i+1:])
 			if err != nil || n <= 0 {
-				return 0, false, fmt.Errorf("bad step in %q", part)
+				return fail(ErrStep, "bad step in %q", part)
 			}
 			step = n
 		}
@@ -194,17 +263,17 @@ func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, error
 			}
 		case strings.Contains(rng, "-"):
 			a, b, _ := strings.Cut(rng, "-")
-			var err error
-			if from, err = value(a, names); err != nil {
-				return 0, false, err
+			var ok bool
+			if from, ok = value(a, names); !ok {
+				return fail(ErrValue, "bad value %q", a)
 			}
-			if to, err = value(b, names); err != nil {
-				return 0, false, err
+			if to, ok = value(b, names); !ok {
+				return fail(ErrValue, "bad value %q", b)
 			}
 		default:
-			v, err := value(rng, names)
-			if err != nil {
-				return 0, false, err
+			v, ok := value(rng, names)
+			if !ok {
+				return fail(ErrValue, "bad value %q", rng)
 			}
 			from = v
 			to = v
@@ -213,26 +282,24 @@ func parseField(f string, lo, hi int, names map[string]int) (uint64, bool, error
 			}
 		}
 		if from < lo || to > hi || from > to {
-			return 0, false, fmt.Errorf("value out of range in %q (%d-%d)", part, lo, hi)
+			return fail(ErrRange, "value out of range in %q (%d-%d)", part, lo, hi)
 		}
 		for v := from; v <= to; v += step {
 			bits |= 1 << uint(v)
 		}
+		at += len(part) + 1
 	}
 	return bits, star, nil
 }
 
-func value(s string, names map[string]int) (int, error) {
+func value(s string, names map[string]int) (int, bool) {
 	if names != nil {
 		if v, ok := names[strings.ToLower(s)]; ok {
-			return v, nil
+			return v, true
 		}
 	}
 	v, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, fmt.Errorf("bad value %q", s)
-	}
-	return v, nil
+	return v, err == nil
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {

@@ -10,6 +10,113 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Job chains**: say that a job must run after another one, on any host,
+  within a time window: the upload after the backup, the report after the
+  export. Croncrow alerts you when the second job didn't follow, or ran
+  although the first one failed (each alert can be turned off). The new
+  **Chains** page lists them with their state, and each job's page shows its
+  chains as a small graph. Chain alerts go to the channels that receive
+  failures; webhooks see them as the `chain` event.
+- **Runbooks**: write down what to do when a job fails, in Markdown, in the
+  new **Runbook** panel of its page, with a preview. A runbook can also
+  belong to a tag (written by server admins on the **Teams** page) and then
+  shows with every job carrying it. Incidents show the job's runbook, the
+  alerts list links to it, and notifications add a `Runbook:` link (the
+  `runbook_url` field for webhook templates). Every save is kept as a
+  version you can view and restore, and is recorded in the audit log.
+  Runbooks are included in the configuration export and import. HTML and
+  unsafe links are never rendered.
+- **GitHub Actions**: watch the scheduled workflows of your GitHub
+  repositories (GitHub in the sidebar). Add a repository with a read-only
+  fine-grained access token (Actions and Contents, read-only) and each cron
+  of its `on: schedule` workflows becomes a job of a GitHub host, with its
+  scheduled runs, a link to each run on GitHub, and missed and failed run
+  alerts. Schedules are read in UTC with 30 minutes of grace by default,
+  since GitHub often starts them late; workflows disabled on GitHub expect
+  nothing, and removed ones are marked removed. The token is encrypted with
+  `CRONCROW_SECRET_KEY` and never shown again. Polling uses conditional
+  requests that do not count against GitHub's rate limit, and backs off on
+  errors and limits. GitHub Enterprise Server works through
+  `CRONCROW_GITHUB_API_URL`. See [GitHub Actions](https://achedon12.github.io/croncrow/github-actions).
+- **OpenAPI document**: every server describes its whole API in OpenAPI 3.1
+  at `/api/openapi.json` (public, the server's version included), for client
+  generators, Postman, Bruno and other API tools: every route with its
+  parameters, request body, responses, who may call it and the API token
+  scopes it takes. The documentation has a new **API reference** page built
+  from it.
+- **Cron expression helper** (Tools → Cron helper, `/tools/cron`): type or
+  build a cron expression and see it in plain words, field by field, its next
+  10 runs in any time zone (with their UTC time), and what the coming
+  daylight-saving changes do to it: runs skipped when the clocks go forward,
+  run twice or once when they go back. The server computes the runs with the
+  parser it uses to expect your jobs, so they are exactly the times Croncrow
+  waits for. A builder sets each field (every N, at, between, a list) or
+  starts from common schedules, errors point at the faulty part, and the
+  link keeps the expression and the zone to share them. Jobs with a cron
+  schedule have an **Explain** button that opens it on their expression and
+  time zone. Scripts can use `GET /api/cron/explain`.
+- **Live output**: the page of a fully tracked job shows the output of its
+  running run as the job writes it, with its colours, following the new lines
+  until you scroll up, then how the run ended. It reconnects on its own after
+  a network drop, without repeating lines. `croncrow logs --follow` prints it
+  the same way. The agent sends the output from a small buffer of its own and
+  never makes the job wait: when the server is slow it skips some (the page
+  says how much), and the stored output stays complete. Live output is kept
+  in memory only, within the run's output limit. Behind nginx, Croncrow's
+  streams turn buffering off on their own; the reverse proxy page lists what
+  to check for other proxies. Needs agents 0.7.0.
+- **Resource usage per run**: fully tracked runs record their CPU time, peak
+  memory and, on Linux, disk reads and writes. The job's page charts them
+  over 7, 30 or 90 days, each run shows its values, and the runs CSV and the
+  API carry them (`null` when not measured: older agents, Windows, other
+  kinds of jobs). A job can be given a maximum memory and CPU time per run,
+  in its Alerting card: a run that ends above one raises an alert, sent like
+  duration alerts. Needs agents 0.7.0; the documentation has a page on what
+  each number means and its limits.
+- **Teams**: group hosts and jobs into teams, and give each member a role
+  in each team: **viewer** (reads), **editor** (also silences, runs now,
+  acknowledges incidents, changes job settings and push checks) or
+  **admin** (also the team's hosts, agent tokens, status pages and members).
+  Members only ever see their teams: every list, search, report, calendar,
+  alert, notification and status page follows them, and the server refuses
+  the rest, whatever the request. Server admins manage teams on the new
+  **Teams** page and people's teams in Settings → Users; team admins manage
+  their members. Hosts join the team of their enrollment token and can be
+  moved, and a job can be moved to a team of its own. Channels, silences
+  and API tokens can be limited to a team. Teams are part of configuration
+  as code.
+- **Job owners and on-call routing**: give a job, or every job with a tag, an
+  owner: a person or a whole team. Its alerts and incidents reach the owners
+  through their personal notification preferences, and the channels they
+  pick for the jobs they own, even when their filters would leave the job
+  out. When no owner can be reached, the team's admins are told instead.
+  The owner shows on the job, its alerts and incidents.
+- **Import from Healthchecks.io and Cronitor** (Push checks → Import): bring
+  your checks over as push checks, with their period or cron schedule and
+  time zone, grace period and tags. Give a Healthchecks.io API key (a
+  read-only one is enough; it is used once and never stored) or a Cronitor
+  export (the JSON of its monitors API, or `cronitor.yaml`), see what would
+  be created, what is left out and why, and what already exists in the team,
+  then import it all at once. Server admins can import from a self-hosted
+  Healthchecks over HTTPS (on a private network with the new
+  `CRONCROW_IMPORT_ALLOW_PRIVATE`).
+  The command-line client does the same with `croncrow import healthchecks`
+  and `croncrow import cronitor`, with a token of the new `checks:import`
+  scope.
+
+### Upgrading
+
+- **Teams**: the upgrade puts every host, job, check, channel, status page,
+  silence and agent token in a **Default** team. Admins stay admins. Every
+  **viewer** becomes a **member** who is a **viewer of the Default team**:
+  they see what they saw before, nothing more. In the API, `role` is now
+  `admin` or `member` (`viewer` is still accepted when creating an account,
+  and gives a member). API tokens made by admins keep their access.
+- A silence of a host now mutes only the jobs of the host's team: a job
+  moved to another team keeps alerting.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

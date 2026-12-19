@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"math"
 	"net/http"
 	"sort"
@@ -137,7 +136,7 @@ func (s *Server) jobTrends(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	j := s.loadJob(w, r)
+	j := s.loadJob(w, r, store.TeamViewer)
 	if j == nil {
 		return
 	}
@@ -178,14 +177,14 @@ func (s *Server) hostHeatmap(w http.ResponseWriter, r *http.Request) {
 		}
 		loc = l
 	}
-	if _, err := s.Store.HostByID(r.Context(), id); errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
-		return
-	} else if err != nil {
-		s.internalError(w, r, err)
+	if _, ok := s.hostFor(w, r, store.TeamViewer); !ok {
 		return
 	}
-	buckets, err := s.Store.HostRunBuckets(r.Context(), id, time.Now().AddDate(0, 0, -days))
+	sc, ok := s.scopeOf(w, r)
+	if !ok {
+		return
+	}
+	buckets, err := s.Store.HostRunBuckets(r.Context(), id, time.Now().AddDate(0, 0, -days), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return

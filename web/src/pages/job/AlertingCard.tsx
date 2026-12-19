@@ -15,6 +15,9 @@ import { GRACE } from '../../lib/limits'
 const GRACE_MIN = GRACE.min
 const GRACE_MAX = GRACE.max
 const RUNTIME = { min: 1, max: 10080 }
+/** Resource alerts: the largest memory in MB, the CPU time in seconds. */
+const MEMORY = { min: 1, max: 1_048_576 }
+const CPU = { min: 1, max: 2_592_000 }
 /** Per-job slow factors: the server's default, off, or one of these. */
 const FACTORS = ['default', '0', '2', '3', '5', '10'] as const
 
@@ -26,6 +29,10 @@ export function AlertingCard({ job }: { job: JobDetail }) {
   const [graceError, setGraceError] = useState<string | null>(null)
   const [runtime, setRuntime] = useState(job.max_runtime_minutes ? String(job.max_runtime_minutes) : '')
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
+  const [memory, setMemory] = useState(job.max_memory_mb ? String(job.max_memory_mb) : '')
+  const [cpu, setCpu] = useState(job.max_cpu_seconds ? String(job.max_cpu_seconds) : '')
+  const [memoryError, setMemoryError] = useState<string | null>(null)
+  const [cpuError, setCpuError] = useState<string | null>(null)
   const factorValue = job.slow_factor_is_default !== false ? 'default' : String(job.slow_factor ?? 0)
 
   const save = useMutation({
@@ -68,6 +75,29 @@ export function AlertingCard({ job }: { job: JobDetail }) {
     }
     setRuntimeError(null)
     save.mutate({ max_runtime_minutes: value })
+  }
+
+  const memoryDirty = memory !== (job.max_memory_mb ? String(job.max_memory_mb) : '')
+  const cpuDirty = cpu !== (job.max_cpu_seconds ? String(job.max_cpu_seconds) : '')
+
+  /** An empty field clears the limit; anything else must be a whole number in range. */
+  const limit = (text: string, range: { min: number; max: number }): number | null | undefined => {
+    if (!text.trim()) return null
+    const value = Number(text)
+    return Number.isInteger(value) && value >= range.min && value <= range.max ? value : undefined
+  }
+
+  const submitUsage = (event: FormEvent) => {
+    event.preventDefault()
+    const mem = limit(memory, MEMORY)
+    const secs = limit(cpu, CPU)
+    setMemoryError(mem === undefined ? t('settings.range', MEMORY) : null)
+    setCpuError(secs === undefined ? t('settings.range', CPU) : null)
+    if (mem === undefined || secs === undefined) return
+    const body: JobSettingsInput = {}
+    if (memoryDirty) body.max_memory_mb = mem
+    if (cpuDirty) body.max_cpu_seconds = secs
+    save.mutate(body)
   }
 
   return (
@@ -166,6 +196,68 @@ export function AlertingCard({ job }: { job: JobDetail }) {
           </Select>
         </Field>
       </div>
+      <form onSubmit={submitUsage} className="mt-5 space-y-3 border-t border-border pt-4" noValidate aria-labelledby="usage-limits-title">
+        <div>
+          <h3 id="usage-limits-title" className="text-13 font-medium text-fg">
+            {t('usage.limits')}
+          </h3>
+          <p className="mt-0.5 text-13 text-fg-3">{t('usage.limitsHelp')}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field
+            label={
+              <>
+                {t('usage.maxMemory')} <span className="font-normal text-fg-3">({t('usage.mb')})</span>
+              </>
+            }
+            error={memoryError}
+            optional={t('common.optional')}
+          >
+            <Input
+              name="max_memory_mb"
+              type="number"
+              inputMode="numeric"
+              min={MEMORY.min}
+              max={MEMORY.max}
+              value={memory}
+              onChange={(event) => setMemory(event.target.value)}
+              className="tabular w-32"
+              autoComplete="off"
+            />
+          </Field>
+          <Field
+            label={
+              <>
+                {t('usage.maxCpu')} <span className="font-normal text-fg-3">({t('usage.seconds')})</span>
+              </>
+            }
+            error={cpuError}
+            optional={t('common.optional')}
+          >
+            <Input
+              name="max_cpu_seconds"
+              type="number"
+              inputMode="numeric"
+              min={CPU.min}
+              max={CPU.max}
+              value={cpu}
+              onChange={(event) => setCpu(event.target.value)}
+              className="tabular w-32"
+              autoComplete="off"
+            />
+          </Field>
+        </div>
+        {memoryDirty || cpuDirty ? (
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            loading={save.isPending && (save.variables?.max_memory_mb !== undefined || save.variables?.max_cpu_seconds !== undefined)}
+          >
+            {t('common.save')}
+          </Button>
+        ) : null}
+      </form>
       <div className="mt-5 border-t border-border pt-4">
         <Switch
           checked={job.muted}

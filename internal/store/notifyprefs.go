@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,7 +23,7 @@ var Severities = []string{SeverityCritical, SeverityWarning, SeverityInfo}
 // as the weekly digest).
 func SeverityOf(alertType string) string {
 	switch alertType {
-	case AlertFailure, AlertMissed, AlertOffline:
+	case AlertFailure, AlertMissed, AlertOffline, AlertChain:
 		return SeverityCritical
 	case AlertDuration:
 		return SeverityWarning
@@ -57,7 +58,13 @@ type NotifyPrefs struct {
 	// Verified: the address in the account is the one confirmed by a link
 	// sent to it; personal email goes nowhere else.
 	Verified bool `json:"email_verified"`
+	// OwnerChannels: the channels that also get the alerts of the jobs the
+	// account owns (on call), whatever their own filters.
+	OwnerChannels []int64 `json:"owner_channels"`
 }
+
+// MaxOwnerChannels bounds NotifyPrefs.OwnerChannels.
+const MaxOwnerChannels = 10
 
 // SendsEmail reports whether personal email may go to p.Address: turned
 // on and confirmed for that very address.
@@ -67,14 +74,20 @@ func (p NotifyPrefs) SendsEmail() bool {
 
 // DefaultNotifyPrefs are the preferences of an account that saved none.
 func DefaultNotifyPrefs(userID int64) NotifyPrefs {
-	return NotifyPrefs{UserID: userID, Tags: []string{}, Severities: append([]string(nil), Severities...), QuietCritical: true}
+	return NotifyPrefs{UserID: userID, Tags: []string{}, Severities: append([]string(nil), Severities...), QuietCritical: true, OwnerChannels: []int64{}}
 }
 
 func scanPrefs(row interface{ Scan(...any) error }) (NotifyPrefs, error) {
 	var p NotifyPrefs
-	var tags, sev, verified string
-	err := row.Scan(&p.UserID, &p.Email, &verified, &tags, &sev, &p.QuietStart, &p.QuietEnd, &p.QuietTimezone, &p.QuietCritical, &p.Address)
+	var tags, sev, verified, owner string
+	err := row.Scan(&p.UserID, &p.Email, &verified, &tags, &sev, &p.QuietStart, &p.QuietEnd, &p.QuietTimezone, &p.QuietCritical, &p.Address, &owner)
 	p.Tags, p.Severities, p.Set = splitNonEmpty(tags), splitNonEmpty(sev), true
+	p.OwnerChannels = []int64{}
+	for _, v := range splitNonEmpty(owner) {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+			p.OwnerChannels = append(p.OwnerChannels, id)
+		}
+	}
 	p.Verified = verified != "" && verified == strings.ToLower(p.Address)
 	return p, err
 }
@@ -89,7 +102,7 @@ func splitNonEmpty(s string) []string {
 	return out
 }
 
-const prefsCols = `p.user_id, p.email, p.email_verified, p.tags, p.severities, p.quiet_start, p.quiet_end, p.quiet_timezone, p.quiet_critical, u.email`
+const prefsCols = `p.user_id, p.email, p.email_verified, p.tags, p.severities, p.quiet_start, p.quiet_end, p.quiet_timezone, p.quiet_critical, u.email, p.owner_channels`
 
 // NotifyPrefsOf returns an account's preferences, or the defaults.
 func (s *Store) NotifyPrefsOf(ctx context.Context, userID int64) (NotifyPrefs, error) {
@@ -212,24 +225,34 @@ func (s *Store) AllNotifyPrefs(ctx context.Context) ([]NotifyPrefs, error) {
 // sets it.
 func (s *Store) SetNotifyPrefs(ctx context.Context, p NotifyPrefs) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_prefs
-		(user_id, email, tags, severities, quiet_start, quiet_end, quiet_timezone, quiet_critical, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		(user_id, email, tags, severities, quiet_start, quiet_end, quiet_timezone, quiet_critical, updated_at, owner_channels)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id) DO UPDATE SET email = excluded.email, tags = excluded.tags, severities = excluded.severities,
 		quiet_start = excluded.quiet_start, quiet_end = excluded.quiet_end, quiet_timezone = excluded.quiet_timezone,
-		quiet_critical = excluded.quiet_critical, updated_at = excluded.updated_at`,
+		quiet_critical = excluded.quiet_critical, updated_at = excluded.updated_at, owner_channels = excluded.owner_channels`,
 		p.UserID, p.Email, strings.Join(p.Tags, ","), strings.Join(p.Severities, ","), p.QuietStart, p.QuietEnd, p.QuietTimezone,
-		p.QuietCritical, time.Now().Unix())
+		p.QuietCritical, time.Now().Unix(), joinIDs(p.OwnerChannels))
 	return err
 }
 
 // Wants reports whether an alert of type typ about something with tags
 // reaches this account at now.
 func (p NotifyPrefs) Wants(typ string, tags []string, now time.Time) bool {
+	return p.wants(typ, tags, now, false)
+}
+
+// WantsOwned is Wants for an alert about a job the account owns: its tag
+// filter does not apply, its severities and quiet hours do.
+func (p NotifyPrefs) WantsOwned(typ string, now time.Time) bool {
+	return p.wants(typ, nil, now, true)
+}
+
+func (p NotifyPrefs) wants(typ string, tags []string, now time.Time, owned bool) bool {
 	sev := SeverityOf(typ)
 	if sev == "" || !contains(p.Severities, sev) {
 		return false
 	}
-	if len(p.Tags) > 0 {
+	if len(p.Tags) > 0 && !owned {
 		match := false
 		for _, t := range tags {
 			if contains(p.Tags, t) {
@@ -293,4 +316,12 @@ func contains(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+func joinIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
 }

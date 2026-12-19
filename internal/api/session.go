@@ -485,9 +485,44 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	teams, err := s.sessionTeams(r, sess.user)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, sessionDTO{ID: sess.user.ID, Email: sess.user.Email, Role: sess.user.Role, CSRFToken: sess.csrf,
 		HasPassword: sess.user.PasswordHash != "", SSOLinked: link.Linked(),
-		TwoFactorSetupRequired: s.twoFactorSetupNeeded(r.Context(), sess)})
+		TwoFactorSetupRequired: s.twoFactorSetupNeeded(r.Context(), sess), Teams: teams})
+}
+
+// sessionTeams lists the teams an account sees, with its role in each.
+func (s *Server) sessionTeams(r *http.Request, u *store.User) ([]sessionTeam, error) {
+	var roles map[int64]string
+	sc := store.AllTeams()
+	if !u.IsAdmin() {
+		var err error
+		if roles, err = s.Store.UserTeamRoles(r.Context(), u.ID); err != nil {
+			return nil, err
+		}
+		ids := make([]int64, 0, len(roles))
+		for id := range roles {
+			ids = append(ids, id)
+		}
+		sc = store.OnlyTeams(ids...)
+	}
+	teams, err := s.Store.Teams(r.Context(), sc)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]sessionTeam, 0, len(teams))
+	for _, t := range teams {
+		role := store.TeamAdmin
+		if roles != nil {
+			role = roles[t.ID]
+		}
+		out = append(out, sessionTeam{ID: t.ID, Name: t.Name, Role: role})
+	}
+	return out, nil
 }
 
 func (s *Server) putAccount(w http.ResponseWriter, r *http.Request) {

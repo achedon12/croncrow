@@ -16,10 +16,13 @@ const (
 	AlertOffline   = "host_offline"
 	AlertRecovered = "recovered"
 	AlertDuration  = "duration" // a run past its maximum runtime, or unusually slow
+	// AlertChain: a job didn't follow the job it is chained after, or ran
+	// although that job failed. Channels get it with the failures.
+	AlertChain = "chain"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain}
 
 // Alert is an event worth notifying.
 type Alert struct {
@@ -37,6 +40,8 @@ type Alert struct {
 	Silenced bool `json:"silenced"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
+	// TeamID: the team of the alert's job, or of its host (nil: neither).
+	TeamID *int64 `json:"team_id"`
 	// Job fields used to build the job label.
 	JobType    string `json:"-"`
 	JobCommand string `json:"-"`
@@ -80,16 +85,27 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	return nil
 }
 
+// alertFrom joins an alert's job and host (the job's host when the alert
+// has none of its own).
+const alertFrom = ` FROM alerts a LEFT JOIN jobs j ON j.id = a.job_id LEFT JOIN hosts h ON h.id = COALESCE(a.host_id, j.host_id)`
+
 // Alerts lists alerts, newest first, and their total.
 func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, error) {
+	return s.AlertsIn(ctx, AllTeams(), limit, offset)
+}
+
+// AlertsIn lists the alerts of the teams a scope sees, newest first, and
+// their total. Alerts about neither a job nor a host are left out of a
+// limited scope.
+func (s *Store) AlertsIn(ctx context.Context, sc Scope, limit, offset int) ([]Alert, int, error) {
+	cond, args := sc.where(jobTeam)
 	var total int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts`).Scan(&total); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+alertFrom+` WHERE 1 = 1`+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at, a.silenced, a.incident_id,
-		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, '')
-		FROM alerts a LEFT JOIN hosts h ON h.id = a.host_id LEFT JOIN jobs j ON j.id = a.job_id
-		ORDER BY a.id DESC LIMIT ? OFFSET ?`, limit, offset)
+		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, ''), `+jobTeam+
+		alertFrom+` WHERE 1 = 1`+cond+` ORDER BY a.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -97,14 +113,14 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
-		var host, job, run, resolved, inc sql.NullInt64
+		var host, job, run, resolved, inc, team sql.NullInt64
 		var created int64
 		var silenced int
 		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved, &silenced, &inc,
-			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit, &a.JobDesc); err != nil {
+			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit, &a.JobDesc, &team); err != nil {
 			return nil, 0, err
 		}
-		a.HostID, a.JobID, a.RunID, a.IncidentID = int64Ptr(host), int64Ptr(job), int64Ptr(run), int64Ptr(inc)
+		a.HostID, a.JobID, a.RunID, a.IncidentID, a.TeamID = int64Ptr(host), int64Ptr(job), int64Ptr(run), int64Ptr(inc), int64Ptr(team)
 		a.CreatedAt = time.Unix(created, 0).UTC()
 		a.ResolvedAt = timePtr(resolved)
 		a.Silenced = silenced != 0
@@ -152,6 +168,14 @@ type Channel struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	LastSentAt  *time.Time `json:"last_sent_at"`
 	LastError   string     `json:"last_error"`
+	// TeamID limits the channel to one team's alerts (nil: every team).
+	TeamID *int64 `json:"team_id"`
+}
+
+// ForTeam reports whether the channel takes the alerts of a team (nil:
+// alerts about no team, which only go to channels of every team).
+func (c *Channel) ForTeam(team *int64) bool {
+	return c.TeamID == nil || team != nil && *c.TeamID == *team
 }
 
 // Routes reports whether the channel takes an alert whose job or host
@@ -168,7 +192,8 @@ func (c *Channel) Routes(tags []string) bool {
 // Wants reports whether the channel subscribes to an alert type.
 func (c *Channel) Wants(alertType string) bool {
 	for _, e := range c.Events {
-		if e == alertType {
+		// Chain alerts come with the failures.
+		if e == alertType || alertType == AlertChain && e == AlertFailure {
 			return true
 		}
 	}
@@ -180,10 +205,11 @@ func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	var cfg, events, tags, exclude string
 	var enabled int
 	var created int64
-	var sent sql.NullInt64
-	if err := sc.Scan(&c.ID, &c.Name, &c.Type, &cfg, &events, &enabled, &created, &sent, &c.LastError, &tags, &exclude); err != nil {
+	var sent, team sql.NullInt64
+	if err := sc.Scan(&c.ID, &c.Name, &c.Type, &cfg, &events, &enabled, &created, &sent, &c.LastError, &tags, &exclude, &team); err != nil {
 		return nil, err
 	}
+	c.TeamID = int64Ptr(team)
 	c.Tags, c.ExcludeTags = splitTags(tags), splitTags(exclude)
 	c.Config = map[string]string{}
 	_ = json.Unmarshal([]byte(cfg), &c.Config)
@@ -197,7 +223,7 @@ func scanChannel(sc interface{ Scan(...any) error }) (*Channel, error) {
 	return &c, nil
 }
 
-const channelCols = `id, name, type, config, events, enabled, created_at, last_sent_at, last_error, tags, exclude_tags`
+const channelCols = `id, name, type, config, events, enabled, created_at, last_sent_at, last_error, tags, exclude_tags, team_id`
 
 // Channels lists channels.
 func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
@@ -238,16 +264,16 @@ func saveChannel(ctx context.Context, db querier, c *Channel) error {
 	tags, exclude := strings.Join(c.Tags, ","), strings.Join(c.ExcludeTags, ",")
 	if c.ID == 0 {
 		c.CreatedAt = time.Now().UTC()
-		res, err := db.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at, tags, exclude_tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.CreatedAt.Unix(), tags, exclude)
+		res, err := db.ExecContext(ctx, `INSERT INTO channels (name, type, config, events, enabled, created_at, tags, exclude_tags, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.Name, c.Type, string(cfg), events, b2i(c.Enabled), c.CreatedAt.Unix(), tags, exclude, nullInt64(c.TeamID))
 		if err != nil {
 			return err
 		}
 		c.ID, _ = res.LastInsertId()
 		return nil
 	}
-	res, err := db.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ?, tags = ?, exclude_tags = ? WHERE id = ?`,
-		c.Name, c.Type, string(cfg), events, b2i(c.Enabled), tags, exclude, c.ID)
+	res, err := db.ExecContext(ctx, `UPDATE channels SET name = ?, type = ?, config = ?, events = ?, enabled = ?, tags = ?, exclude_tags = ?, team_id = ? WHERE id = ?`,
+		c.Name, c.Type, string(cfg), events, b2i(c.Enabled), tags, exclude, nullInt64(c.TeamID), c.ID)
 	if err != nil {
 		return err
 	}

@@ -74,16 +74,17 @@ func FTSQuery(q string) (string, bool) {
 }
 
 // SearchOutput finds the runs whose output (its first 64 KB) holds every
-// word of q, newest first.
-func (s *Store) SearchOutput(ctx context.Context, q string, limit int) ([]OutputHit, error) {
+// word of q, newest first, among the runs of the teams a scope sees.
+func (s *Store) SearchOutput(ctx context.Context, q string, limit int, sc Scope) ([]OutputHit, error) {
 	query, ok := FTSQuery(q)
 	if !ok {
 		return []OutputHit{}, nil
 	}
+	cond, args := sc.where(jobTeam)
 	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.job_id, r.host_id, h.hostname, r.started_at, r.status,
 		snippet(run_output_fts, 0, char(2), char(3), '…', 24), j.type, j.command, j.unit, j.description
-		FROM run_output_fts f JOIN runs r ON r.id = f.rowid JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = r.host_id
-		WHERE run_output_fts MATCH ? ORDER BY f.rowid DESC LIMIT ?`, query, limit)
+		FROM run_output_fts f JOIN runs r ON r.id = f.rowid JOIN jobs j ON j.id = r.job_id JOIN hosts h ON h.id = j.host_id
+		WHERE run_output_fts MATCH ?`+cond+` ORDER BY f.rowid DESC LIMIT ?`, append(append([]any{query}, args...), limit)...)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 // querier is what *sql.DB and *sql.Tx have in common: the writes that a
@@ -67,6 +68,42 @@ func (t *ConfigTx) SetHostTags(ctx context.Context, hostID int64, tags []string)
 // SetJobTags replaces a job's own tags (already normalized).
 func (t *ConfigTx) SetJobTags(ctx context.Context, jobID int64, tags []string) error {
 	return replaceTags(ctx, t.tx, "job_tags", "job_id", jobID, tags)
+}
+
+// CreateTeam creates a team, returning its id.
+func (t *ConfigTx) CreateTeam(ctx context.Context, name string) (int64, error) {
+	return createTeam(ctx, t.tx, name)
+}
+
+// SetTeamMembers replaces a team's members: account id to role.
+func (t *ConfigTx) SetTeamMembers(ctx context.Context, teamID int64, members map[int64]string) error {
+	if _, err := t.tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ?`, teamID); err != nil {
+		return err
+	}
+	now := time.Now().Unix()
+	for user, role := range members {
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`, teamID, user, role, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetJobOwner sets or clears (zero Owner) a job's owner.
+func (t *ConfigTx) SetJobOwner(ctx context.Context, jobID int64, o Owner) error {
+	return setJobOwner(ctx, t.tx, jobID, o)
+}
+
+// SetTagOwner sets or clears (zero Owner) a tag's owner.
+func (t *ConfigTx) SetTagOwner(ctx context.Context, tag string, o Owner) error {
+	return setTagOwner(ctx, t.tx, tag, o)
+}
+
+// SaveRunbook saves a new version of a runbook (empty: deletes it) when
+// its body changes.
+func (t *ConfigTx) SaveRunbook(ctx context.Context, k RunbookKey, body string, user *int64, email string, at time.Time) error {
+	_, _, err := saveRunbook(ctx, t.tx, k, body, user, email, at)
+	return err
 }
 
 // SetSetting stores a setting.

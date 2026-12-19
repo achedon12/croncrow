@@ -80,6 +80,18 @@ export function formatDuration(ms: number | null | undefined, locale: string): s
   return `${days}\u00a0${dayUnit(locale)} ${hours % 24}\u00a0h`
 }
 
+/** A whole number of minutes without its zero parts: "30 min", "2 h", "2 h 30 min", "1 d 6 h". */
+export function formatMinutes(minutes: number, locale: string): string {
+  const parts: string[] = []
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const rest = minutes % 60
+  if (days) parts.push(`${days}\u00a0${dayUnit(locale)}`)
+  if (hours) parts.push(`${hours}\u00a0h`)
+  if (rest || !parts.length) parts.push(`${rest}\u00a0min`)
+  return parts.join(' ')
+}
+
 const DAY_UNIT: Record<string, string> = { fr: 'j', it: 'g', de: 'T' }
 
 /** The short day unit: "d", "j" in French, "g" in Italian, "T" in German. */

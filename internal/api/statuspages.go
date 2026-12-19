@@ -31,6 +31,8 @@ type statusItemBody struct {
 type statusPageBody struct {
 	Title string           `json:"title"`
 	Items []statusItemBody `json:"items"`
+	// TeamID: the team of a new page (its jobs and tags are that team's).
+	TeamID *int64 `json:"team_id"`
 }
 
 // statusPageDTO is a status page as admins see it.
@@ -43,11 +45,12 @@ type statusPageDTO struct {
 	CreatedAt time.Time          `json:"created_at"`
 	UpdatedAt time.Time          `json:"updated_at"`
 	Items     []store.StatusItem `json:"items"`
+	TeamID    int64              `json:"team_id"`
 }
 
 func (s *Server) statusPageOut(r *http.Request, p *store.StatusPage) statusPageDTO {
 	d := statusPageDTO{ID: p.ID, PublicID: p.PublicID, Path: "/status/" + p.PublicID, Title: p.Title,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Items: p.Items}
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Items: p.Items, TeamID: p.TeamID}
 	if d.Items == nil {
 		d.Items = []store.StatusItem{}
 	}
@@ -57,11 +60,19 @@ func (s *Server) statusPageOut(r *http.Request, p *store.StatusPage) statusPageD
 	return d
 }
 
-// readStatusPage reads and validates a page's body into p.
+// readStatusPage reads and validates a page's body into p. A new page
+// (ID 0) takes the team of the body, where the caller must be an admin.
 func (s *Server) readStatusPage(w http.ResponseWriter, r *http.Request, p *store.StatusPage) bool {
 	var b statusPageBody
 	if !readJSON(w, r, 32<<10, &b) {
 		return false
+	}
+	if p.ID == 0 {
+		team, ok := s.newTeamID(w, r, b.TeamID, store.TeamAdmin)
+		if !ok {
+			return false
+		}
+		p.TeamID = team
 	}
 	if err := s.statusPageFrom(r.Context(), &b, p); err != nil {
 		var se storeError
@@ -98,8 +109,8 @@ func (s *Server) statusPageFrom(ctx context.Context, b *statusPageBody, p *store
 				return fmt.Errorf("item %d: job_id is required", i+1)
 			}
 			j, err := s.Store.JobByID(ctx, *it.JobID)
-			if errors.Is(err, store.ErrNotFound) {
-				return fmt.Errorf("item %d: job_id must name a job", i+1)
+			if errors.Is(err, store.ErrNotFound) || err == nil && j.TeamID != p.TeamID {
+				return fmt.Errorf("item %d: job_id must name a job of the page's team", i+1)
 			}
 			if err != nil {
 				return storeError{err}
@@ -121,7 +132,11 @@ func (s *Server) statusPageFrom(ctx context.Context, b *statusPageBody, p *store
 }
 
 func (s *Server) listStatusPages(w http.ResponseWriter, r *http.Request) {
-	pages, err := s.Store.StatusPages(r.Context())
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	pages, err := s.Store.StatusPagesIn(r.Context(), sc)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -151,18 +166,19 @@ func (s *Server) createStatusPage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, s.statusPageOut(r, p))
 }
 
+// loadStatusPage loads the page of the request's {id}, for an admin of its
+// team.
 func (s *Server) loadStatusPage(w http.ResponseWriter, r *http.Request) *store.StatusPage {
 	id, ok := pathID(w, r)
 	if !ok {
 		return nil
 	}
 	p, err := s.Store.StatusPageByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "status page not found")
+	if err != nil {
+		s.notFoundOr(w, r, err, "status page not found")
 		return nil
 	}
-	if err != nil {
-		s.internalError(w, r, err)
+	if !s.allow(w, r, p.TeamID, store.TeamAdmin, "status page") {
 		return nil
 	}
 	return p
@@ -305,12 +321,13 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 		var ids []int64
 		state := store.JobUnknown
 		if it.JobID != nil {
+			// A job that moved to another team leaves the page.
 			j, err := s.Store.JobByID(ctx, *it.JobID)
-			if err == nil && j.RemovedAt == nil {
+			if err == nil && j.RemovedAt == nil && j.TeamID == p.TeamID {
 				ids, state = []int64{j.ID}, jobState(j)
 			}
 		} else {
-			ids, err = s.Store.JobIDsWithTag(ctx, it.Tag)
+			ids, err = s.Store.JobIDsWithTag(ctx, it.Tag, store.OnlyTeams(p.TeamID))
 			if err != nil {
 				s.Log.Error("status page", "err", err)
 				ids = nil

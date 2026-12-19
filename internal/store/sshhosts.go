@@ -35,6 +35,8 @@ type SSHHost struct {
 	LastDurationMs *int64
 	CreatedAt      time.Time
 	Offline        bool
+	// TeamID is the host's team.
+	TeamID int64
 }
 
 // ErrHostKeyMismatch: the fingerprint confirmed is not the pending one.
@@ -42,7 +44,7 @@ var ErrHostKeyMismatch = errors.New("this is not the host key the host presented
 
 const sshHostCols = `s.host_id, h.hostname, s.address, s.port, s.username, s.private_key, s.public_key, s.key_fingerprint, s.key_type,
 	s.interval_seconds, s.host_key, s.pending_host_key, s.host_key_changed, s.last_poll_at, s.last_success_at, s.last_error, s.last_warning,
-	s.last_duration_ms, s.created_at, h.offline`
+	s.last_duration_ms, s.created_at, h.offline, h.team_id`
 
 func scanSSHHost(sc interface{ Scan(...any) error }) (*SSHHost, error) {
 	var h SSHHost
@@ -50,7 +52,7 @@ func scanSSHHost(sc interface{ Scan(...any) error }) (*SSHHost, error) {
 	var polled, success, dur sql.NullInt64
 	var created int64
 	if err := sc.Scan(&h.ID, &h.Hostname, &h.Address, &h.Port, &h.Username, &h.PrivateKey, &h.PublicKey, &h.KeyFingerprint, &h.KeyType,
-		&h.IntervalSeconds, &h.HostKey, &h.PendingHostKey, &changed, &polled, &success, &h.LastError, &h.LastWarning, &dur, &created, &offline); err != nil {
+		&h.IntervalSeconds, &h.HostKey, &h.PendingHostKey, &changed, &polled, &success, &h.LastError, &h.LastWarning, &dur, &created, &offline, &h.TeamID); err != nil {
 		return nil, err
 	}
 	h.HostKeyChanged, h.Offline = changed != 0, offline != 0
@@ -74,9 +76,13 @@ func (s *Store) CreateSSHHost(ctx context.Context, h *SSHHost) (*SSHHost, error)
 		return nil, err
 	}
 	now := time.Now().UTC()
+	team := h.TeamID
+	if team == 0 {
+		team = DefaultTeamID
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO hosts (hostname, timezone, api_key_hash, created_at, heartbeat_interval, offline,
-		allow_crontab_edits, allow_run_now, remote_addr) VALUES (?, 'UTC', ?, ?, ?, 1, 0, 0, ?)`,
-		h.Address, "ssh:"+hex.EncodeToString(random), unix(now), h.IntervalSeconds, h.Address)
+		allow_crontab_edits, allow_run_now, remote_addr, team_id) VALUES (?, 'UTC', ?, ?, ?, 1, 0, 0, ?, ?)`,
+		h.Address, "ssh:"+hex.EncodeToString(random), unix(now), h.IntervalSeconds, h.Address, team)
 	if err != nil {
 		return nil, err
 	}

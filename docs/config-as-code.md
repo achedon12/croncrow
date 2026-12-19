@@ -13,6 +13,7 @@ The file covers:
 - **tags** of hosts and jobs;
 - **retention** rules;
 - **status pages**;
+- **runbooks** of jobs and tags;
 - the server **settings** of **Settings → Server** (retention, grace, public
   URL, slow-run factor, weekly digest, audit retention, backups).
 
@@ -86,6 +87,26 @@ status_pages:
         label: Database backups
       - tag: web
         label: Website
+teams:
+  - name: Data
+    members:
+      alice@example.com: editor
+      bob@example.com: viewer
+owners:
+  jobs:
+    db-1/backup: alice@example.com
+  tags:
+    nightly: team:Data
+runbooks:
+  jobs:
+    db-1/backup: |
+      # backup failed
+
+      1. Check the free space: `df -h /var/backups`
+      2. Run it again: `sudo -u postgres /usr/local/bin/backup.sh`
+  tags:
+    nightly: |
+      Nightly jobs may be run again during the day.
 ```
 
 Every section is optional. **A section left out of the file is not touched**:
@@ -109,6 +130,7 @@ an id, so a file works on any server:
 | `tags.hosts` | the hostname |
 | `tags.jobs`, `retention` (`job:`) | the job reference, `host/label` |
 | `retention` (`tag:`) | the tag |
+| `runbooks.jobs`, `runbooks.tags` | the job reference, the tag |
 | `silences` | everything the silence says: what it covers, its reason, and its window (weekly days, start, duration and time zone, or its end and a future start). A silence that differs in any of them is a different silence. |
 
 A job reference is `host/label`. When a host has several jobs with the same
@@ -121,6 +143,15 @@ to must exist; otherwise the file is refused.
 Escalation rules refer to channels by name (`channel:`, `target:`), so a file
 can create a channel and the rules that use it at once.
 
+[Teams](./teams.md) are matched by name, their members by email (the accounts
+must exist). An owner is an account's email or `team:Name`. Channels, tag
+and "all" silences, and status pages take an optional `team: Name`: left out,
+a channel or a silence is for every team and a status page is in the Default
+team. A file can create a team and give it channels and owners at once.
+A team that lists `members` gets exactly those members, prune or not; one
+without `members` keeps its own. Teams are never deleted by an import, even
+with prune: their hosts and jobs would have nowhere to go.
+
 ### Merge and prune
 
 By default an import **merges**: it creates what is missing and updates what
@@ -129,6 +160,13 @@ box, `prune=true`), it also deletes, in each section the file contains, what
 the file does not list. Deletions are listed in the diff before anything is
 applied. Deleting a channel also deletes the escalation rules that use it;
 they are listed too.
+
+[Runbooks](./runbooks.md) are Markdown text, best written as YAML block
+strings (`|`). An import saves a new version of a runbook only when its text
+changed; the diff gives its size before and after rather than the text. An
+empty text deletes the runbook, and prune deletes the job and tag runbooks the
+`runbooks:` section does not list (their history stays). Versions saved by an
+import are credited to the account or token owner that applied it.
 
 ## Secrets
 
@@ -172,6 +210,7 @@ go through the same [outbound protections](./security.md).
 |---|---|
 | File size | 1 MB (`413` beyond) |
 | Objects per section | 500, and the server's own limits (channels, rules, status pages…) |
+| Runbooks | 5000 job runbooks and 500 tag runbooks, 64 KB each (the file's 1 MB comes first) |
 | Problems listed for a refused file | 50 |
 
 ## Audit

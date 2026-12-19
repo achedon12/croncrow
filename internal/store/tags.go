@@ -139,16 +139,25 @@ type TagCount struct {
 
 // Tags lists every tag in use, by name.
 func (s *Store) Tags(ctx context.Context) ([]TagCount, error) {
+	return s.TagsIn(ctx, AllTeams())
+}
+
+// TagsIn lists the tags in use in the teams a scope sees, by name, with
+// the jobs and hosts of these teams.
+func (s *Store) TagsIn(ctx context.Context, sc Scope) ([]TagCount, error) {
+	hostCond, hostArgs := sc.where("h.team_id")
+	jobCond, jobArgs := sc.where(jobTeam)
+	args := append(append(append([]any{}, hostArgs...), jobArgs...), jobArgs...)
 	rows, err := s.DB.QueryContext(ctx, `SELECT tag, SUM(jobs), SUM(hosts) FROM (
-			SELECT tag, 0 AS jobs, COUNT(*) AS hosts FROM host_tags t JOIN hosts h ON h.id = t.host_id WHERE h.kind = 'agent' GROUP BY tag
+			SELECT tag, 0 AS jobs, COUNT(*) AS hosts FROM host_tags t JOIN hosts h ON h.id = t.host_id WHERE h.kind = 'agent'`+hostCond+` GROUP BY tag
 			UNION ALL
 			SELECT e.tag, COUNT(DISTINCT e.job_id), 0 FROM (
 				SELECT job_id, tag FROM job_tags
 				UNION SELECT j.id, t.tag FROM jobs j JOIN host_tags t ON t.host_id = j.host_id
-			) e JOIN jobs j ON j.id = e.job_id WHERE j.removed_at IS NULL GROUP BY e.tag
+			) e JOIN jobs j ON j.id = e.job_id JOIN hosts h ON h.id = j.host_id WHERE j.removed_at IS NULL`+jobCond+` GROUP BY e.tag
 			UNION ALL
-			SELECT tag, 0, 0 FROM job_tags GROUP BY tag
-		) GROUP BY tag ORDER BY tag`)
+			SELECT t.tag, 0, 0 FROM job_tags t JOIN jobs j ON j.id = t.job_id JOIN hosts h ON h.id = j.host_id WHERE 1 = 1`+jobCond+` GROUP BY t.tag
+		) GROUP BY tag ORDER BY tag`, args...)
 	if err != nil {
 		return nil, err
 	}

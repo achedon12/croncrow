@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -77,6 +78,8 @@ var auditActions = map[string]string{
 	"DELETE /api/status-pages/{id}":           "status_page.delete",
 	"POST /api/status-pages/{id}/rotate":      "status_page.rotate",
 	"POST /api/config/import":                 "config.import",
+	"POST /api/import/healthchecks":           "import.healthchecks",
+	"POST /api/import/cronitor":               "import.cronitor",
 
 	// SSH hosts.
 	"POST /api/ssh-hosts":                       "ssh_host.create",
@@ -84,6 +87,23 @@ var auditActions = map[string]string{
 	"DELETE /api/ssh-hosts/{id}":                "ssh_host.delete",
 	"POST /api/ssh-hosts/{id}/confirm-host-key": "ssh_host.confirm_host_key",
 	"POST /api/ssh-hosts/{id}/test":             "ssh_host.test",
+	"POST /api/github/repos":                    "github_repo.create",
+	"PATCH /api/github/repos/{id}":              "github_repo.update",
+	"DELETE /api/github/repos/{id}":             "github_repo.delete",
+	"POST /api/github/repos/{id}/test":          "github_repo.test",
+
+	// Teams and owners.
+	"POST /api/teams":                       "team.create",
+	"PATCH /api/teams/{id}":                 "team.rename",
+	"DELETE /api/teams/{id}":                "team.delete",
+	"PUT /api/teams/{id}/members":           "team.member_set",
+	"DELETE /api/teams/{id}/members/{user}": "team.member_remove",
+	"PUT /api/tag-owners/{tag}":             "tag_owner.set",
+	"POST /api/chains":                      "chain.create",
+	"PATCH /api/chains/{id}":                "chain.update",
+	"DELETE /api/chains/{id}":               "chain.delete",
+	"PUT /api/jobs/{id}/runbook":            "runbook.update",
+	"PUT /api/tag-runbooks/{tag}":           "runbook.update",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit
@@ -95,6 +115,9 @@ type auditNote struct {
 	details    []string
 	// skip: the request changed nothing after all (a dry run).
 	skip bool
+	// action, when set, replaces the route's action (a save that turned
+	// out to be a deletion).
+	action string
 }
 
 type auditKey struct{}
@@ -108,6 +131,13 @@ func noteFrom(r *http.Request) *auditNote {
 func auditTarget(r *http.Request, typ string, id int64, name string) {
 	if n := noteFrom(r); n != nil {
 		n.targetType, n.targetID, n.target = typ, id, name
+	}
+}
+
+// auditAction records the request as another action than its route's.
+func auditAction(r *http.Request, action string) {
+	if n := noteFrom(r); n != nil {
+		n.action = action
 	}
 }
 
@@ -171,7 +201,7 @@ func (s *Server) audited(pattern string, h http.HandlerFunc) http.HandlerFunc {
 				note.targetType, note.targetID = strings.SplitN(action, ".", 2)[0], id
 			}
 		}
-		s.recordAudit(r, action, note)
+		s.recordAudit(r, cmp.Or(note.action, action), note)
 	}
 }
 

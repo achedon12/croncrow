@@ -196,6 +196,7 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
 		m.CheckDurations(ctx)
+		m.CheckChains(ctx)
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
@@ -293,12 +294,32 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 		}
 	}
 	m.describe(ctx, &msg, a)
+	if a.JobID != nil {
+		m.withRunbook(ctx, &msg, *a.JobID)
+	}
 	// The tags of the job (its own and its host's), or of the host.
 	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
 	if err != nil {
 		m.log().Error("tags", "err", err)
 	}
-	m.dispatch(ctx, msg, a.HostID, tags)
+	m.dispatchTo(ctx, msg, a.HostID, tags, m.audienceOf(ctx, a))
+}
+
+// withRunbook adds the link to a job's runbook to a message, when the job
+// has one and the server has a public URL.
+func (m *Monitor) withRunbook(ctx context.Context, msg *notify.Message, jobID int64) {
+	if msg.ServerURL == "" {
+		return
+	}
+	has, err := m.Store.JobsWithRunbook(ctx, []int64{jobID})
+	if err != nil {
+		m.log().Error("runbooks", "err", err)
+		return
+	}
+	if has[jobID] {
+		msg.RunbookURL = fmt.Sprintf("%s/jobs/%d#runbook", msg.ServerURL, jobID)
+		msg.Text += "\nRunbook: " + msg.RunbookURL
+	}
 }
 
 // describe adds the job and the run an alert is about to its message,
@@ -324,18 +345,37 @@ func (m *Monitor) Dispatch(ctx context.Context, msg notify.Message) {
 }
 
 func (m *Monitor) dispatch(ctx context.Context, msg notify.Message, hostID *int64, tags []string) {
+	m.dispatchTo(ctx, msg, hostID, tags, audience{})
+}
+
+// dispatchTo sends a message to the channels and accounts of its
+// audience: the channels of every team and of the alert's team whose
+// filters take it, the channels its owners want it on, and the personal
+// routes of the accounts that may see it.
+func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *int64, tags []string, aud audience) {
 	channels, err := m.Store.Channels(ctx)
 	if err != nil {
 		m.log().Error("channels", "err", err)
 		return
 	}
 	deliveries := make([]delivery, 0, len(channels))
-	personal := m.personal(ctx, &msg, tags)
+	personal, ownerChannels := m.personalFor(ctx, &msg, tags, aud)
 	for i := range channels {
 		c := channels[i]
-		// The weekly digest is about the whole fleet: a channel that asked
-		// for it gets it, whatever its tags.
-		if !c.Enabled || !c.Wants(msg.Type) || (msg.Digest == nil && !c.Routes(tags)) {
+		if !c.Enabled || !c.Wants(msg.Type) {
+			continue
+		}
+		switch {
+		case msg.Digest != nil:
+			// The weekly digest is about a whole team, or the whole fleet:
+			// a channel that asked for it gets its team's, whatever its
+			// tags.
+			if !sameTeam(c.TeamID, aud.team) {
+				continue
+			}
+		case ownerChannels[c.ID] && c.ForTeam(aud.team):
+			// An owner wants the alerts of the jobs they own there.
+		case !c.ForTeam(aud.team) || !c.Routes(tags):
 			continue
 		}
 		deliveries = append(deliveries, delivery{channel: c, msg: m.withAckLink(ctx, msg, &c), hostID: hostID})
@@ -477,8 +517,8 @@ func (m *Monitor) FlushThrottled(ctx context.Context) {
 
 func jobLink(j *store.Job) string { return fmt.Sprintf("/jobs/%d", j.ID) }
 
-// where says where a job runs, for alert titles: " on <host>", or that it
-// is a push check.
+// where says where a job runs, for alert titles: " on <host>" (" on
+// GitHub" for a workflow), or that it is a push check.
 func where(j *store.Job) string {
 	if j.IsPush() {
 		return " (push check)"
@@ -497,6 +537,9 @@ func jobContext(j *store.Job) string {
 			parts = append(parts, "Schedule: "+j.Schedule+" ("+j.Zone().String()+")")
 		}
 		return strings.Join(parts, "\n")
+	}
+	if j.IsGitHub() {
+		return "GitHub Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (UTC)"
 	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
@@ -519,8 +562,10 @@ type RunObserver interface {
 // OnRun reacts to a run update coming from an agent.
 func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate) {
 	run := up.Run
+	m.checkChainRun(ctx, job, run)
 	if up.Finished {
 		m.checkFinishedDuration(ctx, job, run)
+		m.checkUsage(ctx, job, run)
 		if m.Telemetry != nil {
 			m.Telemetry.ObserveRun(job, run)
 		}
@@ -621,6 +666,10 @@ const maxMissedPerSweep = 3
 // job would otherwise look missed forever. The window never goes past the
 // host's last heartbeat, so runs still sitting in an offline agent's spool
 // are not reported as missed.
+//
+// GitHub workflows are checked in UTC from the start, since GitHub lists
+// every scheduled run, up to their repository's last successful poll;
+// disabled workflows are skipped.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -636,9 +685,29 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	github, err := m.Store.GitHubSeen(ctx)
+	if err != nil {
+		return
+	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
+		if j.IsGitHub() {
+			// The runs are read from GitHub: the check never goes past
+			// the repository's last successful poll.
+			seen, ok := github[j.ID]
+			if !ok {
+				continue
+			}
+			grace := m.Grace(ctx, j)
+			if j.Suspended {
+				until := minTime(now, seen).Add(-grace)
+				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
+				continue
+			}
+			m.checkCron(ctx, j, now, seen, grace)
+			continue
+		}
 		if j.IsPush() {
 			// Pings come straight to the server: nothing can sit in a spool.
 			grace := m.Grace(ctx, j)
@@ -731,7 +800,8 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	if j.LastRunAt == nil && !j.FullTracking {
+	// GitHub lists every scheduled run: no need to see one first.
+	if j.LastRunAt == nil && !j.FullTracking && !j.IsGitHub() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return
 	}
@@ -905,6 +975,31 @@ func (m *Monitor) checkFinishedDuration(ctx context.Context, j *store.Job, run *
 		fmt.Sprintf("%s was unusually slow%s", j.Label(), where(j)),
 		fmt.Sprintf("%s started at %s and took %s, %.1f times its usual %s (the median of its last %d runs).\n%s",
 			j.Label(), run.StartedAt.Format(time.RFC3339), roundDuration(took), float64(took)/float64(median), roundDuration(median), n, jobContext(j)), true)
+}
+
+// checkUsage alerts on a run that ended over its job's memory or CPU time
+// limit. It is a duration alert as far as channels, preferences and the
+// throttle go: a run that took more than its job allows.
+func (m *Monitor) checkUsage(ctx context.Context, j *store.Job, run *store.Run) {
+	var what, why []string
+	if j.MaxMemoryMB != nil && run.MaxRSSBytes != nil && *run.MaxRSSBytes > int64(*j.MaxMemoryMB)<<20 {
+		what = append(what, "memory")
+		why = append(why, fmt.Sprintf("its largest process used %.1f MB of memory, more than its maximum of %d MB",
+			float64(*run.MaxRSSBytes)/(1<<20), *j.MaxMemoryMB))
+	}
+	if j.MaxCPUSeconds != nil && run.CPUUserMs != nil && run.CPUSystemMs != nil {
+		cpu, limit := time.Duration(*run.CPUUserMs+*run.CPUSystemMs)*time.Millisecond, time.Duration(*j.MaxCPUSeconds)*time.Second
+		if cpu > limit {
+			what = append(what, "CPU time")
+			why = append(why, fmt.Sprintf("it used %s of CPU time, more than its maximum of %s", roundDuration(cpu), limit))
+		}
+	}
+	if len(what) == 0 {
+		return
+	}
+	m.raiseDuration(ctx, j, run.ID,
+		fmt.Sprintf("%s used too much %s%s", j.Label(), strings.Join(what, " and "), where(j)),
+		fmt.Sprintf("%s started at %s: %s.\n%s", j.Label(), run.StartedAt.Format(time.RFC3339), strings.Join(why, "; "), jobContext(j)), true)
 }
 
 // raiseDuration records a duration alert. Within the throttle window of

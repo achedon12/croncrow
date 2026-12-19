@@ -74,6 +74,30 @@ npm run docs:dev    # http://localhost:5173/croncrow/
 npm run docs:build
 ```
 
+### The OpenAPI document
+
+`internal/api/openapi.json` describes every route of the route table
+(`routes()` in `internal/api/server.go`) in OpenAPI 3.1. It is written by
+hand, served at `/api/openapi.json`, and the docs build the
+[API reference](https://achedon12.github.io/croncrow/api-reference) page
+from it. A new route gets an operation there, in the same change:
+
+- the path with its `{parameters}` (a `{name...}` pattern is `{name}`), and
+  the method in lower case;
+- its keys in this order: `tags` (one of the document's tags), `summary`,
+  `description` (ending with the `Access:` line the others have),
+  `operationId` (the handler's name), `x-croncrow-access` (`public`,
+  `agent`, `read`, `user`, `team` or `admin`, as in the route table),
+  `x-croncrow-scopes` (`["read"]` for an `accessRead` route, the scope of
+  `tokenScopes` for a scoped one, left out otherwise), `parameters`,
+  `requestBody`, `responses`, `security`;
+- new objects under `components/schemas`, with the JSON names of the Go
+  struct.
+
+`go test ./internal/api/` fails, listing the routes missing from the document
+or no longer in the route table, when they differ, and checks the access
+levels, scopes, references, path parameters and layout (two-space indents).
+
 ## Making a change
 
 1. Fork, then create a branch from `develop` (the default branch; `main` is

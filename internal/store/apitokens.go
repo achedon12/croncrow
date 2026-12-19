@@ -19,10 +19,13 @@ const (
 	ScopeIncidentsAck = "incidents:ack"
 	// ScopeConfigWrite: export and import the configuration.
 	ScopeConfigWrite = "config:write"
+	// ScopeChecksImport: import push checks from Healthchecks.io and
+	// Cronitor.
+	ScopeChecksImport = "checks:import"
 )
 
 // Scopes lists every scope, in the order they are shown.
-var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite}
+var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite, ScopeChecksImport}
 
 // APIToken is an API token; the token itself is never stored.
 type APIToken struct {
@@ -40,6 +43,8 @@ type APIToken struct {
 	// OwnerAdmin whether it is an admin now.
 	Owner      string
 	OwnerAdmin bool
+	// TeamID limits the token to one team (nil: what its owner sees).
+	TeamID *int64
 }
 
 // Has reports whether the token has a scope.
@@ -65,10 +70,11 @@ func splitScopes(v string) []string {
 
 // CreateAPIToken stores a token's hash, its scopes (read is added) and
 // the account that created it.
-func (s *Store) CreateAPIToken(ctx context.Context, name, prefix, hash string, scopes []string, userID int64) (*APIToken, error) {
-	t := &APIToken{Name: name, Prefix: prefix, CreatedAt: time.Now().UTC().Truncate(time.Second), Scopes: splitScopes(strings.Join(scopes, ",")), UserID: &userID}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO api_tokens (name, prefix, token_hash, created_at, scopes, user_id) VALUES (?, ?, ?, ?, ?, ?)`,
-		name, prefix, hash, t.CreatedAt.Unix(), strings.Join(t.Scopes, ","), userID)
+// A token limited to a team (teamID not nil) only ever sees that team.
+func (s *Store) CreateAPIToken(ctx context.Context, name, prefix, hash string, scopes []string, userID int64, teamID *int64) (*APIToken, error) {
+	t := &APIToken{Name: name, Prefix: prefix, CreatedAt: time.Now().UTC().Truncate(time.Second), Scopes: splitScopes(strings.Join(scopes, ",")), UserID: &userID, TeamID: teamID}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO api_tokens (name, prefix, token_hash, created_at, scopes, user_id, team_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		name, prefix, hash, t.CreatedAt.Unix(), strings.Join(t.Scopes, ","), userID, nullInt64(teamID))
 	if err != nil {
 		return nil, err
 	}
@@ -76,16 +82,17 @@ func (s *Store) CreateAPIToken(ctx context.Context, name, prefix, hash string, s
 	return t, nil
 }
 
-const apiTokenCols = `t.id, t.name, t.prefix, t.created_at, t.last_used_at, t.scopes, t.user_id, COALESCE(u.email, ''), COALESCE(u.role, '')`
+const apiTokenCols = `t.id, t.name, t.prefix, t.created_at, t.last_used_at, t.scopes, t.user_id, COALESCE(u.email, ''), COALESCE(u.role, ''), t.team_id`
 
 func scanAPIToken(sc interface{ Scan(...any) error }) (*APIToken, error) {
 	var t APIToken
 	var created int64
-	var used, user sql.NullInt64
+	var used, user, team sql.NullInt64
 	var scopes, role string
-	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &used, &scopes, &user, &t.Owner, &role); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &t.Prefix, &created, &used, &scopes, &user, &t.Owner, &role, &team); err != nil {
 		return nil, err
 	}
+	t.TeamID = int64Ptr(team)
 	t.OwnerAdmin = role == RoleAdmin
 	t.CreatedAt, t.LastUsedAt, t.UserID = time.Unix(created, 0).UTC(), timePtr(used), int64Ptr(user)
 	t.Scopes = splitScopes(scopes)

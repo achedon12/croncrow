@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
+import { ExternalLink, FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
 import { api } from '../../lib/api'
 import { Button, ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
@@ -19,6 +19,7 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
+import { GitHubMark } from '../../components/ui/GitHubMark'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -134,6 +135,34 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
   )
 }
 
+/** A finished fully tracked run's CPU time, largest memory and storage I/O. */
+function RunUsage({ run }: { run: RunWithOutput }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const na = <span className="text-fg-3">{t('usage.na')}</span>
+  const cpu = run.cpu_user_ms != null || run.cpu_system_ms != null ? (run.cpu_user_ms ?? 0) + (run.cpu_system_ms ?? 0) : null
+  const items: [string, React.ReactNode, string?][] = [
+    [
+      t('usage.cpu'),
+      cpu === null ? na : f.duration(cpu),
+      cpu === null ? undefined : t('usage.cpuSplit', { user: f.duration(run.cpu_user_ms ?? 0), system: f.duration(run.cpu_system_ms ?? 0) }),
+    ],
+    [t('usage.memory'), run.max_rss_bytes == null ? na : f.bytes(run.max_rss_bytes)],
+    [t('usage.ioRead'), run.io_read_bytes == null ? na : f.bytes(run.io_read_bytes)],
+    [t('usage.ioWrite'), run.io_write_bytes == null ? na : f.bytes(run.io_write_bytes)],
+  ]
+  return (
+    <dl data-testid="run-usage" aria-label={t('usage.title')} className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2/50 px-3.5 py-3 text-sm sm:grid-cols-4">
+      {items.map(([label, value, title]) => (
+        <div key={label} className="min-w-0" title={title}>
+          <dt className="text-xs text-fg-3">{label}</dt>
+          <dd className="tabular mt-0.5 truncate text-fg">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 function Output({ runId, job }: { runId: number; job: JobDetail }) {
   const { t } = useI18n()
   const f = useFormat()
@@ -156,6 +185,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   let message: string | null = null
   if (data.status === 'missed') message = t('log.noOutputMissed')
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
+  else if (data.source === 'github') message = t('github.noOutput')
   else if (!data.output) message = t('log.empty')
 
   return (
@@ -166,6 +196,20 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
         <span className="tabular text-13 text-fg-3">{f.dateTime(data.status === 'missed' ? (data.scheduled_at ?? data.started_at) : data.started_at)}</span>
       </div>
       <RunMeta run={data} timezone={job.timezone} />
+      {data.external_url ? (
+        <a
+          href={data.external_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
+        >
+          <GitHubMark className="size-4" aria-hidden="true" />
+          {t('github.openRun')}
+          <ExternalLink className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">{t('github.opensNewTab')}</span>
+        </a>
+      ) : null}
+      {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}
       {reason ? (
         <Callout tone="danger" icon={Regex}>
           <span className="font-mono text-13">{reason}</span>

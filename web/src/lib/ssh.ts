@@ -27,6 +27,7 @@ export interface SshHost {
   last_warning: string
   last_duration_ms: number | null
   created_at: string
+  team_id?: number
 }
 
 export interface SshHostInput {
@@ -36,6 +37,8 @@ export interface SshHostInput {
   private_key?: string
   generate_key?: boolean
   interval_seconds?: number
+  /** The team of a new host. */
+  team_id?: number
 }
 
 export interface SshTestResult {

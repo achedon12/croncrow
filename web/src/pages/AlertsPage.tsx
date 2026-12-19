@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router'
-import { BellOff, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
+import { BellOff, BookOpen, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
+import { GitHubMark } from '../components/ui/GitHubMark'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -59,6 +60,11 @@ function AlertRow({ alert }: { alert: Alert }) {
               <RadioTower className="size-3.5" aria-hidden="true" />
               {t('checks.hostName')}
             </Link>
+          ) : alert.github ? (
+            <Link to="/github" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <GitHubMark className="size-3.5" aria-hidden="true" />
+              GitHub
+            </Link>
           ) : (
             <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">
               <Server className="size-3.5" aria-hidden="true" />
@@ -79,6 +85,12 @@ function AlertRow({ alert }: { alert: Alert }) {
             <Link to={`/incidents/${alert.incident_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
               <Siren className="size-3.5 shrink-0" aria-hidden="true" />
               {t('alerts.incident', { id: alert.incident_id })}
+            </Link>
+          ) : null}
+          {alert.has_runbook && alert.job_id !== null ? (
+            <Link to={`/jobs/${alert.job_id}#runbook`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <BookOpen className="size-3.5 shrink-0" aria-hidden="true" />
+              {t('runbooks.link')}
             </Link>
           ) : null}
         </div>

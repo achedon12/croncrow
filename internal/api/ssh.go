@@ -40,6 +40,7 @@ type sshHostDTO struct {
 	LastWarning     string     `json:"last_warning"`
 	LastDurationMs  *int64     `json:"last_duration_ms"`
 	CreatedAt       time.Time  `json:"created_at"`
+	TeamID          int64      `json:"team_id"`
 }
 
 // sshStatus sums up where a host stands: new (never reached),
@@ -67,7 +68,7 @@ func toSSHHost(h *store.SSHHost) sshHostDTO {
 		PublicKey: h.PublicKey, KeyFingerprint: h.KeyFingerprint, KeyType: h.KeyType, IntervalSeconds: h.IntervalSeconds,
 		HostKey: h.HostKey, PendingHostKey: h.PendingHostKey, Status: sshStatus(h),
 		LastPollAt: h.LastPollAt, LastSuccessAt: h.LastSuccessAt, LastError: h.LastError, LastWarning: h.LastWarning,
-		LastDurationMs: h.LastDurationMs, CreatedAt: h.CreatedAt,
+		LastDurationMs: h.LastDurationMs, CreatedAt: h.CreatedAt, TeamID: h.TeamID,
 	}
 }
 
@@ -108,6 +109,11 @@ func (s *Server) listSSHHosts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.sshOn(w); !ok {
 		return
 	}
+	c, err := s.callerOf(r)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	hosts, err := s.Store.SSHHosts(r.Context())
 	if err != nil {
 		s.internalError(w, r, err)
@@ -115,24 +121,26 @@ func (s *Server) listSSHHosts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]sshHostDTO, 0, len(hosts))
 	for i := range hosts {
-		out = append(out, toSSHHost(&hosts[i]))
+		if c.sees(hosts[i].TeamID) {
+			out = append(out, toSSHHost(&hosts[i]))
+		}
 	}
 	writeJSON(w, http.StatusOK, paged[sshHostDTO]{Items: out, Total: len(out)})
 }
 
-// sshHost loads the host of the path, answering 404 itself.
-func (s *Server) sshHost(w http.ResponseWriter, r *http.Request) (*store.SSHHost, bool) {
+// sshHost loads the host of the path, if the caller's role in its team is
+// at least need, answering 404 or 403 itself.
+func (s *Server) sshHost(w http.ResponseWriter, r *http.Request, need string) (*store.SSHHost, bool) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return nil, false
 	}
 	h, err := s.Store.SSHHostByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "SSH host not found")
+	if err != nil {
+		s.notFoundOr(w, r, err, "SSH host not found")
 		return nil, false
 	}
-	if err != nil {
-		s.internalError(w, r, err)
+	if !s.allow(w, r, h.TeamID, need, "SSH host") {
 		return nil, false
 	}
 	return h, true
@@ -142,7 +150,7 @@ func (s *Server) getSSHHost(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.sshOn(w); !ok {
 		return
 	}
-	if h, ok := s.sshHost(w, r); ok {
+	if h, ok := s.sshHost(w, r, store.TeamViewer); ok {
 		writeJSON(w, http.StatusOK, toSSHHost(h))
 	}
 }
@@ -154,6 +162,8 @@ type sshHostBody struct {
 	PrivateKey      *string `json:"private_key"`
 	GenerateKey     bool    `json:"generate_key"`
 	IntervalSeconds *int    `json:"interval_seconds"`
+	// TeamID: the team of a new host.
+	TeamID *int64 `json:"team_id"`
 }
 
 var (
@@ -248,7 +258,11 @@ func (s *Server) createSSHHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("too many SSH hosts (at most %d)", sshpoll.MaxHosts))
 		return
 	}
-	h := &store.SSHHost{Port: 22, IntervalSeconds: 300}
+	team, ok := s.newTeamID(w, r, b.TeamID, store.TeamAdmin)
+	if !ok {
+		return
+	}
+	h := &store.SSHHost{Port: 22, IntervalSeconds: 300, TeamID: team}
 	if b.Address == nil || b.Username == nil {
 		writeError(w, http.StatusBadRequest, "address and username are required")
 		return
@@ -273,7 +287,7 @@ func (s *Server) patchSSHHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h, ok := s.sshHost(w, r)
+	h, ok := s.sshHost(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}
@@ -303,8 +317,8 @@ func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.sshOn(w); !ok {
 		return
 	}
-	h, ok := s.sshHost(w, r)
-	if !ok {
+	h, ok := s.sshHost(w, r, store.TeamAdmin)
+	if !ok || !s.mayDeleteHost(w, r, h.ID) {
 		return
 	}
 	if err := s.Store.DeleteHost(r.Context(), h.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -321,7 +335,7 @@ func (s *Server) confirmSSHHostKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h, ok := s.sshHost(w, r)
+	h, ok := s.sshHost(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}
@@ -358,7 +372,7 @@ func (s *Server) testSSHHost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h, ok := s.sshHost(w, r)
+	h, ok := s.sshHost(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}

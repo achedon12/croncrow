@@ -90,12 +90,23 @@ copy-paste examples are in [Single sign-on](./sso.md).
 
 | Variable | Default | |
 |---|---|---|
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md). SSH hosts are off without it. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md) and the access tokens of [GitHub repositories](./github-actions.md). Both are off without it. |
 
 Generate it with `openssl rand -base64 32`, and keep a copy with your other
 secrets, outside the data folder. Changing it makes the private keys already
 stored unreadable: each SSH host then stops with an error until its key is
 entered again (pasted, or generated anew and added to `authorized_keys`).
+
+## GitHub Actions
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API that [GitHub repositories](./github-actions.md) are polled through: for GitHub Enterprise Server, its API, such as `https://github.example.com/api/v3`. `https` only. |
+| `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | `true` lets it be on a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`). Loopback, link-local and cloud metadata addresses are always refused. |
+
+The access tokens are encrypted with `CRONCROW_SECRET_KEY` (above). Changing
+the key makes them unreadable: each repository then shows an error until its
+token is entered again.
 
 ## Limits
 

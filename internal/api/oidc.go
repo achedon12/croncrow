@@ -618,7 +618,7 @@ func (c OIDCConfig) role(groups []string) string {
 	if inAny(groups, c.AdminGroups) {
 		return store.RoleAdmin
 	}
-	return store.RoleViewer
+	return store.RoleMember
 }
 
 func inAny(groups, wanted []string) bool {

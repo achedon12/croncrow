@@ -387,6 +387,7 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
+		"runbook_url": m.RunbookURL,
 	}
 	if m.IncidentID != 0 {
 		d["incident_id"] = m.IncidentID
@@ -623,6 +624,7 @@ func SampleMessage(kind string) Message {
 		m.Text = "backup failed with exit code 1 at " + started.Format(time.RFC3339) + ".\nHost: db-1\nSchedule: 30 3 * * *"
 		m.IncidentID, m.IncidentURL = 7, "https://croncrow.example.com/incidents/7"
 		m.AckURL = "https://croncrow.example.com/ack/sample-link-0123456789abcdefghijk"
+		m.RunbookURL = "https://croncrow.example.com/jobs/12#runbook"
 	case store.AlertMissed:
 		run(store.StatusMissed)
 		m.Title = "backup missed a run on db-1"
@@ -639,6 +641,11 @@ func SampleMessage(kind string) Message {
 		m.ExitCode = &zero
 		m.Title = "backup was unusually slow on db-1"
 		m.Text = "backup started at " + started.Format(time.RFC3339) + " and took 1m35s, 3.2 times its usual 30s."
+	case store.AlertChain:
+		m.Job, m.JobID = "upload", 13
+		m.URL = "https://croncrow.example.com/jobs/13"
+		m.Title = "upload didn't run after backup on db-1"
+		m.Text = "backup on db-1 succeeded at " + started.Format(time.RFC3339) + ", and upload on db-1 didn't start within 1h after it."
 	case store.AlertOffline:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"

@@ -5,7 +5,8 @@ import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useAllJobs, useSettings, useStatusPages, useTags } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
-import { useIsAdmin } from '../../lib/session'
+import { atLeast, teamRoleIn, useCanAny, useSession } from '../../lib/session'
+import { TeamPicker } from '../../components/teams/TeamPicker'
 import { isValidTag, normalizeTag } from '../../lib/filters'
 import { useI18n } from '../../i18n/useI18n'
 import type { Job, StatusItem, StatusPage, StatusPageInput } from '../../lib/types'
@@ -44,6 +45,9 @@ function PageForm({ page, onClose }: { page: StatusPage | null; onClose: () => v
   const jobs = useAllJobs()
   const tags = useTags()
   const [title, setTitle] = useState(page?.title ?? '')
+  const [team, setTeam] = useState<number | undefined>(page?.team_id)
+  // A page shows the jobs of its team only.
+  const teamJobs = (jobs.data ?? []).filter((job) => team === undefined || job.team_id === undefined || job.team_id === team)
   // Each row keeps a key of its own, so removing one doesn't shift the others' fields.
   const [rows, setRows] = useState(() => ({ next: page?.items.length ?? 0, items: (page?.items ?? []).map((item, key): DraftItem => ({ ...item, key })) }))
   const items = rows.items
@@ -76,6 +80,7 @@ function PageForm({ page, onClose }: { page: StatusPage | null; onClose: () => v
     setErrors(found)
     if (Object.keys(found).length) return
     save.mutate({
+      ...(page || team === undefined ? {} : { team_id: team }),
       title: title.trim(),
       items: items.map(({ kind, job_id, tag, label }) =>
         kind === 'job' ? { kind, job_id, tag: '', label: label.trim() } : { kind, job_id: null, tag: normalizeTag(tag), label: label.trim() },
@@ -103,6 +108,7 @@ function PageForm({ page, onClose }: { page: StatusPage | null; onClose: () => v
         <Field label={t('statusPages.pageTitle')} help={t('statusPages.pageTitleHelp')} error={errors.title}>
           <Input name="title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={LABEL_MAX} autoComplete="off" />
         </Field>
+        {page ? null : <TeamPicker value={team} onChange={setTeam} need="admin" help={t('statusPages.teamHelp')} />}
         <Callout icon={Globe}>{t('statusPages.labelNote')}</Callout>
         <fieldset className="space-y-3">
           <legend className="mb-2 text-13 font-medium text-fg">{t('statusPages.items')}</legend>
@@ -119,7 +125,7 @@ function PageForm({ page, onClose }: { page: StatusPage | null; onClose: () => v
                   <Field label={t('reports.job')} error={errors[`source-${item.key}`]}>
                     <Select value={item.job_id ? String(item.job_id) : ''} onChange={(event) => update(item.key, { job_id: Number(event.target.value) || null })}>
                       <option value="">{t('escalation.pick')}</option>
-                      {(jobs.data ?? []).map((job) => (
+                      {teamJobs.map((job) => (
                         <option key={job.id} value={job.id}>
                           {jobName(job, job.id)}
                         </option>
@@ -246,7 +252,9 @@ function PageCard({ page, jobs, isAdmin, onEdit, onRotate, onDelete }: {
 export function StatusPagesPage() {
   const { t } = useI18n()
   useDocumentTitle(t('statusPages.title'))
-  const isAdmin = useIsAdmin()
+  const session = useSession().data
+  const isAdmin = useCanAny('admin')
+  const adminOf = (page: StatusPage) => atLeast(teamRoleIn(session, page.team_id ?? 1), 'admin')
   const pages = useStatusPages()
   const jobs = useAllJobs()
   const settings = useSettings()
@@ -304,7 +312,7 @@ export function StatusPagesPage() {
               key={page.id}
               page={page}
               jobs={jobs.data ?? []}
-              isAdmin={isAdmin}
+              isAdmin={adminOf(page)}
               onEdit={() => setEditing({ page, key: Date.now() })}
               onRotate={() => {
                 rotate.reset()

@@ -144,6 +144,50 @@ No port is published: Traefik reaches the container over the shared network.
 Traefik sets the `X-Forwarded-*` headers and, unless its entry point lists the
 client in `forwardedHeaders.trustedIPs`, drops the ones a client sends.
 
+## Live output
+
+The [live output](./live-output.md) of a running job is a long-lived response
+(Server-Sent Events, `GET /api/runs/{id}/live`) that sends each line as it
+comes. A proxy that buffers responses, or cuts them after a minute, holds the
+lines back or ends the stream. The browser then reconnects and carries on from
+where it was, but the view lags.
+
+- **Caddy** sends each event at once: nothing to change.
+- **nginx** buffers responses by default. Croncrow's streams carry
+  `X-Accel-Buffering: no`, which turns it off for them, but if you set
+  `proxy_ignore_headers X-Accel-Buffering` or want it explicit, add a location
+  for the streams before `location /`:
+
+  ```nginx
+      location ~ ^/api/runs/[0-9]+/live$ {
+          proxy_pass http://127.0.0.1:8080;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $remote_addr;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_set_header X-Forwarded-Host $host;
+          proxy_http_version 1.1;
+          proxy_set_header Connection "";
+          proxy_buffering off;
+          proxy_cache off;
+          # A comment comes every 15 seconds; the server closes a stream after 10 minutes.
+          proxy_read_timeout 1h;
+      }
+  ```
+
+  nginx's default `proxy_read_timeout` of 60 seconds is enough as it is, since
+  the server writes at least every 15 seconds.
+- **Traefik** streams `text/event-stream` responses as they come: nothing to
+  change, unless a middleware buffers responses (the `buffering` middleware):
+  leave it off for `/api/runs/{id}/live`.
+- **Apache** (`mod_proxy_http`): add `flushpackets=on` to the `ProxyPass` of
+  the server, or a `ProxyPass` of its own for `/api/runs/`.
+- Compression must not buffer the stream either: if your proxy compresses
+  responses (`gzip on`, Caddy's `encode`), leave `text/event-stream` out of its
+  types, as nginx and Caddy do by default.
+
+Agents send the live output as small requests (at most 32 KB of output each,
+about one per second per running job): no setting needed on their side.
+
 ## Checking it
 
 ```bash

@@ -45,15 +45,20 @@ func (c *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// teeWriter writes to the real stream first; capture never fails, and an
-// error on the real stream is reported as for an unwrapped command.
+// teeWriter writes to the real stream as it is; capture and the live
+// output never fail nor block, and an error on the real stream is
+// reported as for an unwrapped command.
 type teeWriter struct {
-	dst io.Writer
-	cap *capture
+	dst  io.Writer
+	cap  *capture
+	live *liveOutput
 }
 
 func (t teeWriter) Write(p []byte) (int, error) {
 	_, _ = t.cap.Write(p)
+	if t.live != nil {
+		_, _ = t.live.Write(p)
+	}
 	return t.dst.Write(p)
 }
 
@@ -101,10 +106,16 @@ func (w *Wrapper) Run(args []string) int {
 		max = protocol.MaxOutputBytes
 	}
 	out := &capture{max: max}
+	// The live view needs the server: none when results go to the inbox
+	// only.
+	var live *liveOutput
+	if w.Client != nil {
+		live = newLiveOutput()
+	}
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Stdin = w.Stdin
-	cmd.Stdout = teeWriter{w.Stdout, out}
-	cmd.Stderr = teeWriter{w.Stderr, out}
+	cmd.Stdout = teeWriter{w.Stdout, out, live}
+	cmd.Stderr = teeWriter{w.Stderr, out, live}
 
 	start := time.Now().UTC()
 	ev := protocol.RunEvent{RunID: newRunID(), JobKey: w.JobKey, Source: protocol.SourceWrapper, StartedAt: start, Manual: w.Manual}
@@ -126,16 +137,30 @@ func (w *Wrapper) Run(args []string) int {
 		return code
 	}
 
-	// Tell the server the job is running, without delaying it.
+	// Tell the server the job is running, without delaying it, then
+	// stream its output until it ends: the server only takes the output
+	// of a run it knows.
 	// The goroutine gets its own copy: ev is filled in below while it may still run.
 	startSent := make(chan struct{})
+	liveCtx, stopLive := context.WithCancel(context.Background())
+	liveDone := make(chan struct{})
 	go func(started protocol.RunEvent) {
-		defer close(startSent)
-		if w.Client != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_, _ = w.Client.Events(ctx, protocol.EventsRequest{Runs: []protocol.RunEvent{started}})
+		defer close(liveDone)
+		if w.Client == nil {
+			close(startSent)
+			return
 		}
+		ctx, cancel := context.WithTimeout(liveCtx, 3*time.Second)
+		_, err := w.Client.Events(ctx, protocol.EventsRequest{Runs: []protocol.RunEvent{started}})
+		cancel()
+		close(startSent)
+		if err != nil {
+			live.stop()
+			return
+		}
+		live.run(liveCtx, liveFlushEvery, func(ctx context.Context, c protocol.OutputChunk) error {
+			return w.Client.Output(ctx, started.RunID, c)
+		})
 	}(ev)
 
 	// Forward termination signals to the command.
@@ -159,10 +184,14 @@ func (w *Wrapper) Run(args []string) int {
 	code := exitCode(err)
 	end := time.Now().UTC()
 	ev.EndedAt, ev.ExitCode = &end, &code
+	ev.Usage = processUsage(cmd.ProcessState)
 	out.mu.Lock()
 	ev.Output, ev.OutputTruncated = string(out.buf), out.truncated
 	out.mu.Unlock()
+	// The final event ends the live view: no chunk is sent after it.
 	<-startSent
+	stopLive()
+	<-liveDone
 	w.report(ev, 10*time.Second)
 	return code
 }

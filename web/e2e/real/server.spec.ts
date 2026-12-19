@@ -192,7 +192,7 @@ test('a viewer reads the jobs and the server refuses their changes', async ({ br
   await dialog.getByLabel('Confirm the password').fill('viewer password 1')
   await dialog.getByRole('button', { name: 'Add a user' }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('listitem').filter({ hasText: 'viewer@example.com' })).toContainText('Viewer')
+  await expect(page.getByRole('listitem').filter({ hasText: 'viewer@example.com' })).toContainText('Default: Viewer')
 
   const context = await browser.newContext({ baseURL })
   const viewer = await context.newPage()
@@ -206,7 +206,8 @@ test('a viewer reads the jobs and the server refuses their changes', async ({ br
 
   // Even with a valid session and CSRF token, the server refuses a change.
   const session = (await (await viewer.request.get('/api/session')).json()) as { role: string; csrf_token: string }
-  expect(session.role).toBe('viewer')
+  // A member who views the Default team, where the agents' hosts are.
+  expect(session.role).toBe('member')
   const denied = await viewer.request.post('/api/enrollment-tokens', {
     data: { name: 'nope' },
     headers: { 'X-CSRF-Token': session.csrf_token, Origin: baseURL! },

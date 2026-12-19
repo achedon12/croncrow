@@ -4,12 +4,13 @@ import {
   CircleCheck,
   CircleDashed,
   CircleHelp,
-  Eye,
   Clock3,
   Container,
+  Eye,
   FolderCog,
   Gauge,
   Hourglass,
+  Link2,
   LoaderCircle,
   RadioTower,
   Rocket,
@@ -19,6 +20,7 @@ import {
   Timer,
   type LucideIcon,
 } from 'lucide-react'
+import { GitHubMark } from './GitHubMark'
 import type { AlertKind, IncidentStatus, JobStatus, JobType, RunStatus } from '../../lib/types'
 
 export type Tone = 'success' | 'danger' | 'warning' | 'info' | 'neutral' | 'accent'
@@ -78,6 +80,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   schtask: CalendarClock,
   launchd: Rocket,
   push: RadioTower,
+  github: GitHubMark,
 }
 
 export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
@@ -86,6 +89,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   host_offline: { tone: 'danger', icon: ServerOff },
   recovered: { tone: 'success', icon: CircleCheck },
   duration: { tone: 'warning', icon: Gauge },
+  chain: { tone: 'danger', icon: Link2 },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ScrollText, ShieldAlert } from 'lucide-react'
 import { AUDIT_PER_PAGE, useAudit } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
@@ -37,7 +37,16 @@ const ACTIONS = [
   'backup.',
   'config.',
   'ssh_host.',
+  'runbook.',
 ] as const
+
+/** Where an entry's target can be seen: the runbooks link to their page, with their history. */
+function targetLink(entry: AuditEntry): string | null {
+  if (!entry.action.startsWith('runbook.')) return null
+  if (entry.target_type === 'job' && entry.target_id) return `/jobs/${entry.target_id}#runbook`
+  if (entry.target_type === 'tag') return '/teams#tag-runbooks'
+  return null
+}
 
 function parseParams(params: URLSearchParams) {
   const page = Number(params.get('page'))
@@ -68,6 +77,7 @@ function ActorText({ actor, token }: { actor: string; token?: string }) {
 
 function EntryRow({ entry }: { entry: AuditEntry }) {
   const f = useFormat()
+  const link = targetLink(entry)
   return (
     <tr className="align-top">
       <td className="tabular px-4 py-2.5 whitespace-nowrap text-fg-2 sm:pl-5">
@@ -82,7 +92,13 @@ function EntryRow({ entry }: { entry: AuditEntry }) {
         <code className="rounded-md border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-fg">{entry.action}</code>
       </td>
       <td className="max-w-64 px-4 py-2.5 wrap-break-word text-fg" translate="no">
-        {entry.target || <span className="text-fg-3">—</span>}
+        {entry.target && link ? (
+          <Link to={link} className="font-medium text-accent-text hover:underline">
+            {entry.target}
+          </Link>
+        ) : (
+          entry.target || <span className="text-fg-3">—</span>
+        )}
       </td>
       <td className="max-w-80 px-4 py-2.5 wrap-break-word text-fg-2">{entry.details || <span className="text-fg-3">—</span>}</td>
       <td className="tabular px-4 py-2.5 font-mono text-xs whitespace-nowrap text-fg-3 sm:pr-5">{entry.ip || '—'}</td>

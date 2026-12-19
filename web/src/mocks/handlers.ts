@@ -13,6 +13,13 @@ import { twoFactorEnabled } from './v05'
 import { v05CliHandlers } from './v05cli'
 import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
+import { githubHandlers } from './github'
+import { cronHelperHandlers } from './cronHelper'
+import { usageLimitError, v07LiveHandlers } from './v07live'
+import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
+import { chainHandlers } from './v07chains'
+import { runbookHandlers, withRunbookFlags } from './v07runbooks'
+import { importerHandlers } from './importers'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -106,7 +113,13 @@ export function createHandlers(db: MockDb) {
   const userView = (u: MockState['users'][number]): User => {
     const { passwordHash, ...rest } = u
     const self = u.id === db.state.users[0]?.id
-    return { ...rest, has_password: passwordHash !== '', self, two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor) }
+    return {
+      ...rest,
+      has_password: passwordHash !== '',
+      self,
+      two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor),
+      ...(u.role === 'admin' ? {} : { teams: userTeams(db.state, u.id) }),
+    }
   }
 
   const id = (params: Record<string, string | readonly string[] | undefined>) => Number(params.id)
@@ -166,6 +179,7 @@ export function createHandlers(db: MockDb) {
   return [
     // Before the hosts' own routes: SSH hosts join the host list and pages.
     ...sshHostHandlers(db, authed, adminOnly),
+    ...githubHandlers(db, authed, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -209,7 +223,8 @@ export function createHandlers(db: MockDb) {
         ? HttpResponse.json({
             id: db.state.users[0]?.id ?? 1,
             email: db.state.email,
-            role: db.state.role,
+            role: db.state.role === 'admin' ? 'admin' : 'member',
+            teams: sessionTeams(db),
             csrf_token: db.state.csrf,
             has_password: true,
             sso_linked: db.state.ssoLinked,
@@ -255,15 +270,19 @@ export function createHandlers(db: MockDb) {
     http.post(
       '/api/users',
       adminOnly(async ({ request }) => {
-        const body = (await request.json()) as { email?: string; role?: Role; password?: string }
+        const body = (await request.json()) as { email?: string; role?: Role; password?: string; teams?: unknown }
         const email = body.email?.trim() ?? ''
         if (!/^[^\s@]+@[^\s@]+$/.test(email)) return error(400, 'a valid email is required')
-        if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+        if (body.role !== 'admin' && body.role !== 'member') return error(400, 'role must be admin or member')
         // With single sign-on, an account may have no password.
         const password = body.password ?? ''
         if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
         if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
         const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, passwordHash: mockPasswordHash(password), sso_link_allowed: password === '' }
+        if (body.role === 'member' && body.teams !== undefined) {
+          const invalid = setUserTeams(db.state, user.id, body.teams, db.now())
+          if (invalid) return error(400, invalid)
+        }
         db.state.users.push(user)
         db.save()
         return HttpResponse.json(userView(user), { status: 201 })
@@ -275,7 +294,7 @@ export function createHandlers(db: MockDb) {
         const user = db.state.users.find((u) => u.id === id(params))
         if (!user) return error(404, 'not found')
         if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
-        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean }
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; teams?: unknown }
         if (body.sso_link !== undefined) {
           if (!db.state.auth.sso) return error(400, 'single sign-on is not configured')
           if (!body.sso_link && user.passwordHash === '' && body.password === undefined) {
@@ -285,9 +304,15 @@ export function createHandlers(db: MockDb) {
           user.sso_link_allowed = body.sso_link
         }
         if (body.role !== undefined) {
-          if (body.role !== 'admin' && body.role !== 'viewer') return error(400, 'role must be admin or viewer')
+          if (body.role !== 'admin' && body.role !== 'member') return error(400, 'role must be admin or member')
           if (user.owner && body.role !== 'admin') return error(409, 'the account created at setup stays an admin')
           user.role = body.role
+          if (body.role === 'admin') db.state.memberships = db.state.memberships.filter((m) => m.user_id !== user.id)
+        }
+        if (body.teams !== undefined) {
+          if (user.role === 'admin') return error(400, 'a server admin is in every team already')
+          const invalid = setUserTeams(db.state, user.id, body.teams, db.now())
+          if (invalid) return error(400, invalid)
         }
         if (body.password !== undefined) {
           if (body.password.length < 10) return error(400, 'the password must be at least 10 characters long')
@@ -403,6 +428,8 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
+        const usageError = usageLimitError(body)
+        if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
         if (invalid) return error(400, invalid)
         db.patchJob(jobId, body)
@@ -724,7 +751,7 @@ export function createHandlers(db: MockDb) {
 
     http.get(
       '/api/alerts',
-      authed(({ request }) => HttpResponse.json(paginate(db.alertList(), new URL(request.url)))),
+      authed(({ request }) => HttpResponse.json(paginate(withRunbookFlags(db, db.alertList()), new URL(request.url)))),
     ),
 
     ...notifyHandlers(db, authed),
@@ -744,6 +771,7 @@ export function createHandlers(db: MockDb) {
           events: (body.events ?? []) as ChannelEvent[],
           enabled: body.enabled ?? true,
           ...routing,
+          team_id: body.team_id ?? null,
           created_at: db.now().toISOString(),
           last_sent_at: null,
           last_error: null,
@@ -852,6 +880,12 @@ export function createHandlers(db: MockDb) {
     ...v04Handlers(db, authed, adminOnly),
     ...v05Handlers(db, authed, adminOnly),
     ...agentUpdateHandlers(db, authed, adminOnly),
+    ...cronHelperHandlers(db, authed),
+    ...v07LiveHandlers(db, authed),
+    ...teamHandlers(db, authed, adminOnly),
+    ...chainHandlers(db, authed),
+    ...runbookHandlers(db, authed, adminOnly),
+    ...importerHandlers(db, authed),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',

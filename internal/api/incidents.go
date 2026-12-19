@@ -25,6 +25,7 @@ type incidentDTO struct {
 	JobLabel       string     `json:"job_label"`
 	JobType        string     `json:"job_type"`
 	Push           bool       `json:"push"`
+	GitHub         bool       `json:"github,omitempty"`
 	Kind           string     `json:"kind"`
 	Status         string     `json:"status"`
 	Title          string     `json:"title"`
@@ -38,6 +39,11 @@ type incidentDTO struct {
 	ResolvedBy     *actorDTO  `json:"resolved_by"`
 	Tags           []string   `json:"tags"`
 	Events         []eventDTO `json:"events,omitempty"`
+	TeamID         int64      `json:"team_id"`
+	// Owner: who answers for the incident's job (incident detail).
+	Owner *store.Owner `json:"owner,omitempty"`
+	// HasRunbook: the incident's job has a runbook (its own or a tag's).
+	HasRunbook bool `json:"has_runbook"`
 }
 
 // actorDTO is who did something: an account (by its email), or the
@@ -72,9 +78,9 @@ func toActor(name string) *actorDTO {
 func toIncident(i *store.Incident) incidentDTO {
 	d := incidentDTO{
 		ID: i.ID, JobID: i.JobID, HostID: i.HostID, Hostname: i.Hostname, JobLabel: i.JobLabel(), JobType: i.JobType,
-		Push: i.JobType == store.JobPush, Kind: i.Kind, Status: i.Status, Title: i.Title, Failures: i.Failures, Missed: i.Missed,
+		Push: i.JobType == store.JobPush, GitHub: i.JobType == store.JobGitHub, Kind: i.Kind, Status: i.Status, Title: i.Title, Failures: i.Failures, Missed: i.Missed,
 		OpenedAt: i.OpenedAt, LastEventAt: i.LastEventAt, AcknowledgedAt: i.AcknowledgedAt, AcknowledgedBy: toActor(i.AcknowledgedName),
-		ResolvedAt: i.ResolvedAt, ResolvedBy: toActor(i.ResolvedName), Tags: i.EffectiveTags(),
+		ResolvedAt: i.ResolvedAt, ResolvedBy: toActor(i.ResolvedName), Tags: i.EffectiveTags(), TeamID: i.TeamID,
 	}
 	if d.Tags == nil {
 		d.Tags = []string{}
@@ -116,30 +122,36 @@ func (s *Server) listIncidents(w http.ResponseWriter, r *http.Request) {
 			*p.dest = id
 		}
 	}
+	if f.Scope, ok = s.teamParam(w, r); !ok {
+		return
+	}
 	list, total, err := s.Store.Incidents(r.Context(), f)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
 	items := make([]incidentDTO, 0, len(list))
+	ids := make([]int64, 0, len(list))
 	for i := range list {
 		items = append(items, toIncident(&list[i]))
+		ids = append(ids, list[i].JobID)
+	}
+	has, err := s.Store.JobsWithRunbook(r.Context(), ids)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for i := range items {
+		items[i].HasRunbook = has[items[i].JobID]
 	}
 	writeJSON(w, http.StatusOK, paged[incidentDTO]{Items: items, Total: total})
 }
 
-func (s *Server) loadIncident(w http.ResponseWriter, r *http.Request) *store.Incident {
-	id, ok := pathID(w, r)
+// loadIncident loads the incident of the request's {id}, if the caller's
+// role in its job's team is at least need.
+func (s *Server) loadIncident(w http.ResponseWriter, r *http.Request, need string) *store.Incident {
+	inc, ok := s.incidentFor(w, r, need)
 	if !ok {
-		return nil
-	}
-	inc, err := s.Store.IncidentByID(r.Context(), id)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "incident not found")
-		return nil
-	}
-	if err != nil {
-		s.internalError(w, r, err)
 		return nil
 	}
 	return inc
@@ -157,6 +169,17 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 		return
 	}
 	d := toIncident(inc)
+	has, err := s.Store.JobsWithRunbook(r.Context(), []int64{inc.JobID})
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	d.HasRunbook = has[inc.JobID]
+	if j, err := s.Store.JobByID(r.Context(), inc.JobID); err == nil {
+		if o, err := s.Store.OwnerOf(r.Context(), j); err == nil && !o.IsZero() && s.ownerVisible(r, o) {
+			d.Owner = &o
+		}
+	}
 	d.Events = make([]eventDTO, 0, len(events))
 	for _, e := range events {
 		d.Events = append(d.Events, eventDTO{ID: e.ID, At: e.At, Kind: e.Kind, RunID: e.RunID, Actor: toActor(e.Actor), Text: e.Text})
@@ -165,13 +188,13 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 }
 
 func (s *Server) getIncident(w http.ResponseWriter, r *http.Request) {
-	if inc := s.loadIncident(w, r); inc != nil {
+	if inc := s.loadIncident(w, r, store.TeamViewer); inc != nil {
 		s.writeIncident(w, r, inc.ID)
 	}
 }
 
 func (s *Server) ackIncident(w http.ResponseWriter, r *http.Request) {
-	inc := s.loadIncident(w, r)
+	inc := s.loadIncident(w, r, store.TeamEditor)
 	if inc == nil {
 		return
 	}
@@ -190,7 +213,7 @@ func (s *Server) ackIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
-	inc := s.loadIncident(w, r)
+	inc := s.loadIncident(w, r, store.TeamEditor)
 	if inc == nil {
 		return
 	}
@@ -219,7 +242,7 @@ func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request) {
-	inc := s.loadIncident(w, r)
+	inc := s.loadIncident(w, r, store.TeamEditor)
 	if inc == nil {
 		return
 	}

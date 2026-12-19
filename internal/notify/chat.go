@@ -91,7 +91,7 @@ func ChatBody(typ string, cfg map[string]string, m Message) ([]byte, error) {
 		var body []map[string]any
 		if !custom {
 			color := map[string]string{store.AlertFailure: "Attention", store.AlertOffline: "Attention", store.AlertMissed: "Warning",
-				store.AlertDuration: "Warning", store.AlertRecovered: "Good"}[m.Type]
+				store.AlertDuration: "Warning", store.AlertChain: "Attention", store.AlertRecovered: "Good"}[m.Type]
 			title := map[string]any{"type": "TextBlock", "text": emoji(m.Type) + " " + m.Title, "weight": "Bolder", "size": "Medium", "wrap": true}
 			if color != "" {
 				title["color"] = color
@@ -101,7 +101,7 @@ func ChatBody(typ string, cfg map[string]string, m Message) ([]byte, error) {
 		// A TextBlock needs a blank line to break a line.
 		body = append(body, map[string]any{"type": "TextBlock", "text": strings.ReplaceAll(text, "\n", "\n\n"), "wrap": true})
 		actions := []map[string]any{}
-		for _, a := range []struct{ title, url string }{{"Open in Croncrow", m.URL}, {"Incident", m.IncidentURL}, {"Acknowledge", m.AckURL}} {
+		for _, a := range []struct{ title, url string }{{"Open in Croncrow", m.URL}, {"Incident", m.IncidentURL}, {"Acknowledge", m.AckURL}, {"Runbook", m.RunbookURL}} {
 			if a.url != "" {
 				actions = append(actions, map[string]any{"type": "Action.OpenUrl", "title": a.title, "url": a.url})
 			}

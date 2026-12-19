@@ -45,6 +45,7 @@ type calendarHostDTO struct {
 	Timezone   string           `json:"timezone"`
 	Offline    bool             `json:"offline"`
 	Push       bool             `json:"push"`
+	GitHub     bool             `json:"github,omitempty"`
 	Jobs       []calendarJobDTO `json:"jobs"`
 	Collisions []collisionDTO   `json:"collisions"`
 }
@@ -97,15 +98,30 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	hosts, err := s.Store.Hosts(ctx)
+	sc, ok := s.teamParam(w, r)
+	if !ok {
+		return
+	}
+	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag, Scope: sc})
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	jobs, err := s.Store.Jobs(ctx, store.JobFilter{Tag: tag})
+	// The hosts of the caller's teams, and those of the jobs they see.
+	all, err := s.Store.Hosts(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
+	}
+	withJobs := map[int64]bool{}
+	for i := range jobs {
+		withJobs[jobs[i].HostID] = true
+	}
+	hosts := all[:0]
+	for _, h := range all {
+		if sc.Allows(h.TeamID) || withJobs[h.ID] {
+			hosts = append(hosts, h)
+		}
 	}
 	from := time.Now().UTC().Truncate(time.Minute)
 	to := from.Add(time.Duration(hours) * time.Hour)
@@ -124,12 +140,17 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		j := &jobs[i]
 		hi, ok := byHost[j.HostID]
 		if !ok {
-			if !j.IsPush() {
+			// The virtual hosts of push checks and GitHub workflows.
+			if !j.IsPush() && !j.IsGitHub() {
 				continue
 			}
 			hi = len(out.Hosts)
 			byHost[j.HostID] = hi
-			out.Hosts = append(out.Hosts, calendarHostDTO{ID: j.HostID, Push: true, Timezone: "UTC", Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}})
+			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), Timezone: "UTC", Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}}
+			if j.IsGitHub() {
+				h.Hostname = "GitHub"
+			}
+			out.Hosts = append(out.Hosts, h)
 		}
 		runs, nextOnly := upcoming(j, from, to, frequentCount+1)
 		if len(runs) == 0 {
@@ -153,18 +174,27 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	for i := range out.Hosts {
 		h := &out.Hosts[i]
 		sort.SliceStable(h.Jobs, func(a, b int) bool { return h.Jobs[a].Label < h.Jobs[b].Label })
-		if !h.Push {
+		if !h.Push && !h.GitHub {
 			h.Collisions = collisions(h.Jobs)
 		}
 	}
-	// Hosts without upcoming runs are left out, push checks last.
+	// Hosts without upcoming runs are left out, GitHub then push checks last.
 	kept := out.Hosts[:0]
 	for _, h := range out.Hosts {
 		if len(h.Jobs) > 0 {
 			kept = append(kept, h)
 		}
 	}
-	sort.SliceStable(kept, func(a, b int) bool { return !kept[a].Push && kept[b].Push })
+	rank := func(h calendarHostDTO) int {
+		switch {
+		case h.Push:
+			return 2
+		case h.GitHub:
+			return 1
+		}
+		return 0
+	}
+	sort.SliceStable(kept, func(a, b int) bool { return rank(kept[a]) < rank(kept[b]) })
 	out.Hosts = kept
 	writeJSON(w, http.StatusOK, out)
 }

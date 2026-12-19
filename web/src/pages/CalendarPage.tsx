@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { CalendarRange, RadioTower, Server, ServerOff, TriangleAlert } from 'lucide-react'
+import { GitHubMark } from '../components/ui/GitHubMark'
 import { useCalendar } from '../lib/queries'
 import { parseTag } from '../lib/filters'
 import { TagFilter } from '../components/tags/TagFilter'
@@ -121,7 +122,7 @@ function HostCalendar({ calendar, host, hours }: { calendar: Calendar; host: Cal
   const f = useFormat()
   const label = new Map(host.jobs.map((j) => [j.id, j.label]))
   const minutes = new Set(host.collisions.map((c) => Math.floor(new Date(c.at).getTime() / 60_000)))
-  const Icon = host.push ? RadioTower : host.offline ? ServerOff : Server
+  const Icon = host.push ? RadioTower : host.github ? GitHubMark : host.offline ? ServerOff : Server
   return (
     <Panel
       id={`host-${host.id}`}
@@ -129,7 +130,7 @@ function HostCalendar({ calendar, host, hours }: { calendar: Calendar; host: Cal
         host.push ? (
           t('checks.title')
         ) : (
-          <Link to={`/hosts/${host.id}`} className="hover:underline" translate="no">
+          <Link to={host.github ? '/github' : `/hosts/${host.id}`} className="hover:underline" translate="no">
             {host.hostname}
           </Link>
         )

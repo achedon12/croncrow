@@ -11,7 +11,8 @@ Croncrow alerts you when something needs a look:
 | **Failed run** | A run ended with a non-zero exit status. Known for systemd timers and for cron jobs with [full tracking](./agent.md#full-tracking). |
 | **Missed run** | A run was due, and no start arrived within the job's grace period (5 minutes by default). |
 | **Host offline** | An agent stopped sending its heartbeat. |
-| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)). |
+| **Duration** | A run is still going past the job's maximum runtime, or took much longer than usual (see [Durations](#durations)), or (0.7.0) used more memory or CPU time than the job allows (see [resource usage](./resource-usage.md#alerts)). |
+| **Chain** | (0.7.0) A job didn't run after the job it must follow, or ran although that job failed (see [job chains](./chains.md)). Sent to the channels that receive failures. |
 | **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
@@ -165,7 +166,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 
 | Field | Value |
 |---|---|
-| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `digest`, or `test` for the test button |
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `chain`, `digest`, or `test` for the test button |
 | `.title` | One line, like `backup failed on db-1` |
 | `.message` | The text of the alert, several lines |
 | `.host` | The host's name (empty for a push check or the digest) |
@@ -185,6 +186,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.incident_id` | The [incident](./incidents) a failure or a missed run belongs to, or null |
 | `.incident_url` | The incident's page (empty when no public URL is set) |
 | `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
+| `.runbook_url` | The job's [runbook](./runbooks.md), `<public url>/jobs/<id>#runbook` (empty when the job and its tags have none, or no public URL is set) |
 | `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,
@@ -361,6 +363,13 @@ shows a banner, and the pages of a silenced job or host say so. Create one
 under **Alerts → Silences**, or from a job's or host's page; delete it to end
 it early. A one-off silence is removed a day after it ends; a server holds at
 most 200 silences.
+
+With [teams](./teams.md), a silence belongs to the team of its job or host,
+and its editors create and delete it. A host's silence covers the host and
+the jobs of the host's team only: a job of that host moved to another team
+keeps alerting, since the host's editors cannot mute another team's jobs.
+A silence on a tag or on everything is limited to one team, or, for server
+administrators only, covers every team.
 
 ## Status badges
 

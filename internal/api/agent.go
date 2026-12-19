@@ -259,6 +259,7 @@ func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs
 	retention := s.Monitor.Settings(ctx).RetentionDays
 	for _, ev := range runs {
 		ev.Output = cleanOutput(ev.Output)
+		ev.Usage = cleanUsage(ev.Source, ev.Usage)
 		if ev.RunID == "" || len(ev.RunID) > 128 || ev.JobKey == "" || !runTimesOK(ev, now, retention) {
 			resp.Ignored++
 			continue
@@ -302,6 +303,9 @@ func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs
 			s.warnLimit(id, inboxUser, "daily output budget used up: output dropped (see CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY)")
 		}
 		resp.Accepted++
+		if up.Run.Status != store.StatusRunning {
+			s.live.finish(up.Run.ID)
+		}
 		if changesOnly && !up.Created && !up.Finished {
 			continue
 		}
@@ -311,6 +315,30 @@ func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs
 		}
 	}
 	return resp, nil
+}
+
+// maxUsage bounds each resource number (about 35 years of CPU time in
+// milliseconds, or a petabyte).
+const maxUsage = 1 << 50
+
+// cleanUsage keeps the resource usage of fully tracked runs, the numbers
+// that are plausible.
+func cleanUsage(source string, u *protocol.ResourceUsage) *protocol.ResourceUsage {
+	if u == nil || source != protocol.SourceWrapper {
+		return nil
+	}
+	ok := func(v *int64) *int64 {
+		if v == nil || *v < 0 || *v > maxUsage {
+			return nil
+		}
+		return v
+	}
+	out := &protocol.ResourceUsage{CPUUserMs: ok(u.CPUUserMs), CPUSystemMs: ok(u.CPUSystemMs), MaxRSSBytes: ok(u.MaxRSSBytes),
+		IOReadBytes: ok(u.IOReadBytes), IOWriteBytes: ok(u.IOWriteBytes)}
+	if *out == (protocol.ResourceUsage{}) {
+		return nil
+	}
+	return out
 }
 
 // warnLimit logs a limit reached by a host (or one of its inbox users),

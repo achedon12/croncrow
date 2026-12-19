@@ -41,7 +41,7 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/')
     const main = page.getByRole('main')
-    await expect(main.getByRole('region', { name: /4 jobs failing/ })).toContainText('42 jobs on 9 hosts')
+    await expect(main.getByRole('region', { name: /4 jobs failing/ })).toContainText('44 jobs on 9 hosts')
     await expect(main.getByRole('region', { name: 'Last 24 hours' })).toContainText(/\d+ runs/)
     await expect(main.getByRole('region', { name: 'Recent failures' })).toContainText('sitemap-generate.sh')
     await expect(main.getByRole('region', { name: 'Missed runs', exact: true })).toContainText('vacuumdb')
@@ -52,7 +52,7 @@ test.describe('against the mock API', () => {
     await useReadyMock(page)
     await page.goto('/jobs')
     const main = page.getByRole('main')
-    await expect(main.getByText('42 jobs')).toBeVisible()
+    await expect(main.getByText('44 jobs')).toBeVisible()
 
     await main.getByRole('button', { name: /^Failing/ }).click()
     await expect(page).toHaveURL(/status=failing/)
@@ -237,7 +237,7 @@ test.describe('against the mock API', () => {
     await expect(page.getByRole('region', { name: 'db-1' }).getByRole('link', { name: 'vacuumdb' })).toBeVisible()
   })
 
-  test('add a viewer in Settings, Users', async ({ page }) => {
+  test('add a member, viewer of the Default team, in Settings, Users', async ({ page }) => {
     await useReadyMock(page)
     await page.goto('/settings?tab=users')
     await page.getByRole('button', { name: 'Add a user' }).click()
@@ -247,7 +247,7 @@ test.describe('against the mock API', () => {
     await dialog.getByLabel('Confirm the password').fill('a long password')
     await dialog.getByRole('button', { name: 'Add a user' }).click()
     await expect(dialog).toBeHidden()
-    await expect(page.getByRole('listitem').filter({ hasText: 'reader@example.com' })).toContainText('Viewer')
+    await expect(page.getByRole('listitem').filter({ hasText: 'reader@example.com' })).toContainText('Default: Viewer')
   })
 
   test('a viewer reads everything and changes nothing', async ({ page }) => {

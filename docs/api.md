@@ -1,4 +1,9 @@
-# API reference
+# Configuration and API reference
+
+The full list of routes, built from the OpenAPI document, is on
+[API reference](./api-reference.md); the document itself is served at
+`/api/openapi.json` by every server, for client generators and API tools.
+This page explains the rules behind the routes.
 
 All endpoints are under `/api`, exchange JSON, and return errors as
 `{"error": "message"}` with a 4xx/5xx status. Times are RFC 3339 in UTC.
@@ -36,9 +41,10 @@ routes, and only while the account that created the token is an admin
 
 | Scope | Opens |
 |---|---|
-| `runs:output` | `GET /api/runs/{id}` (a run with its output) |
+| `runs:output` | `GET /api/runs/{id}` (a run with its output) and `GET /api/runs/{id}/live` (its [live output](#live-output)) |
 | `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
+| `checks:import` | `POST /api/import/healthchecks` and `POST /api/import/cronitor` ([importing push checks](#importing-push-checks)) |
 
 Requests with a token carry no cookie and need no CSRF token. Changes made
 with a token are recorded in the audit log as made by the token's creator,
@@ -47,7 +53,7 @@ with `api_token` naming the token. See [API token scopes](./security.md#api-toke
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
-| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`) | `201`, the same plus `token`, returned only this once |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
 These three routes need an admin's session. `scopes` always holds `read`;
@@ -60,6 +66,7 @@ minute.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
+| GET | `/api/openapi.json` | | the [OpenAPI 3.1 document](./api-reference.md) of the API, `info.version` being the server's; public, `Cache-Control: no-cache` with an `ETag` (`304` to a matching `If-None-Match`) |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
@@ -154,35 +161,122 @@ answer `404` when single sign-on is off, and share a limit of 30 requests per
 
 Every account has a role:
 
-- `admin`: everything.
-- `viewer`: reads what the interface shows (overview, hosts, jobs, runs and
-  their output, alerts, checks without their ping URLs, calendar, silences,
-  channels with their secrets masked, settings) and changes nothing but their
-  own account (`PUT /api/account`, `POST /api/logout`). Every other
-  `POST`, `PUT`, `PATCH` and `DELETE` answers `403`, and so do the reads of
-  credentials and accounts: `/api/users`, `/api/api-tokens`,
-  `/api/enrollment-tokens` and `/api/stats`.
+- `admin`: a server administrator, everything in every team.
+- `member`: sees only the [teams](./teams.md) it belongs to, with a role in
+  each: `viewer` (reads), `editor` (also silences, runs now, acknowledges
+  incidents, changes job settings and push checks) or `admin` (also the
+  team's hosts, enrollment tokens, status pages and members). The rest
+  answers `403`: users, API tokens, settings, storage, backups, the audit log,
+  notification channels other than reading them.
+
+Asking for an object of a team one doesn't belong to answers `404`, as if it
+didn't exist; one's role being too low there answers `403`. Lists only hold
+what the caller sees. Earlier versions' `viewer` role is accepted on input and
+stored as `member`.
 
 The account created at setup is the **owner**: it stays an admin and cannot
 be removed. The server checks the role on every request, from a route table
-in which each route declares who may call it.
+in which each route declares who may call it, then the team role in the
+handler.
 
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
-| POST | `/api/users` | `{"email","role","password"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
+| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
-Admins only. `User` is `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed","two_factor"}` (`has_password`
+Admins only. `teams` is a member's memberships, `[{"team_id","role"}]`
+(replaced as a whole; ignored for an admin; at most 100); a member created
+without it is a viewer of the Default team. `User` is
+`{"id","email","role","created_at","last_login_at",
+"has_password","owner","self","sso_linked","sso_link_allowed","two_factor","teams"}`
+(`teams`: a member's `[{"team_id","team_name","role","since"}]`; `has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
 sign-on with its email links it). An admin changes their own account in
 `PUT /api/account`, not here (`409`), and the owner cannot be demoted or
 removed (`409`). Passwords need at least 10 characters; a server holds at most
 200 accounts.
+
+### Teams and owners
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/teams` | | `[Team]`: the caller's teams (every team for a server admin) |
+| POST | `/api/teams` | `{"name"}` | `201` `Team`; server admins; `409` when the name is taken; at most 200 teams |
+| PATCH | `/api/teams/{id}` | `{"name"}` | `Team`; the team's admins |
+| DELETE | `/api/teams/{id}` | | `204`; server admins; `409` for the Default team (id 1) or a team that still has hosts, jobs, status pages or channels |
+| GET | `/api/teams/{id}/members` | | `[{"team_id","user_id","email","role","since"}]`; the team's members |
+| PUT | `/api/teams/{id}/members` | `{"email","role"}` | the membership; adds an existing account or changes its role; the team's admins; `409` for a server admin, who is in every team already |
+| DELETE | `/api/teams/{id}/members/{user}` | | `204`; the team's admins |
+| GET | `/api/tag-owners` | | `[{"tag","user_id","team_id","email","team_name","created_at"}]`, those the caller may see |
+| PUT | `/api/tag-owners/{tag}` | `{"user_id"}`, `{"team_id"}` or `null` | `204`; server admins; `null` removes it; at most 500 |
+
+`Team` is `{"id","name","created_at","members","hosts","jobs","my_role"}`
+(`my_role`: the caller's role, `admin` for a server admin). Names have 1 to 60
+characters.
+
+Objects that belong to a team carry `team_id`: hosts, jobs (their own team,
+else their host's; `own_team` tells which), push checks, SSH hosts,
+enrollment tokens, status pages, incidents, alerts, silences and channels
+(`null`: every team). Creating one takes an optional `team_id`, required when
+the caller may create it in several teams (`400`). `PATCH /api/jobs/{id}`
+takes `"team_id"` (a team, or `null` for the host's team again; admin rights
+in both teams) and `"owner"` (`{"user_id"}`, `{"team_id"}` with the job's
+team, or `null`; editors). `PATCH /api/hosts/{id}` takes `"team_id"` (admin
+rights in both teams). A job's `owner` is
+`{"user_id","team_id","tag"?,"email"?,"team_name"?}` (`tag`: it comes from
+that tag's owner). `GET /api/session` gives the caller's `teams`
+(`[{"id","name","role"}]`).
+
+### Chains
+
+Job B (downstream) must start within `window_minutes` after job A
+(upstream) ends; see [job chains](./chains.md). Since 0.7.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/chains?job=` | | `[Chain]`, those whose two jobs the caller sees; `?job=` keeps the chains of that job (either end) |
+| POST | `/api/chains` | `{"upstream_job_id","downstream_job_id","window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `201` `Chain`; editors of B's team; `404` when the caller doesn't see A or B; `409` for a chain that exists already, would loop, or past 500 chains |
+| PATCH | `/api/chains/{id}` | `{"window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `Chain`; editors of B's team; the jobs can't change (`400`) |
+| DELETE | `/api/chains/{id}` | | `204`; editors of B's team |
+
+`Chain` is `{"id","upstream","downstream","window_minutes","alert_missing",
+"alert_after_failure","created_at","team_id","state","upstream_run",
+"downstream_run"}`. `upstream` and `downstream` are
+`{"id","label","hostname","host_id","team_id","status"}`; `team_id` is B's
+team. `window_minutes` is 1 to 10080 (60 by default), both alerts are on by
+default. `state` is `idle`, `waiting`, `ok`, `missed`, `upstream_failed` or
+`after_failure`; `upstream_run` is A's latest finished run and
+`downstream_run` the run of B that followed it (`{"id","status",
+"started_at","ended_at"}` or `null`).
+
+### Runbooks
+
+Markdown runbooks of a job or of a tag; see [runbooks](./runbooks.md). Since
+0.7.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/jobs/{id}/runbook` | | `{"runbook": Runbook \| null, "tags": [Runbook]}`: the job's own runbook and those of its tags (its own and its host's), by tag |
+| PUT | `/api/jobs/{id}/runbook` | `{"body"}` | `Runbook`; editors of the job's team; an empty `body` deletes it (`204`) |
+| GET | `/api/jobs/{id}/runbook/versions` | | `[RunbookVersion]`, newest first (`[]` when it never had one) |
+| GET | `/api/tag-runbooks` | | `[Runbook]`, by tag; for members, those of the tags carried by a job they see |
+| GET | `/api/tag-runbooks/{tag}` | | `Runbook`; `404` when there is none, or the caller sees no job with the tag |
+| PUT | `/api/tag-runbooks/{tag}` | `{"body"}` | `Runbook`; server admins; an empty `body` deletes it (`204`); `409` past 500 tag runbooks |
+| GET | `/api/tag-runbooks/{tag}/versions` | | `[RunbookVersion]`, newest first |
+
+`Runbook` is `{"job_id"?,"tag"?,"body","version","updated_at","updated_by"}`
+(`updated_by`: the email of who saved the latest version) and
+`RunbookVersion` `{"version","body","saved_at","user_id","email"}`; a
+deleted runbook leaves a version with an empty `body`. `body` is Markdown,
+trimmed, at most 64 KB once encoded in UTF-8 (`400` beyond, `413` for a
+request over 512 KB), without NUL characters. Saving the same text again
+changes nothing. Each other save is a `runbook.update` or `runbook.delete`
+entry of the audit log; the latest 50 versions are kept. A job the caller
+cannot see answers `404`; a tag that is not valid, `400`.
 
 ### Overview
 
@@ -269,18 +363,20 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
-| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated` |
+| GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes` (the last five empty when not measured) |
 | GET | `/api/runs/{id}` | | `Run` with `"output"` (may contain ANSI escapes) |
+| GET | `/api/runs/{id}/live` | | the output of a running fully tracked run as it comes, as Server-Sent Events: see [live output](#live-output) |
 
 `type` filter: `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob` (a
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
-`push`. `status` filter: `ok`,
+`push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
+0.7.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -306,7 +402,9 @@ failure reported by the agent when switching full tracking, empty otherwise),
 effect, `0` when off), `slow_factor_is_default` (true when it comes from the
 server setting; send `slow_factor: null` to go back to it, `0` to turn it off
 for the job, or 1.5 to 100), `overrunning` (the latest run is still going past
-the maximum runtime) and, on `GET /api/jobs/{id}` only, `median_duration_ms`
+the maximum runtime), for [resource alerts](./resource-usage.md#alerts)
+`max_memory_mb` (1 to 1048576) and `max_cpu_seconds` (1 to 2592000), `null`
+when off, and, on `GET /api/jobs/{id}` only, `median_duration_ms`
 (of the last 20 finished runs). `schedule_warnings` lists the
 [schedule hints](#schedule-hints) of a cron job or a push check with a cron
 schedule (`[]` for everything else). `tags` are the job's own [tags](#tags),
@@ -332,19 +430,31 @@ means in a crontab.
 
 ```json
 {
-  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia",
+  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia" | "github",
   "started_at": "…", "ended_at": "…" | null, "duration_ms": 1200 | null,
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
-  "output_size": 2048, "output_truncated": false
+  "output_size": 2048, "output_truncated": false,
+  "external_url": "https://github.com/acme/backups/actions/runs/123"
 }
 ```
+
+`external_url` is only there for the runs of [GitHub workflows](#github-repositories): their page on
+GitHub, where their logs are (they have no output in Croncrow).
 
 `scheduled_at` is set on `missed` runs (the slot that was missed). `manual`
 is `true` for a run started with [run now](#run-now) (manual runs count in
 no report, uptime bar nor missed-run check). `failure_reason` is `null`, or
 `{"rule":"missing"|"matched","pattern":"…"}` when an
 [output assertion](#output-assertions) failed the run.
+
+Since 0.7.0 a run also carries its [resource usage](./resource-usage.md):
+`cpu_user_ms` and `cpu_system_ms` (CPU time in user mode and in the kernel,
+milliseconds), `max_rss_bytes` (the peak resident memory of the largest single
+process of the run), `io_read_bytes` and `io_write_bytes` (bytes read from and
+written to storage, Linux only). Each is `null` when not measured: runs that
+are not fully tracked, agents older than 0.7.0, Windows, and I/O on macOS and
+FreeBSD.
 
 A `cron-log` run only knows its start time: `status` is `unknown` unless full
 tracking is on. A `missed` run is created by the server when an expected run did
@@ -419,6 +529,83 @@ answers of `PATCH` and of the push check routes), not in the lists.
 `@daily`-style shortcut, not `@reboot`, at most 200 characters) or an unknown
 time zone (UTC by default).
 
+### Cron expression helper
+
+`GET /api/cron/explain?expr=&tz=&count=` (any signed-in user, viewers
+included; not API tokens) explains a cron expression for the
+[cron helper](./cron-helper.md): its fields, its next runs and what the
+coming daylight-saving changes do to them, computed by the parser and the
+next-run code the monitor uses to expect runs.
+
+| Parameter | |
+|---|---|
+| `expr` | The expression, required, at most 200 bytes (surrounding spaces trimmed). Classic cron is tried first, then the go-cron syntax (seconds, `?`, `@every`, `CRON_TZ=`) |
+| `tz` | An IANA time zone (`Europe/Paris`, at most 64 characters, not `Local`); UTC by default. A `CRON_TZ=`/`TZ=` prefix in `expr` takes precedence |
+| `count` | How many next runs, 1 to 50; 10 by default |
+
+`400` for a missing or too long `expr`, an unknown zone or a `count` out of
+range. An expression that does not parse is an answer, not a failure: `200`
+with `"valid": false` and `error`. The work is bounded: at most five years
+searched for each run, four offset changes in the next 366 days, a few hours
+of runs around each.
+
+```json
+{
+  "expression": "30 2 * * *",
+  "valid": true,
+  "syntax": "cron",
+  "kind": "fields",
+  "macro": "",
+  "expanded": "30 2 * * *",
+  "every_seconds": 0,
+  "zone_prefix": "",
+  "timezone": "Europe/Paris",
+  "from": "2027-01-01T12:00:00Z",
+  "fields": [{"name": "minute", "text": "30", "values": [30], "all": false}, …],
+  "next_runs": [{"time": "2027-01-02T02:30:00+01:00", "utc": "2027-01-02T01:30:00Z"}, …],
+  "schedule_warnings": [{"code": "dst_skipped", …}, {"code": "dst_repeated", …}],
+  "dst": [
+    {"at": "2027-03-28T01:00:00Z", "date": "2027-03-28", "forward": true,
+     "offset_before": "+01:00", "offset_after": "+02:00", "from": "02:00", "to": "03:00",
+     "skipped": ["02:30"], "skipped_count": 1, "twice": [], "twice_count": 0, "once": [], "once_count": 0},
+    {"at": "2027-10-31T01:00:00Z", "date": "2027-10-31", "forward": false,
+     "offset_before": "+02:00", "offset_after": "+01:00", "from": "02:00", "to": "03:00",
+     "skipped": [], "skipped_count": 0, "twice": [], "twice_count": 0,
+     "once": [{"time": "2027-10-31T02:30:00+01:00", "utc": "2027-10-31T01:30:00Z"}], "once_count": 1}
+  ],
+  "error": null
+}
+```
+
+- `expression` is `expr` with its spaces normalised; `syntax` is `cron`
+  (crontabs accept it) or `go-cron` (only Kubernetes CronJobs, Ofelia,
+  Windows tasks and launchd jobs do); `kind` is `fields`, `macro` (`macro`
+  names it, `expanded` gives its fields), `every` (`every_seconds`) or
+  `reboot` (no fields, no runs).
+- `fields`: one per field, the seconds first when there are some. `name` is
+  `second`, `minute`, `hour`, `day_of_month`, `month` or `day_of_week`;
+  `text` is the field as written; `values` the matching values in order
+  (0 = Sunday, 7 folded into it); `all` whether every value matches.
+- `next_runs`: RFC 3339 times in the zone (`time`, with its offset) and in
+  UTC (`utc`), from now. For `@every`, counted from now as well: the real
+  runs depend on when the scheduler started.
+- `schedule_warnings`: the [schedule hints](#schedule-hints) of the
+  expression in that zone (without `overlap`), for classic five-field
+  expressions and `@reboot`.
+- `dst`: the offset changes of the next 366 days that touch the runs. `at`
+  is the instant of the change; `date`, `from` and `to` the wall-clock
+  stretch skipped (`forward`) or repeated; `skipped` the wall-clock times
+  that do not exist that day (no run, none expected), `twice` those that run
+  at both offsets, `once` the runs of the repeated stretch that happen only
+  once. Each list holds 10 entries at most; the `_count` fields count them
+  all. Times are `HH:MM`, `HH:MM:SS` with a seconds field.
+- `error` (with `valid` false; all the lists are then empty): `code` is
+  `fields` (`got` fields), `macro`, `duration`, `empty_item`, `step`,
+  `value`, `range` (`min` to `max`) or `zone` (a `CRON_TZ=` zone the server
+  does not know); `field` the field at fault (empty for the whole
+  expression); `position` and `length` locate `text`, the faulty part, in
+  bytes in the trimmed expression; `message` is the parser's, in English.
+
 ### Tags
 
 | Method | Path | Response |
@@ -490,6 +677,93 @@ shortcut (not `@reboot`), in `timezone` (an IANA name, UTC by default);
 `grace_minutes` 1 to 10080, the default grace period by default. A server holds
 at most 1000 checks (`409` past that).
 
+### Importing push checks
+
+Creates [push checks](#push-checks) from the checks of a Healthchecks.io
+project or a Cronitor export ([importers](./importers.md)). Both routes take
+the team's editors and admins (and server admins), or an API token with the
+`checks:import` scope, and are **dry runs unless `"dry_run": false`**.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/import/healthchecks` | `{"api_key","base_url"?,"team_id"?,"dry_run"?}` | `ImportResult` |
+| POST | `/api/import/cronitor` | `{"content","team_id"?,"dry_run"?}` | `ImportResult` |
+
+- `api_key`: an API key of the Healthchecks.io project, read-only is enough
+  (1 to 128 printable characters). It is sent once, in the `X-Api-Key` header
+  of `GET {base_url}/api/v3/checks/`, and never stored, logged or returned.
+- `base_url`: a self-hosted instance, `https://` only (512 characters at
+  most; no user, query or fragment), `https://healthchecks.io` by default.
+  Only a server admin (or an admin's token) may give one: anyone else gets
+  `403`. Every connection is checked after DNS resolution: only public
+  addresses, never loopback, link-local (169.254.0.0/16, fe80::/10, so no
+  cloud metadata service), multicast or unspecified ones, nor private ranges
+  (RFC 1918, fc00::/7, 100.64.0.0/10) unless `CRONCROW_IMPORT_ALLOW_PRIVATE`
+  is set. Redirects are not followed; 10 seconds and 2 MB of answer at most.
+- `content`: the Cronitor export, the JSON of `GET /api/monitors` (an object
+  with `monitors`, or the bare list) or `cronitor.yaml`; 1 MB at most (`413`
+  past that), a request body of 2 MB.
+- `team_id`: the team of the new checks, as for `POST /api/checks`: needed
+  when the caller can add checks to several teams. The caller must be at
+  least an editor there (`403`; a team they do not see, `404`).
+
+At most 500 checks per import (`400` past that), and the server's 1000 push
+checks (`409` when the import would pass it). The Healthchecks.io route is
+limited to 5 requests at once then 1 every 12 seconds per account (`429` with
+`Retry-After`).
+
+`ImportResult`:
+
+```json
+{
+  "source": "healthchecks",
+  "team_id": 1,
+  "dry_run": true,
+  "items": [
+    {
+      "source_id": "a6c7b0a8a66bed0df66abfdab3c77736861703ee",
+      "source_name": "Backups",
+      "action": "create",
+      "notes": [{"code": "tags_dropped", "detail": "tls/ssl", "message": "tags left out (…): tls/ssl"}],
+      "check": {"name": "Backups", "period_seconds": 86400, "schedule": "", "timezone": "",
+                "grace_minutes": 15, "tags": ["db", "prod"]},
+      "id": 42,
+      "ping_url": "https://croncrow.example.com/ping/…"
+    },
+    {
+      "source_id": "f3d9…", "source_name": "Calendar job", "action": "skip", "notes": [],
+      "reason": {"code": "unsupported_schedule", "detail": "Mon..Fri 08:00", "message": "the schedule \"Mon..Fri 08:00\" is not a cron expression Croncrow reads"}
+    }
+  ],
+  "create": 1, "skip": 1, "exists": 0, "created": 1
+}
+```
+
+- `action`: `create`, `skip` (`reason` says why) or `exists` (a push check
+  of the team has that name, ignoring case). `create`, `skip` and `exists`
+  count them; `created` counts the checks created (`0` in a dry run).
+- `reason` and `notes` carry a `code`, an optional `detail` and an English
+  `message`. Reasons: `unsupported_type`, `no_schedule`,
+  `unsupported_schedule`, `period_too_short`, `period_too_long`,
+  `unknown_timezone`, `invalid` (what `POST /api/checks` would refuse),
+  `duplicate` (a name earlier in the import), `exists`. Notes:
+  `tags_dropped`, `grace_capped`, `paused`, `name_shortened`.
+- `check` is validated like `POST /api/checks`; `grace_minutes` is the
+  server's default grace period when the source has none.
+- Applied (`dry_run: false`), the checks are created in one transaction,
+  with their tags: all of them or none. `id` and `ping_url` are then set on
+  the created items; `ping_url` follows the rules of [push
+  checks](#push-checks): never returned to an API token.
+- Any failure to read Healthchecks.io (a refused key, an error status, a
+  redirect, an answer over 2 MB or that is not a list of checks, a refused or
+  unreachable address) answers the same `502`, so the answer tells nothing
+  about the address; the server log says why, naming the host, never the
+  key. A project of more than 500 checks answers `400`.
+
+The audit log records an applied import that created checks as
+`import.healthchecks` or `import.cronitor` (team, counts and names); dry runs
+are not recorded.
+
 ### Pings
 
 Unauthenticated, `GET`, `HEAD` or `POST`:
@@ -525,9 +799,10 @@ seconds per check, or past the run limits.
 
 `Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
-plus `title`, `run_id`, `silenced` (true when it was raised during a
+plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
+own or a tag's), `silenced` (true when it was raised during a
 [silence](#silences) and not sent) and `push` (the alert is about a push
-check, whose `host_id` is not a server). Failure and missed alerts are raised when a job
+check, whose `host_id` is not a server; `github` likewise for a GitHub workflow). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -610,7 +885,7 @@ address checks. Web push channels send to the [subscribed browsers](#web-push)
 | Method | Path | Access | Body | Response |
 |---|---|---|---|---|
 | GET | `/api/account/notifications` | any user | | `NotifyPrefs`, the caller's |
-| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical"}` | `NotifyPrefs` |
+| PUT | `/api/account/notifications` | any user | `{"email","tags","severities","quiet_start","quiet_end","quiet_timezone","quiet_critical","owner_channels"?}` | `NotifyPrefs` |
 | POST | `/api/account/notifications/verify` | any user | | `202`; `409` already confirmed, no SMTP or no public URL; `429` |
 | GET, POST | `/verify-email/{token}` | the link | | a server-rendered page; the POST (same origin) confirms |
 
@@ -627,7 +902,9 @@ day per account, 3 a day per address). Changing the account's email turns
 personal email off until the new address is confirmed, and is limited to 5
 changes a day. A personal email carries the title, job, host, status and a
 link, never the run's output. `email` true is refused (`409`) when the
-server has no SMTP.
+server has no SMTP. `owner_channels` (left out: unchanged) are the channel ids,
+at most 10 among those the caller sees, that also get the alerts of the jobs
+the account [owns](./teams.md#owners).
 
 ### Web push
 
@@ -819,7 +1096,8 @@ successful run (`recovered` in its timeline) or by an admin.
 
 Event kinds: `opened`, `failure`, `missed`, `acknowledged`, `note`,
 `escalated` (text: the channel and the rule), `resolved`, `recovered`. The
-timeline keeps the latest 200 events. Alerts carry `incident_id`, and their
+timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
+alerts. Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
 
@@ -863,7 +1141,10 @@ so. Muted and silenced jobs are not escalated.
 
 `days` is 7, 30 (the default) or 90. A `Point` is a finished run, oldest
 first, at most 2,000 (the latest): `{"run_id","started_at","status",
-"duration_ms","output_bytes","duration_anomaly","output_anomaly"}`. An anomaly
+"duration_ms","output_bytes","duration_anomaly","output_anomaly","cpu_ms",
+"max_rss_bytes","io_read_bytes","io_write_bytes"}`, where `cpu_ms` is user and
+system CPU time together and the four usage values are `null` when the run did
+not report them (see [resource usage](./resource-usage.md)). An anomaly
 is `"high"`, `"low"` or `""`: the value is compared with the job's 30 runs
 before it (at least 8), by their median and median absolute deviation; it is
 marked when it is more than four deviations away, more than 1.5 times (or
@@ -872,6 +1153,39 @@ runs have no output value. The heatmap counts the host's runs and the failed
 or missed ones by weekday (`0` Monday) and hour, in `tz` (an IANA zone; the
 digest's time zone by default). Both are reads, open to viewers and API
 tokens.
+
+### Live output
+
+`GET /api/runs/{id}/live` streams the output of a running
+[fully tracked](./agent.md#full-tracking) run as its agent sends it (0.7.0),
+as [Server-Sent Events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
+(`Content-Type: text/event-stream`). It is open to whoever may read the run's
+stored output: any signed-in user, and API tokens with the `runs:output`
+scope. An unknown run answers `404` (JSON); too many streams at once, `429`.
+See [Live output](./live-output.md) for what the interface shows.
+
+The stream starts with `retry: 3000`, then sends:
+
+| Event | `data` | Meaning |
+|---|---|---|
+| `output` | `{"text":"…"}` | new output, as the job wrote it (ANSI escapes, `\r` and all), cleaned like stored output |
+| `skipped` | `{"bytes":1234}` | the agent dropped that much output, the server being too slow to take it |
+| `truncated` | `{}` | the output reached `CRONCROW_OUTPUT_LIMIT_KB`: nothing more until the end |
+| `end` | `{"status","exit_code","ended_at","duration_ms"}` | the run is over; the server then closes the stream |
+
+`output`, `skipped` and `truncated` carry an `id` (`<offset>-<markers>`): a
+client that reconnects with `Last-Event-ID` (browsers do it on their own) gets
+what followed that event, without duplicates. A comment (`: ping`) is sent
+every 15 seconds. A finished run gets its `end` event at once; a running run
+whose agent does not stream (older than 0.7.0, a run read from the journal)
+gets only the comments, then its `end`. The server closes a stream after 10
+minutes; the client reconnects from where it was, signing in again.
+
+Limits: a run keeps at most `CRONCROW_OUTPUT_LIMIT_KB` of live output, in
+memory only (the stored output still comes with the run's final event); at
+most 20 runs per host and 200 in all stream at once; at most 20 streams per
+run, 10 per account or API token and 500 in all. The output of a run that
+sent nothing for 10 minutes, and that nobody watches, is dropped.
 
 ### Reliability reports
 
@@ -1018,7 +1332,7 @@ in one transaction, all or nothing. `prune=true` also deletes, in each section
 of the file, what it does not list. `ConfigResult`:
 `{"dry_run","prune","applied","changes":[{"kind","key","action","fields"?}],"created","updated","deleted","unchanged"}`.
 `kind` is `settings`, `channel`, `escalation`, `silence`, `host_tags`,
-`job_tags`, `retention` or `status_page`; `key` the object's natural key;
+`job_tags`, `retention`, `status_page`, `team`, `owner` or `runbook`; `key` the object's natural key;
 `action` `create`, `update` or `delete`; an update lists its
 `fields: [{"field","old","new","secret"?}]`, where a secret has `secret: true`
 and neither value. A file with problems answers `400`
@@ -1073,6 +1387,58 @@ journal without the right group...).
 `test` connects, checks the host key and signs in, then runs `true`, within
 40 seconds; it records a host key it has not seen like a poll does.
 
+### GitHub repositories
+
+Repositories whose scheduled workflows are monitored (see
+[GitHub Actions](./github-actions.md)). They need `CRONCROW_SECRET_KEY`:
+without it, every route answers `409` with `{"error"}` saying so. A
+repository belongs to a team, and the jobs of its workflows with it: reads
+list the repositories of the teams the caller sees (`404` for another
+team's); changes are for the repository team's admins (`404` outside the
+team, `403` below admin), each one recorded in the audit log
+(`github_repo.create`, `github_repo.update`, `github_repo.delete`,
+`github_repo.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/github/repos` | | `{"items":[GitHubRepo],"total"}` |
+| POST | `/api/github/repos` | `{"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitHubRepo`; `409` if already monitored, or past 100 repositories |
+| GET | `/api/github/repos/{id}` | | `GitHubRepo` |
+| PATCH | `/api/github/repos/{id}` | any of the fields of `POST` | team admin: `GitHubRepo` |
+| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| POST | `/api/github/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GitHubRepo}`; `409` while the repository is being polled |
+
+The body: `owner` a GitHub user or organization (1 to 39 letters, digits,
+`-` or `_`), `name` a repository name (1 to 100 letters, digits, `.`, `_` or
+`-`; a trailing `.git` is dropped), `token` a GitHub access token (20 to 255
+letters, digits or `_`), `interval_seconds` 120 to 3600 (300 by default),
+`team_id` a team the caller administers (the default team by default;
+changing it moves the workflows' jobs). A `PATCH` that changes `owner` or
+`name` must give a new `token` (`400` otherwise): a token is never moved to
+another repository. Changing the repository or the token polls it again
+soon and resets the backoff.
+
+`GitHubRepo`: `{"id","owner","name","full_name","html_url","token_hint","interval_seconds","default_branch","status",
+"last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","next_poll_at","failures",
+"rate_limit_remaining","rate_limit_reset_at","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its kind and last 4 characters (`github_pat_…x7Qe`). `status` is `new` (never polled),
+`error` (`last_error` says why) or `ok`; `last_warning` lists what the last poll skipped (an unparsable
+workflow file or cron...). `failures` counts the polls that failed in a row (each doubles the wait, 6 hours
+at most); `rate_limit_remaining` and `rate_limit_reset_at` are the token's API budget at the last request.
+`jobs` counts the crons of its scheduled workflows.
+
+`test` reads the repository, its workflows and one workflow file with the
+token, within 2 minutes.
+
+The workflows' jobs are [jobs](#jobs) of type `github`, of the virtual host
+named `GitHub` (not listed in `/api/hosts`): their `team_id` is their
+repository's, so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's
+detail has `"github":{"repo_id","repository","workflow_id","path","workflow_url"}`;
+their runs have `source` `github` and `external_url`, the run's page on
+GitHub. Alerts and incidents about them have `"github":true`, the calendar
+groups them under a host with `"github":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1106,6 +1472,7 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
+| POST | `/runs/{run_id}/output` | `OutputChunk` | `204`; see [live output chunks](#live-output-chunks) (0.7.0) |
 
 `HostInfo`: `{"hostname","os","kernel","arch","timezone","agent_version",
 "log_source","allow_crontab_edits"}`, and since 0.4.0 `allow_run_now` (left
@@ -1138,7 +1505,7 @@ definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
 `RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
-"started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?}`. Events
+"started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?,"manual"?,"usage"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
 `CRONCROW_OUTPUT_LIMIT_KB`). A `run_id` only ever refers to a run of the same
@@ -1177,6 +1544,40 @@ is the same as the newest one), and reports the result. A heartbeat response
 carries at most 20 instructions, oldest first, and the agent carries out at most
 20 per heartbeat; the rest come with the next ones. Instructions delivered
 without a result are sent again after 10 minutes.
+
+`usage` (0.7.0) is sent with the final event of a fully tracked run where
+the platform reports it: `{"cpu_user_ms"?,"cpu_system_ms"?,"max_rss_bytes"?,
+"io_read_bytes"?,"io_write_bytes"?}`, each left out when not measured (see
+[resource usage](./resource-usage.md) for what each number means). The server
+keeps it only for `wrapper` runs, drops a negative or implausible value (above
+2^50), and stores `NULL` when it is missing: a 0.6 agent sends none, and a 0.7
+agent's `usage` is ignored by an older server.
+
+#### Live output chunks
+
+While a fully tracked run goes on (0.7.0), its agent sends the new output to
+`POST /runs/{run_id}/output`, where `run_id` is the run's own `run_id`, with
+an `OutputChunk`: `{"offset","size","data"}`. `offset` is where the chunk
+starts in the command's output, counted in bytes the command wrote (dropped
+bytes included); `size` is the number of bytes `data` stands for (`data` is
+valid UTF-8, so it may differ when the output is not). The agent starts once
+the run's start event was accepted, sends a chunk every second or as soon as
+4 KB wait, at most 32 KB per chunk, and keeps at most 64 KB waiting: what does
+not fit while the server is slow is dropped, and the server turns the gap in
+the offsets into a `skipped` event. Chunks are only for the
+[live view](#live-output): they are never stored, the run's final event still
+carries its output.
+
+The server answers `204`; `404` for a run the host does not have (a host
+never writes to another host's runs, even for a job with the same key); `410`
+once the run is over; `409` for a run that is not `wrapper`; `400` for an
+invalid chunk (a negative offset or size, `size` over 1 MiB, more than 96 KB
+of `data`, a body over 512 KB); `429` when the streaming limits are reached.
+A chunk starting before what the server already has is ignored. The agent
+stops streaming for the run after three failed requests in a row (each with a
+3-second timeout), and at once on a `4xx` answer other than `408` and `429`:
+a server older than 0.7.0 answers `404` or `405`. The command's own output is
+never delayed nor changed.
 
 Since 0.4.0, `{"id","type":"run_now","job_key"}` starts a job (see
 [run now](#run-now)); it is only sent to hosts reporting `allow_run_now`,
@@ -1292,7 +1693,10 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
+| `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) (AES-256-GCM). Both are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository its token. |
+| `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
+| `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

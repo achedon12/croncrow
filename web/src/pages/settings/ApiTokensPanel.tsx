@@ -20,17 +20,19 @@ import { useToast } from '../../components/ui/toast-context'
 
 const NAME_MAX = 100
 /** The opt-in scopes, on top of read (docs/security.md). */
-const EXTRA_SCOPES = ['runs:output', 'incidents:ack', 'config:write'] as const satisfies readonly ApiTokenScope[]
+const EXTRA_SCOPES = ['runs:output', 'incidents:ack', 'config:write', 'checks:import'] as const satisfies readonly ApiTokenScope[]
 const SCOPE_LABEL = {
   read: 'apiTokens.scopeRead',
   'runs:output': 'apiTokens.scopeRunOutput',
   'incidents:ack': 'apiTokens.scopeAck',
   'config:write': 'apiTokens.scopeConfig',
+  'checks:import': 'apiTokens.scopeChecksImport',
 } as const
 const SCOPE_HELP = {
   'runs:output': 'apiTokens.scopeRunOutputHelp',
   'incidents:ack': 'apiTokens.scopeAckHelp',
   'config:write': 'apiTokens.scopeConfigHelp',
+  'checks:import': 'apiTokens.scopeChecksImportHelp',
 } as const
 
 function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (token: ApiToken) => void }) {

@@ -397,7 +397,7 @@ func TestSSOExistingAccount(t *testing.T) {
 		}
 	}
 	s, status := e.sessionOf(b)
-	if status != 200 || s.Email != "Bob@Example.com" || s.Role != store.RoleViewer || s.CSRFToken == "" {
+	if status != 200 || s.Email != "Bob@Example.com" || s.Role != store.RoleMember || s.CSRFToken == "" {
 		t.Fatalf("session = %d %+v", status, s)
 	}
 	if u := e.user("bob@example.com"); u.LastLoginAt == nil {
@@ -591,7 +591,7 @@ func TestSSOCreatesAccounts(t *testing.T) {
 		t.Fatalf("sign-in: %s", loc)
 	}
 	u := e.user("carol@example.org")
-	if u.Role != store.RoleViewer || u.PasswordHash != "" {
+	if u.Role != store.RoleMember || u.PasswordHash != "" {
 		t.Fatalf("created = %+v", u)
 	}
 	if s, _ := e.sessionOf(b); s.ID != u.ID || s.HasPassword || !s.SSOLinked {
@@ -662,7 +662,7 @@ func TestSSORolesFromGroups(t *testing.T) {
 		t.Fatalf("admin group: %s %+v", loc, e.user("gina@example.com"))
 	}
 	// The role follows the groups at every sign-in.
-	if loc := signIn("gina", "gina@example.com", "contractors"); loc != "/" || e.user("gina@example.com").Role != store.RoleViewer {
+	if loc := signIn("gina", "gina@example.com", "contractors"); loc != "/" || e.user("gina@example.com").Role != store.RoleMember {
 		t.Fatalf("viewer group: %s %+v", loc, e.user("gina@example.com"))
 	}
 	if loc := signIn("gina", "gina@example.com", "marketing"); loc != "/login?sso_error=not_allowed" {
@@ -674,7 +674,7 @@ func TestSSORolesFromGroups(t *testing.T) {
 	// The sign-in that links an existing account leaves its role alone;
 	// the next one applies the groups.
 	expect(t, e.do("POST", "/api/users", map[string]string{"email": "hugo@example.com", "role": "viewer"}), 201)
-	if loc := signIn("hugo", "hugo@example.com", "ops"); loc != "/" || e.user("hugo@example.com").Role != store.RoleViewer {
+	if loc := signIn("hugo", "hugo@example.com", "ops"); loc != "/" || e.user("hugo@example.com").Role != store.RoleMember {
 		t.Fatalf("first link: %s %+v", loc, e.user("hugo@example.com"))
 	}
 	if loc := signIn("hugo", "hugo@example.com", "ops"); loc != "/" || e.user("hugo@example.com").Role != store.RoleAdmin {

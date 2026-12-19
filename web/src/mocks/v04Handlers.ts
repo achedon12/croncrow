@@ -20,6 +20,7 @@ import type {
 import type { MockDb } from './db'
 import { isValidTag } from '../lib/filters'
 import { baseUrl } from './extras'
+import { withRunbookFlags } from './v07runbooks'
 import { RUNNABLE_TYPES, backupName, counts, durations, newPublicId, reportCsv, searchOutput, sumCounts } from './v04'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
@@ -283,7 +284,7 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
           .filter((i) => !host || i.host_id === host)
           .sort((a, b) => b.opened_at.localeCompare(a.opened_at))
           .map(({ events: _events, ...incident }) => incident)
-        return HttpResponse.json(paginate(list, url))
+        return HttpResponse.json(paginate(withRunbookFlags(db, list), url))
       }),
     ),
     http.get(
@@ -291,7 +292,7 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
       authed(({ params }) => {
         const incident = db.incident(id(params))
         if (!incident) return incidentNotFound()
-        return HttpResponse.json({ ...incident, events: incident.events?.slice(-200) })
+        return HttpResponse.json({ ...withRunbookFlags(db, [incident])[0], events: incident.events?.slice(-200) })
       }),
     ),
     http.post(

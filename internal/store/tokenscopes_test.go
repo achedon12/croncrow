@@ -51,7 +51,7 @@ func TestAPITokenScopesAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateAPIToken(ctx, "ci", "ccro_1234", "h1", []string{ScopeIncidentsAck, ScopeRead}, admin.ID); err != nil {
+	if _, err := s.CreateAPIToken(ctx, "ci", "ccro_1234", "h1", []string{ScopeIncidentsAck, ScopeRead}, admin.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	tok, err := s.APITokenByHash(ctx, "h1", time.Now())

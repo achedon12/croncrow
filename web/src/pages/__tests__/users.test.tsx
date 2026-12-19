@@ -5,7 +5,7 @@ import { renderApp } from '../../test/render'
 import { db } from '../../test/server'
 
 describe('users', () => {
-  it('lists accounts, adds a viewer, promotes and removes one', async () => {
+  it('lists accounts, adds a member to a team, promotes and removes one', async () => {
     const user = userEvent.setup()
     renderApp('/settings?tab=users')
     expect(await screen.findByText('oncall@example.com')).toBeInTheDocument()
@@ -25,9 +25,25 @@ describe('users', () => {
     await user.clear(within(dialog).getByLabelText('Password'))
     await user.type(within(dialog).getByLabelText('Password'), 'a long password')
     await user.type(within(dialog).getByLabelText('Confirm the password'), 'a long password')
+    // A member starts as a viewer of the Default team; give them the Data team too.
+    expect(within(dialog).getByLabelText('Role in Default')).toHaveValue('viewer')
+    await user.selectOptions(within(dialog).getByLabelText('Role in Data'), 'editor')
     await user.click(within(dialog).getByRole('button', { name: 'Add a user' }))
     expect(await screen.findByText('new@example.com')).toBeInTheDocument()
-    expect(db.state.users.at(-1)).toMatchObject({ email: 'new@example.com', role: 'viewer' })
+    const added = db.state.users.at(-1)!
+    expect(added).toMatchObject({ email: 'new@example.com', role: 'member' })
+    expect(db.state.memberships.filter((m) => m.user_id === added.id).map((m) => [m.team_id, m.role])).toEqual([
+      [1, 'viewer'],
+      [2, 'editor'],
+    ])
+    expect(screen.getByText('new@example.com').closest('li')).toHaveTextContent(/Default: Viewer.*Data: Editor/)
+
+    await user.click(screen.getByRole('button', { name: 'Actions for new@example.com' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit teams' }))
+    const teams = await screen.findByRole('dialog', { name: 'Teams of new@example.com' })
+    await user.selectOptions(within(teams).getByLabelText('Role in Default'), '')
+    await user.click(within(teams).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(db.state.memberships.filter((m) => m.user_id === added.id).map((m) => m.team_id)).toEqual([2]))
 
     await user.click(screen.getByRole('button', { name: 'Actions for new@example.com' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Make admin' }))

@@ -391,7 +391,7 @@ func (s *Sender) sendWebPush(ctx context.Context, c *store.Channel, m Message) e
 	}
 	subs := all[:0]
 	for _, sub := range all {
-		if !m.SkipUsers[sub.UserID] {
+		if !m.SkipUsers[sub.UserID] && (m.OnlyUsers == nil || m.OnlyUsers[sub.UserID]) {
 			subs = append(subs, sub)
 		}
 	}

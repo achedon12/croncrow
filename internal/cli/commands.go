@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/achedon12/croncrow/internal/version"
 )
 
 var commandTable = map[string]command{
@@ -29,6 +32,13 @@ var commandTable = map[string]command{
 		flags: diffFlags, run: runConfigDiff},
 	"config apply": {args: "FILE", nargs: 1, help: "Applies FILE (- reads stdin), all or nothing, after showing the changes.\nThe token needs the config:write scope.",
 		flags: applyFlags, run: runConfigApply},
+	"import healthchecks": {args: "", help: "Imports the checks of a Healthchecks.io project as push checks: shows what would be created,\n" +
+		"and creates it with --apply. The API key (a read-only one is enough) is read from a variable\n" +
+		"or a file, sent for this request only, and never stored. The token needs the checks:import scope.",
+		flags: healthchecksFlags, run: runImportHealthchecks},
+	"import cronitor": {args: "FILE", nargs: 1, help: "Imports a Cronitor export (the JSON of GET /api/monitors, or cronitor.yaml; - reads stdin)\n" +
+		"as push checks: shows what would be created, and creates it with --apply.\nThe token needs the checks:import scope.",
+		flags: cronitorFlags, run: runImportCronitor},
 }
 
 func noFlags(*flag.FlagSet) any { return nil }
@@ -280,15 +290,22 @@ func runLogs(ctx context.Context, c *client, flags any, args []string) error {
 	if c.tty && !o.raw {
 		write = func(s string) { _, _ = io.WriteString(c.out, escape(s, true)) }
 	}
-	shown := ""
+	shown, streamed := "", false
 	show := func(r *jobRun) {
 		out := ""
 		if r.Output != nil {
 			out = *r.Output
 		}
-		if strings.HasPrefix(out, shown) {
+		switch {
+		case strings.HasPrefix(out, shown):
 			write(out[len(shown):])
-		} else {
+		case streamed && out == "":
+			// Still running: a fully tracked run's output is stored at
+			// its end.
+			return
+		case streamed:
+			fmt.Fprintf(c.errOut, "\n(part of the output was missed while following: croncrow logs %d shows all of it)\n", id)
+		default:
 			write(out)
 		}
 		shown = out
@@ -298,6 +315,21 @@ func runLogs(ctx context.Context, c *client, flags any, args []string) error {
 	}
 	if o.follow {
 		deadline := time.Now().Add(o.wait)
+		// A fully tracked run streams its output (0.7.0); older servers,
+		// and runs whose output only comes at the end, are polled.
+		if !c.json && shown == "" && r.Status == "running" {
+			var live string
+			if live, streamed, err = c.followLive(ctx, id, deadline, o.wait, write); err != nil {
+				return err
+			}
+			if streamed {
+				shown = live
+				if raw, r, err = c.getRun(ctx, id); err != nil {
+					return err
+				}
+				show(r)
+			}
+		}
 		for r.EndedAt == nil && r.Status == "running" {
 			if time.Now().After(deadline) {
 				return codeError{ExitError, fmt.Sprintf("run %d still running after %s", id, o.wait)}
@@ -332,6 +364,116 @@ func runLogs(ctx context.Context, c *client, flags any, args []string) error {
 		fmt.Fprintf(c.errOut, "run %d: %s%s\n", id, r.Status, code)
 	}
 	return nil
+}
+
+// liveReconnects: how many times in a row a broken live stream is opened
+// again before following falls back to polling.
+const liveReconnects = 5
+
+// followLive writes a running run's output as the server streams it, until
+// the run ends. It returns the text written, and false (having written
+// nothing) when the server does not stream it: a server older than 0.7.0
+// answers with something else than an event stream.
+func (c *client) followLive(ctx context.Context, id int64, deadline time.Time, wait time.Duration, write func(string)) (string, bool, error) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	// The client's own timeout bounds whole requests: not this one.
+	hc := *c.http
+	hc.Timeout = 0
+	var live strings.Builder
+	lastID := ""
+	for tries := 0; tries < liveReconnects; tries++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/runs/%d/live", c.base, id), nil)
+		if err != nil {
+			return "", false, err
+		}
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("User-Agent", "croncrow-cli/"+version.Version)
+		req.Header.Set("Accept", "text/event-stream")
+		if lastID != "" {
+			req.Header.Set("Last-Event-ID", lastID)
+		}
+		res, err := hc.Do(req)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", false, codeError{ExitError, fmt.Sprintf("run %d still running after %s", id, wait)}
+			}
+			if ctx.Err() != nil {
+				return "", false, ctx.Err()
+			}
+			continue
+		}
+		if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+			res.Body.Close()
+			return live.String(), live.Len() > 0, nil
+		}
+		ended, progress := readEvents(res.Body, func(name, data string) {
+			var v struct {
+				Text  string `json:"text"`
+				Bytes int64  `json:"bytes"`
+			}
+			if json.Unmarshal([]byte(data), &v) != nil {
+				return
+			}
+			switch name {
+			case "output":
+				write(v.Text)
+				live.WriteString(v.Text)
+			case "skipped":
+				fmt.Fprintf(c.errOut, "\n(%d bytes of output skipped)\n", v.Bytes)
+			case "truncated":
+				fmt.Fprintln(c.errOut, "\n(live output truncated: the output limit was reached)")
+			}
+		}, &lastID)
+		res.Body.Close()
+		if ended {
+			return live.String(), true, nil
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", false, codeError{ExitError, fmt.Sprintf("run %d still running after %s", id, wait)}
+		}
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
+		if progress {
+			tries = -1
+		}
+	}
+	return live.String(), live.Len() > 0, nil
+}
+
+// readEvents reads a Server-Sent Events stream, calling fn for each event
+// but the end, and keeping the last event id. It returns whether the end
+// event came, and whether any event did.
+func readEvents(body io.Reader, fn func(name, data string), lastID *string) (ended, progress bool) {
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	name, data := "", ""
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "" {
+			if name == "end" {
+				return true, true
+			}
+			if data != "" {
+				fn(name, data)
+				progress = true
+			}
+			name, data = "", ""
+			continue
+		}
+		field, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch field {
+		case "id":
+			*lastID = value
+		case "event":
+			name = value
+		case "data":
+			data += value
+		}
+	}
+	return false, progress
 }
 
 // --- incidents ----------------------------------------------------------------------

@@ -41,6 +41,14 @@ export const keys = {
   apiTokens: ['api-tokens'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
+  teams: ['teams'] as const,
+  teamMembers: (id: number) => ['teams', id, 'members'] as const,
+  tagOwners: ['tag-owners'] as const,
+  chains: ['chains'] as const,
+  jobChains: (id: number) => ['chains', id] as const,
+  jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
+  tagRunbooks: ['runbooks', 'tags'] as const,
+  runbookVersions: (of: { job?: number; tag?: string }) => ['runbooks', 'versions', of.job ?? 0, of.tag ?? ''] as const,
   scheduleWarnings: (schedule: string, timezone: string) => ['schedule-warnings', schedule, timezone] as const,
   pushKey: ['push', 'key'] as const,
   pushDevices: ['push', 'devices'] as const,
@@ -127,6 +135,13 @@ export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, query
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
+export const useTeams = () => useQuery({ queryKey: keys.teams, queryFn: api.teams })
+export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKey: keys.teamMembers(id), queryFn: () => api.teamMembers(id), enabled })
+export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
+export const useJobRunbooks = (id: number, enabled = true) => useQuery({ queryKey: keys.jobRunbooks(id), queryFn: () => api.jobRunbooks(id), enabled })
+export const useTagRunbooks = () => useQuery({ queryKey: keys.tagRunbooks, queryFn: api.tagRunbooks })
+export const useChains = (job?: number) =>
+  useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */
 export const useScheduleWarnings = (schedule: string, timezone: string) =>
   useQuery({

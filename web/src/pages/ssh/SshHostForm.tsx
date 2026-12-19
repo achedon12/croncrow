@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ClipboardPaste, KeyRound, Lock, Terminal } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { TeamPicker } from '../../components/teams/TeamPicker'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { isSshOff, SSH_INTERVAL, SSH_KEY_MAX, sshApi, sshKeys, useSshHosts, type SshHost, type SshHostInput } from '../../lib/ssh'
@@ -31,6 +32,7 @@ export function SshHostForm({ open, onClose, host, onSaved }: { open: boolean; o
   const [mode, setMode] = useState<KeyMode>(host ? 'keep' : 'generate')
   const [privateKey, setPrivateKey] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [team, setTeam] = useState<number | undefined>(undefined)
 
   const save = useMutation({
     mutationFn: (body: SshHostInput) => (host ? sshApi.update(host.id, body) : sshApi.create(body)),
@@ -69,6 +71,7 @@ export function SshHostForm({ open, onClose, host, onSaved }: { open: boolean; o
       event.currentTarget.querySelector<HTMLElement>(`[name="${first}"]`)?.focus()
       return
     }
+    if (!host && team !== undefined) body.team_id = team
     save.mutate(body)
   }
 
@@ -98,6 +101,7 @@ export function SshHostForm({ open, onClose, host, onSaved }: { open: boolean; o
         <SshOffNotice />
       ) : (
         <form id="ssh-host-form" onSubmit={submit} className="space-y-4" noValidate>
+          {host ? null : <TeamPicker value={team} onChange={setTeam} need="admin" />}
           <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_7rem]">
             <Field label={t('ssh.address')} help={t('ssh.addressHelp')} error={errors.address}>
               <Input

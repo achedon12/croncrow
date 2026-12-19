@@ -2,6 +2,7 @@
 // settings, job changes) are kept in localStorage in the browser so the demo
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type { MockSshHost } from './sshHosts'
+import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
 import type {
   Alert,
   AuditEntry,
@@ -20,7 +21,7 @@ import type {
   JobDetail,
   Overview,
   PushDevice,
-  Role,
+  TagOwner,
   Settings,
   TagCount,
   User,
@@ -57,6 +58,7 @@ import {
 } from './extras'
 import { lintSchedule } from './lint'
 import { initialTwoFactor, type MockTwoFactor } from './v05'
+import { withUsage } from './v07live'
 import {
   INITIAL_ASSERTIONS,
   RUNNABLE_TYPES,
@@ -70,6 +72,12 @@ import {
   initialStatusPages,
   type IncidentPatch,
 } from './v04'
+import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
+import { initialChains, type MockChain } from './v07chains'
+import type { MockRunbook } from './v07runbooks'
+
+/** The mock's signed-in account: 'viewer' is a member who views the Default team. */
+export type MockRole = 'admin' | 'viewer'
 import { TAGS_MAX, isValidTag } from '../lib/filters'
 
 /** Validates and normalizes a list of tags like the server; a string is the error. */
@@ -95,9 +103,13 @@ interface JobPatch {
   pending?: { enabled: boolean; since: number }
   max_runtime_minutes?: number | null
   slow_factor?: number | null
+  max_memory_mb?: number | null
+  max_cpu_seconds?: number | null
   badge_id?: string | null
   output_success_pattern?: string
   output_failure_pattern?: string
+  team_id?: number | null
+  owner?: { user_id?: number | null; team_id?: number | null } | null
 }
 
 export interface MockStats {
@@ -123,8 +135,12 @@ export interface MockState {
   silences: MockSilence[]
   apiTokens: MockApiToken[]
   stats: MockStats
-  /** The signed-in user's role. */
-  role: Role
+  /** The signed-in account: a server admin, or a member who views the Default team. */
+  role: MockRole
+  teams: MockTeam[]
+  memberships: MockMembership[]
+  tagOwners: TagOwner[]
+  chains: MockChain[]
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { passwordHash: string })[]
   /** The signed-in account's second factors. */
@@ -147,6 +163,10 @@ export interface MockState {
   audit: AuditEntry[]
   /** Agentless SSH hosts (mocks/sshHosts.ts); seeded on first use. */
   sshHosts?: MockSshHost[]
+  /** GitHub repositories (mocks/github.ts); seeded on first use. */
+  githubRepos?: MockGitHubRepo[]
+  /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
+  runbooks?: MockRunbook[]
 }
 
 function randomToken(length: number) {
@@ -217,6 +237,9 @@ export function freshState(now: Date, ready = false): MockState {
     stats: { enabled: true, notice: true },
     role: 'admin',
     users: initialUsers(now),
+    ...initialTeams(now),
+    chains: initialChains(now),
+    tagOwners: [{ tag: 'backups', user_id: null, team_id: 1, created_at: now.toISOString() }],
     auth: { password: true, sso: false },
     ssoLinked: false,
     jobTags: structuredClone(INITIAL_JOB_TAGS),
@@ -257,8 +280,8 @@ function initialUsers(now: Date): MockState['users'] {
   return [
     { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, passwordHash: mockPasswordHash(DEMO_ACCOUNT.password) },
     { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, passwordHash: mockPasswordHash('oncall-password'), two_factor: true },
-    { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, passwordHash: mockPasswordHash('viewer-password') },
-    { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, passwordHash: '' },
+    { id: 3, email: 'dev-team@example.com', role: 'member', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, passwordHash: mockPasswordHash('viewer-password') },
+    { id: 4, email: 'auditor@example.com', role: 'member', created_at: ago(1), last_login_at: null, has_password: false, owner: false, passwordHash: '' },
   ]
 }
 
@@ -284,7 +307,9 @@ export class MockDb {
     this.save()
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
+    for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
+    withUsage(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
     const built = buildIncidents(this.alerts, this.jobs())
     this.baseIncidents = built.incidents
@@ -464,6 +489,8 @@ export class MockDb {
       ...job,
       muted: patch.muted ?? job.muted,
       max_runtime_minutes: patch.max_runtime_minutes ?? null,
+      max_memory_mb: patch.max_memory_mb ?? null,
+      max_cpu_seconds: patch.max_cpu_seconds ?? null,
       slow_factor: slowDefault ? (this.state.settings.slow_factor ?? 0) : patch.slow_factor!,
       slow_factor_is_default: slowDefault,
       overrunning: false,
@@ -472,8 +499,16 @@ export class MockDb {
       output_success_pattern: patch.output_success_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_success_pattern ?? '',
       output_failure_pattern: patch.output_failure_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_failure_pattern ?? '',
       schedule_warnings: this.warnings(job),
+      ...this.teamOf(job, patch),
       ...this.tagsOf(job),
     }
+  }
+
+  /** A job's team (its own, else its host's) and owner. */
+  private teamOf(job: Job, patch: JobPatch): Pick<Job, 'team_id' | 'own_team' | 'owner'> {
+    const tags = [...(this.state.jobTags[job.id] ?? []), ...(this.state.hostTags[job.host_id] ?? [])]
+    const owner = ownerOf(this.state, patch.owner ? { user_id: patch.owner.user_id ?? null, team_id: patch.owner.team_id ?? null } : null, tags)
+    return { team_id: patch.team_id ?? DEFAULT_TEAM, own_team: patch.team_id != null, ...(owner ? { owner } : {}) }
   }
 
   /** A job's own tags and, with its host's, the ones that count. */
@@ -580,7 +615,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs()]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {
@@ -600,6 +635,8 @@ export class MockDb {
         muted: patch.muted ?? job.muted,
         full_tracking: patch.full_tracking ?? job.full_tracking,
         full_tracking_pending: Boolean(patch.pending),
+        // The demo's running run may end (its live output stream finishes).
+        status: job.status === 'running' && job.last_run?.status !== 'running' ? 'ok' : job.status,
         first_seen_at: new Date(at.getTime() - 40 * 24 * 3600_000).toISOString(),
         removed: false,
       })
@@ -610,7 +647,13 @@ export class MockDb {
     const job = this.jobs().find((j) => j.id === id)
     if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
-    const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
+    const next = seed
+      ? nextRuns(seed, this.runsOf(id), this.now())
+      : job.check?.next_expected_at
+        ? [job.check.next_expected_at]
+        : job.next_run_at
+          ? [job.next_run_at]
+          : []
     const median = this.median(id)
     const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
     const runNow = this.runNowOf(id)
@@ -645,6 +688,7 @@ export class MockDb {
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
         tags: [...(this.state.hostTags[seed.id] ?? [])],
+        team_id: DEFAULT_TEAM,
         allow_run_now: RUN_NOW_HOSTS.has(seed.id),
         ...(olderVersion(seed.agent_version, MOCK_VERSION)
           ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }

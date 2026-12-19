@@ -25,6 +25,9 @@ import type {
   ApiToken,
   ApiTokenScope,
   ConfigResult,
+  CronitorImportInput,
+  HealthchecksImportInput,
+  ImportResult,
   AuthMethods,
   Calendar,
   JobSettingsInput,
@@ -57,6 +60,17 @@ import type {
   DigestSendResult,
   User,
   UserInput,
+  Owner,
+  TagOwner,
+  Chain,
+  JobRunbooks,
+  Runbook,
+  RunbookVersion,
+  ChainInput,
+  Team,
+  TeamMember,
+  TeamRole,
+  TeamRoleInput,
   SettingsInput,
   PasskeyCreationOptions,
   PasskeyRequestOptions,
@@ -235,15 +249,39 @@ export const api = {
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
   linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
   unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
-  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean }) => request<User>('PATCH', `/api/users/${id}`, body),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
+
+  teams: () => request<Team[]>('GET', '/api/teams'),
+  createTeam: (name: string) => request<Team>('POST', '/api/teams', { name }),
+  renameTeam: (id: number, name: string) => request<Team>('PATCH', `/api/teams/${id}`, { name }),
+  deleteTeam: (id: number) => request<undefined>('DELETE', `/api/teams/${id}`),
+  teamMembers: (id: number) => request<TeamMember[]>('GET', `/api/teams/${id}/members`),
+  setTeamMember: (id: number, email: string, role: TeamRole) => request<TeamMember>('PUT', `/api/teams/${id}/members`, { email, role }),
+  removeTeamMember: (id: number, userId: number) => request<undefined>('DELETE', `/api/teams/${id}/members/${userId}`),
+  tagOwners: () => request<TagOwner[]>('GET', '/api/tag-owners'),
+  setTagOwner: (tag: string, owner: Pick<Owner, 'user_id' | 'team_id'> | null) =>
+    request<undefined>('PUT', `/api/tag-owners/${encodeURIComponent(tag)}`, owner),
+
+  chains: (job?: number) => request<Chain[]>('GET', '/api/chains', undefined, job ? { job: String(job) } : undefined),
+  createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
+  updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
+  deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),
+
+  jobRunbooks: (id: number) => request<JobRunbooks>('GET', `/api/jobs/${id}/runbook`),
+  /** Saves a new version; an empty body deletes the runbook (undefined then). */
+  saveJobRunbook: (id: number, body: string) => request<Runbook | undefined>('PUT', `/api/jobs/${id}/runbook`, { body }),
+  jobRunbookVersions: (id: number) => request<RunbookVersion[]>('GET', `/api/jobs/${id}/runbook/versions`),
+  tagRunbooks: () => request<Runbook[]>('GET', '/api/tag-runbooks'),
+  saveTagRunbook: (tag: string, body: string) => request<Runbook | undefined>('PUT', `/api/tag-runbooks/${encodeURIComponent(tag)}`, { body }),
+  tagRunbookVersions: (tag: string) => request<RunbookVersion[]>('GET', `/api/tag-runbooks/${encodeURIComponent(tag)}/versions`),
 
   overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
-  updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  updateHost: (id: number, body: { tags?: string[]; team_id?: number }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
   requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
   tags: () => request<TagCount[]>('GET', '/api/tags'),
@@ -268,6 +306,8 @@ export const api = {
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
+  /** The Server-Sent Events stream of a running run's output (for EventSource). */
+  runLiveUrl: (id: number) => `/api/runs/${id}/live`,
 
   alerts: (page: number, perPage: number) =>
     request<Paginated<Alert>>('GET', '/api/alerts', undefined, { page, per_page: perPage }),
@@ -281,7 +321,7 @@ export const api = {
   sendDigest: () => request<DigestSendResult>('POST', '/api/digest/send'),
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
-  createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>
+  createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number; team_id?: number }) =>
     request<CreatedEnrollmentToken>('POST', '/api/enrollment-tokens', body),
   revokeEnrollmentToken: (id: number) => request<undefined>('DELETE', `/api/enrollment-tokens/${id}`),
 
@@ -370,6 +410,9 @@ export const api = {
   updateStatusPage: (id: number, body: StatusPageInput) => request<StatusPage>('PUT', `/api/status-pages/${id}`, body),
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
+
+  importHealthchecks: (body: HealthchecksImportInput) => request<ImportResult>('POST', '/api/import/healthchecks', body),
+  importCronitor: (body: CronitorImportInput) => request<ImportResult>('POST', '/api/import/cronitor', body),
 
   configExportUrl: '/api/config/export',
   importConfig: (yaml: string, dryRun: boolean, prune: boolean) => importConfig(yaml, dryRun, prune),

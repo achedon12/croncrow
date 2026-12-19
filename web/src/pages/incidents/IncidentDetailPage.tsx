@@ -15,17 +15,19 @@ import {
   Siren,
   type LucideIcon,
 } from 'lucide-react'
+import { GitHubMark } from '../../components/ui/GitHubMark'
 import { api } from '../../lib/api'
 import { errorMessage, isNotFound } from '../../lib/errors'
 import { keys, useIncident } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { useIncidentText } from '../../lib/incidents'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { IncidentRunbook } from './IncidentRunbook'
 import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -203,6 +205,11 @@ function Summary({ incident }: { incident: Incident }) {
               <RadioTower className="size-3.5 shrink-0" aria-hidden="true" />
               {t('checks.hostName')}
             </Link>
+          ) : incident.github ? (
+            <Link to="/github" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
+              <GitHubMark className="size-3.5 shrink-0" aria-hidden="true" />
+              GitHub
+            </Link>
           ) : (
             <Link to={`/hosts/${incident.host_id}`} className="inline-flex items-center gap-1 font-medium text-fg hover:underline" translate="no">
               <Server className="size-3.5 shrink-0" aria-hidden="true" />
@@ -239,11 +246,12 @@ function Summary({ incident }: { incident: Incident }) {
 
 export function IncidentDetailPage() {
   const { t } = useI18n()
-  const isAdmin = useIsAdmin()
   const toast = useToast()
   const queryClient = useQueryClient()
   const id = Number(useParams().id)
   const incident = useIncident(id)
+  // Editors of the job's team acknowledge, resolve and write notes.
+  const isAdmin = useCan(incident.data?.team_id, 'editor')
   const [resolving, setResolving] = useState(0)
   useDocumentTitle(incident.data?.title ?? t('incidents.title'))
   const back = { to: '/incidents', label: t('incidents.title') }
@@ -315,6 +323,11 @@ export function IncidentDetailPage() {
           ) : undefined
         }
       />
+      {data.has_runbook ? (
+        <div className="mb-5">
+          <IncidentRunbook incident={data} />
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel id="timeline" title={t('incident.timeline')} description={t('incident.timelineLead')} icon={<MessageSquare className="size-4" aria-hidden="true" />}>
           <div className="relative">

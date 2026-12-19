@@ -1,11 +1,13 @@
 import {
   Bell,
   BellOff,
+  CalendarCog,
   CalendarRange,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
   KeyRound,
+  Link2,
   LayoutDashboard,
   ListChecks,
   RadioTower,
@@ -14,9 +16,11 @@ import {
   Server,
   Settings,
   Siren,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
+import { GitHubMark } from '../ui/GitHubMark'
 
 export interface NavItem {
   to: string
@@ -25,8 +29,10 @@ export interface NavItem {
   end?: boolean
   /** Where the attention count comes from. */
   badge?: 'jobs' | 'hosts'
-  /** Only for admins (viewers can't use the page). */
+  /** Only for server admins (members can't use the page). */
   adminOnly?: boolean
+  /** Only for server admins and the admins of a team. */
+  teamAdmin?: boolean
 }
 
 export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
@@ -39,6 +45,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
+      { to: '/chains', label: 'nav.chains', icon: Link2 },
       { to: '/calendar', label: 'nav.calendar', icon: CalendarRange },
       { to: '/reports', label: 'nav.reports', icon: ChartNoAxesColumn },
     ],
@@ -49,17 +56,23 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
-      { to: '/agents', label: 'nav.agents', icon: KeyRound, adminOnly: true },
-      { to: '/storage', label: 'nav.storage', icon: HardDrive },
+      { to: '/github', label: 'nav.github', icon: GitHubMark },
+      { to: '/agents', label: 'nav.agents', icon: KeyRound, teamAdmin: true },
+      { to: '/teams', label: 'nav.teams', icon: Users },
+      { to: '/storage', label: 'nav.storage', icon: HardDrive, adminOnly: true },
       { to: '/audit', label: 'nav.audit', icon: ScrollText, adminOnly: true },
       { to: '/settings', label: 'nav.settings', icon: Settings },
     ],
   },
+  {
+    label: 'nav.tools',
+    items: [{ to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog }],
+  },
 ]
 
-/** The items a user sees: viewers don't get the admin-only pages. */
-export function visibleItems(items: NavItem[], isAdmin: boolean): NavItem[] {
-  return isAdmin ? items : items.filter((item) => !item.adminOnly)
+/** The items a user sees: members don't get the admin-only pages, nor the team admin ones unless they administer a team. */
+export function visibleItems(items: NavItem[], isAdmin: boolean, isTeamAdmin = false): NavItem[] {
+  return isAdmin ? items : items.filter((item) => !item.adminOnly && (!item.teamAdmin || isTeamAdmin))
 }
 
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
