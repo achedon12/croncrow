@@ -455,12 +455,22 @@ type fakeServer struct {
 	down        bool
 	reject      map[string]int // run id -> HTTP status for /events
 	inboxUser   []string       // InboxUser of each /events request
+	// chunks: live output received (0.7.0); outputStatus, when set, is
+	// the answer to every chunk; outputCalls counts the requests.
+	chunks       []protocol.OutputChunk
+	chunkRuns    []string
+	outputStatus int
+	outputCalls  int
 }
 
 func (f *fakeServer) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		isOutput := strings.HasPrefix(r.URL.Path, protocol.APIPrefix+"/runs/") && strings.HasSuffix(r.URL.Path, "/output")
+		if isOutput {
+			f.outputCalls++
+		}
 		if f.down {
 			http.Error(w, `{"error":"down"}`, http.StatusServiceUnavailable)
 			return
@@ -491,6 +501,20 @@ func (f *fakeServer) handler(t *testing.T) http.Handler {
 			f.runs = append(f.runs, req.Runs...)
 			f.inboxUser = append(f.inboxUser, req.InboxUser)
 			_ = json.NewEncoder(w).Encode(protocol.EventsResponse{Accepted: len(req.Runs)})
+		case isOutput:
+			if f.outputStatus != 0 {
+				w.WriteHeader(f.outputStatus)
+				_, _ = w.Write([]byte(`{"error":"no"}`))
+				return
+			}
+			if len(f.runs) == 0 {
+				t.Errorf("output before the start event")
+			}
+			var c protocol.OutputChunk
+			_ = json.Unmarshal(body, &c)
+			f.chunks = append(f.chunks, c)
+			f.chunkRuns = append(f.chunkRuns, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, protocol.APIPrefix+"/runs/"), "/output"))
+			w.WriteHeader(http.StatusNoContent)
 		case strings.HasPrefix(r.URL.Path, protocol.APIPrefix+"/instructions/"):
 			var res protocol.InstructionResult
 			_ = json.Unmarshal(body, &res)

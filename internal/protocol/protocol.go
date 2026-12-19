@@ -226,7 +226,47 @@ type RunEvent struct {
 	// Manual (0.4.0) marks a run started by "Run now" rather than by its
 	// schedule. Older servers ignore it.
 	Manual bool `json:"manual,omitempty"`
+	// Usage (0.7.0) is what the command used, sent with the final event of
+	// a fully tracked run where the platform reports it. Older servers
+	// ignore it; older agents never send it.
+	Usage *ResourceUsage `json:"usage,omitempty"`
 }
+
+// ResourceUsage is what a fully tracked run used: the command and the
+// children it waited for. Each field is left out when the platform does
+// not report it.
+type ResourceUsage struct {
+	// CPUUserMs and CPUSystemMs: CPU time spent in user mode and in the
+	// kernel, in milliseconds.
+	CPUUserMs   *int64 `json:"cpu_user_ms,omitempty"`
+	CPUSystemMs *int64 `json:"cpu_system_ms,omitempty"`
+	// MaxRSSBytes: the largest resident set size of a single process of
+	// the run (the largest one, not a sum).
+	MaxRSSBytes *int64 `json:"max_rss_bytes,omitempty"`
+	// IOReadBytes and IOWriteBytes: bytes read from and written to
+	// storage (Linux only; reads served from the page cache are not
+	// counted).
+	IOReadBytes  *int64 `json:"io_read_bytes,omitempty"`
+	IOWriteBytes *int64 `json:"io_write_bytes,omitempty"`
+}
+
+// OutputChunk (0.7.0) is a piece of a running fully tracked run's output,
+// sent to POST /runs/{run_id}/output while the command runs, for the live
+// view. It is never stored: the final event carries the output as before.
+// An older server answers 404 or 405, and the agent stops streaming.
+type OutputChunk struct {
+	// Offset is where Data starts in the command's output, counted in
+	// bytes the command wrote (bytes the agent had to drop included, so a
+	// gap tells the server how much was skipped).
+	Offset int64 `json:"offset"`
+	// Size is the number of bytes of output Data stands for (Data is
+	// valid UTF-8, so it may differ when the output is not).
+	Size int64  `json:"size"`
+	Data string `json:"data"`
+}
+
+// MaxChunkBytes is the most output bytes one OutputChunk carries.
+const MaxChunkBytes = 32 * 1024
 
 // ErrorResponse is returned with any non-2xx status.
 type ErrorResponse struct {
