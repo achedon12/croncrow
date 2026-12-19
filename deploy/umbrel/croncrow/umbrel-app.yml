@@ -2,7 +2,7 @@ manifestVersion: 1
 id: croncrow
 category: developer
 name: Croncrow
-version: "0.5.0"
+version: "0.6.0"
 tagline: Every scheduled job on every server, on one screen
 description: >-
   Croncrow finds the cron jobs and systemd timers that already run on your
