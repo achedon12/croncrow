@@ -1,0 +1,15 @@
+22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw,errors=remount-ro
+23 22 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 22 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sysfs rw
+25 22 0:5 / /dev rw,nosuid,relatime shared:3 - devtmpfs udev rw,size=8133356k
+26 25 0:23 / /dev/shm rw,nosuid,nodev shared:4 - tmpfs tmpfs rw
+27 22 0:24 / /run rw,nosuid,nodev shared:5 - tmpfs tmpfs rw,size=1630344k
+30 22 8:1 / /boot/efi rw,relatime shared:6 - vfat /dev/sda1 rw,fmask=0077
+31 22 8:3 / /var/lib/docker/overlay2 rw,relatime - xfs /dev/sda3 rw
+32 22 0:40 / /var/lib/docker/overlay2/abc/merged rw,relatime - overlay overlay rw,lowerdir=x
+33 22 0:41 / /snap/core/123 ro,nodev,relatime shared:7 - squashfs /dev/loop0 ro
+34 22 0:42 /@home /home rw,relatime shared:8 - btrfs /dev/sdb1 rw,subvol=/@home
+35 22 0:43 /@data /srv rw,relatime shared:9 - btrfs /dev/sdb1 rw,subvol=/@data
+36 22 0:44 / /mnt/nas rw,relatime shared:10 - nfs4 nas:/export rw
+37 22 8:17 / /mnt/my\040disk rw,relatime shared:11 - ext4 /dev/sdc1 rw
+38 22 8:2 /var/www /srv/www rw,relatime shared:1 - ext4 /dev/sda2 rw
