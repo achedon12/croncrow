@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -117,6 +117,7 @@ export default defineConfig({
         items: [
           { text: 'Getting started', link: '/getting-started' },
           { text: 'The agent', link: '/agent' },
+          { text: 'Deploy with Ansible', link: '/ansible' },
           { text: 'Windows servers', link: '/windows' },
           { text: 'Agentless SSH hosts', link: '/ssh' },
           { text: 'Kubernetes CronJobs', link: '/kubernetes' },
