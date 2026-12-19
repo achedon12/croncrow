@@ -60,6 +60,7 @@ var teamRoutes = map[string]bool{
 	"PATCH /api/github/repos/{id}":              true,
 	"DELETE /api/github/repos/{id}":             true,
 	"POST /api/github/repos/{id}/test":          true,
+	"PUT /api/jobs/{id}/runbook":                true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -297,6 +298,9 @@ func teamCases() map[string]teamCase {
 		"POST /api/hosts/{id}/agent-update": {need: store.TeamAdmin, make: id("/api/hosts/{host}/agent-update", nil)},
 		"PATCH /api/jobs/{id}":              {need: store.TeamEditor, make: id("/api/jobs/{job}", map[string]any{"grace_minutes": 7})},
 		"POST /api/jobs/{id}/full-tracking": {need: store.TeamEditor, make: id("/api/jobs/{job}/full-tracking", map[string]any{"enabled": true})},
+		"PUT /api/jobs/{id}/runbook": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/" + itoa(f.job) + "/runbook", map[string]any{"body": "# Restore " + f.unique()}
+		}},
 		"POST /api/enrollment-tokens": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/enrollment-tokens", map[string]any{"name": "x", "team_id": f.a}
 		}},
@@ -450,7 +454,12 @@ func TestTeamReadIsolation(t *testing.T) {
 	f.newPage()
 	f.newChain()
 	expect(t, f.admin.do("POST", "/api/enrollment-tokens", map[string]any{"name": marker, "team_id": f.a}), 201)
+	// Runbooks of the job of A, and of its tag (carried by no job of B).
+	expect(t, f.admin.do("PUT", "/api/jobs/"+itoa(f.job)+"/runbook", map[string]any{"body": "Call " + marker}), 200)
+	expect(t, f.admin.do("PUT", "/api/tag-runbooks/"+marker, map[string]any{"body": "Ask " + marker}), 200)
 	for _, path := range []string{
+		"/api/jobs/" + itoa(f.job) + "/runbook", "/api/jobs/" + itoa(f.job) + "/runbook/versions",
+		"/api/tag-runbooks/" + marker, "/api/tag-runbooks/" + marker + "/versions",
 		"/api/hosts/" + itoa(f.host), "/api/hosts/" + itoa(f.host) + "/heatmap", "/api/hosts/" + itoa(f.host) + "/agent-update",
 		"/api/jobs/" + itoa(f.job), "/api/jobs/" + itoa(f.job) + "/trends", "/api/jobs/" + itoa(f.job) + "/runs",
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
@@ -471,6 +480,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/tag-runbooks",
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {

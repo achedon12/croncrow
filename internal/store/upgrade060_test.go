@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 )
 
 // openV060 creates a database the way the 0.6.0 release left it: its
@@ -113,6 +114,19 @@ func TestUpgradeFrom060Teams(t *testing.T) {
 	// No chain yet, and the jobs of 0.6 can be chained.
 	if list, err := s.Chains(ctx, AllTeams(), 0); err != nil || len(list) != 0 {
 		t.Fatalf("chains = %+v %v", list, err)
+	}
+	// No runbook yet, and the jobs of 0.6 can have one.
+	if list, err := s.Runbooks(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("runbooks = %+v %v", list, err)
+	}
+	if has, err := s.JobsWithRunbook(ctx, []int64{1, 2}); err != nil || len(has) != 0 {
+		t.Fatalf("jobs with a runbook = %v %v", has, err)
+	}
+	if v, changed, err := s.SaveRunbook(ctx, RunbookKey{JobID: 1}, "# Vacuum", nil, "admin@example.com", time.Now()); err != nil || !changed || v != 1 {
+		t.Fatalf("save = %d %v %v", v, changed, err)
+	}
+	if rb, err := s.Runbook(ctx, RunbookKey{JobID: 1}); err != nil || rb.Body != "# Vacuum" {
+		t.Fatalf("runbook = %+v %v", rb, err)
 	}
 }
 
