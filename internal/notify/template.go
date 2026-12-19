@@ -388,10 +388,13 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
-		"runbook_url": m.RunbookURL, "changes": nil, "slo": nil,
+		"runbook_url": m.RunbookURL, "changes": nil, "slo": nil, "disk_forecast": nil,
 	}
 	if m.SLO != nil {
 		d["slo"] = sloData(m.SLO)
+	}
+	if m.DiskForecast != nil {
+		d["disk_forecast"] = diskForecastData(m.DiskForecast)
 	}
 	if m.Changes != nil {
 		d["changes"] = changesData(m.Changes)
@@ -476,6 +479,22 @@ func sloData(o *SLOInfo) map[string]any {
 		"reason": o.Reason, "threshold": o.Threshold, "objective": o.Objective, "objective_percent": o.ObjectivePercent,
 		"sli": sli, "remaining_percent": o.RemainingPercent, "burn_rate_1h": o.BurnRate1h, "burn_rate_24h": o.BurnRate24h,
 		"resolved": o.Resolved,
+	}
+}
+
+// diskForecastData is a disk forecast's alert, as plain values
+// (days_left, full_at and growth_bytes_per_day are null when unknown).
+func diskForecastData(f *DiskForecastInfo) map[string]any {
+	var days, growth any
+	if f.DaysLeft != nil {
+		days = *f.DaysLeft
+	}
+	if f.GrowthBytesPerDay != nil {
+		growth = *f.GrowthBytesPerDay
+	}
+	return map[string]any{
+		"mount": f.Mount, "used_percent": f.UsedPercent, "days_left": days, "full_at": rfc3339(f.FullAt),
+		"growth_bytes_per_day": growth, "threshold_days": int64(f.ThresholdDays), "resolved": f.Resolved,
 	}
 }
 

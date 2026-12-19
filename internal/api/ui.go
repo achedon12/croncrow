@@ -63,6 +63,8 @@ type hostDTO struct {
 	// DiskAlerting: a file system is over it.
 	DiskAlertPercent *int `json:"disk_alert_percent"`
 	DiskAlerting     bool `json:"disk_alerting"`
+	// DiskForecastDays: the disk forecast alert, in days (nil: off).
+	DiskForecastDays *int `json:"disk_forecast_days"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -142,7 +144,7 @@ func toHost(h *store.Host) hostDTO {
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
 		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH, TeamID: h.TeamID,
-		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting,
+		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting, DiskForecastDays: h.DiskForecastDays,
 	}
 }
 
@@ -705,6 +707,22 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 			auditDetail(r, "disk alert: off")
 		} else {
 			auditDetail(r, "disk alert: %d%%", *p)
+		}
+	}
+	if raw, ok := body["disk_forecast_days"]; ok {
+		d, valid := readForecastDays(raw)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "disk_forecast_days must be a whole number of days from 1 to 90, or null")
+			return
+		}
+		if err := s.Store.SetHostDiskForecastAlert(r.Context(), id, d); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if d == nil {
+			auditDetail(r, "disk forecast alert: off")
+		} else {
+			auditDetail(r, "disk forecast alert: %d days", *d)
 		}
 	}
 	if newTeam != nil && *newTeam != cur.TeamID {

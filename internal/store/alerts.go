@@ -24,8 +24,9 @@ const (
 	// to it get it: none by default.
 	AlertScheduleChanged = "schedule_changed"
 	// AlertDiskSpace: a file system of a host is fuller than the host's
-	// disk alert threshold, or went back below it (0.8.0). Only channels
-	// subscribed to it get it.
+	// disk alert threshold, or went back below it (0.8.0), or will be
+	// full soon by its forecast (0.9.0). Only channels subscribed to it
+	// get it.
 	AlertDiskSpace = "disk_space"
 	// AlertDurationAnomaly: a run took far longer, or far shorter, than
 	// its job's usual (0.8.0), for the jobs whose anomaly alert is on.
@@ -65,6 +66,9 @@ type Alert struct {
 	TeamID *int64 `json:"team_id"`
 	// SLOID: the reliability objective the alert is about.
 	SLOID *int64 `json:"slo_id"`
+	// DiskMount: the file system of a disk forecast's alert (empty for
+	// the others).
+	DiskMount string `json:"-"`
 	// RouteTags, when set, are the tags channel filters see instead of
 	// the job's or the host's (an objective on a tag).
 	RouteTags []string `json:"-"`
@@ -73,6 +77,13 @@ type Alert struct {
 	JobCommand string `json:"-"`
 	JobUnit    string `json:"-"`
 	JobDesc    string `json:"-"`
+}
+
+func nullText(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
 }
 
 func nullID(id int64) any {
@@ -109,9 +120,9 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	if a.TeamID != nil && host == 0 && job == 0 {
 		team = *a.TeamID
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at, silenced, incident_id, slo_id, team_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt), b2i(a.Silenced), nullID(inc), nullID(slo), nullID(team))
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at, silenced, incident_id, slo_id, team_id, disk_mount)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt), b2i(a.Silenced), nullID(inc), nullID(slo), nullID(team), nullText(a.DiskMount))
 	if err != nil {
 		return err
 	}

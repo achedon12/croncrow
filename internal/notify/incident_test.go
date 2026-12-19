@@ -85,6 +85,8 @@ func TestIncidentAction(t *testing.T) {
 		{"host back", Message{Type: store.AlertRecovered, Link: "/hosts/3"}, ActionResolve, "croncrow-host-3"},
 		{"disk space low", Message{Type: store.AlertDiskSpace, Link: "/hosts/3"}, ActionTrigger, "croncrow-disk-3"},
 		{"disk space back", Message{Type: store.AlertDiskSpace, Link: "/hosts/3", Resolve: true}, ActionResolve, "croncrow-disk-3"},
+		{"disk filling up", Message{Type: store.AlertDiskSpace, Link: "/hosts/3", DiskForecast: &DiskForecastInfo{Mount: "/var"}}, ActionTrigger, "croncrow-disk-forecast-3-c309689ef6f2"},
+		{"disk no longer filling up", Message{Type: store.AlertDiskSpace, Link: "/hosts/3", Resolve: true, DiskForecast: &DiskForecastInfo{Mount: "/var"}}, ActionResolve, "croncrow-disk-forecast-3-c309689ef6f2"},
 		{"duration", Message{Type: store.AlertDuration, Link: "/jobs/1"}, "", ""},
 		{"duration anomaly", Message{Type: store.AlertDurationAnomaly, Link: "/jobs/1"}, "", ""},
 		{"chain", Message{Type: store.AlertChain, Link: "/chains"}, "", ""},

@@ -84,6 +84,8 @@ type Message struct {
 	Digest *store.Digest `json:"digest,omitempty"`
 	// SLO is set on a reliability objective's alert only.
 	SLO *SLOInfo `json:"slo,omitempty"`
+	// DiskForecast is set on a disk forecast's "disk_space" alert only.
+	DiskForecast *DiskForecastInfo `json:"disk_forecast,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
 	ServerURL string `json:"-"`
 }
@@ -109,6 +111,22 @@ type SLOInfo struct {
 	BurnRate1h       float64  `json:"burn_rate_1h"`
 	BurnRate24h      float64  `json:"burn_rate_24h"`
 	// Resolved: the objective is back above the threshold.
+	Resolved bool `json:"resolved"`
+}
+
+// DiskForecastInfo is the file system a disk forecast's alert is about,
+// and its forecast.
+type DiskForecastInfo struct {
+	Mount       string  `json:"mount"`
+	UsedPercent float64 `json:"used_percent"`
+	// DaysLeft and FullAt: when it will be full (nil: not filling, or
+	// not known any more).
+	DaysLeft          *float64   `json:"days_left"`
+	FullAt            *time.Time `json:"full_at"`
+	GrowthBytesPerDay *int64     `json:"growth_bytes_per_day"`
+	// ThresholdDays: the host's setting, in days.
+	ThresholdDays int `json:"threshold_days"`
+	// Resolved: the file system is no longer expected full that soon.
 	Resolved bool `json:"resolved"`
 }
 

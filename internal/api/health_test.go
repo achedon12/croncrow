@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -194,5 +196,79 @@ func TestCleanHealth(t *testing.T) {
 	b, _ := json.Marshal(toHealth(h, time.Unix(0, 0)))
 	if !strings.Contains(string(b), `"swap_percent":null`) {
 		t.Fatalf("dto = %s", b)
+	}
+}
+
+// TestDiskForecastAPI covers the forecasts in the health route and the
+// forecast alert setting: read by the host's team, set by its admins only.
+func TestDiskForecastAPI(t *testing.T) {
+	f := newTeamFixture(t)
+	path := "/api/hosts/" + itoa(f.host) + "/health"
+	viewer := f.as[store.TeamViewer]
+	st := f.admin.server.Store
+
+	var empty hostHealthDTO
+	viewer.do("GET", path, nil).json(t, &empty)
+	if empty.Forecasts == nil || len(empty.Forecasts) != 0 || empty.ForecastWindow != "7d" || empty.DiskForecastDays != nil {
+		t.Fatalf("forecasts of a host that never reported = %+v", empty)
+	}
+	// A day of samples filling "/" by 2 points a day, then the report.
+	now := time.Now()
+	for i := 0; i < 48; i++ {
+		at := now.Add(-time.Duration(48-i) * 30 * time.Minute)
+		if _, err := st.DB.Exec(`INSERT INTO host_health_samples (host_id, at, data) VALUES (?, ?, ?)`,
+			f.host, at.Unix(), `{"d":{"/":`+strconv.FormatFloat(80-float64(48-i)/24, 'f', 1, 64)+`}}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(t, f.admin.agent(f.key, "/heartbeat", protocol.HeartbeatRequest{Host: protocol.HostInfo{Hostname: "a-1"}, Health: healthWith(diskAt("/", 80))}), 200)
+	var got hostHealthDTO
+	viewer.do("GET", path+"?forecast_window=24h", nil).json(t, &got)
+	if got.ForecastWindow != "24h" || len(got.Forecasts) != 1 {
+		t.Fatalf("forecasts = %+v", got)
+	}
+	fc := got.Forecasts[0]
+	if fc.Mount != "/" || fc.Status != store.ForecastFilling || fc.DaysLeft == nil || *fc.DaysLeft < 9 || *fc.DaysLeft > 11 ||
+		fc.GrowthBytesPerDay == nil || fc.FullAt == nil || fc.R2 == nil || fc.Points < 40 || fc.Alerting {
+		t.Fatalf("forecast = %+v", fc)
+	}
+	for _, bad := range []string{"1y", "7", "24H"} {
+		expect(t, viewer.do("GET", path+"?forecast_window="+bad, nil), 400)
+	}
+	if r := f.as["outsider"].do("GET", path+"?forecast_window=30d", nil); r.status != 404 {
+		t.Fatalf("outsider: %d", r.status)
+	}
+
+	// The setting: team admins only, 1 to 90 days or null.
+	hostPath := "/api/hosts/" + itoa(f.host)
+	expect(t, viewer.do("PATCH", hostPath, map[string]any{"disk_forecast_days": 7}), 403)
+	expect(t, f.as[store.TeamEditor].do("PATCH", hostPath, map[string]any{"disk_forecast_days": 7}), 403)
+	expect(t, f.as["outsider"].do("PATCH", hostPath, map[string]any{"disk_forecast_days": 7}), 404)
+	admin := f.as[store.TeamAdmin]
+	for _, bad := range []any{0, 91, 7.5, "7", true, -1} {
+		expect(t, admin.do("PATCH", hostPath, map[string]any{"disk_forecast_days": bad}), 400)
+	}
+	if h, _ := st.HostByID(context.Background(), f.host); h.DiskForecastDays != nil {
+		t.Fatalf("refused change stored: %+v", h.DiskForecastDays)
+	}
+	var h hostDTO
+	r := admin.do("PATCH", hostPath, map[string]any{"disk_forecast_days": 14})
+	expect(t, r, 200)
+	r.json(t, &h)
+	if h.DiskForecastDays == nil || *h.DiskForecastDays != 14 || h.DiskAlertPercent != nil {
+		t.Fatalf("host = %+v", h)
+	}
+	// 10 days left, under 14: the monitor raises it, the route shows it.
+	f.admin.server.Monitor.CheckDiskForecasts(context.Background())
+	viewer.do("GET", path, nil).json(t, &got)
+	if len(got.Forecasts) != 1 || !got.Forecasts[0].Alerting || got.DiskForecastDays == nil || *got.DiskForecastDays != 14 {
+		t.Fatalf("forecasts = %+v", got)
+	}
+	expect(t, admin.do("PATCH", hostPath, map[string]any{"disk_forecast_days": nil}), 200)
+	if h, _ := st.HostByID(context.Background(), f.host); h.DiskForecastDays != nil {
+		t.Fatalf("not turned off: %v", *h.DiskForecastDays)
+	}
+	if got := f.admin.auditActionsList(); !containsStr(got, "host.update") {
+		t.Fatalf("audit = %v", got)
 	}
 }

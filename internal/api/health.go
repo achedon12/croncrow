@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/achedon12/croncrow/internal/protocol"
@@ -139,15 +140,34 @@ var healthRanges = map[string]struct {
 	"30d": {30 * 24 * time.Hour, 2 * time.Hour},
 }
 
+// forecastWindows are the windows a disk forecast can be read over.
+var forecastWindows = map[string]time.Duration{
+	"24h": 24 * time.Hour,
+	"7d":  store.ForecastWindow,
+	"30d": 30 * 24 * time.Hour,
+}
+
+// forecastDTO is a file system's forecast, and whether its forecast alert
+// is raised.
+type forecastDTO struct {
+	store.DiskForecast
+	Alerting bool `json:"alerting"`
+}
+
 type hostHealthDTO struct {
 	Range            string               `json:"range"`
 	Latest           *healthDTO           `json:"latest"`
 	Samples          []store.HealthSample `json:"samples"`
 	DiskAlertPercent *int                 `json:"disk_alert_percent"`
 	DiskAlerting     bool                 `json:"disk_alerting"`
+	// Forecasts: when each file system of the latest report will be
+	// full, over ForecastWindow (the alert's) or forecast_window.
+	ForecastWindow   string        `json:"forecast_window"`
+	Forecasts        []forecastDTO `json:"forecasts"`
+	DiskForecastDays *int          `json:"disk_forecast_days"`
 }
 
-// hostHealth answers GET /api/hosts/{id}/health?range=24h|7d|30d.
+// hostHealth answers GET /api/hosts/{id}/health?range=24h|7d|30d&forecast_window=24h|7d|30d.
 func (s *Server) hostHealth(w http.ResponseWriter, r *http.Request) {
 	h, ok := s.hostFor(w, r, store.TeamViewer)
 	if !ok {
@@ -162,7 +182,17 @@ func (s *Server) hostHealth(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "range must be 24h, 7d or 30d")
 		return
 	}
-	out := hostHealthDTO{Range: name, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting}
+	fw := r.URL.Query().Get("forecast_window")
+	if fw == "" {
+		fw = "7d"
+	}
+	window, known := forecastWindows[fw]
+	if !known {
+		writeError(w, http.StatusBadRequest, "forecast_window must be 24h, 7d or 30d")
+		return
+	}
+	out := hostHealthDTO{Range: name, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting,
+		ForecastWindow: fw, Forecasts: []forecastDTO{}, DiskForecastDays: h.DiskForecastDays}
 	latest, at, err := s.Store.LatestHostHealth(r.Context(), h.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -176,7 +206,33 @@ func (s *Server) hostHealth(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	forecasts, err := s.Store.HostDiskForecasts(r.Context(), h.ID, window, time.Now())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	raised, err := s.Store.DiskForecastAlerting(r.Context(), h.ID)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for _, f := range forecasts {
+		out.Forecasts = append(out.Forecasts, forecastDTO{DiskForecast: f, Alerting: slices.Contains(raised, f.Mount)})
+	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// readForecastDays reads the disk_forecast_days of a host change: null
+// clears it, else a whole number of days from 1 to 90.
+func readForecastDays(raw json.RawMessage) (*int, bool) {
+	if string(raw) == "null" {
+		return nil, true
+	}
+	var d int
+	if json.Unmarshal(raw, &d) != nil || d < 1 || d > 90 {
+		return nil, false
+	}
+	return &d, true
 }
 
 // readDiskAlert reads the disk_alert_percent of a host change: null clears

@@ -133,6 +133,9 @@ type Host struct {
 	// the disks did not recover yet.
 	DiskAlertPercent *int `json:"disk_alert_percent"`
 	DiskAlerting     bool `json:"disk_alerting"`
+	// DiskForecastDays: a disk_space alert is raised when a file system
+	// will be full in fewer days than this (nil: no alert).
+	DiskForecastDays *int `json:"disk_forecast_days"`
 }
 
 // RegisterHost consumes an enrollment token and creates the host, in one
@@ -186,20 +189,21 @@ const hostCols = `h.id, h.hostname, h.os, h.kernel, h.arch, h.timezone, h.agent_
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'failing'),
 	(SELECT COUNT(*) FROM jobs j WHERE j.host_id = h.id AND j.removed_at IS NULL AND ` + hostTeamJob + ` AND j.status = 'missed'),
 	COALESCE((SELECT group_concat(tag, ',') FROM host_tags t WHERE t.host_id = h.id), ''),
-	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id), h.team_id, h.health_at, h.disk_alert_percent, h.disk_alerting`
+	EXISTS (SELECT 1 FROM ssh_hosts s WHERE s.host_id = h.id), h.team_id, h.health_at, h.disk_alert_percent, h.disk_alerting, h.disk_forecast_days`
 
 func scanHost(sc interface{ Scan(...any) error }) (*Host, error) {
 	var h Host
 	var created int64
-	var seen, healthAt, diskPercent sql.NullInt64
+	var seen, healthAt, diskPercent, forecastDays sql.NullInt64
 	var edits, runNow, offline, ssh, diskAlerting int
 	var tags string
 	if err := sc.Scan(&h.ID, &h.Hostname, &h.OS, &h.Kernel, &h.Arch, &h.Timezone, &h.AgentVersion, &h.LogSource, &edits, &runNow,
 		&created, &seen, &h.HeartbeatInterval, &offline, &h.SpoolSize, &h.RemoteAddr, &h.JobCount, &h.FailingCount, &h.MissedCount, &tags, &ssh, &h.TeamID,
-		&healthAt, &diskPercent, &diskAlerting); err != nil {
+		&healthAt, &diskPercent, &diskAlerting, &forecastDays); err != nil {
 		return nil, err
 	}
 	h.HealthAt, h.DiskAlertPercent, h.DiskAlerting = timePtr(healthAt), intPtr(diskPercent), diskAlerting != 0
+	h.DiskForecastDays = intPtr(forecastDays)
 	h.Tags = splitTags(tags)
 	h.AllowCrontabEdits, h.AllowRunNow, h.Offline, h.SSH = edits != 0, runNow != 0, offline != 0, ssh != 0
 	h.CreatedAt = time.Unix(created, 0).UTC()

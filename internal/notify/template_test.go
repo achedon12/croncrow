@@ -144,7 +144,7 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 	data := TemplateData(m)
 	want := []string{"event", "title", "message", "host", "url", "server_url", "time", "job_id", "job_label", "job_type", "schedule",
-		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes", "slo"}
+		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes", "slo", "disk_forecast"}
 	if len(data) != len(want) {
 		t.Fatalf("fields = %v", data)
 	}
@@ -448,6 +448,15 @@ func TestSLOTemplateData(t *testing.T) {
 	out, err := RenderTemplate(`{{.slo.name}} {{.slo.reason}} {{.slo.remaining_percent}} {{.slo.objective}} {{json .slo.sli}} {{.host}}`, "text/plain", m)
 	if err != nil || string(out) != "Nightly backups budget 18 success 99.18 " {
 		t.Fatalf("slo fields: %q %v", out, err)
+	}
+	days, growth := 4.2, int64(2<<30)
+	full := time.Date(2026, 12, 23, 14, 5, 0, 0, time.UTC)
+	fd := TemplateData(Message{Type: store.AlertDiskSpace, DiskForecast: &DiskForecastInfo{Mount: "/var", UsedPercent: 85, DaysLeft: &days, FullAt: &full, GrowthBytesPerDay: &growth, ThresholdDays: 7}})
+	if f, ok := fd["disk_forecast"].(map[string]any); !ok || f["mount"] != "/var" || f["days_left"] != 4.2 || f["full_at"] != "2026-12-23T14:05:00Z" || f["threshold_days"] != int64(7) {
+		t.Fatalf("disk forecast = %v", fd["disk_forecast"])
+	}
+	if f := TemplateData(Message{Type: store.AlertDiskSpace, DiskForecast: &DiskForecastInfo{Mount: "/"}})["disk_forecast"].(map[string]any); f["days_left"] != nil || f["full_at"] != "" {
+		t.Fatalf("unknown forecast = %v", f)
 	}
 	if d := TemplateData(SampleMessage(store.AlertFailure)); d["slo"] != nil {
 		t.Fatalf("slo of a failure = %v", d["slo"])

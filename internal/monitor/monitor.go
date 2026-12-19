@@ -187,11 +187,12 @@ func (m *Monitor) Grace(ctx context.Context, j *store.Job) time.Duration {
 }
 
 // Run loops until ctx is done: offline and missed checks every 30 s,
-// reliability objectives every SLOInterval, retention every hour.
+// reliability objectives every SLOInterval, disk forecasts every
+// ForecastInterval, retention every hour.
 func (m *Monitor) Run(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
-	lastPrune, lastSLO := time.Time{}, time.Time{}
+	lastPrune, lastSLO, lastForecast := time.Time{}, time.Time{}, time.Time{}
 	for {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
@@ -203,6 +204,10 @@ func (m *Monitor) Run(ctx context.Context) {
 		if time.Since(lastSLO) >= SLOInterval {
 			m.CheckSLOs(ctx)
 			lastSLO = time.Now()
+		}
+		if time.Since(lastForecast) >= ForecastInterval {
+			m.CheckDiskForecasts(ctx)
+			lastForecast = time.Now()
 		}
 		if m.Backups != nil {
 			st := m.Settings(ctx)

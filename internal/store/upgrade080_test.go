@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -213,5 +214,59 @@ func TestUpgradeFrom080Holidays(t *testing.T) {
 	}
 	if _, err := s.DB.Exec(`INSERT INTO holiday_entries (calendar_id, kind, label, start_at, end_at, created_at) VALUES (?, 'party', 'x', '2027-01-01', '2027-01-01', 0)`, id); err == nil {
 		t.Fatal("an entry of an unknown kind was stored")
+	}
+}
+
+// TestUpgradeFrom080DiskForecast checks a 0.8 host and its disk alert keep
+// working: no forecast alert, its disk_space alerts still resolved, and
+// forecasts read from the samples it already has.
+func TestUpgradeFrom080DiskForecast(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Minute)
+	for _, q := range []string{
+		`UPDATE hosts SET disk_alert_percent = 90, disk_alerting = 1 WHERE id = 5`,
+		`INSERT INTO alerts (type, host_id, title, message, created_at) VALUES ('disk_space', 5, 'Disk space low on db-1', '', 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 24; i++ {
+		at := now.Add(-time.Duration(23-i) * 30 * time.Minute)
+		if _, err := old.Exec(`INSERT INTO host_health_samples (host_id, at, data) VALUES (5, ?, ?)`, at.Unix(), fmt.Sprintf(`{"d":{"/":%.1f}}`, 50+float64(i)*0.5)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h, err := s.HostByID(ctx, 5)
+	if err != nil || h.DiskForecastDays != nil || h.DiskAlertPercent == nil || !h.DiskAlerting {
+		t.Fatalf("0.8 host = %+v %v", h, err)
+	}
+	if hosts, err := s.HostsForForecast(ctx); err != nil || len(hosts) != 0 {
+		t.Fatalf("hosts to forecast = %v %v", hosts, err)
+	}
+	if err := s.ResolveDiskAlerts(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	alerts, _, err := s.Alerts(ctx, 10, 0)
+	if err != nil || len(alerts) != 1 || alerts[0].ResolvedAt == nil {
+		t.Fatalf("0.8 disk alert = %+v %v", alerts, err)
+	}
+	total := int64(100 << 30)
+	if err := s.RecordHostHealth(ctx, 5, &protocol.HostHealth{Disks: []protocol.DiskUsage{{Mount: "/", TotalBytes: total, UsedBytes: total * 615 / 1000, AvailableBytes: total * 385 / 1000}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	f, err := s.HostDiskForecasts(ctx, 5, ForecastWindow, now)
+	if err != nil || len(f) != 1 || f[0].Status != ForecastFilling || f[0].Points != 24 || f[0].DaysLeft == nil {
+		t.Fatalf("forecast = %+v %v", f, err)
 	}
 }

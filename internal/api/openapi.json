@@ -2425,7 +2425,7 @@
         "tags": [
           "Hosts"
         ],
-        "summary": "Change a host's tags, team or disk alert",
+        "summary": "Change a host's tags, team, disk alert or disk forecast alert",
         "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "patchHost",
         "x-croncrow-access": "team",
@@ -2595,7 +2595,7 @@
           "Hosts"
         ],
         "summary": "A host's health",
-        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, and their samples over a range.\n\nAccess: Any signed-in user, or any API token.",
+        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, their samples over a range, and when each file system will be full.\n\nAccess: Any signed-in user, or any API token.",
         "operationId": "hostHealth",
         "x-croncrow-access": "read",
         "x-croncrow-scopes": [
@@ -2616,6 +2616,19 @@
             "name": "range",
             "in": "query",
             "description": "24h (the default), 7d or 30d.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          },
+          {
+            "name": "forecast_window",
+            "in": "query",
+            "description": "The samples the disk forecasts are fitted on: 24h, 7d (the default, the one the forecast alert uses) or 30d.",
             "schema": {
               "type": "string",
               "enum": [
@@ -13819,7 +13832,8 @@
           "team_id",
           "health_at",
           "disk_alert_percent",
-          "disk_alerting"
+          "disk_alerting",
+          "disk_forecast_days"
         ],
         "properties": {
           "id": {
@@ -13929,6 +13943,13 @@
           "disk_alerting": {
             "type": "boolean",
             "description": "A file system is over the disk alert threshold."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "A disk_space alert is raised when a file system will be full in fewer days than this, by its forecast (null: off)."
           }
         }
       },
@@ -13981,6 +14002,15 @@
             "minimum": 1,
             "maximum": 99,
             "description": "Raise a disk_space alert when a file system is fuller than this percentage; null turns it off."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 90,
+            "description": "Raise a disk_space alert when a file system will be full in fewer days than this, by its forecast; null turns it off."
           }
         }
       },
@@ -20312,7 +20342,10 @@
           "latest",
           "samples",
           "disk_alert_percent",
-          "disk_alerting"
+          "disk_alerting",
+          "forecast_window",
+          "forecasts",
+          "disk_forecast_days"
         ],
         "properties": {
           "range": {
@@ -20348,6 +20381,116 @@
           },
           "disk_alerting": {
             "type": "boolean"
+          },
+          "forecast_window": {
+            "type": "string",
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ]
+          },
+          "forecasts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskForecast"
+            },
+            "description": "One per file system of the latest report, in its order (empty when there is none)."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "DiskForecast": {
+        "type": "object",
+        "description": "When a file system will be full: a straight line fitted by least squares through its used percentage over the forecast window, after its last cleanup (a fall of 5 points within an hour).",
+        "required": [
+          "mount",
+          "status",
+          "used_percent",
+          "growth_percent_per_day",
+          "growth_bytes_per_day",
+          "days_left",
+          "full_at",
+          "r2",
+          "points",
+          "since",
+          "alerting"
+        ],
+        "properties": {
+          "mount": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "filling",
+              "not_filling",
+              "full",
+              "unknown"
+            ],
+            "description": "unknown: fewer than 12 samples, or over less than 6 hours, since the window's start or the last cleanup."
+          },
+          "used_percent": {
+            "type": "number",
+            "description": "Now, from the latest report."
+          },
+          "growth_percent_per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Points of used percentage a day, the slope of the line (negative when it empties; null: unknown)."
+          },
+          "growth_bytes_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The same in bytes, from the file system's size."
+          },
+          "days_left": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Days until it is full at that rate (0 when full; null: not filling, unknown, or more than 365 days)."
+          },
+          "full_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it will be full (null like days_left)."
+          },
+          "r2": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "How well the line fits the samples, from 0 to 1 (null: unknown)."
+          },
+          "points": {
+            "type": "integer",
+            "description": "The samples the line is fitted on."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The first of them."
+          },
+          "alerting": {
+            "type": "boolean",
+            "description": "The host's disk forecast alert is raised for this file system."
           }
         }
       },

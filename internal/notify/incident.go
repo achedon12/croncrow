@@ -3,6 +3,8 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,6 +119,13 @@ func hostKey(id int64) string { return "croncrow-host-" + strconv.FormatInt(id, 
 // diskKey is the key of a host's disk space alert.
 func diskKey(id int64) string { return "croncrow-disk-" + strconv.FormatInt(id, 10) }
 
+// diskForecastKey is the key of the forecast alert of a host's file
+// system (a hash of its mount point, which can be long).
+func diskForecastKey(id int64, mount string) string {
+	sum := sha256.Sum256([]byte(mount))
+	return "croncrow-disk-forecast-" + strconv.FormatInt(id, 10) + "-" + hex.EncodeToString(sum[:6])
+}
+
 // sloKey is the key of a reliability objective's alert of a reason
 // (budget or burn_rate).
 func sloKey(id int64, reason string) string {
@@ -137,7 +146,8 @@ func hostOfLink(link string) (int64, bool) {
 // under which key: a failure or a missed run of an incident opens (or
 // adds to) the incident's alert, an offline host opens the host's alert
 // and its return resolves it, a host's disk space alert opens an alert of
-// its own and the disks' recovery resolves it, so do a reliability
+// its own and the disks' recovery resolves it (one per file system for
+// the disk forecast), so do a reliability
 // objective's alerts (one per reason) and their recoveries, and a message
 // with Resolve resolves the incident's alert. Everything else (recoveries
 // of incidents, which are resolved when the incident closes, durations,
@@ -161,6 +171,12 @@ func IncidentAction(m Message) (action, key string) {
 		case store.AlertRecovered:
 			return ActionResolve, hostKey(id)
 		case store.AlertDiskSpace:
+			if m.DiskForecast != nil {
+				if m.Resolve {
+					return ActionResolve, diskForecastKey(id, m.DiskForecast.Mount)
+				}
+				return ActionTrigger, diskForecastKey(id, m.DiskForecast.Mount)
+			}
 			if m.Resolve {
 				return ActionResolve, diskKey(id)
 			}
