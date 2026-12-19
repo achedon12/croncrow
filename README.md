@@ -74,7 +74,7 @@ to touch a single job:
   embedded), one for the agent. No external database, no message broker.
   Agents can update themselves from the interface, opt-in, after checking the
   release's checksum and signed build provenance.
-- 📱 **Phone and desktop**, in 7 languages (English, French, German, Spanish, Italian, Portuguese, Dutch), with 5 colour themes in light and dark.
+- 📱 **Phone and desktop**, in 9 languages (English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Japanese), with 5 colour themes in light and dark.
 
 Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 
@@ -98,7 +98,7 @@ turns them off. See [Security](docs/security.md#anonymous-statistics).
   <img src="docs/public/screenshots/themes.png" alt="The overview in the five themes: Crow, Fjord, Forest, Dusk and Mono, in light and dark" width="100%">
 </p>
 
-Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and seven languages.
+Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and nine languages.
 
 ## Quick start
 

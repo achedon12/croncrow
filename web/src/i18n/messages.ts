@@ -1,7 +1,15 @@
 import { en, type MessageKey } from './en'
 import { isLocale, type Locale, type PluralKey, type Vars } from './context'
 
-export type Messages = Record<MessageKey, string>
+type PluralCategory = Intl.LDMLPluralRule
+type PluralMessageKey = `${PluralKey}_${PluralCategory}`
+
+/**
+ * A language's messages: every English key, except that plural keys follow the
+ * language's own plural categories (Polish adds `_few` and `_many`, Japanese
+ * only has `_other`).
+ */
+export type Messages = Record<Exclude<MessageKey, `${PluralKey}_one` | `${PluralKey}_other`>, string> & Partial<Record<PluralMessageKey, string>>
 
 // English ships with the app; the other languages load when chosen.
 const LOADERS: Record<Exclude<Locale, 'en'>, () => Promise<Messages>> = {
@@ -11,9 +19,15 @@ const LOADERS: Record<Exclude<Locale, 'en'>, () => Promise<Messages>> = {
   de: () => import('./de').then((m) => m.de),
   pt: () => import('./pt').then((m) => m.pt),
   nl: () => import('./nl').then((m) => m.nl),
+  pl: () => import('./pl').then((m) => m.pl),
+  ja: () => import('./ja').then((m) => m.ja),
 }
 
 const loaded: Partial<Record<Locale, Messages>> = { en }
+
+function lookup(locale: Locale, key: string): string | undefined {
+  return (loaded[locale] as Record<string, string> | undefined)?.[key]
+}
 
 export function isLoaded(locale: Locale): boolean {
   return Boolean(loaded[locale])
@@ -32,14 +46,20 @@ export function interpolate(template: string, vars?: Vars): string {
 }
 
 export function translate(locale: Locale, key: MessageKey, vars?: Vars): string {
-  return interpolate(loaded[locale]?.[key] ?? en[key] ?? key, vars)
+  return interpolate(lookup(locale, key) ?? en[key] ?? key, vars)
 }
 
-/** Picks the `_one` or `_other` form with the language's plural rules, and formats the count. */
+/**
+ * Picks the plural form the language's rules give for the count (`_one`,
+ * `_few`, `_many`…), falling back to `_other`, and formats the count.
+ */
 export function translatePlural(locale: Locale, key: PluralKey, count: number, vars?: Vars): string {
-  const form = new Intl.PluralRules(locale).select(count) === 'one' ? 'one' : 'other'
+  const form = new Intl.PluralRules(locale).select(count)
   const formatted = new Intl.NumberFormat(locale).format(count)
-  return translate(locale, `${key}_${form}` as MessageKey, { count: formatted, ...vars })
+  const all = { count: formatted, ...vars }
+  const text = lookup(locale, `${key}_${form}`) ?? lookup(locale, `${key}_other`)
+  if (text !== undefined) return interpolate(text, all)
+  return translate('en', `${key}_${form === 'one' ? 'one' : 'other'}` as MessageKey, all)
 }
 
 /** The saved choice, else the first supported browser language, else English. */
