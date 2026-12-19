@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|windows|ssh|kubernetes|push-checks|alerts|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|helm|config-as-code|reverse-proxy|sso|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -123,6 +123,7 @@ export default defineConfig({
           { text: 'Kubernetes CronJobs', link: '/kubernetes' },
           { text: 'Push checks', link: '/push-checks' },
           { text: 'Alerts', link: '/alerts' },
+          { text: 'Monitoring backups', link: '/backup-monitoring' },
           { text: 'Incidents and escalation', link: '/incidents' },
           { text: 'Reliability reports', link: '/reports' },
           { text: 'Search', link: '/search' },
