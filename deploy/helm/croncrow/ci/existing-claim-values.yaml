@@ -1,0 +1,7 @@
+# An existing claim and an existing Secret: no PVC nor Secret is rendered.
+persistence:
+  existingClaim: croncrow-data
+secrets:
+  existingSecret: croncrow-secrets
+ingress:
+  enabled: true
