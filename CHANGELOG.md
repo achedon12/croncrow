@@ -69,6 +69,18 @@ always run on their own at startup; back up the data folder first all the same.
   **Duration anomalies** event only, and never twice for a run already
   alerted as too long or too slow. Runs recorded before the upgrade are not
   compared. See [Duration anomalies](https://achedon12.github.io/croncrow/alerts#duration-anomalies).
+- **Duplicates across hosts**: the new **Duplicates** page (from the Jobs
+  page, or the command palette) lists the jobs that run the same command on
+  the same schedule, in the same time zone, on several hosts: a crontab
+  copied during a migration, every node of a cluster running a job meant to
+  run once. Commands are compared with their white space collapsed and
+  schedules by when they run (`@daily` is `0 0 * * *`); crontab lines,
+  anacron jobs, run-parts scripts and systemd timers are compared. A job's
+  page says when it also runs elsewhere. Mark a group as intended, with a
+  note, to take it off the list: it comes back if another host joins it.
+  You only see, and only mark, the jobs of your teams (marking needs the
+  editor role for every job of the group); marks are in the audit log.
+  See [Duplicates across hosts](https://achedon12.github.io/croncrow/duplicates).
 
 ### Upgrading
 

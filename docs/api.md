@@ -568,6 +568,27 @@ deleted, or the caller does not see it. `GET /api/jobs/{id}` adds
 `schedule_changed_at`, the last `changed` or `restored` entry (left out when
 there is none). Changes are kept as long as the audit log.
 
+#### Duplicates
+
+Jobs that run the same command on the same schedule, in the same time zone,
+on several hosts (0.8.0, see [Duplicates across hosts](./duplicates.md)).
+Groups are worked out from the jobs the caller sees: a group lists only
+those, and is left out when they are on fewer than two hosts.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/duplicates?include_intended=&job=&team=` | | `{"items": [DuplicateGroup], "intended"}`: the groups, most hosts first; `include_intended=1` adds those marked as intended; `job` keeps the group of one job; `intended` counts the groups marked as intended. Any API token |
+| POST | `/api/duplicates/{fingerprint}/intended` | `{"note"}` (optional, at most 500 characters) | `200` `DuplicateIntent`: the group leaves the list until a job joins it. Editor (or more) of the team of every job of the group, else `403`; a group the caller does not see is `404` |
+| DELETE | `/api/duplicates/{fingerprint}/intended` | | `204`: the jobs the caller sees are taken out of the mark, and the group is listed again; `404` when it is not marked |
+
+`DuplicateGroup`: `{"fingerprint","type","command","schedule","timezone","hosts","jobs","intended"}`.
+`fingerprint` (16 hexadecimal characters) is a hash of the normalised
+command, schedule and time zone; `command` is the command with its white
+space collapsed; `jobs` are `{"id","host_id","hostname","type","schedule","command","user","status","last_run_at","team_id"}`;
+`intended` is `null`, or the `DuplicateIntent` `{"note","actor","at"}` when
+every job of the group was marked. Marks are recorded in the audit log as
+`duplicate.intended` and `duplicate.unintended`.
+
 ### Schedule hints
 
 `schedule_warnings` points out the usual traps of a cron expression. They are

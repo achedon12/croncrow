@@ -11,7 +11,7 @@ import { THEMES, THEME_LABELS } from '../../theme/themes'
 import { JOB_STATUS, TYPE_ICON, toneFill } from '../ui/status'
 import { Kbd } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
-import { ALL_NAV_ITEMS, visibleItems } from './nav'
+import { ALL_NAV_ITEMS, PALETTE_PAGES, visibleItems } from './nav'
 import { useCanAny, useIsAdmin } from '../../lib/session'
 import type { Job } from '../../lib/types'
 import { MODE_ICONS } from './modeIcons'
@@ -152,7 +152,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
         run: go(`/search?${new URLSearchParams({ q }).toString()}`),
       })
     }
-    const pages: Command[] = visibleItems(ALL_NAV_ITEMS, isAdmin, isTeamAdmin).map((item) => {
+    const pages: Command[] = [...visibleItems(ALL_NAV_ITEMS, isAdmin, isTeamAdmin), ...PALETTE_PAGES].map((item) => {
       const Icon = item.icon
       return {
         id: `page-${item.to}`,

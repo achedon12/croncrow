@@ -78,6 +78,7 @@ import {
 import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
 import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
+import type { MockDuplicateIntent } from './v08duplicates'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -173,6 +174,8 @@ export interface MockState {
   gitlabProjects?: MockGitLabProject[]
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
+  /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
+  duplicateIntents?: Record<string, MockDuplicateIntent>
 }
 
 function randomToken(length: number) {

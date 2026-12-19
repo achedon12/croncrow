@@ -31,6 +31,7 @@ import { TrackingCard } from './TrackingCard'
 import { AlertingCard } from './AlertingCard'
 import { RunsPanel } from './RunsPanel'
 import { ChangedHint } from './ChangedHint'
+import { DuplicateHint } from './DuplicateHint'
 import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
 import { LiveOutputPanel } from './LiveOutput'
@@ -360,6 +361,7 @@ export function JobDetailPage() {
               </span>
             )}
             {data.schedule_changed_at ? <ChangedHint at={data.schedule_changed_at} /> : null}
+            <DuplicateHint job={data} />
             {data.next_run_at ? (
               <span className="inline-flex items-center gap-1.5 text-13 text-fg-3">
                 <CalendarClock className="size-3.5" aria-hidden="true" />

@@ -533,6 +533,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Notification queue | 256 messages, 64 per host, hosts served in turn; overflow summarised per host | fixed |
 | Configuration import | 1 MB file, 500 objects per section, 50 problems listed | fixed |
 | Runbooks | 64 KB of Markdown each, 50 versions kept per runbook, 500 tag runbooks; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
+| Duplicates across hosts | worked out over 50000 jobs at most; a note of 500 characters, request 4 KB | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |

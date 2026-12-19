@@ -1,6 +1,8 @@
 import type {
   HealthRange,
   HostHealthHistory,
+  DuplicateIntent,
+  DuplicateList,
   JobChange,
   JobChangeKind,
   NotifyPrefs,
@@ -315,6 +317,10 @@ export const api = {
     request<Paginated<JobChange>>('GET', `/api/jobs/${id}/changes`, undefined, { page, per_page: perPage }),
   scheduleChanges: (params: { page?: number; per_page?: number; host?: number; job?: number; kind?: JobChangeKind; since?: string; team?: number }) =>
     request<Paginated<JobChange>>('GET', '/api/schedule-changes', undefined, params),
+  duplicates: (params: { include_intended?: 1; job?: number } = {}) => request<DuplicateList>('GET', '/api/duplicates', undefined, params),
+  markDuplicateIntended: (fingerprint: string, note: string) =>
+    request<DuplicateIntent>('POST', `/api/duplicates/${fingerprint}/intended`, { note }),
+  unmarkDuplicateIntended: (fingerprint: string) => request<undefined>('DELETE', `/api/duplicates/${fingerprint}/intended`),
   /** The Server-Sent Events stream of a running run's output (for EventSource). */
   runLiveUrl: (id: number) => `/api/runs/${id}/live`,
 

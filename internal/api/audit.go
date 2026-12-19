@@ -97,17 +97,19 @@ var auditActions = map[string]string{
 	"POST /api/gitlab/projects/{id}/test":       "gitlab_project.test",
 
 	// Teams and owners.
-	"POST /api/teams":                       "team.create",
-	"PATCH /api/teams/{id}":                 "team.rename",
-	"DELETE /api/teams/{id}":                "team.delete",
-	"PUT /api/teams/{id}/members":           "team.member_set",
-	"DELETE /api/teams/{id}/members/{user}": "team.member_remove",
-	"PUT /api/tag-owners/{tag}":             "tag_owner.set",
-	"POST /api/chains":                      "chain.create",
-	"PATCH /api/chains/{id}":                "chain.update",
-	"DELETE /api/chains/{id}":               "chain.delete",
-	"PUT /api/jobs/{id}/runbook":            "runbook.update",
-	"PUT /api/tag-runbooks/{tag}":           "runbook.update",
+	"POST /api/teams":                               "team.create",
+	"PATCH /api/teams/{id}":                         "team.rename",
+	"DELETE /api/teams/{id}":                        "team.delete",
+	"PUT /api/teams/{id}/members":                   "team.member_set",
+	"DELETE /api/teams/{id}/members/{user}":         "team.member_remove",
+	"PUT /api/tag-owners/{tag}":                     "tag_owner.set",
+	"POST /api/chains":                              "chain.create",
+	"PATCH /api/chains/{id}":                        "chain.update",
+	"DELETE /api/chains/{id}":                       "chain.delete",
+	"PUT /api/jobs/{id}/runbook":                    "runbook.update",
+	"PUT /api/tag-runbooks/{tag}":                   "runbook.update",
+	"POST /api/duplicates/{fingerprint}/intended":   "duplicate.intended",
+	"DELETE /api/duplicates/{fingerprint}/intended": "duplicate.unintended",
 }
 
 // auditNote is filled by a handler to describe what it changed; the audit

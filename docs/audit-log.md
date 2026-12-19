@@ -24,6 +24,9 @@ What is recorded, when it succeeds:
   resolved or annotated, escalation rules;
 - retention rules and manual cleanups, backups made, downloaded or deleted,
   status pages;
+- [duplicates](./duplicates.md) marked as intended or listed again
+  (`duplicate.intended`, `duplicate.unintended`, with the command, the
+  hosts and the note);
 - [runbooks](./runbooks.md) of jobs and tags saved or deleted
   (`runbook.update`, `runbook.delete`, with the version and its size); the
   entry links to the runbook, whose history holds that version.

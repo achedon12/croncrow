@@ -10123,6 +10123,186 @@
           }
         ]
       }
+    },
+    "/api/duplicates": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Duplicate jobs across hosts",
+        "description": "Groups of jobs that run the same command on the same schedule, in the same time zone, on at least two hosts, among the jobs the caller sees (crontab lines, anacron, run-parts and systemd timers). Commands are compared with their white space collapsed and schedules by their activations (`@daily` is `0 0 * * *`). A group only lists the jobs the caller sees, and is left out when they are on fewer than two hosts. Groups marked as intended are left out unless `include_intended` is set.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listDuplicates",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "include_intended",
+            "in": "query",
+            "description": "`1` also lists the groups marked as intended.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Only the group of this job.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/duplicates/{fingerprint}/intended": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Mark a duplicate as intended",
+        "description": "Marks the jobs of a group the caller sees as intended, with an optional note: the group leaves the list until a job joins it (another host, another line). The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "markDuplicateIntended",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The group's fingerprint (16 hexadecimal characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateIntentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DuplicateIntent"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "List a duplicate again",
+        "description": "Takes the jobs the caller sees out of the group's intended ones: the group is listed again. The caller must be at least an editor of the team of every job of the group.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "unmarkDuplicateIntended",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "description": "The group's fingerprint (16 hexadecimal characters).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -17172,6 +17352,133 @@
           },
           "disk_alerting": {
             "type": "boolean"
+          }
+        }
+      },
+      "DuplicateJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "The job's status."
+          },
+          "last_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DuplicateIntent": {
+        "type": "object",
+        "description": "Who marked a group as intended, when and why.",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DuplicateIntentRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why the jobs run on several hosts (optional)."
+          }
+        }
+      },
+      "DuplicateGroup": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "description": "Identifies the group: a hash of its normalised command, schedule and time zone."
+          },
+          "type": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string",
+            "description": "The command, its white space collapsed."
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "hosts": {
+            "type": "integer",
+            "description": "How many hosts run it."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateJob"
+            }
+          },
+          "intended": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DuplicateIntent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when every job of the group was marked as intended."
+          }
+        }
+      },
+      "DuplicateList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            }
+          },
+          "intended": {
+            "type": "integer",
+            "description": "How many groups the caller sees are marked as intended."
           }
         }
       }

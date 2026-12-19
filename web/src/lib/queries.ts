@@ -46,6 +46,7 @@ export const keys = {
   teamMembers: (id: number) => ['teams', id, 'members'] as const,
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
+  duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
   jobChains: (id: number) => ['chains', id] as const,
   jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
   tagRunbooks: ['runbooks', 'tags'] as const,
@@ -149,6 +150,14 @@ export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKe
 export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
 export const useJobRunbooks = (id: number, enabled = true) => useQuery({ queryKey: keys.jobRunbooks(id), queryFn: () => api.jobRunbooks(id), enabled })
 export const useTagRunbooks = () => useQuery({ queryKey: keys.tagRunbooks, queryFn: api.tagRunbooks })
+/** The duplicate groups the caller sees (with those marked as intended), or the one of a job. */
+export const useDuplicates = (intended = false, job = 0, enabled = true) =>
+  useQuery({
+    queryKey: keys.duplicates(intended, job),
+    queryFn: () => api.duplicates({ ...(intended ? { include_intended: 1 as const } : {}), ...(job ? { job } : {}) }),
+    refetchInterval: 5 * 60_000,
+    enabled,
+  })
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */

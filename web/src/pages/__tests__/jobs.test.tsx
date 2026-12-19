@@ -8,7 +8,7 @@ const table = () => screen.getAllByRole('table')[0]!
 describe('jobs list', () => {
   it('lists jobs with their schedule in plain words', async () => {
     renderApp('/jobs')
-    expect(await screen.findByText('46 jobs')).toBeInTheDocument()
+    expect(await screen.findByText('47 jobs')).toBeInTheDocument()
     const row = within(table()).getByRole('link', { name: 'pg-backup.sh' }).closest('tr')!
     expect(within(row).getByText('Every day at 03:30')).toBeInTheDocument()
     expect(within(row).getByText('30 3 * * *')).toBeInTheDocument()
@@ -18,7 +18,7 @@ describe('jobs list', () => {
   it('filters by status, type, host and search, and keeps them in the URL', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/jobs')
-    await screen.findByText('46 jobs')
+    await screen.findByText('47 jobs')
 
     await user.click(screen.getByRole('button', { name: /^Failing/ }))
     expect(await screen.findByText('4 jobs')).toBeInTheDocument()
@@ -30,7 +30,7 @@ describe('jobs list', () => {
     expect(within(table()).getByRole('link', { name: 'pg-dump-s3.timer' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
-    expect(await screen.findByText('46 jobs')).toBeInTheDocument()
+    expect(await screen.findByText('47 jobs')).toBeInTheDocument()
 
     await user.selectOptions(await screen.findByLabelText('Host'), '3')
     expect(await screen.findByText('6 jobs')).toBeInTheDocument()
@@ -48,10 +48,10 @@ describe('jobs list', () => {
   it('paginates', async () => {
     const user = userEvent.setup()
     const { router } = renderApp('/jobs')
-    await screen.findByText('46 jobs')
-    expect(screen.getByText('1–25 of 46')).toBeInTheDocument()
+    await screen.findByText('47 jobs')
+    expect(screen.getByText('1–25 of 47')).toBeInTheDocument()
     await router.navigate('/jobs?page=2')
-    expect(await screen.findByText('26–46 of 46', {}, { timeout: 8000 })).toBeInTheDocument()
+    expect(await screen.findByText('26–47 of 47', {}, { timeout: 8000 })).toBeInTheDocument()
     await router.navigate('/jobs?page=3')
     expect(await screen.findByText('No jobs match these filters', {}, { timeout: 8000 })).toBeInTheDocument()
     void user

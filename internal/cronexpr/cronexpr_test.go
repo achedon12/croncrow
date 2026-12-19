@@ -221,3 +221,29 @@ func TestParseExtendedEvery(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonical(t *testing.T) {
+	same := [][]string{
+		{"@daily", "0 0 * * *", "0  0 * *  *", "@midnight"},
+		{"0 3 * * mon", "0 3 * * 1", "0 03 * * MON"},
+		{"*/15 * * * *", "0,15,30,45 * * * *", "0-59/15 * * * *"},
+		{"0 0 * * 0", "0 0 * * 7", "@weekly"},
+	}
+	for _, group := range same {
+		want := MustParse(group[0]).Canonical()
+		for _, expr := range group[1:] {
+			if got := MustParse(expr).Canonical(); got != want {
+				t.Errorf("%q: %s, want %s (as %q)", expr, got, want, group[0])
+			}
+		}
+	}
+	for _, pair := range [][2]string{{"0 3 * * *", "0 4 * * *"}, {"0 0 1 * 1", "0 0 1 * *"}, {"@reboot", "@daily"}} {
+		if MustParse(pair[0]).Canonical() == MustParse(pair[1]).Canonical() {
+			t.Errorf("%q and %q have the same canonical form", pair[0], pair[1])
+		}
+	}
+	every, err := ParseExtended("@every 1h30m")
+	if err != nil || every.Canonical() != "@every 1h30m0s" {
+		t.Errorf("@every: %v %v", every, err)
+	}
+}

@@ -21,6 +21,7 @@ import { anomalyAlertError } from './v08anomalies'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
 import { chainHandlers } from './v07chains'
 import { v08ChangeHandlers } from './v08changes'
+import { v08DuplicateHandlers } from './v08duplicates'
 import { v08HealthHandlers } from './v08health'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
@@ -189,6 +190,7 @@ export function createHandlers(db: MockDb) {
     ...gitlabHandlers(db, authed, adminOnly),
     // Before the job's own route: it adds when its definition last changed.
     ...v08ChangeHandlers(db, authed),
+    ...v08DuplicateHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

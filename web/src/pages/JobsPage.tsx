@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { ListChecks, Search, SearchX, X } from 'lucide-react'
-import { useHosts, useJobs, useOverview } from '../lib/queries'
+import { Copy, ListChecks, Search, SearchX, X } from 'lucide-react'
+import { useDuplicates, useHosts, useJobs, useOverview } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { JOB_STATUSES, JOB_TYPES, JOBS_PER_PAGE, activeFilterCount, jobFiltersToParams, parseJobFilters, updateJobFilters } from '../lib/filters'
 import { useI18n } from '../i18n/useI18n'
@@ -100,6 +100,27 @@ function StatusChips({ value, tag, onChange }: { value: JobStatus | undefined; t
   )
 }
 
+/** The duplicates page, with how many groups need a look. */
+function DuplicatesLink() {
+  const { t, tn } = useI18n()
+  const f = useFormat()
+  const duplicates = useDuplicates()
+  const count = duplicates.data?.items.length ?? 0
+  return (
+    <ButtonLink to="/jobs/duplicates" icon={<Copy className="size-4" aria-hidden="true" />}>
+      {t('duplicates.title')}
+      {count ? (
+        <>
+          <span className="tabular ml-1 rounded-full bg-warning-soft px-1.5 text-xs font-semibold text-warning" aria-hidden="true">
+            {f.number(count)}
+          </span>
+          <span className="sr-only">{tn('duplicates.toReview', count)}</span>
+        </>
+      ) : null}
+    </ButtonLink>
+  )
+}
+
 export function JobsPage() {
   const { t, tn } = useI18n()
   useDocumentTitle(t('jobs.title'))
@@ -112,7 +133,7 @@ export function JobsPage() {
 
   return (
     <>
-      <PageHeader title={t('jobs.title')} lead={t('jobs.lead')} />
+      <PageHeader title={t('jobs.title')} lead={t('jobs.lead')} actions={<DuplicatesLink />} />
 
       <div role="search" aria-label={t('jobs.filters')} className="mb-4 space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row">

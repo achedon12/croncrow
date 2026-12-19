@@ -478,6 +478,46 @@ export interface JobChange {
   team_id: number
 }
 
+/** A job of a duplicate group (GET /api/duplicates). */
+export interface DuplicateJob {
+  id: number
+  host_id: number
+  hostname: string
+  type: JobType
+  schedule: string
+  command: string
+  user: string
+  status: JobStatus
+  last_run_at: string | null
+  team_id: number
+}
+
+/** Who marked a duplicate group as intended, when and why. */
+export interface DuplicateIntent {
+  note: string
+  actor: string
+  at: string
+}
+
+/** Jobs running the same command on the same schedule on several hosts (docs/duplicates.md). */
+export interface DuplicateGroup {
+  fingerprint: string
+  type: JobType
+  /** The command, its white space collapsed. */
+  command: string
+  schedule: string
+  timezone: string
+  hosts: number
+  jobs: DuplicateJob[]
+  intended: DuplicateIntent | null
+}
+
+export interface DuplicateList {
+  items: DuplicateGroup[]
+  /** How many groups are marked as intended. */
+  intended: number
+}
+
 export interface PushCheckInput {
   name?: string
   period_seconds?: number | null

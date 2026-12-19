@@ -18,6 +18,7 @@ export const routes: RouteObject[] = [
       { path: 'hosts', lazy: async () => ({ Component: (await import('./pages/HostsPage')).HostsPage }) },
       { path: 'hosts/:id', lazy: async () => ({ Component: (await import('./pages/HostDetailPage')).HostDetailPage }) },
       { path: 'jobs', lazy: async () => ({ Component: (await import('./pages/JobsPage')).JobsPage }) },
+      { path: 'jobs/duplicates', lazy: async () => ({ Component: (await import('./pages/duplicates/DuplicatesPage')).DuplicatesPage }) },
       { path: 'jobs/:id', lazy: async () => ({ Component: (await import('./pages/job/JobDetailPage')).JobDetailPage }) },
       { path: 'checks', lazy: async () => ({ Component: (await import('./pages/checks/ChecksPage')).ChecksPage }) },
       { path: 'calendar', lazy: async () => ({ Component: (await import('./pages/CalendarPage')).CalendarPage }) },

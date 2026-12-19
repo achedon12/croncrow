@@ -199,3 +199,21 @@ func TestUpgradeFrom070DurationAnomalies(t *testing.T) {
 		t.Fatalf("run = %+v %v", r, err)
 	}
 }
+
+// TestUpgradeFrom070Duplicates checks a 0.7 database gets the table of the
+// duplicate groups marked as intended, empty.
+func TestUpgradeFrom070Duplicates(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	groups, err := s.DuplicateGroups(ctx, AllTeams(), true)
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("groups = %+v %v", groups, err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM duplicate_intents`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("intents = %d %v", n, err)
+	}
+}

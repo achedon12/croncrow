@@ -19,53 +19,55 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
-	"PATCH /api/teams/{id}":                     true,
-	"GET /api/teams/{id}/members":               true,
-	"PUT /api/teams/{id}/members":               true,
-	"DELETE /api/teams/{id}/members/{user}":     true,
-	"PATCH /api/hosts/{id}":                     true,
-	"DELETE /api/hosts/{id}":                    true,
-	"POST /api/hosts/{id}/agent-update":         true,
-	"PATCH /api/jobs/{id}":                      true,
-	"POST /api/jobs/{id}/full-tracking":         true,
-	"GET /api/enrollment-tokens":                true,
-	"POST /api/enrollment-tokens":               true,
-	"DELETE /api/enrollment-tokens/{id}":        true,
-	"POST /api/checks":                          true,
-	"PATCH /api/checks/{id}":                    true,
-	"DELETE /api/checks/{id}":                   true,
-	"POST /api/checks/{id}/rotate":              true,
-	"POST /api/silences":                        true,
-	"DELETE /api/silences/{id}":                 true,
-	"POST /api/jobs/{id}/badge":                 true,
-	"DELETE /api/jobs/{id}/badge":               true,
-	"POST /api/jobs/{id}/run":                   true,
-	"POST /api/incidents/{id}/ack":              true,
-	"POST /api/incidents/{id}/resolve":          true,
-	"POST /api/incidents/{id}/notes":            true,
-	"POST /api/status-pages":                    true,
-	"PUT /api/status-pages/{id}":                true,
-	"DELETE /api/status-pages/{id}":             true,
-	"POST /api/status-pages/{id}/rotate":        true,
-	"POST /api/ssh-hosts":                       true,
-	"PATCH /api/ssh-hosts/{id}":                 true,
-	"DELETE /api/ssh-hosts/{id}":                true,
-	"POST /api/ssh-hosts/{id}/confirm-host-key": true,
-	"POST /api/ssh-hosts/{id}/test":             true,
-	"POST /api/import/healthchecks":             true,
-	"POST /api/import/cronitor":                 true,
-	"POST /api/chains":                          true,
-	"PATCH /api/chains/{id}":                    true,
-	"DELETE /api/chains/{id}":                   true,
-	"POST /api/github/repos":                    true,
-	"PATCH /api/github/repos/{id}":              true,
-	"DELETE /api/github/repos/{id}":             true,
-	"POST /api/github/repos/{id}/test":          true,
-	"PUT /api/jobs/{id}/runbook":                true,
-	"POST /api/gitlab/projects":                 true,
-	"PATCH /api/gitlab/projects/{id}":           true,
-	"DELETE /api/gitlab/projects/{id}":          true,
-	"POST /api/gitlab/projects/{id}/test":       true,
+	"PATCH /api/teams/{id}":                         true,
+	"GET /api/teams/{id}/members":                   true,
+	"PUT /api/teams/{id}/members":                   true,
+	"DELETE /api/teams/{id}/members/{user}":         true,
+	"PATCH /api/hosts/{id}":                         true,
+	"DELETE /api/hosts/{id}":                        true,
+	"POST /api/hosts/{id}/agent-update":             true,
+	"PATCH /api/jobs/{id}":                          true,
+	"POST /api/jobs/{id}/full-tracking":             true,
+	"GET /api/enrollment-tokens":                    true,
+	"POST /api/enrollment-tokens":                   true,
+	"DELETE /api/enrollment-tokens/{id}":            true,
+	"POST /api/checks":                              true,
+	"PATCH /api/checks/{id}":                        true,
+	"DELETE /api/checks/{id}":                       true,
+	"POST /api/checks/{id}/rotate":                  true,
+	"POST /api/silences":                            true,
+	"DELETE /api/silences/{id}":                     true,
+	"POST /api/jobs/{id}/badge":                     true,
+	"DELETE /api/jobs/{id}/badge":                   true,
+	"POST /api/jobs/{id}/run":                       true,
+	"POST /api/incidents/{id}/ack":                  true,
+	"POST /api/incidents/{id}/resolve":              true,
+	"POST /api/incidents/{id}/notes":                true,
+	"POST /api/status-pages":                        true,
+	"PUT /api/status-pages/{id}":                    true,
+	"DELETE /api/status-pages/{id}":                 true,
+	"POST /api/status-pages/{id}/rotate":            true,
+	"POST /api/ssh-hosts":                           true,
+	"PATCH /api/ssh-hosts/{id}":                     true,
+	"DELETE /api/ssh-hosts/{id}":                    true,
+	"POST /api/ssh-hosts/{id}/confirm-host-key":     true,
+	"POST /api/ssh-hosts/{id}/test":                 true,
+	"POST /api/import/healthchecks":                 true,
+	"POST /api/import/cronitor":                     true,
+	"POST /api/chains":                              true,
+	"PATCH /api/chains/{id}":                        true,
+	"DELETE /api/chains/{id}":                       true,
+	"POST /api/github/repos":                        true,
+	"PATCH /api/github/repos/{id}":                  true,
+	"DELETE /api/github/repos/{id}":                 true,
+	"POST /api/github/repos/{id}/test":              true,
+	"PUT /api/jobs/{id}/runbook":                    true,
+	"POST /api/gitlab/projects":                     true,
+	"PATCH /api/gitlab/projects/{id}":               true,
+	"DELETE /api/gitlab/projects/{id}":              true,
+	"POST /api/gitlab/projects/{id}/test":           true,
+	"POST /api/duplicates/{fingerprint}/intended":   true,
+	"DELETE /api/duplicates/{fingerprint}/intended": true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -90,6 +92,9 @@ type teamFixture struct {
 	// gitlab is the fake GitLab, gitlabProjects the projects made so far.
 	gitlab         *gitlabtest.Server
 	gitlabProjects int
+	// duplicate is the fingerprint of the job's duplicate group, once
+	// another host of team A runs it too.
+	duplicate string
 }
 
 func newTeamFixture(t *testing.T) *teamFixture {
@@ -261,6 +266,27 @@ func (f *teamFixture) newGitLabProject() int64 {
 	return f.created("/api/gitlab/projects", map[string]any{"base_url": f.gitlab.BaseURL(), "path": path, "token": glToken, "team_id": f.a})
 }
 
+// duplicateGroup makes a host of team A run the job of team A too, once,
+// and returns the fingerprint of their duplicate group.
+func (f *teamFixture) duplicateGroup() string {
+	if f.duplicate != "" {
+		return f.duplicate
+	}
+	key, _ := f.newHost()
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "k1", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 1, User: "root", Schedule: "0 3 * * *", Command: "/usr/bin/" + marker + "-backup", Trackable: true},
+	}}), 204)
+	var list struct {
+		Items []store.DuplicateGroup `json:"items"`
+	}
+	f.admin.do("GET", "/api/duplicates?include_intended=1&job="+itoa(f.job), nil).json(f.t, &list)
+	if len(list.Items) != 1 {
+		f.t.Fatalf("duplicates = %+v", list.Items)
+	}
+	f.duplicate = list.Items[0].Fingerprint
+	return f.duplicate
+}
+
 func (f *teamFixture) newMember() int64 {
 	u, err := f.admin.server.Store.CreateUser(f.t.Context(), f.unique()+"@example.com", "x", store.RoleMember)
 	if err != nil {
@@ -419,6 +445,14 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/gitlab/projects/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()), nil
+		}},
+		"POST /api/duplicates/{fingerprint}/intended": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/duplicates/" + f.duplicateGroup() + "/intended", map[string]any{"note": "one per site"}
+		}},
+		"DELETE /api/duplicates/{fingerprint}/intended": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			path := "/api/duplicates/" + f.duplicateGroup() + "/intended"
+			expect(f.t, f.admin.do("POST", path, map[string]any{}), 200)
+			return path, nil
 		}},
 		"POST /api/gitlab/projects/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()) + "/test", nil
