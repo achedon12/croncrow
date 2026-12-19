@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/github/githubtest"
-	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/sshpoll"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -51,20 +51,29 @@ func newFake(t *testing.T) *githubtest.Server {
 	return f
 }
 
+// loopbackOK is the address policy of tests: their fake GitHub listens on
+// loopback, which CheckIP refuses.
+func loopbackOK(ip net.IP) error {
+	if ip.IsLoopback() {
+		return nil
+	}
+	return CheckIP(ip, false)
+}
+
 func testClient(t *testing.T, f *githubtest.Server) *Client {
-	u, err := ParseAPIURL(f.URL)
+	u, err := url.Parse(f.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewClient(u, notify.Policy{}.CheckIP)
+	return NewClient(u, loopbackOK)
 }
 
 func TestParseAPIURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://api.github.com":                "https://api.github.com",
 		"https://github.example.com/api/v3/":    "https://github.example.com/api/v3",
-		"http://127.0.0.1:8080":                 "http://127.0.0.1:8080",
-		"http://localhost:9000/api":             "http://localhost:9000/api",
+		"http://127.0.0.1:8080":                 "",
+		"http://localhost:9000/api":             "",
 		"http://api.github.com":                 "",
 		"ftp://api.github.com":                  "",
 		"https://user:pw@api.github.com":        "",
@@ -276,8 +285,8 @@ func TestTokenStaysWithTheAPI(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusMovedPermanently)
 	}))
 	defer api.Close()
-	u, _ := ParseAPIURL(api.URL)
-	c := NewClient(u, notify.Policy{}.CheckIP)
+	u, _ := url.Parse(api.URL)
+	c := NewClient(u, loopbackOK)
 	_, err := CheckRepo(t.Context(), c.Session(testToken, nil, Rate{}), "acme", "ops")
 	var se *StatusError
 	if !errors.As(err, &se) || se.Status != http.StatusMovedPermanently {
@@ -290,15 +299,66 @@ func TestTokenStaysWithTheAPI(t *testing.T) {
 	}
 }
 
+// TestRedirectToPrivateAddress checks a redirect to a private address (a
+// metadata service, the LAN) is not followed either.
+func TestRedirectToPrivateAddress(t *testing.T) {
+	for _, target := range []string{"http://169.254.169.254/latest/meta-data/", "http://10.0.0.1/", "http://[fd00::1]/"} {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target, http.StatusFound)
+		}))
+		u, _ := url.Parse(api.URL)
+		_, err := CheckRepo(t.Context(), NewClient(u, loopbackOK).Session(testToken, nil, Rate{}), "acme", "ops")
+		api.Close()
+		var se *StatusError
+		if !errors.As(err, &se) || se.Status != http.StatusFound {
+			t.Errorf("redirect to %s: %v", target, err)
+		}
+	}
+}
+
+func TestCheckIP(t *testing.T) {
+	for addr, want := range map[string][2]bool{ // allowed without, with the opt-in
+		"140.82.112.6":    {true, true},
+		"2606:50c0::1":    {true, true},
+		"127.0.0.1":       {false, false},
+		"::1":             {false, false},
+		"0.0.0.0":         {false, false},
+		"::":              {false, false},
+		"169.254.169.254": {false, false},
+		"fe80::1":         {false, false},
+		"224.0.0.1":       {false, false},
+		"ff02::1":         {false, false},
+		"100.100.100.200": {false, false},
+		"10.1.2.3":        {false, true},
+		"172.16.0.1":      {false, true},
+		"172.31.255.254":  {false, true},
+		"192.168.1.10":    {false, true},
+		"fd12:3456::1":    {false, true},
+		"100.64.0.1":      {false, true},
+		"100.127.255.254": {false, true},
+		"172.32.0.1":      {true, true},
+	} {
+		ip := net.ParseIP(addr)
+		for i, allowPrivate := range []bool{false, true} {
+			if got := CheckIP(ip, allowPrivate) == nil; got != want[i] {
+				t.Errorf("%s (allow private %t): allowed %t", addr, allowPrivate, got)
+			}
+		}
+	}
+	if CheckIP(nil, true) == nil {
+		t.Error("no address allowed")
+	}
+}
+
 // TestDialGuard checks connections go through the outbound address policy
 // when the API is not on a loopback address.
 func TestDialGuard(t *testing.T) {
 	f := newFake(t)
 	public, _ := url.Parse("https://github.example.com")
-	c := NewClient(public, notify.Policy{}.CheckIP)
+	c := NewClient(public, func(ip net.IP) error { return CheckIP(ip, true) })
 	c.Base, _ = url.Parse(f.URL) // what a DNS answer pointing to loopback would reach
 	_, err := CheckRepo(t.Context(), c.Session(testToken, nil, Rate{}), "acme", "ops")
-	if err == nil || !strings.Contains(err.Error(), notify.ErrBlockedAddress.Error()) {
+	if !errors.Is(err, ErrBlockedAddress) {
 		t.Fatalf("loopback reached: %v", err)
 	}
 	if len(f.Requests()) != 0 {
@@ -315,9 +375,25 @@ func TestResponseCap(t *testing.T) {
 		_, _ = w.Write([]byte(`{"default_branch":"` + big + `"}`))
 	}))
 	defer api.Close()
-	u, _ := ParseAPIURL(api.URL)
-	_, err := CheckRepo(t.Context(), NewClient(u, nil).Session(testToken, nil, Rate{}), "acme", "ops")
+	u, _ := url.Parse(api.URL)
+	_, err := CheckRepo(t.Context(), NewClient(u, loopbackOK).Session(testToken, nil, Rate{}), "acme", "ops")
 	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// TestNetworkErrorsAreGeneric checks a failed connection says so and no
+// more: no address, no URL.
+func TestNetworkErrorsAreGeneric(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	l.Close()
+	u, _ := url.Parse("http://" + addr)
+	_, err = CheckRepo(t.Context(), NewClient(u, loopbackOK).Session(testToken, nil, Rate{}), "acme", "ops")
+	if err == nil || err.Error() != "GitHub cannot be reached" {
 		t.Fatalf("%v", err)
 	}
 }

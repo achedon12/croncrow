@@ -2,12 +2,17 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/github/githubtest"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -21,10 +26,17 @@ on:
 jobs: {}
 `
 
-// useFakeGitHub points the server at a fake GitHub API.
+// useFakeGitHub points the server at a fake GitHub API, on loopback,
+// which only tests may reach.
 func useFakeGitHub(c *Config, f *githubtest.Server) {
 	u, _ := url.Parse(f.URL)
 	c.GitHubAPIURL = u
+	c.githubCheckIP = func(ip net.IP) error {
+		if ip.IsLoopback() {
+			return nil
+		}
+		return github.CheckIP(ip, false)
+	}
 }
 
 // newGitHubEnv is a server with the secret key, reading the fake GitHub
@@ -217,4 +229,56 @@ func TestGitHubRepoTeams(t *testing.T) {
 		t.Fatalf("jobs after a poll = %+v", jobs.Items)
 	}
 	expect(t, e.do("DELETE", "/api/teams/"+itoa(team.ID), nil), 409)
+}
+
+func TestGitHubConfig(t *testing.T) {
+	env := func(vars map[string]string) func(string) string { return func(k string) string { return vars[k] } }
+	c, err := ConfigFromEnv(env(nil))
+	if err != nil || c.GitHubAPIURL.String() != github.DefaultAPIURL || c.GitHubAllowPrivate {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	c, err = ConfigFromEnv(env(map[string]string{"CRONCROW_GITHUB_API_URL": "https://ghe.example.com/api/v3/", "CRONCROW_GITHUB_ALLOW_PRIVATE": "true"}))
+	if err != nil || c.GitHubAPIURL.String() != "https://ghe.example.com/api/v3" || !c.GitHubAllowPrivate {
+		t.Fatalf("GitHub Enterprise: %+v %v", c, err)
+	}
+	for _, vars := range []map[string]string{
+		{"CRONCROW_GITHUB_API_URL": "http://ghe.example.com/api/v3"},
+		{"CRONCROW_GITHUB_API_URL": "http://127.0.0.1:8080"},
+		{"CRONCROW_GITHUB_API_URL": "https://user:pw@ghe.example.com"},
+		{"CRONCROW_GITHUB_ALLOW_PRIVATE": "maybe"},
+	} {
+		if _, err := ConfigFromEnv(env(vars)); err == nil {
+			t.Errorf("%v: accepted", vars)
+		}
+	}
+}
+
+// TestGitHubPrivateAddresses checks the server's GitHub client refuses a
+// private address unless CRONCROW_GITHUB_ALLOW_PRIVATE is set.
+func TestGitHubPrivateAddresses(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		e := newEnvWith(t, func(c *Config) {
+			c.SecretKey = bytes.Repeat([]byte{42}, 32)
+			c.GitHubAPIURL, _ = url.Parse("https://ghe.internal.example/api/v3")
+			c.GitHubAllowPrivate = allow
+		})
+		tr := e.server.githubPoller().Client.HTTP.Transport.(*http.Transport)
+		for _, addr := range []string{"10.255.255.1:443", "192.168.255.1:443"} {
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			conn, err := tr.DialContext(ctx, "tcp", addr)
+			cancel()
+			if conn != nil {
+				conn.Close()
+			}
+			if blocked := errors.Is(err, github.ErrBlockedAddress); blocked == allow {
+				t.Errorf("allow private %t, %s: %v", allow, addr, err)
+			}
+		}
+		// Loopback and metadata stay out of reach either way.
+		for _, addr := range []string{"127.0.0.1:443", "169.254.169.254:80"} {
+			if _, err := tr.DialContext(t.Context(), "tcp", addr); !errors.Is(err, github.ErrBlockedAddress) {
+				t.Errorf("allow private %t, %s: %v", allow, addr, err)
+			}
+		}
+	}
 }

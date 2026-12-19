@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"github.com/achedon12/croncrow/internal/stats"
+	"net"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -70,8 +71,15 @@ type Config struct {
 	SecretKey []byte
 	// GitHubAPIURL is the GitHub API the scheduled workflows are read from
 	// (CRONCROW_GITHUB_API_URL, GitHub Enterprise Server), api.github.com
-	// by default.
+	// by default. Only the server's operator sets it.
 	GitHubAPIURL *url.URL
+	// GitHubAllowPrivate lets the GitHub client reach private addresses
+	// (CRONCROW_GITHUB_ALLOW_PRIVATE): a GitHub Enterprise Server on a
+	// private network.
+	GitHubAllowPrivate bool
+	// githubCheckIP replaces the GitHub client's address policy (tests:
+	// their fake GitHub listens on loopback).
+	githubCheckIP func(net.IP) error
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -129,6 +137,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	}{
 		{"CRONCROW_NOTIFY_ALLOW_LOOPBACK", &c.Notify.AllowLoopback},
 		{"CRONCROW_NOTIFY_BLOCK_PRIVATE", &c.Notify.BlockPrivate},
+		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {

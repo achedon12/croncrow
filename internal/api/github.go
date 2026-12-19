@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -83,7 +84,12 @@ func (s *Server) githubPoller() *github.Poller {
 			s.Log.Error("GitHub repositories turned off", "err", err)
 			return
 		}
-		s.gh = &github.Poller{Store: s.Store, Sealer: sealer, Client: github.NewClient(s.Config.GitHubAPIURL, s.Config.Notify.CheckIP),
+		allowPrivate := s.Config.GitHubAllowPrivate
+		check := func(ip net.IP) error { return github.CheckIP(ip, allowPrivate) }
+		if s.Config.githubCheckIP != nil {
+			check = s.Config.githubCheckIP
+		}
+		s.gh = &github.Poller{Store: s.Store, Sealer: sealer, Client: github.NewClient(s.Config.GitHubAPIURL, check),
 			Sink: githubSink{s}, Log: s.Log}
 	})
 	return s.gh

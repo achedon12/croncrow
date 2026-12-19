@@ -306,13 +306,10 @@ func scheduledRuns(ctx context.Context, s *Session, g *store.GitHubRepo, since *
 }
 
 // webLink keeps a link of GitHub's answer only when it is a plain https
-// (or loopback http) URL, so the interface can link to it safely.
+// URL, so the interface can link to it safely.
 func webLink(s string) string {
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.User != nil || len(s) > 500 {
-		return ""
-	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !isLoopback(u.Hostname())) {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || len(s) > 500 {
 		return ""
 	}
 	return u.String()

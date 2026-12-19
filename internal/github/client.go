@@ -45,33 +45,14 @@ const (
 )
 
 // ParseAPIURL checks CRONCROW_GITHUB_API_URL: an https URL without user,
-// query or fragment (GitHub Enterprise Server: https://host/api/v3), or
-// http to a loopback address (tests).
+// query or fragment (GitHub Enterprise Server: https://host/api/v3).
 func ParseAPIURL(s string) (*url.URL, error) {
 	s = strings.TrimRight(strings.TrimSpace(s), "/")
 	u, err := url.Parse(s)
-	bad := fmt.Errorf("CRONCROW_GITHUB_API_URL must be an https URL, such as %s or https://github.example.com/api/v3", DefaultAPIURL)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return nil, bad
-	}
-	switch u.Scheme {
-	case "https":
-	case "http":
-		if !isLoopback(u.Hostname()) {
-			return nil, fmt.Errorf("CRONCROW_GITHUB_API_URL: http is only allowed to a loopback address, use https")
-		}
-	default:
-		return nil, bad
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return nil, fmt.Errorf("CRONCROW_GITHUB_API_URL must be an https URL, such as %s or https://github.example.com/api/v3", DefaultAPIURL)
 	}
 	return u, nil
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // WebURL is the web address of the GitHub of an API URL: https://github.com
@@ -91,12 +72,11 @@ type Client struct {
 	Now func() time.Time
 }
 
-// NewClient returns a client of the API at base whose connections go
-// through checkIP (the server's outbound address policy), except to a
-// loopback address when base itself is one. Redirects are not followed:
-// the token never goes anywhere else.
+// NewClient returns a client of the API at base whose every connection
+// goes through checkIP, on the address the host name resolved to (so a
+// DNS answer cannot sneak past it): CheckIP in production. Redirects are
+// not followed: the token never goes anywhere else.
 func NewClient(base *url.URL, checkIP func(net.IP) error) *Client {
-	loopback := isLoopback(base.Hostname())
 	dialer := &net.Dialer{
 		Timeout: 10 * time.Second,
 		Control: func(_, address string, _ syscall.RawConn) error {
@@ -104,14 +84,7 @@ func NewClient(base *url.URL, checkIP func(net.IP) error) *Client {
 			if err != nil {
 				return err
 			}
-			ip := net.ParseIP(host)
-			if loopback && ip != nil && ip.IsLoopback() {
-				return nil
-			}
-			if checkIP == nil {
-				return nil
-			}
-			return checkIP(ip)
+			return checkIP(net.ParseIP(host))
 		},
 	}
 	transport := &http.Transport{
@@ -374,15 +347,18 @@ func (s *Session) rateLimited(resp *http.Response, now time.Time) *RateLimitErro
 	return nil
 }
 
-// requestError hides the URL of a failed request: the message is shown
-// and logged, and a URL is not needed to understand it.
+// requestError makes a failed request's error generic: no URL, no
+// address, nothing of the network beyond what went wrong.
 func requestError(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, ErrBlockedAddress):
+		return ErrBlockedAddress
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return errors.New("GitHub did not answer in time")
 	}
-	return fmt.Errorf("GitHub cannot be reached: %w", err)
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return errors.New("GitHub did not answer in time")
+	}
+	return errors.New("GitHub cannot be reached")
 }
