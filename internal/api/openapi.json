@@ -9783,6 +9783,60 @@
         ]
       }
     },
+    "/api/chains/graph": {
+      "get": {
+        "tags": [
+          "Chains"
+        ],
+        "summary": "Graph of the chains",
+        "description": "Every chain the caller sees (both jobs, as in the list of chains) as a graph: each job once, with the status of its latest run, and the chains between them. At most 500 chains, so 1000 jobs.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "chainGraph",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "description": "Only the chains whose two jobs are in this team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChainGraph"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/chains/{id}": {
       "patch": {
         "tags": [
@@ -17270,6 +17324,162 @@
               }
             ],
             "description": "The run of B that followed it."
+          }
+        }
+      },
+      "ChainGraphJob": {
+        "type": "object",
+        "description": "A job of the chains graph.",
+        "required": [
+          "id",
+          "label",
+          "hostname",
+          "host_id",
+          "team_id",
+          "type",
+          "status",
+          "last_run_at",
+          "removed"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "label": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The job's team."
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failing",
+              "missed",
+              "running",
+              "unknown"
+            ],
+            "description": "The job's status, from its latest run."
+          },
+          "last_run_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "The job is no longer on its host."
+          }
+        }
+      },
+      "ChainGraphEdge": {
+        "type": "object",
+        "description": "A chain of the graph, its jobs by id.",
+        "required": [
+          "id",
+          "upstream",
+          "downstream",
+          "window_minutes",
+          "state",
+          "team_id",
+          "upstream_run",
+          "downstream_run"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "upstream": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Job A's id."
+          },
+          "downstream": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Job B's id."
+          },
+          "window_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10080
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "waiting",
+              "ok",
+              "missed",
+              "upstream_failed",
+              "after_failure"
+            ]
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The team of the downstream job, which the chain belongs to."
+          },
+          "upstream_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChainRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A's latest finished run."
+          },
+          "downstream_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChainRun"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run of B that followed it."
+          }
+        }
+      },
+      "ChainGraph": {
+        "type": "object",
+        "description": "The chains the caller sees, as a graph.",
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChainGraphJob"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChainGraphEdge"
+            }
           }
         }
       },

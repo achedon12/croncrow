@@ -180,6 +180,8 @@ export const useDuplicates = (intended = false, job = 0, enabled = true) =>
     refetchInterval: 5 * 60_000,
     enabled,
   })
+export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], queryFn: () => api.chainGraph(), refetchInterval: 60_000 })
+
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */

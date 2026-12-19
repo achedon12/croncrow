@@ -225,6 +225,7 @@ func (s *Server) routes() []route {
 		{"GET /api/tag-owners", accessRead, s.listTagOwners},
 		{"PUT /api/tag-owners/{tag}", accessAdmin, s.putTagOwner},
 		{"GET /api/chains", accessRead, s.listChains},
+		{"GET /api/chains/graph", accessRead, s.chainGraph},
 		{"POST /api/chains", accessTeam, s.createChain},
 		{"PATCH /api/chains/{id}", accessTeam, s.updateChain},
 		{"DELETE /api/chains/{id}", accessTeam, s.deleteChain},

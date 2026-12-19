@@ -12,6 +12,7 @@ import {
   Link2,
   LayoutDashboard,
   ListChecks,
+  Network,
   RadioTower,
   ScrollText,
   Send,
@@ -83,7 +84,10 @@ export function visibleItems(items: NavItem[], isAdmin: boolean, isTeamAdmin = f
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
 
 /** Pages reached from another page rather than the sidebar, which the command palette offers too. */
-export const PALETTE_PAGES: NavItem[] = [{ to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy }]
+export const PALETTE_PAGES: NavItem[] = [
+  { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
+  { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
+]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */
 export const BOTTOM_ITEMS = ALL_NAV_ITEMS.slice(0, 4)

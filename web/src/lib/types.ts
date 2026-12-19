@@ -66,6 +66,39 @@ export interface Chain {
   downstream_run: ChainRun | null
 }
 
+/** A job of the chains graph (GET /api/chains/graph). */
+export interface ChainGraphJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+  team_id: number
+  type: JobType
+  /** The job's status, from its latest run. */
+  status: JobStatus
+  last_run_at: string | null
+  /** No longer on its host. */
+  removed: boolean
+}
+
+/** A chain of the graph, its jobs by id. */
+export interface ChainGraphEdge {
+  id: number
+  upstream: number
+  downstream: number
+  window_minutes: number
+  state: ChainState
+  team_id: number
+  upstream_run: ChainRun | null
+  downstream_run: ChainRun | null
+}
+
+/** Every chain the caller sees, as a graph. */
+export interface ChainGraph {
+  nodes: ChainGraphJob[]
+  edges: ChainGraphEdge[]
+}
+
 export interface ChainInput {
   upstream_job_id?: number
   downstream_job_id?: number

@@ -78,6 +78,7 @@ import type {
   Owner,
   TagOwner,
   Chain,
+  ChainGraph,
   JobRunbooks,
   Runbook,
   RunbookVersion,
@@ -279,6 +280,7 @@ export const api = {
     request<undefined>('PUT', `/api/tag-owners/${encodeURIComponent(tag)}`, owner),
 
   chains: (job?: number) => request<Chain[]>('GET', '/api/chains', undefined, job ? { job: String(job) } : undefined),
+  chainGraph: () => request<ChainGraph>('GET', '/api/chains/graph'),
   createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
   updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
   deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),

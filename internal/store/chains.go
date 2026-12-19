@@ -336,3 +336,51 @@ func (s *Store) ChainsOf(ctx context.Context, downstream int64) ([]Chain, error)
 	}
 	return out, rows.Err()
 }
+
+// ChainGraphJob is a job of the chains graph: what its node shows.
+type ChainGraphJob struct {
+	ID       int64  `json:"id"`
+	Label    string `json:"label"`
+	Hostname string `json:"hostname"`
+	HostID   int64  `json:"host_id"`
+	TeamID   int64  `json:"team_id"`
+	Type     string `json:"type"`
+	// Status is the job's status from its latest run (ok, failing,
+	// missed, running, unknown).
+	Status    string     `json:"status"`
+	LastRunAt *time.Time `json:"last_run_at"`
+	// Removed: the job is no longer on its host.
+	Removed bool `json:"removed"`
+}
+
+// ChainGraphJobs returns the jobs of ids for the chains graph, by id.
+// Ids are at most two per chain, so at most 2 × MaxChains.
+func (s *Store) ChainGraphJobs(ctx context.Context, ids []int64) ([]ChainGraphJob, error) {
+	out := []ChainGraphJob{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT j.id, j.host_id, h.hostname, `+jobTeam+`, j.type, j.command, j.unit, j.description,
+		j.status, j.last_run_at, j.removed_at IS NOT NULL
+		FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE j.id IN (?`+repeatComma(len(ids)-1)+`) ORDER BY j.id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var j Job
+		var last sql.NullInt64
+		var removed int
+		if err := rows.Scan(&j.ID, &j.HostID, &j.Hostname, &j.TeamID, &j.Type, &j.Command, &j.Unit, &j.Description,
+			&j.Status, &last, &removed); err != nil {
+			return nil, err
+		}
+		out = append(out, ChainGraphJob{ID: j.ID, Label: j.Label(), Hostname: j.Hostname, HostID: j.HostID, TeamID: j.TeamID,
+			Type: j.Type, Status: j.Status, LastRunAt: timePtr(last), Removed: removed != 0})
+	}
+	return out, rows.Err()
+}

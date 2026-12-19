@@ -110,6 +110,14 @@ always run on their own at startup; back up the data folder first all the same.
   audit log, without the text. Scripts can use `GET`/`POST
   /api/runs/{id}/notes` and `PATCH`/`DELETE /api/notes/{id}`. See
   [Notes](https://achedon12.github.io/croncrow/incidents#notes).
+- **Chains graph**: the Chains page has a **Graph** view (also in the
+  command palette) that draws every chain of the fleet you can see: jobs
+  left to right after the jobs they must follow, each with its host and the
+  status of its latest run, each link coloured by the chain's state with
+  its window, and every box opening its job. Keep only the broken chains or
+  those of one host, scroll a wide graph or fit it to the screen. On a
+  phone, or on request, the same groups show as a list. Scripts can read it
+  with `GET /api/chains/graph`. See [Job chains](https://achedon12.github.io/croncrow/chains#graph).
 
 ### Upgrading
 

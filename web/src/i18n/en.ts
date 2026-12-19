@@ -2264,6 +2264,26 @@ export const en = {
   'notes.emptyWrite': 'No notes yet: write down what you found or did, for the next person.',
   'notes.onRun_one': '{count} note',
   'notes.onRun_other': '{count} notes',
+
+  'chains.viewLabel': 'Show the chains as',
+  'chains.viewList': 'List',
+  'chains.viewGraph': 'Graph',
+  'chains.graphTitle': 'Chains graph',
+  'chains.graphLabel': 'Graph of the chains, from left to right',
+  'chains.graphLegend': 'Links',
+  'chains.graphBrokenOnly': 'Only broken chains',
+  'chains.graphHost': 'Host',
+  'chains.graphAllHosts': 'All hosts',
+  'chains.graphAsList': 'Show as a list',
+  'chains.graphFit': 'Fit to width',
+  'chains.graphGroup': 'Group {n}',
+  'chains.graphGroupJobs_one': '{count} job',
+  'chains.graphGroupJobs_other': '{count} jobs',
+  'chains.graphNoMatch': 'No chain matches these filters.',
+  'chains.graphNeverRan': 'Never ran',
+  'chains.graphRemoved': 'Removed',
+  'chains.graphNode': '{job} on {host}, latest run: {status}',
+  'chains.graphEdge': '{upstream} then {downstream} within {window}: {state}',
 } as const
 
 export type MessageKey = keyof typeof en

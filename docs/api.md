@@ -239,6 +239,7 @@ Job B (downstream) must start within `window_minutes` after job A
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/chains?job=` | | `[Chain]`, those whose two jobs the caller sees; `?job=` keeps the chains of that job (either end) |
+| GET | `/api/chains/graph?team=` | | `{"nodes":[ChainGraphJob],"edges":[ChainGraphEdge]}`: the same chains as a graph (since 0.8.0). A node is a job, once, with `id`, `label`, `hostname`, `host_id`, `team_id`, `type`, `status` (from its latest run: `ok`, `failing`, `missed`, `running`, `unknown`), `last_run_at` and `removed`; an edge is a chain, with `id`, `upstream` and `downstream` (job ids), `window_minutes`, `state`, `team_id`, `upstream_run` and `downstream_run`. A chain with a job the caller doesn't see is left out, with that job. `?team=` keeps the chains whose two jobs are in that team (`404` for a team the caller doesn't see). At most 500 chains, so 1000 jobs |
 | POST | `/api/chains` | `{"upstream_job_id","downstream_job_id","window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `201` `Chain`; editors of B's team; `404` when the caller doesn't see A or B; `409` for a chain that exists already, would loop, or past 500 chains |
 | PATCH | `/api/chains/{id}` | `{"window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `Chain`; editors of B's team; the jobs can't change (`400`) |
 | DELETE | `/api/chains/{id}` | | `204`; editors of B's team |
