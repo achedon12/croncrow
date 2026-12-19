@@ -104,6 +104,12 @@ func TestCronExplainRoute(t *testing.T) {
 		{"0 0 * *", "", func(o cronExplanationDTO) bool {
 			return !o.Valid && o.Error.Code == "fields" && o.Error.Got == 4
 		}},
+		{"60 0 * * * *", "", func(o cronExplanationDTO) bool {
+			return !o.Valid && o.Error.Code == "range" && o.Error.Field == "second"
+		}},
+		{"@every soon", "", func(o cronExplanationDTO) bool {
+			return !o.Valid && o.Error.Code == "duration"
+		}},
 	}
 	for _, c := range cases {
 		var o cronExplanationDTO

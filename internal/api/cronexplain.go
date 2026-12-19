@@ -129,13 +129,14 @@ func explainExpression(raw string, loc *time.Location, count int, now time.Time)
 		DST:        []cronDSTDTO{},
 	}
 	// Classic cron first: what crontabs accept. The go-cron syntax of
-	// Kubernetes, Ofelia, Windows and launchd jobs adds to it.
+	// Kubernetes, Ofelia, Windows and launchd jobs adds to it, so its
+	// error is the more precise one ("60 * * * * *": the seconds field,
+	// not the number of fields).
 	syntax := cronSyntaxCron
 	sched, err := cronexpr.Parse(raw)
 	if err != nil {
-		if ext, extErr := cronexpr.ParseExtended(raw); extErr == nil {
-			sched, err, syntax = ext, nil, cronSyntaxGoCron
-		}
+		sched, err = cronexpr.ParseExtended(raw)
+		syntax = cronSyntaxGoCron
 	}
 	var pe *cronexpr.ParseError
 	if errors.As(err, &pe) {
