@@ -225,12 +225,25 @@ func (s *Store) SetUserRole(ctx context.Context, id int64, role string) error {
 	if !ValidRole(role) {
 		return errors.New("unknown role")
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, role, id)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET role = ? WHERE id = ?`, role, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	// A server administrator who is no longer one keeps sharing views
+	// only with the teams where they are at least an editor.
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	if role == RoleMember {
 		return s.EnsureTeam(ctx, id)

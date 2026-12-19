@@ -201,3 +201,96 @@ func TestRunsList(t *testing.T) {
 		t.Fatalf("another team's runs: %+v", runs)
 	}
 }
+
+// TestSavedViewsSharerLosesRight checks that only someone who may still
+// share a view with its team changes it while it stays shared, and that a
+// view whose owner left the team or is no longer an editor there is no
+// longer shown to the team.
+func TestSavedViewsSharerLosesRight(t *testing.T) {
+	f := newTeamFixture(t)
+	editor, viewer := f.as[store.TeamEditor], f.as[store.TeamViewer]
+	var members []store.TeamMember
+	f.admin.do("GET", "/api/teams/"+itoa(f.a)+"/members", nil).json(t, &members)
+	var editorID int64
+	for _, m := range members {
+		if m.Email == "team-editor@example.com" {
+			editorID = m.UserID
+		}
+	}
+	if editorID == 0 {
+		t.Fatalf("members = %+v", members)
+	}
+	share := func() int64 {
+		t.Helper()
+		r := editor.do("POST", "/api/views", map[string]any{"kind": "jobs", "name": "Shared " + marker, "team_id": f.a,
+			"filters": map[string]string{"status": "failing"}})
+		expect(t, r, 201)
+		var v store.SavedView
+		r.json(t, &v)
+		if !hasView(listViewsAs(t, viewer, ""), v.ID) {
+			t.Fatalf("shared view not listed for the team")
+		}
+		return v.ID
+	}
+	private := func(id int64, when string) {
+		t.Helper()
+		sv, err := f.admin.server.Store.SavedViewByID(t.Context(), id)
+		if err != nil || sv.TeamID != nil {
+			t.Fatalf("%s: view still shared: %+v %v", when, sv, err)
+		}
+		if hasView(listViewsAs(t, viewer, ""), id) {
+			t.Fatalf("%s: the team still sees the view", when)
+		}
+		if !hasView(listViewsAs(t, editor, ""), id) {
+			t.Fatalf("%s: the owner no longer sees the view", when)
+		}
+	}
+	setRole := func(role string) {
+		t.Helper()
+		expect(t, f.admin.do("PUT", "/api/teams/"+itoa(f.a)+"/members", map[string]any{"email": "team-editor@example.com", "role": role}), 200)
+	}
+
+	// Down to viewer in the team: the view becomes private, and sharing it
+	// again is refused.
+	id := share()
+	setRole(store.TeamViewer)
+	private(id, "after the downgrade")
+	if r := editor.do("PATCH", "/api/views/"+itoa(id), map[string]any{"name": "again", "team_id": f.a}); r.status != http.StatusForbidden {
+		t.Fatalf("sharing again as a viewer: %d %s", r.status, r.body)
+	}
+	expect(t, editor.do("PATCH", "/api/views/"+itoa(id), map[string]any{"name": "Mine now"}), 200)
+
+	// Out of the team: the same.
+	setRole(store.TeamEditor)
+	id = share()
+	expect(t, f.admin.do("DELETE", "/api/teams/"+itoa(f.a)+"/members/"+itoa(editorID), nil), 204)
+	private(id, "after leaving the team")
+	if r := editor.do("PATCH", "/api/views/"+itoa(id), map[string]any{"team_id": f.a}); r.status != http.StatusNotFound {
+		t.Fatalf("sharing with a team left: %d %s", r.status, r.body)
+	}
+
+	// Teams changed in Settings → Users: the same.
+	setRole(store.TeamEditor)
+	id = share()
+	expect(t, f.admin.do("PATCH", "/api/users/"+itoa(editorID), map[string]any{"teams": []map[string]any{{"team_id": f.a, "role": "viewer"}}}), 200)
+	private(id, "after a change in Settings → Users")
+
+	// Even when a role changes without unsharing the view, the team no
+	// longer sees it and its owner cannot change it while it is shared.
+	setRole(store.TeamEditor)
+	id = share()
+	if _, err := f.admin.server.Store.DB.ExecContext(t.Context(), `UPDATE team_members SET role = 'viewer' WHERE user_id = ? AND team_id = ?`, editorID, f.a); err != nil {
+		t.Fatal(err)
+	}
+	if hasView(listViewsAs(t, viewer, ""), id) {
+		t.Fatalf("the team sees a view its owner may no longer share")
+	}
+	if !hasView(listViewsAs(t, editor, ""), id) {
+		t.Fatalf("the owner no longer sees their view")
+	}
+	if r := editor.do("PATCH", "/api/views/"+itoa(id), map[string]any{"filters": map[string]string{"status": "ok"}}); r.status != http.StatusForbidden {
+		t.Fatalf("changing a shared view without the right: %d %s", r.status, r.body)
+	}
+	// Making it private needs no team right.
+	expect(t, editor.do("PATCH", "/api/views/"+itoa(id), map[string]any{"unshare": true}), 200)
+}

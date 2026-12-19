@@ -329,21 +329,39 @@ func (s *Store) SetTeamMember(ctx context.Context, teamID, userID int64, role st
 	if n >= MaxTeamsPerMember {
 		return ErrTooMany
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix())
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix()); err != nil {
+		return err
+	}
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // RemoveTeamMember takes an account out of a team.
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID, userID int64) error {
-	res, err := s.DB.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // TeamAdminCount counts the admins of a team.
@@ -459,6 +477,9 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
+	}
+	if err := unshareLostViews(ctx, tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

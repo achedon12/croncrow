@@ -54,11 +54,27 @@ func scanView(sc interface{ Scan(...any) error }) (*SavedView, error) {
 	return &v, nil
 }
 
+// viewOwnerMayShare holds for a view v whose owner may still share it with
+// its team: a server administrator, or at least an editor of the team.
+const viewOwnerMayShare = `(EXISTS (SELECT 1 FROM users ou WHERE ou.id = v.user_id AND ou.role = '` + RoleAdmin + `')
+	OR EXISTS (SELECT 1 FROM team_members om WHERE om.team_id = v.team_id AND om.user_id = v.user_id
+		AND om.role IN ('` + TeamEditor + `', '` + TeamAdmin + `')))`
+
+// unshareLostViews makes private again the shared views whose owner may no
+// longer share them (they left the team, or are now below editor there).
+// Every change of team roles calls it, in the same transaction.
+func unshareLostViews(ctx context.Context, q querier) error {
+	_, err := q.ExecContext(ctx, `UPDATE saved_views AS v SET team_id = NULL WHERE v.team_id IS NOT NULL AND NOT `+viewOwnerMayShare)
+	return err
+}
+
 // SavedViews lists the views of an account and those shared with the
-// teams of sc, of one kind or all (kind ""), by name.
+// teams of sc, of one kind or all (kind ""), by name. A view shared by
+// someone who may no longer share it with that team is left out for the
+// others (its owner still sees it).
 func (s *Store) SavedViews(ctx context.Context, userID int64, sc Scope, kind string) ([]SavedView, error) {
 	cond, args := sc.where("v.team_id")
-	q := `SELECT ` + viewCols + viewFrom + ` WHERE (v.user_id = ? OR (v.team_id IS NOT NULL` + cond + `))`
+	q := `SELECT ` + viewCols + viewFrom + ` WHERE (v.user_id = ? OR (v.team_id IS NOT NULL` + cond + ` AND ` + viewOwnerMayShare + `))`
 	args = append([]any{userID}, args...)
 	if kind != "" {
 		q += ` AND v.kind = ?`

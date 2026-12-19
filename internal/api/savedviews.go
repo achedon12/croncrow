@@ -219,6 +219,9 @@ func (s *Server) updateView(w http.ResponseWriter, r *http.Request) {
 		v.Filters = filters
 		auditDetail(r, "filters: %s", formatViewFilters(filters))
 	}
+	// A view that stays shared changes what the team's members see: the
+	// right to share it with that team is checked on every change, not
+	// only when the team changes. Making it private needs no team right.
 	switch {
 	case in.Unshare:
 		if v.TeamID != nil {
@@ -226,13 +229,17 @@ func (s *Server) updateView(w http.ResponseWriter, r *http.Request) {
 		}
 		v.TeamID = nil
 	case in.TeamID != nil:
+		if !s.viewSharer(w, r, *in.TeamID) {
+			return
+		}
 		if v.TeamID == nil || *v.TeamID != *in.TeamID {
-			if !s.viewSharer(w, r, *in.TeamID) {
-				return
-			}
 			auditDetail(r, "shared with team %d", *in.TeamID)
 		}
 		v.TeamID = in.TeamID
+	case v.TeamID != nil:
+		if !s.viewSharer(w, r, *v.TeamID) {
+			return
+		}
 	}
 	if err := s.Store.UpdateSavedView(r.Context(), v); err != nil {
 		s.notFoundOr(w, r, err, "view not found")

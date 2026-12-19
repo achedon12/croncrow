@@ -57,6 +57,13 @@ filters.
 - Only a view's owner, or a server administrator, changes or deletes it.
   When the team a view is shared with is deleted, the view stays, private to
   its owner again.
+- While a view is shared, every change to it (its name, its filters) needs
+  the right to share it with that team: being at least editor there, or a
+  server administrator. Making it private needs no team right.
+- When the owner leaves the team, or is no longer an editor there (on the
+  **Teams** page, in **Settings → Users**, or through configuration as
+  code), the views they shared with that team become private again: the
+  team's members no longer see them.
 - A view only keeps filters: opening one never shows more than what you are
   allowed to see. A view naming a host of another team lists nothing.
 - Saving, changing and deleting a view are recorded in the

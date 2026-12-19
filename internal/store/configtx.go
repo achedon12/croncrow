@@ -86,7 +86,7 @@ func (t *ConfigTx) SetTeamMembers(ctx context.Context, teamID int64, members map
 			return err
 		}
 	}
-	return nil
+	return unshareLostViews(ctx, t.tx)
 }
 
 // SetJobOwner sets or clears (zero Owner) a job's owner.
