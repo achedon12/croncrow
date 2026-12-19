@@ -31,6 +31,12 @@ always run on their own at startup; back up the data folder first all the same.
   requests that do not count against GitHub's rate limit, and backs off on
   errors and limits. GitHub Enterprise Server works through
   `CRONCROW_GITHUB_API_URL`. See [GitHub Actions](https://achedon12.github.io/croncrow/github-actions).
+- **OpenAPI document**: every server describes its whole API in OpenAPI 3.1
+  at `/api/openapi.json` (public, the server's version included), for client
+  generators, Postman, Bruno and other API tools: every route with its
+  parameters, request body, responses, who may call it and the API token
+  scopes it takes. The documentation has a new **API reference** page built
+  from it.
 - **Cron expression helper** (Tools → Cron helper, `/tools/cron`): type or
   build a cron expression and see it in plain words, field by field, its next
   10 runs in any time zone (with their UTC time), and what the coming

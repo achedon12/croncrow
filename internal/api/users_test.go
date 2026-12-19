@@ -143,7 +143,7 @@ func TestRouteTableAuthorization(t *testing.T) {
 		switch rt.access {
 		case accessPublic, accessAgent:
 			if strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/api/agent/") &&
-				!map[string]bool{"/api/health": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true,
+				!map[string]bool{"/api/health": true, "/api/openapi.json": true, "/api/setup": true, "/api/login": true, "/api/logout": true, "/api/session": true,
 					// Signing in through single sign-on, before any session.
 					"/api/auth/methods": true, "/api/oidc/login": true, "/api/oidc/callback": true,
 					// The second factor of a password sign-in, with the

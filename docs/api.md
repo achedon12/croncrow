@@ -1,4 +1,9 @@
-# API reference
+# Configuration and API reference
+
+The full list of routes, built from the OpenAPI document, is on
+[API reference](./api-reference.md); the document itself is served at
+`/api/openapi.json` by every server, for client generators and API tools.
+This page explains the rules behind the routes.
 
 All endpoints are under `/api`, exchange JSON, and return errors as
 `{"error": "message"}` with a 4xx/5xx status. Times are RFC 3339 in UTC.
@@ -61,6 +66,7 @@ minute.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/health` | | `{"status":"ok","version":"0.1.0"}` |
+| GET | `/api/openapi.json` | | the [OpenAPI 3.1 document](./api-reference.md) of the API, `info.version` being the server's; public, `Cache-Control: no-cache` with an `ETag` (`304` to a matching `If-None-Match`) |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
 | GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |

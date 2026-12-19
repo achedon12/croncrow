@@ -169,6 +169,7 @@ type route struct {
 func (s *Server) routes() []route {
 	return []route{
 		{"GET /api/health", accessPublic, s.health},
+		{"GET /api/openapi.json", accessPublic, s.openAPI},
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
