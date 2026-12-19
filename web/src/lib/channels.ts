@@ -10,6 +10,7 @@ import {
   MonitorSmartphone,
   Send,
   Siren,
+  Waypoints,
   Smartphone,
   UsersRound,
   Webhook,
@@ -32,6 +33,7 @@ export const CHANNEL_TYPES: ChannelType[] = [
   'pushover',
   'pagerduty',
   'opsgenie',
+  'apprise',
   'webpush',
 ]
 /** Incident management services: they follow incidents, opening an alert and resolving it. */
@@ -50,6 +52,30 @@ export const SECRET_MASK = '••••'
 export const WEBHOOK_BODY_KEYS = ['template', 'content_type', 'headers'] as const
 export const TEMPLATE_MAX = 16 * 1024
 export const HEADERS_MAX = 20
+
+/** An Apprise channel's two modes: a configuration key saved on the Apprise server, or the services' URLs. */
+export type AppriseMode = 'key' | 'urls'
+/** The config keys of each mode (docs/alerts.md#apprise); only the chosen mode's are sent. */
+export const APPRISE_MODE_KEYS: Record<AppriseMode, string[]> = { key: ['config_key', 'tag'], urls: ['urls'] }
+export const APPRISE_URLS_MAX = 20
+export const APPRISE_URL_LENGTH = 1024
+export const APPRISE_URLS_SIZE = 8 * 1024
+/** Apprise's own rule for configuration keys. */
+export const APPRISE_KEY = /^[A-Za-z0-9_-]{1,64}$/
+const APPRISE_SERVICE_URL = /^[A-Za-z][A-Za-z0-9+.-]{1,31}:\/\/\S+$/
+
+/** The services' URLs of an Apprise channel: one per line, or separated by commas or spaces. */
+export function appriseUrls(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean)
+}
+
+/** What is wrong with an Apprise channel's URLs: too many, or the 1-based position of one that is not an Apprise URL. */
+export function appriseUrlsProblem(value: string): { tooMany: true } | { invalid: number } | null {
+  const urls = appriseUrls(value)
+  if (urls.length > APPRISE_URLS_MAX) return { tooMany: true }
+  const index = urls.findIndex((url) => url.length > APPRISE_URL_LENGTH || !APPRISE_SERVICE_URL.test(url))
+  return index === -1 ? null : { invalid: index + 1 }
+}
 
 interface ConfigField {
   key: string
@@ -184,6 +210,30 @@ export const CONFIG_FIELDS: Record<ChannelType, ConfigField[]> = {
       ],
     },
   ],
+  // The mode and its keys (config_key and tag, or urls) are in AppriseFields.
+  apprise: [
+    {
+      key: 'url',
+      label: 'apprise.server',
+      help: 'apprise.serverHelp',
+      type: 'url',
+      required: true,
+      placeholder: 'https://apprise.example.com',
+    },
+    {
+      key: 'format',
+      label: 'apprise.format',
+      type: 'select',
+      required: false,
+      options: [
+        { value: '', label: 'apprise.format.text' },
+        { value: 'markdown', label: 'apprise.format.markdown' },
+      ],
+    },
+    { key: 'token', label: 'channels.token', help: 'apprise.tokenHelp', type: 'password', required: false, secret: true },
+    { key: 'username', label: 'apprise.username', help: 'apprise.basicHelp', type: 'text', required: false },
+    { key: 'password', label: 'apprise.password', type: 'password', required: false, secret: true },
+  ],
   // Recipients are chosen with WebPushRecipients (the "users" setting).
   webpush: [],
 }
@@ -219,6 +269,7 @@ export const CHANNEL_ICON: Record<ChannelType, LucideIcon> = {
   pushover: Smartphone,
   pagerduty: Siren,
   opsgenie: LifeBuoy,
+  apprise: Waypoints,
   webpush: MonitorSmartphone,
 }
 

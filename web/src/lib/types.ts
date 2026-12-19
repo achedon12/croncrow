@@ -129,6 +129,7 @@ export type ChannelType =
   | 'webpush'
   | 'pagerduty'
   | 'opsgenie'
+  | 'apprise'
 
 export interface Paginated<T> {
   items: T[]

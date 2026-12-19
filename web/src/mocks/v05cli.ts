@@ -10,7 +10,7 @@ type Wrap = (resolver: Resolver) => Resolver
 const SCOPES: ApiTokenScope[] = ['read', 'runs:output', 'incidents:ack', 'config:write', 'checks:import']
 const CONFIG_MAX = 1024 * 1024
 /** Channel config keys exported as references. */
-const SECRET_KEYS = new Set(['secret', 'token', 'user_key', 'headers'])
+const SECRET_KEYS = new Set(['secret', 'token', 'user_key', 'headers', 'routing_key', 'api_key', 'config_key', 'urls', 'password'])
 const SECRET_URL = new Set(['webhook', 'discord', 'slack', 'teams', 'mattermost'])
 
 /** The reference a channel's secret is exported as. */

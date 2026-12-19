@@ -32,11 +32,12 @@ import { sloHandlers } from './v09slo'
 import { holidayHandlers, withHolidays } from './v09calendars'
 import { outputSearchHandlers } from './v09outputsearch'
 import { hygieneHandlers } from './v09hygiene'
+import { APPRISE_SECRET_KEYS, appriseError, restoreAppriseSecrets } from './v09apprise'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
-const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key']
+const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
 
 const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout', '/api/push/subscriptions'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
@@ -795,6 +796,8 @@ export function createHandlers(db: MockDb) {
         if (!body.name?.trim()) return error(400, 'name is required')
         const routing = channelTags(body)
         if (typeof routing === 'string') return error(400, routing)
+        const invalid = body.type === 'apprise' ? appriseError(body.config ?? {}, undefined, false) : null
+        if (invalid) return error(400, invalid)
         const channel: Channel = {
           id: db.nextId(),
           type: body.type as ChannelType,
@@ -823,6 +826,10 @@ export function createHandlers(db: MockDb) {
         if (typeof routing === 'string') return error(400, routing)
         const previous = db.state.channels[index]!
         const config = { ...body.config }
+        if (previous.type === 'apprise') {
+          const invalid = appriseError(config, previous.config, restoreAppriseSecrets(config, previous))
+          if (invalid) return error(400, invalid)
+        }
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (previous.config.url !== undefined && (!config.url || config.url.includes(MASK))) config.url = previous.config.url
