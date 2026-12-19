@@ -130,6 +130,9 @@ export type ChannelType =
   | 'pagerduty'
   | 'opsgenie'
   | 'apprise'
+  | 'github_issues'
+  | 'gitlab_issues'
+  | 'jira'
 
 export interface Paginated<T> {
   items: T[]
@@ -1347,6 +1350,26 @@ export interface Incident {
   has_runbook?: boolean
   /** What people wrote about it, oldest first (single incident, 0.8). */
   notes?: Note[]
+  /** The issues ticket channels opened for it (single incident, 0.9). */
+  tickets?: IncidentTicket[]
+}
+
+export type TicketState = 'pending' | 'open' | 'closed' | 'failed' | 'unknown'
+
+/** An issue a ticket channel (GitHub Issues, GitLab Issues, Jira) opened for an incident. */
+export interface IncidentTicket {
+  channel_id: number
+  /** Empty when the channel is gone. */
+  channel_name: string
+  service: 'github_issues' | 'gitlab_issues' | 'jira'
+  state: TicketState
+  /** owner/repo#12, group/project#12 or OPS-34; empty until created. */
+  key: string
+  /** The issue's page (http or https), empty until created. */
+  url: string
+  comments: number
+  created_at: string
+  closed_at: string | null
 }
 
 export interface IncidentFilters {

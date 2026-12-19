@@ -21,9 +21,11 @@ import {
   CONFIG_FIELDS,
   INCIDENT_SERVICE_TYPES,
   SECRET_MASK,
+  TICKET_TYPES,
   WEBHOOK_BODY_KEYS,
   appriseUrlsProblem,
   isHttpUrl,
+  isHttpsUrl,
   parseUserIds,
   type AppriseMode,
 } from '../../lib/channels'
@@ -84,7 +86,9 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (field.required && !value) next[field.key] = t('channels.required')
       else if (field.type === 'url' && value && !isHttpUrl(value)) next[field.key] = t('channels.invalidUrl')
+      else if (field.type === 'url' && value && TICKET_TYPES.includes(type) && !isHttpsUrl(value)) next[field.key] = t('tickets.httpsOnly')
     }
+    if (type === 'jira' && config.deployment !== 'server' && !(config.email ?? '').trim()) next.email = t('tickets.jiraEmailRequired')
     if (type === 'webpush' && pushChosen && !pushUsers.length) next.users = t('channels.webpushNoUser')
     if (type === 'apprise') {
       const key = (config.config_key ?? '').trim()
@@ -114,6 +118,8 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
     }
+    // The email only goes with Jira Cloud's tokens.
+    if (type === 'jira' && cleanConfig.deployment === 'server') delete cleanConfig.email
     if (type === 'webpush' && pushChosen) cleanConfig.users = pushUsers.join(',')
     if (CHAT_TEMPLATE_TYPES.includes(type) && config.template?.trim()) cleanConfig.template = config.template.trim()
     if (type === 'apprise') {
@@ -187,6 +193,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
           <Callout tone="warning">{t('channels.smtpMissing')}</Callout>
         ) : null}
         {INCIDENT_SERVICE_TYPES.includes(type) ? <Callout>{t('channels.incidentServiceHelp')}</Callout> : null}
+        {TICKET_TYPES.includes(type) ? <Callout>{t('tickets.help')}</Callout> : null}
 
         {fields.map((field) => {
           const kept = field.secret && channel && config[field.key] === SECRET_MASK

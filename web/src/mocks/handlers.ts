@@ -33,6 +33,7 @@ import { holidayHandlers, withHolidays } from './v09calendars'
 import { outputSearchHandlers } from './v09outputsearch'
 import { hygieneHandlers } from './v09hygiene'
 import { APPRISE_SECRET_KEYS, URL_CHANGED, appriseError, restoreAppriseSecrets, sameTarget } from './v09apprise'
+import { isTicketType, restoreTicketToken, ticketError } from './v09tickets'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -796,7 +797,8 @@ export function createHandlers(db: MockDb) {
         if (!body.name?.trim()) return error(400, 'name is required')
         const routing = channelTags(body)
         if (typeof routing === 'string') return error(400, routing)
-        const invalid = body.type === 'apprise' ? appriseError(body.config ?? {}, undefined, false) : null
+        const invalid =
+          body.type === 'apprise' ? appriseError(body.config ?? {}, undefined, false) : isTicketType(body.type) ? ticketError(body.type, body.config ?? {}) : null
         if (invalid) return error(400, invalid)
         const channel: Channel = {
           id: db.nextId(),
@@ -828,6 +830,10 @@ export function createHandlers(db: MockDb) {
         const config = { ...body.config }
         if (previous.type === 'apprise') {
           const invalid = appriseError(config, previous.config, restoreAppriseSecrets(config, previous))
+          if (invalid) return error(400, invalid)
+        }
+        if (isTicketType(previous.type)) {
+          const invalid = ticketError(previous.type, config, previous.config, restoreTicketToken(config, previous))
           if (invalid) return error(400, invalid)
         }
         // A kept secret (not a webhook's signing secret, never sent) only goes to the same URL.

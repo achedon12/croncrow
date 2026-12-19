@@ -30,6 +30,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { IncidentRunbook } from './IncidentRunbook'
+import { IncidentTickets } from './IncidentTickets'
 import { NotesSection } from '../../components/notes/NotesSection'
 import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
 import { Button, ButtonLink } from '../../components/ui/Button'
@@ -317,7 +318,10 @@ export function IncidentDetailPage() {
             />
           </div>
         </Panel>
-        <Summary incident={data} />
+        <div className="space-y-5">
+          <Summary incident={data} />
+          {data.tickets?.length ? <IncidentTickets tickets={data.tickets} /> : null}
+        </div>
       </div>
       {resolving ? <ResolveDialog key={resolving} incident={data} open onClose={() => setResolving(0)} /> : null}
     </>
