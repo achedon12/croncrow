@@ -35,6 +35,8 @@ var tokenScopes = map[string]string{
 	"POST /api/incidents/{id}/notes": store.ScopeIncidentsAck,
 	"GET /api/config/export":         store.ScopeConfigWrite,
 	"POST /api/config/import":        store.ScopeConfigWrite,
+	"POST /api/import/healthchecks":  store.ScopeChecksImport,
+	"POST /api/import/cronitor":      store.ScopeChecksImport,
 }
 
 // bearer authenticates the API token of an "Authorization: Bearer ccro_…"
@@ -172,7 +174,7 @@ func readScopes(in []string) ([]string, error) {
 			known = known || sc == k
 		}
 		if !known {
-			return nil, errors.New("scopes must be among read, runs:output, incidents:ack and config:write")
+			return nil, errors.New("scopes must be among read, runs:output, incidents:ack, config:write and checks:import")
 		}
 		if !seen[sc] {
 			seen[sc] = true

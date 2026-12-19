@@ -191,6 +191,12 @@ func NewSender(policy Policy) *Sender {
 	return &Sender{HTTP: guardedClient(policy), PushHTTP: guardedClient(PushPolicy)}
 }
 
+// GuardedClient returns an HTTP client like the channels': every
+// resolved IP is checked against policy at connect time, redirects are
+// never followed and requests time out quickly. Other outgoing requests
+// to addresses users give use it too.
+func GuardedClient(policy Policy) *http.Client { return guardedClient(policy) }
+
 func guardedClient(policy Policy) *http.Client {
 	dialer := &net.Dialer{
 		Timeout: 5 * time.Second,

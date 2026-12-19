@@ -59,29 +59,84 @@ func (s *Store) CreatePushCheck(ctx context.Context, c PushCheck) (*Job, error) 
 		return nil, err
 	}
 	defer tx.Rollback()
-	key := make([]byte, 12)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	now := time.Now().Unix()
-	team := c.TeamID
-	if team == 0 {
-		team = DefaultTeamID
-	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, schedule, timezone, description, grace_seconds, first_seen_at, checked_until, team_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		hostID, "check-"+hex.EncodeToString(key), JobPush, c.Schedule, c.Timezone, c.Name, c.GraceSeconds, now, now, team)
+	id, err := createPushCheck(ctx, tx, hostID, c)
 	if err != nil {
-		return nil, err
-	}
-	id, _ := res.LastInsertId()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO push_checks (job_id, uuid, period_seconds) VALUES (?, ?, ?)`, id, NewUUID(), period(c.PeriodSeconds)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return s.JobByID(ctx, id)
+}
+
+// ImportedCheck is a push check to create along with its own tags
+// (already normalized).
+type ImportedCheck struct {
+	PushCheck
+	Tags []string
+}
+
+// CreatePushChecks creates checks with their tags, all in one
+// transaction: they are all created, or none is. It returns them in the
+// same order.
+func (s *Store) CreatePushChecks(ctx context.Context, list []ImportedCheck) ([]*Job, error) {
+	hostID, err := s.PushHostID(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("push host: %w", err)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	ids := make([]int64, 0, len(list))
+	for _, c := range list {
+		id, err := createPushCheck(ctx, tx, hostID, c.PushCheck)
+		if err != nil {
+			return nil, err
+		}
+		if err := replaceTags(ctx, tx, "job_tags", "job_id", id, c.Tags); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	out := make([]*Job, 0, len(ids))
+	for _, id := range ids {
+		j, err := s.JobByID(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+// createPushCheck inserts a check: its job, on the push host, and its
+// ping UUID.
+func createPushCheck(ctx context.Context, db querier, hostID int64, c PushCheck) (int64, error) {
+	key := make([]byte, 12)
+	if _, err := rand.Read(key); err != nil {
+		return 0, err
+	}
+	now := time.Now().Unix()
+	team := c.TeamID
+	if team == 0 {
+		team = DefaultTeamID
+	}
+	res, err := db.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, schedule, timezone, description, grace_seconds, first_seen_at, checked_until, team_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		hostID, "check-"+hex.EncodeToString(key), JobPush, c.Schedule, c.Timezone, c.Name, c.GraceSeconds, now, now, team)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := res.LastInsertId()
+	if _, err := db.ExecContext(ctx, `INSERT INTO push_checks (job_id, uuid, period_seconds) VALUES (?, ?, ?)`, id, NewUUID(), period(c.PeriodSeconds)); err != nil {
+		return 0, err
+	}
+	return id, nil
 }
 
 // UpdatePushCheck changes a check's name, schedule or period, and grace
