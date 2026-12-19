@@ -25,6 +25,9 @@ import type {
   ApiToken,
   ApiTokenScope,
   ConfigResult,
+  CronitorImportInput,
+  HealthchecksImportInput,
+  ImportResult,
   AuthMethods,
   Calendar,
   JobSettingsInput,
@@ -389,6 +392,9 @@ export const api = {
   updateStatusPage: (id: number, body: StatusPageInput) => request<StatusPage>('PUT', `/api/status-pages/${id}`, body),
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
+
+  importHealthchecks: (body: HealthchecksImportInput) => request<ImportResult>('POST', '/api/import/healthchecks', body),
+  importCronitor: (body: CronitorImportInput) => request<ImportResult>('POST', '/api/import/cronitor', body),
 
   configExportUrl: '/api/config/export',
   importConfig: (yaml: string, dryRun: boolean, prune: boolean) => importConfig(yaml, dryRun, prune),

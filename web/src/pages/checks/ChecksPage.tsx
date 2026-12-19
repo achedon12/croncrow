@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Plus, RadioTower } from 'lucide-react'
+import { Import, Plus, RadioTower } from 'lucide-react'
 import { useChecks } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { cn } from '../../lib/cn'
@@ -16,8 +16,9 @@ import { EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { JOB_STATUS, toneSoft } from '../../components/ui/status'
-import { useCanAny } from '../../lib/session'
+import { useCanAny, useTeamsWith } from '../../lib/session'
 import { CheckForm } from './CheckForm'
+import { ImportChecksDialog } from './ImportChecksDialog'
 
 function CheckRow({ job }: { job: Job }) {
   const { t } = useI18n()
@@ -63,16 +64,32 @@ export function ChecksPage() {
   const checks = useChecks()
   const navigate = useNavigate()
   const [creating, setCreating] = useState(0)
+  const [importing, setImporting] = useState(0)
   const canCreate = useCanAny('editor')
+  // Importing takes the right to add checks to a team.
+  const teams = useTeamsWith('editor')
+  const canImport = teams.length > 0
   const button = !canCreate ? undefined : (
     <Button variant="primary" onClick={() => setCreating(Date.now())} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('checks.new')}
     </Button>
   )
+  const importButton = !canImport ? null : (
+    <Button onClick={() => setImporting(Date.now())} icon={<Import className="size-4" aria-hidden="true" />}>
+      {t('import.open')}
+    </Button>
+  )
   const list = checks.data ? sortChecks(checks.data) : []
+  const actions =
+    importButton || (list.length && button) ? (
+      <>
+        {importButton}
+        {list.length ? button : null}
+      </>
+    ) : undefined
   return (
     <>
-      <PageHeader title={t('checks.title')} lead={t('checks.lead')} actions={list.length ? button : undefined} />
+      <PageHeader title={t('checks.title')} lead={t('checks.lead')} actions={actions} />
       <Panel id="checks" title={t('checks.title')} icon={<RadioTower className="size-4" aria-hidden="true" />} bodyClassName="p-0 sm:p-0">
         {checks.isPending ? (
           <LoadingRegion label={t('common.loading')}>
@@ -90,6 +107,7 @@ export function ChecksPage() {
           </ul>
         )}
       </Panel>
+      {importing ? <ImportChecksDialog key={importing} open teams={teams} onClose={() => setImporting(0)} /> : null}
       {creating ? <CheckForm key={creating} open onClose={() => setCreating(0)} onSaved={(job) => navigate(`/jobs/${job.id}`)} /> : null}
     </>
   )

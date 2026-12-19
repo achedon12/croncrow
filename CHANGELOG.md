@@ -59,6 +59,18 @@ always run on their own at startup; back up the data folder first all the same.
   pick for the jobs they own, even when their filters would leave the job
   out. When no owner can be reached, the team's admins are told instead.
   The owner shows on the job, its alerts and incidents.
+- **Import from Healthchecks.io and Cronitor** (Push checks → Import): bring
+  your checks over as push checks, with their period or cron schedule and
+  time zone, grace period and tags. Give a Healthchecks.io API key (a
+  read-only one is enough; it is used once and never stored) or a Cronitor
+  export (the JSON of its monitors API, or `cronitor.yaml`), see what would
+  be created, what is left out and why, and what already exists in the team,
+  then import it all at once. Server admins can import from a self-hosted
+  Healthchecks over HTTPS (on a private network with the new
+  `CRONCROW_IMPORT_ALLOW_PRIVATE`).
+  The command-line client does the same with `croncrow import healthchecks`
+  and `croncrow import cronitor`, with a token of the new `checks:import`
+  scope.
 
 ### Upgrading
 

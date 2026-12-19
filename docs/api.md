@@ -39,6 +39,7 @@ routes, and only while the account that created the token is an admin
 | `runs:output` | `GET /api/runs/{id}` (a run with its output) and `GET /api/runs/{id}/live` (its [live output](#live-output)) |
 | `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
+| `checks:import` | `POST /api/import/healthchecks` and `POST /api/import/cronitor` ([importing push checks](#importing-push-checks)) |
 
 Requests with a token carry no cookie and need no CSRF token. Changes made
 with a token are recorded in the audit log as made by the token's creator,
@@ -47,7 +48,7 @@ with `api_token` naming the token. See [API token scopes](./security.md#api-toke
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
-| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`) | `201`, the same plus `token`, returned only this once |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
 These three routes need an admin's session. `scopes` always holds `read`;
@@ -617,6 +618,93 @@ Validation: `name` 1 to 100 characters; `period_seconds` 60 to 31622400
 shortcut (not `@reboot`), in `timezone` (an IANA name, UTC by default);
 `grace_minutes` 1 to 10080, the default grace period by default. A server holds
 at most 1000 checks (`409` past that).
+
+### Importing push checks
+
+Creates [push checks](#push-checks) from the checks of a Healthchecks.io
+project or a Cronitor export ([importers](./importers.md)). Both routes take
+the team's editors and admins (and server admins), or an API token with the
+`checks:import` scope, and are **dry runs unless `"dry_run": false`**.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/import/healthchecks` | `{"api_key","base_url"?,"team_id"?,"dry_run"?}` | `ImportResult` |
+| POST | `/api/import/cronitor` | `{"content","team_id"?,"dry_run"?}` | `ImportResult` |
+
+- `api_key`: an API key of the Healthchecks.io project, read-only is enough
+  (1 to 128 printable characters). It is sent once, in the `X-Api-Key` header
+  of `GET {base_url}/api/v3/checks/`, and never stored, logged or returned.
+- `base_url`: a self-hosted instance, `https://` only (512 characters at
+  most; no user, query or fragment), `https://healthchecks.io` by default.
+  Only a server admin (or an admin's token) may give one: anyone else gets
+  `403`. Every connection is checked after DNS resolution: only public
+  addresses, never loopback, link-local (169.254.0.0/16, fe80::/10, so no
+  cloud metadata service), multicast or unspecified ones, nor private ranges
+  (RFC 1918, fc00::/7, 100.64.0.0/10) unless `CRONCROW_IMPORT_ALLOW_PRIVATE`
+  is set. Redirects are not followed; 10 seconds and 2 MB of answer at most.
+- `content`: the Cronitor export, the JSON of `GET /api/monitors` (an object
+  with `monitors`, or the bare list) or `cronitor.yaml`; 1 MB at most (`413`
+  past that), a request body of 2 MB.
+- `team_id`: the team of the new checks, as for `POST /api/checks`: needed
+  when the caller can add checks to several teams. The caller must be at
+  least an editor there (`403`; a team they do not see, `404`).
+
+At most 500 checks per import (`400` past that), and the server's 1000 push
+checks (`409` when the import would pass it). The Healthchecks.io route is
+limited to 5 requests at once then 1 every 12 seconds per account (`429` with
+`Retry-After`).
+
+`ImportResult`:
+
+```json
+{
+  "source": "healthchecks",
+  "team_id": 1,
+  "dry_run": true,
+  "items": [
+    {
+      "source_id": "a6c7b0a8a66bed0df66abfdab3c77736861703ee",
+      "source_name": "Backups",
+      "action": "create",
+      "notes": [{"code": "tags_dropped", "detail": "tls/ssl", "message": "tags left out (…): tls/ssl"}],
+      "check": {"name": "Backups", "period_seconds": 86400, "schedule": "", "timezone": "",
+                "grace_minutes": 15, "tags": ["db", "prod"]},
+      "id": 42,
+      "ping_url": "https://croncrow.example.com/ping/…"
+    },
+    {
+      "source_id": "f3d9…", "source_name": "Calendar job", "action": "skip", "notes": [],
+      "reason": {"code": "unsupported_schedule", "detail": "Mon..Fri 08:00", "message": "the schedule \"Mon..Fri 08:00\" is not a cron expression Croncrow reads"}
+    }
+  ],
+  "create": 1, "skip": 1, "exists": 0, "created": 1
+}
+```
+
+- `action`: `create`, `skip` (`reason` says why) or `exists` (a push check
+  of the team has that name, ignoring case). `create`, `skip` and `exists`
+  count them; `created` counts the checks created (`0` in a dry run).
+- `reason` and `notes` carry a `code`, an optional `detail` and an English
+  `message`. Reasons: `unsupported_type`, `no_schedule`,
+  `unsupported_schedule`, `period_too_short`, `period_too_long`,
+  `unknown_timezone`, `invalid` (what `POST /api/checks` would refuse),
+  `duplicate` (a name earlier in the import), `exists`. Notes:
+  `tags_dropped`, `grace_capped`, `paused`, `name_shortened`.
+- `check` is validated like `POST /api/checks`; `grace_minutes` is the
+  server's default grace period when the source has none.
+- Applied (`dry_run: false`), the checks are created in one transaction,
+  with their tags: all of them or none. `id` and `ping_url` are then set on
+  the created items; `ping_url` follows the rules of [push
+  checks](#push-checks): never returned to an API token.
+- Any failure to read Healthchecks.io (a refused key, an error status, a
+  redirect, an answer over 2 MB or that is not a list of checks, a refused or
+  unreachable address) answers the same `502`, so the answer tells nothing
+  about the address; the server log says why, naming the host, never the
+  key. A project of more than 500 checks answers `400`.
+
+The audit log records an applied import that created checks as
+`import.healthchecks` or `import.cronitor` (team, counts and names); dry runs
+are not recorded.
 
 ### Pings
 
@@ -1493,6 +1581,7 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
+| `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
 | `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 

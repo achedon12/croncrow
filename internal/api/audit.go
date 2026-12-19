@@ -77,6 +77,8 @@ var auditActions = map[string]string{
 	"DELETE /api/status-pages/{id}":           "status_page.delete",
 	"POST /api/status-pages/{id}/rotate":      "status_page.rotate",
 	"POST /api/config/import":                 "config.import",
+	"POST /api/import/healthchecks":           "import.healthchecks",
+	"POST /api/import/cronitor":               "import.cronitor",
 
 	// SSH hosts.
 	"POST /api/ssh-hosts":                       "ssh_host.create",

@@ -34,6 +34,10 @@ who has it can ping the check. **New URL** on the check's page replaces it
 
 Until the first ping, a check expects nothing: a new check never alerts.
 
+Coming from Healthchecks.io or Cronitor? **Push checks → Import** creates
+your checks there as push checks, after a preview
+([importers](./importers.md)).
+
 ## The URLs
 
 | URL | Meaning |

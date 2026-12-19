@@ -403,7 +403,7 @@ func TestUsageAndConfig(t *testing.T) {
 }
 
 func TestIsCommand(t *testing.T) {
-	for _, c := range []string{"jobs", "runs", "logs", "ack", "incidents", "config", "help"} {
+	for _, c := range []string{"jobs", "runs", "logs", "ack", "incidents", "config", "import", "help"} {
 		if !IsCommand(c) {
 			t.Errorf("%s", c)
 		}

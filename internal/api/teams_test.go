@@ -50,6 +50,8 @@ var teamRoutes = map[string]bool{
 	"DELETE /api/ssh-hosts/{id}":                true,
 	"POST /api/ssh-hosts/{id}/confirm-host-key": true,
 	"POST /api/ssh-hosts/{id}/test":             true,
+	"POST /api/import/healthchecks":             true,
+	"POST /api/import/cronitor":                 true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -322,6 +324,14 @@ func teamCases() map[string]teamCase {
 		}},
 		"POST /api/ssh-hosts/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/ssh-hosts/" + itoa(f.newSSHHost()) + "/test", nil
+		}},
+		// Imports into team A: the outsider names a team it does not see.
+		"POST /api/import/healthchecks": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			useFake(f.admin.server, fakeHealthchecks(f.t, hcSample))
+			return "/api/import/healthchecks", map[string]any{"api_key": hcKey, "team_id": f.a, "dry_run": false}
+		}},
+		"POST /api/import/cronitor": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/import/cronitor", map[string]any{"content": cronitorSample, "team_id": f.a, "dry_run": false}
 		}},
 	}
 }

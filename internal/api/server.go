@@ -3,6 +3,7 @@
 package api
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"github.com/achedon12/croncrow/internal/logsafe"
@@ -60,6 +61,16 @@ type Server struct {
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account.
 	searchLimiter *bucketLimiter
+	// importLimiter: imports from Healthchecks.io per account; importClient
+	// makes their requests, to importDefaultURL unless an admin gives
+	// another address.
+	importLimiter    *bucketLimiter
+	importOnce       sync.Once
+	importClient     *http.Client
+	importDefaultURL string
+	// Tests only: reach this machine, and trust their TLS server.
+	importLoopback bool
+	importTLS      *tls.Config
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -107,9 +118,13 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
-		loginFlows:    newTwoFactorFlows(),
-		passkeySetups: newTwoFactorFlows(),
-		live:          newLiveHub(),
+		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
+		// per account.
+		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
+		importDefaultURL: defaultHealthchecksURL,
+		loginFlows:       newTwoFactorFlows(),
+		passkeySetups:    newTwoFactorFlows(),
+		live:             newLiveHub(),
 	}
 }
 
@@ -278,6 +293,8 @@ func (s *Server) routes() []route {
 		{"POST /api/status-pages/{id}/rotate", accessTeam, s.rotateStatusPage},
 		{"GET /api/config/export", accessAdmin, s.exportConfig},
 		{"POST /api/config/import", accessAdmin, s.importConfig},
+		{"POST /api/import/healthchecks", accessTeam, s.importHealthchecks},
+		{"POST /api/import/cronitor", accessTeam, s.importCronitor},
 		{"GET /api/ssh-hosts", accessRead, s.listSSHHosts},
 		{"POST /api/ssh-hosts", accessTeam, s.createSSHHost},
 		{"GET /api/ssh-hosts/{id}", accessRead, s.getSSHHost},

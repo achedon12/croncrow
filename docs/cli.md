@@ -1,8 +1,9 @@
 # Command-line client
 
 `croncrow` is also a command-line client of the API: list jobs and their runs,
-read a run's output, acknowledge an incident, and keep the server's
-configuration in a file ([configuration as code](./config-as-code.md)). It
+read a run's output, acknowledge an incident, keep the server's
+configuration in a file ([configuration as code](./config-as-code.md)), and
+import push checks from Healthchecks.io or Cronitor ([importers](./importers.md)). It
 uses an [API token](./api.md#api-tokens), so it works from a laptop, a CI job
 or a script, without a session.
 
@@ -68,6 +69,7 @@ admin chooses when creating the token:
 | `logs` | `runs:output` |
 | `ack` | `incidents:ack` |
 | `config export`, `config diff`, `config apply` | `config:write` |
+| `import healthchecks`, `import cronitor` | `checks:import` |
 
 ## Commands
 
@@ -86,11 +88,19 @@ command.
 | `croncrow config export` | Writes the configuration as YAML on stdout: `croncrow config export > croncrow.yml`. |
 | `croncrow config diff FILE [--prune] [--exit-code]` | Shows what applying `FILE` would change, without changing anything. `-` reads stdin. |
 | `croncrow config apply FILE [--prune] [--yes]` | Shows the changes, asks, then applies them, all or nothing. `--yes` (`-y`) does not ask; reading the file from stdin (`-`) requires it. |
+| `croncrow import healthchecks --api-key-env VAR\|--api-key-file FILE [--base-url URL] [--team ID] [--apply]` | Lists what importing the checks of a Healthchecks.io project would create, left out and already there; `--apply` creates them, all or nothing. The key is read from the variable or the file, never the command line, and never printed. `--base-url`: a self-hosted instance (`https://`; the token's owner must be a server admin). |
+| `croncrow import cronitor FILE [--team ID] [--apply]` | The same from a Cronitor export: the JSON of its monitors API, or `cronitor.yaml`. `-` reads stdin. |
 
 `config diff` prints one line per object (`+` created, `~` updated, `-`
 deleted) with the fields an update changes; a secret shows as
 `(secret, changed)`, never its value. With `--exit-code` it exits with 5 when
 there are changes, to check in CI that a server matches its file.
+
+`import` prints one line per check of the source: what becomes of it
+(`create`, `skip` or `exists`), the new check's id once created, its name,
+period or schedule, grace period and tags, and why it is left out or what
+changed. `--team` is needed when the token's owner can add checks to several
+teams. Tokens never see ping URLs: find them on the **Push checks** page.
 
 ### Terminal safety
 

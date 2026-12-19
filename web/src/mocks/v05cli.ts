@@ -7,7 +7,7 @@ import type { MockDb } from './db'
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
 
-const SCOPES: ApiTokenScope[] = ['read', 'runs:output', 'incidents:ack', 'config:write']
+const SCOPES: ApiTokenScope[] = ['read', 'runs:output', 'incidents:ack', 'config:write', 'checks:import']
 const CONFIG_MAX = 1024 * 1024
 /** Channel config keys exported as references. */
 const SECRET_KEYS = new Set(['secret', 'token', 'user_key', 'headers'])
@@ -83,7 +83,7 @@ export function v05CliHandlers(db: MockDb, adminOnly: Wrap) {
         if (!name || name.length > 100) return HttpResponse.json({ error: 'name must be 1 to 100 characters' }, { status: 400 })
         const asked = body.scopes ?? []
         if (asked.some((s) => !SCOPES.includes(s as ApiTokenScope))) {
-          return HttpResponse.json({ error: 'scopes must be among read, runs:output, incidents:ack and config:write' }, { status: 400 })
+          return HttpResponse.json({ error: 'scopes must be among read, runs:output, incidents:ack, config:write and checks:import' }, { status: 400 })
         }
         const scopes = SCOPES.filter((s) => s === 'read' || asked.includes(s))
         const token = `ccro_${db.newEnrollmentToken().slice(5)}`

@@ -26,6 +26,8 @@ type client struct {
 	poll        time.Duration
 	// tty: stdout is a terminal.
 	tty bool
+	// getenv reads the environment (the import commands' --api-key-env).
+	getenv func(string) string
 }
 
 // apiError is an answer of the server that is not a success.

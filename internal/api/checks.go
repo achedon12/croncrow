@@ -60,11 +60,17 @@ func (s *Server) checkInfo(r *http.Request, j *store.Job) *checkDTO {
 		now := time.Now()
 		d.Late = now.After(*d.NextExpectedAt) && !now.After(d.NextExpectedAt.Add(s.Monitor.Grace(r.Context(), j)))
 	}
-	// The ping URL records runs: admins only, never a viewer or a token.
-	if sess := sessionFrom(r.Context()); sess != nil && sess.user.IsAdmin() {
-		d.PingURL = s.baseURL(r) + pingPath + j.PushUUID
-	}
+	d.PingURL = s.pingURL(r, j)
 	return d
+}
+
+// pingURL is a check's ping URL for the caller, "" when they may not see
+// it. The ping URL records runs: admins only, never a viewer or a token.
+func (s *Server) pingURL(r *http.Request, j *store.Job) string {
+	if sess := sessionFrom(r.Context()); sess != nil && sess.user.IsAdmin() {
+		return s.baseURL(r) + pingPath + j.PushUUID
+	}
+	return ""
 }
 
 type checkBody struct {
