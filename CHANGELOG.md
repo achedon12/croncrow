@@ -10,8 +10,6 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-12-19
-
 ### Added
 
 - **macOS agent**: the agent runs on Apple silicon and Intel Macs, installed
@@ -48,6 +46,16 @@ always run on their own at startup; back up the data folder first all the same.
   full tracking, a borgmatic systemd timer, an rsync script, push checks for
   hosts without the agent, recommended settings, and alerts when a backup did
   not run at all.
+
+### Upgrading
+
+- Update the server before installing the agent on a Mac: an older server
+  leaves launchd jobs out of the host's inventory.
+
+## [0.5.0] - 2026-12-19
+
+### Added
+
 - **Two-factor authentication** for accounts that sign in with a password:
   an authenticator app (any TOTP app, set up from a QR code) and passkeys
   (security keys, or a device's fingerprint, face or PIN), with ten one-time
@@ -153,8 +161,6 @@ always run on their own at startup; back up the data folder first all the same.
   before. On Linux, run `install.sh` again after turning it on by hand: it
   lets the service write the binary through a systemd drop-in. The agent
   binary grows from about 8 MB to about 19 MB (the Sigstore verification).
-- Update the server before installing the agent on a Mac: an older server
-  leaves launchd jobs out of the host's inventory.
 
 ## [0.4.0] - 2026-12-18
 
