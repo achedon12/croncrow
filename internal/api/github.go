@@ -228,13 +228,14 @@ func applyGitHubBody(p *github.Poller, b *githubRepoBody, g *store.GitHubRepo) e
 	return nil
 }
 
-// githubAudit fills the audit entry of a change of g; tokenChanged says a
-// new token was set (only its hint is written).
-func githubAudit(r *http.Request, g *store.GitHubRepo, tokenChanged bool) {
+// githubAudit fills the audit entry of a change of g; token says what
+// happened to its token ("set", "replaced", "" for nothing). Only the
+// token's hint is ever written.
+func githubAudit(r *http.Request, g *store.GitHubRepo, token string) {
 	auditTarget(r, "github_repo", g.ID, g.FullName())
 	auditDetail(r, "every %d s, team %d", g.IntervalSeconds, g.TeamID)
-	if tokenChanged {
-		auditDetail(r, "token: %s", g.TokenHint)
+	if token != "" {
+		auditDetail(r, "token: %s (%s)", token, g.TokenHint)
 	}
 }
 
@@ -278,7 +279,7 @@ func (s *Server) createGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	githubAudit(r, created, true)
+	githubAudit(r, created, "set")
 	p.Kick()
 	writeJSON(w, http.StatusCreated, s.toGitHubRepo(created))
 }
@@ -304,8 +305,15 @@ func (s *Server) patchGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		}
 		g.TeamID = team
 	}
+	// The stored token was given for this repository: it never follows
+	// the repository's name elsewhere.
+	oldName := g.FullName()
 	if err := applyGitHubBody(p, &b, g); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !strings.EqualFold(oldName, g.FullName()) && b.Token == nil {
+		writeError(w, http.StatusBadRequest, "changing the repository needs a new token: give token with owner and name")
 		return
 	}
 	err := s.Store.UpdateGitHubRepo(r.Context(), g)
@@ -321,7 +329,11 @@ func (s *Server) patchGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	githubAudit(r, g, b.Token != nil)
+	token := ""
+	if b.Token != nil {
+		token = "replaced"
+	}
+	githubAudit(r, g, token)
 	p.Kick()
 	writeJSON(w, http.StatusOK, s.toGitHubRepo(g))
 }

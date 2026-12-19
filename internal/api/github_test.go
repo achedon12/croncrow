@@ -282,3 +282,52 @@ func TestGitHubPrivateAddresses(t *testing.T) {
 		}
 	}
 }
+
+// TestGitHubRetarget checks the stored token never follows a repository
+// renamed to another: that takes a new token. The rest changes without.
+func TestGitHubRetarget(t *testing.T) {
+	e, _, _ := newGitHubEnv(t, "ops")
+	r := e.do("POST", "/api/github/repos", map[string]any{"owner": "acme", "name": "ops", "token": ghToken})
+	expect(t, r, 201)
+	var g githubRepoDTO
+	r.json(t, &g)
+	path := "/api/github/repos/" + itoa(g.ID)
+	for _, body := range []map[string]any{{"name": "payroll"}, {"owner": "other"}, {"owner": "other", "name": "ops", "interval_seconds": 600}} {
+		r := e.do("PATCH", path, body)
+		if r.status != 400 || !strings.Contains(string(r.body), "needs a new token") {
+			t.Fatalf("%v: %d %s", body, r.status, r.body)
+		}
+	}
+	e.do("GET", path, nil).json(t, &g)
+	if g.FullName != "acme/ops" || g.IntervalSeconds != 300 {
+		t.Fatalf("refused changes applied: %+v", g)
+	}
+	// The same repository, written another way, is no move.
+	expect(t, e.do("PATCH", path, map[string]any{"owner": "ACME", "name": "Ops.git"}), 200)
+	// Other fields need no token.
+	r = e.do("POST", "/api/teams", map[string]string{"name": "Data"})
+	expect(t, r, 201)
+	var team teamDTO
+	r.json(t, &team)
+	r = e.do("PATCH", path, map[string]any{"interval_seconds": 900, "team_id": team.ID})
+	expect(t, r, 200)
+	r.json(t, &g)
+	if g.IntervalSeconds != 900 || g.TeamID != team.ID || g.TokenHint != "github_pat_…6789" {
+		t.Fatalf("after a change without a token: %+v", g)
+	}
+	// With a new token, it moves.
+	other := "ghp_" + strings.Repeat("q", 32) + "nmop"
+	r = e.do("PATCH", path, map[string]any{"owner": "acme", "name": "payroll", "token": other})
+	expect(t, r, 200)
+	r.json(t, &g)
+	if g.FullName != "acme/payroll" || g.TokenHint != "ghp_…nmop" {
+		t.Fatalf("after a move: %+v", g)
+	}
+	audit := string(e.do("GET", "/api/audit?limit=100", nil).body)
+	if !strings.Contains(audit, "token: replaced") || !strings.Contains(audit, "token: set") {
+		t.Fatalf("audit: %s", audit)
+	}
+	if strings.Contains(audit, "secretsecret") || strings.Contains(audit, strings.Repeat("q", 32)) {
+		t.Fatalf("token in the audit log: %s", audit)
+	}
+}
