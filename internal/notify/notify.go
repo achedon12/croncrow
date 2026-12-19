@@ -59,6 +59,9 @@ type Message struct {
 	IncidentID  int64  `json:"incident_id,omitempty"`
 	IncidentURL string `json:"incident_url,omitempty"`
 	AckURL      string `json:"ack_url,omitempty"`
+	// RunbookURL is the page of the job's runbook, when it has one (its
+	// own or one of its tags').
+	RunbookURL string `json:"runbook_url,omitempty"`
 	// Escalated: sent by an escalation rule, the incident still not
 	// acknowledged.
 	Escalated bool `json:"escalated,omitempty"`

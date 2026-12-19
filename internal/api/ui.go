@@ -431,6 +431,8 @@ type alertDTO struct {
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
+	// HasRunbook: the alert's job has a runbook (its own or a tag's).
+	HasRunbook bool `json:"has_runbook"`
 }
 
 // --- overview -------------------------------------------------------------------
@@ -1042,6 +1044,20 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 			d.JobLabel = &l
 		}
 		items = append(items, d)
+	}
+	ids := make([]int64, 0, len(items))
+	for _, d := range items {
+		if d.JobID != nil {
+			ids = append(ids, *d.JobID)
+		}
+	}
+	has, err := s.Store.JobsWithRunbook(r.Context(), ids)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for i := range items {
+		items[i].HasRunbook = items[i].JobID != nil && has[*items[i].JobID]
 	}
 	writeJSON(w, http.StatusOK, paged[alertDTO]{Items: items, Total: total})
 }

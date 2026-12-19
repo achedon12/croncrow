@@ -111,7 +111,8 @@ func (m *Monitor) reachable(ctx context.Context, owners map[int64]bool, prefs ma
 // the alert carries.
 func personalMessage(msg notify.Message) notify.Message {
 	out := notify.Message{Type: msg.Type, Title: msg.Title, Hostname: msg.Hostname, Time: msg.Time, ServerURL: msg.ServerURL,
-		Link: msg.Link, URL: msg.URL, Job: msg.Job, Status: msg.Status, IncidentID: msg.IncidentID, IncidentURL: msg.IncidentURL}
+		Link: msg.Link, URL: msg.URL, Job: msg.Job, Status: msg.Status, IncidentID: msg.IncidentID, IncidentURL: msg.IncidentURL,
+		RunbookURL: msg.RunbookURL}
 	var lines []string
 	if msg.Job != "" {
 		lines = append(lines, "Job: "+msg.Job)
@@ -124,6 +125,9 @@ func personalMessage(msg notify.Message) notify.Message {
 	}
 	if msg.IncidentURL != "" {
 		lines = append(lines, "Incident: "+msg.IncidentURL)
+	}
+	if msg.RunbookURL != "" {
+		lines = append(lines, "Runbook: "+msg.RunbookURL)
 	}
 	out.Text = strings.Join(lines, "\n")
 	return out

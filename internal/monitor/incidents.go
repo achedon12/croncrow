@@ -169,6 +169,7 @@ func (m *Monitor) escalate(ctx context.Context, inc *store.Incident, j *store.Jo
 		msg.IncidentURL = fmt.Sprintf("%s/incidents/%d", base, inc.ID)
 		msg.Text += "\nIncident: " + msg.IncidentURL
 	}
+	m.withRunbook(ctx, &msg, j.ID)
 	msg = m.withAckLink(ctx, msg, target)
 	hostID := inc.HostID
 	d := delivery{channel: *target, msg: msg, hostID: &hostID}
