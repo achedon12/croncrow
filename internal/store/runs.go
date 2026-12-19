@@ -44,6 +44,8 @@ type Run struct {
 	// compared with), set whenever it was.
 	DurationAnomaly    *string `json:"duration_anomaly"`
 	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
+	// NoteCount (0.8.0): how many notes the run has.
+	NoteCount int `json:"note_count"`
 	// Set by listing queries that join jobs and hosts.
 	Hostname   string `json:"hostname,omitempty"`
 	JobCommand string `json:"job_command,omitempty"`
@@ -55,7 +57,7 @@ type Run struct {
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
 	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason,
 	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes, r.external_url,
-	r.duration_anomaly, r.expected_duration_ms`
+	r.duration_anomaly, r.expected_duration_ms, (SELECT COUNT(*) FROM notes n WHERE n.run_id = r.id)`
 
 func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var r Run
@@ -64,7 +66,7 @@ func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var started int64
 	var trunc, manual int
 	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason,
-		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite, &r.ExternalURL, &anomaly, &expected}
+		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite, &r.ExternalURL, &anomaly, &expected, &r.NoteCount}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err

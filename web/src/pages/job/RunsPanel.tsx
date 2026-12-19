@@ -1,9 +1,12 @@
 import { useEffect } from 'react'
-import { ExternalLink, FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
+import { ExternalLink, FileDown, GitCompareArrows, Hand, History, MessageSquare, Regex } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { Button, ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
-import { RUNS_PER_PAGE, useJobRuns, useRun } from '../../lib/queries'
+import { RUNS_PER_PAGE, keys, useJobRuns, useRun } from '../../lib/queries'
+import { useCan } from '../../lib/session'
+import { NotesSection } from '../../components/notes/NotesSection'
 import { useFormat } from '../../lib/useFormat'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
@@ -42,7 +45,7 @@ function ManualBadge() {
  * While comparing, a checkbox takes the dot's place.
  */
 function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: boolean; onSelect: () => void; compare?: boolean }) {
-  const { t } = useI18n()
+  const { t, tn } = useI18n()
   const f = useFormat()
   const reason = useFailureReason()(run)
   const { icon: Icon, tone } = RUN_STATUS[run.status]
@@ -72,6 +75,13 @@ function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: bool
           <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
           {run.manual ? <ManualBadge /> : null}
           <DurationAnomalyBadge run={run} />
+          {run.note_count ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-fg-3 tabular-nums" title={tn('notes.onRun', run.note_count)}>
+              <MessageSquare className="size-3.5" aria-hidden="true" />
+              <span aria-hidden="true">{run.note_count}</span>
+              <span className="sr-only">{tn('notes.onRun', run.note_count)}</span>
+            </span>
+          ) : null}
           <RelativeTime value={runTime(run)} className="truncate text-13 text-fg-3" />
         </span>
         {reason ? (
@@ -179,6 +189,8 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   const f = useFormat()
   const run = useRun(runId)
   const failureReason = useFailureReason()
+  const canWrite = useCan(job.team_id, 'editor')
+  const queryClient = useQueryClient()
 
   if (run.isPending)
     return (
@@ -238,6 +250,15 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           fileName={`${job.label}-run-${data.id}`}
         />
       )}
+      <NotesSection
+        target="run"
+        id={data.id}
+        canWrite={canWrite}
+        onChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: keys.run(data.id) })
+          void queryClient.invalidateQueries({ queryKey: ['jobs', job.id, 'runs'] })
+        }}
+      />
     </div>
   )
 }

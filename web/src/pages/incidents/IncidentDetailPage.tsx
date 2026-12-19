@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -29,6 +29,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { IncidentRunbook } from './IncidentRunbook'
+import { NotesSection } from '../../components/notes/NotesSection'
 import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -41,7 +42,7 @@ import { useToast } from '../../components/ui/toast-context'
 import { IncidentStatusBadge } from '../../components/incidents/IncidentBadge'
 import { type Tone, toneSoft } from '../../components/ui/status'
 
-/** The longest note the server takes. */
+/** The longest note the server takes when resolving. */
 const NOTE_MAX = 2000
 
 const EVENT_STYLE: Record<IncidentEventKind, { icon: LucideIcon; tone: Tone }> = {
@@ -87,51 +88,6 @@ function EventRow({ event, incident }: { event: IncidentEvent; incident: Inciden
         ) : null}
       </div>
     </li>
-  )
-}
-
-function NoteForm({ incident }: { incident: Incident }) {
-  const { t } = useI18n()
-  const toast = useToast()
-  const queryClient = useQueryClient()
-  const [text, setText] = useState('')
-  const [invalid, setInvalid] = useState(false)
-  const add = useMutation({
-    mutationFn: () => api.addIncidentNote(incident.id, text.trim()),
-    onSuccess: () => {
-      setText('')
-      void queryClient.invalidateQueries({ queryKey: keys.incident(incident.id) })
-      toast.show(t('incident.noteAdded'), 'success')
-    },
-  })
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!text.trim()) {
-      setInvalid(true)
-      return
-    }
-    setInvalid(false)
-    add.mutate()
-  }
-  return (
-    <form onSubmit={submit} className="mt-4 space-y-2 border-t border-border pt-4" noValidate>
-      <Field label={t('incident.addNote')} error={invalid ? t('channels.required') : null} help={t('incident.noteHelp', { max: NOTE_MAX })}>
-        <textarea
-          name="note"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          maxLength={NOTE_MAX}
-          rows={3}
-          className={cn(control, 'min-h-20 py-2')}
-        />
-      </Field>
-      {add.isError ? <InlineError>{errorMessage(add.error, t)}</InlineError> : null}
-      <div className="flex justify-end">
-        <Button type="submit" size="sm" loading={add.isPending} icon={<MessageSquare className="size-4" aria-hidden="true" />}>
-          {t('incident.addNoteAction')}
-        </Button>
-      </div>
-    </form>
   )
 }
 
@@ -344,7 +300,16 @@ export function IncidentDetailPage() {
               ))}
             </ol>
           </div>
-          {isAdmin ? <NoteForm incident={data} /> : null}
+          <div className="mt-4 border-t border-border pt-4">
+            <NotesSection
+              key={data.id}
+              target="incident"
+              id={data.id}
+              canWrite={isAdmin}
+              initial={data.notes}
+              onChanged={() => void queryClient.invalidateQueries({ queryKey: keys.incident(data.id) })}
+            />
+          </div>
         </Panel>
         <Summary incident={data} />
       </div>

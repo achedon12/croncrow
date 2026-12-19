@@ -2,7 +2,7 @@ import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -33,6 +33,7 @@ export const keys = {
   dayRuns: (id: number) => ['jobs', id, 'day'] as const,
   allJobs: ['jobs', 'all'] as const,
   run: (id: number) => ['runs', id] as const,
+  notes: (target: NoteTarget, id: number) => ['notes', target, id] as const,
   runList: (filters: RunFilters) => ['runs', 'list', filters] as const,
   views: ['views'] as const,
   alerts: (page: number) => ['alerts', page] as const,

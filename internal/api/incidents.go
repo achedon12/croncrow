@@ -15,7 +15,7 @@ import (
 	"github.com/achedon12/croncrow/internal/store"
 )
 
-// maxNoteLength bounds an incident note.
+// maxNoteLength bounds the note given when resolving an incident.
 const maxNoteLength = 2000
 
 type incidentDTO struct {
@@ -41,7 +41,9 @@ type incidentDTO struct {
 	ResolvedBy     *actorDTO  `json:"resolved_by"`
 	Tags           []string   `json:"tags"`
 	Events         []eventDTO `json:"events,omitempty"`
-	TeamID         int64      `json:"team_id"`
+	// Notes: what people wrote about the incident (incident detail).
+	Notes  []noteDTO `json:"notes,omitempty"`
+	TeamID int64     `json:"team_id"`
 	// Owner: who answers for the incident's job (incident detail).
 	Owner *store.Owner `json:"owner,omitempty"`
 	// HasRunbook: the incident's job has a runbook (its own or a tag's).
@@ -182,6 +184,10 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 			d.Owner = &o
 		}
 	}
+	if d.Notes, err = s.noteList(r, store.NoteIncident, inc.ID, inc.TeamID); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	d.Events = make([]eventDTO, 0, len(events))
 	for _, e := range events {
 		d.Events = append(d.Events, eventDTO{ID: e.ID, At: e.At, Kind: e.Kind, RunID: e.RunID, Actor: toActor(e.Actor), Text: e.Text})
@@ -225,7 +231,7 @@ func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !readJSON(w, r, 8192, &body) {
 		return
 	}
-	note, ok := cleanNote(w, body.Note, false)
+	note, ok := cleanNote(w, body.Note, false, maxNoteLength)
 	if !ok {
 		return
 	}
@@ -244,33 +250,9 @@ func (s *Server) resolveIncident(w http.ResponseWriter, r *http.Request) {
 	s.writeIncident(w, r, inc.ID)
 }
 
-func (s *Server) addIncidentNote(w http.ResponseWriter, r *http.Request) {
-	inc := s.loadIncident(w, r, store.TeamEditor)
-	if inc == nil {
-		return
-	}
-	var body struct {
-		Text string `json:"text"`
-	}
-	if !readJSON(w, r, 8192, &body) {
-		return
-	}
-	text, ok := cleanNote(w, body.Text, true)
-	if !ok {
-		return
-	}
-	uid, name := actor(r)
-	if err := s.Store.AddIncidentEvent(r.Context(), store.IncidentEvent{IncidentID: inc.ID, Kind: store.EventNote, UserID: uid, Actor: name, Text: text}); err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	auditTarget(r, "incident", inc.ID, inc.Title)
-	s.writeIncident(w, r, inc.ID)
-}
-
-// cleanNote trims a note and checks it: 1 to 2000 characters (or empty
+// cleanNote trims a note and checks it: 1 to maxLen characters (or empty
 // when not required), without control characters but newlines and tabs.
-func cleanNote(w http.ResponseWriter, v string, required bool) (string, bool) {
+func cleanNote(w http.ResponseWriter, v string, required bool, maxLen int) (string, bool) {
 	v = strings.TrimSpace(strings.ToValidUTF8(v, "�"))
 	v = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
@@ -285,8 +267,8 @@ func cleanNote(w http.ResponseWriter, v string, required bool) (string, bool) {
 		writeError(w, http.StatusBadRequest, "text is required")
 		return "", false
 	}
-	if len([]rune(v)) > maxNoteLength {
-		writeError(w, http.StatusBadRequest, "a note is 2000 characters at most")
+	if len([]rune(v)) > maxLen {
+		writeError(w, http.StatusBadRequest, "a note is "+strconv.Itoa(maxLen)+" characters at most")
 		return "", false
 	}
 	return v, true

@@ -19,6 +19,9 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
+	"POST /api/runs/{id}/notes":                     true,
+	"PATCH /api/notes/{id}":                         true,
+	"DELETE /api/notes/{id}":                        true,
 	"PATCH /api/teams/{id}":                         true,
 	"GET /api/teams/{id}/members":                   true,
 	"PUT /api/teams/{id}/members":                   true,
@@ -208,6 +211,15 @@ func (f *teamFixture) newCheck() (int64, string) {
 }
 
 // newIncident opens an incident on a new check of team A.
+// newNote has c write a note on the run of team A.
+func (f *teamFixture) newNote(c *testEnv) int64 {
+	var n noteDTO
+	r := c.do("POST", "/api/runs/"+itoa(f.run)+"/notes", map[string]any{"body": "Note " + marker})
+	expect(f.t, r, 201)
+	r.json(f.t, &n)
+	return n.ID
+}
+
 func (f *teamFixture) newIncident() int64 {
 	id, url := f.newCheck()
 	expect(f.t, f.admin.pingReq("POST", url+"/fail", ""), 200)
@@ -391,6 +403,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/incidents/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/incidents/" + itoa(f.newIncident()) + "/notes", map[string]any{"text": "looking"}
 		}},
+		"POST /api/runs/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/runs/" + itoa(f.run) + "/notes", map[string]any{"body": "looking"}
+		}},
+		// Only its author changes a note (or a server administrator): a
+		// note of the team's editor. A team admin deletes any: a note of
+		// a server administrator.
+		"PATCH /api/notes/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/notes/" + itoa(f.newNote(f.as[store.TeamEditor])), map[string]any{"body": "edited"}
+		}},
+		"DELETE /api/notes/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/notes/" + itoa(f.newNote(f.admin)), nil
+		}},
 		"POST /api/status-pages": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/status-pages", map[string]any{"title": f.unique(), "team_id": f.a, "items": []map[string]any{{"kind": "tag", "tag": "web", "label": "Web"}}}
 		}},
@@ -538,6 +562,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/hosts/" + itoa(f.host), "/api/hosts/" + itoa(f.host) + "/heatmap", "/api/hosts/" + itoa(f.host) + "/agent-update",
 		"/api/jobs/" + itoa(f.job), "/api/jobs/" + itoa(f.job) + "/trends", "/api/jobs/" + itoa(f.job) + "/runs",
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
+		"/api/runs/" + itoa(f.run) + "/notes", "/api/incidents/" + itoa(inc) + "/notes",
 		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
 		"/api/gitlab/projects/" + itoa(project),
 		"/api/jobs?team=" + itoa(f.a),

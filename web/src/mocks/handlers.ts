@@ -25,6 +25,7 @@ import { v08DuplicateHandlers } from './v08duplicates'
 import { v08BulkHandlers } from './v08bulk'
 import { v08ViewHandlers } from './v08views'
 import { v08HealthHandlers } from './v08health'
+import { v08NoteHandlers } from './v08notes'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -196,6 +197,8 @@ export function createHandlers(db: MockDb) {
     ...v08BulkHandlers(db, authed),
     // Before the run's own route: the runs list.
     ...v08ViewHandlers(db, authed),
+    // Before the incidents' own routes: their notes.
+    ...v08NoteHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

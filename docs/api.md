@@ -1212,7 +1212,8 @@ successful run (`recovered` in its timeline) or by an admin.
 | GET | `/api/incidents/{id}` | | `Incident` with `events` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
-| POST | `/api/incidents/{id}/notes` | `{"text"}` (1 to 2000 characters) | admin: `Incident` with `events` |
+| GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
+| POST | `/api/incidents/{id}/notes` | `{"text"}` or `{"body"}` (Markdown, 1 to 10,000 characters) | editor: `Incident` with `events` and `notes`; `409` at 200 notes |
 
 `status`: `all` (the default), `active` (open or acknowledged), `open`,
 `acknowledged`, `resolved`. `q` searches the title, the job and the host.
@@ -1228,12 +1229,45 @@ successful run (`recovered` in its timeline) or by an admin.
 }
 ```
 
-Event kinds: `opened`, `failure`, `missed`, `acknowledged`, `note`,
-`escalated` (text: the channel and the rule), `resolved`, `recovered`. The
+Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
+`escalated` (text: the channel and the rule), `resolved`, `recovered`
+(`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
 alerts. Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
+
+#### Notes
+
+Notes on runs and incidents (0.8.0), in Markdown. Reading takes seeing the
+team of the run's or incident's job (else `404`); writing, the editor role
+there (else `403`). A note is changed by its author while they are an editor
+of the team, or a server administrator; it is deleted by them or an
+administrator of the team.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/runs/{id}/notes` | | `{"items": [Note]}`, oldest first |
+| POST | `/api/runs/{id}/notes` | `{"body"}` (Markdown, 1 to 10,000 characters) | `201` `Note`; `409` at 200 notes |
+| PATCH | `/api/notes/{id}` | `{"body"}` | `Note` |
+| DELETE | `/api/notes/{id}` | | `204` |
+
+```json
+{
+  "id": 3, "run_id": 981, "incident_id": null,
+  "author": {"kind": "user", "name": "ana@example.com"},
+  "body": "Rotated the **API key**, see [T-12](https://tracker.example.com/T-12).",
+  "created_at": "…", "updated_at": "…" | null,
+  "mine": true, "can_edit": true, "can_delete": true
+}
+```
+
+`body` is the text as written: render it without HTML. Runs carry
+`note_count`. Control characters (but newlines and tabs) are removed. Each
+account writes at most 30 notes at once, then one every 2 seconds (`429`
+with `Retry-After` over it). The audit log records `note.create`,
+`note.update` and `note.delete` (what the note is about and its length,
+never its text).
 
 #### Acknowledgement links
 

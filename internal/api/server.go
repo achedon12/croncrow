@@ -63,6 +63,8 @@ type Server struct {
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account.
 	searchLimiter *bucketLimiter
+	// noteLimiter: notes written per account.
+	noteLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
 	// makes their requests, to importDefaultURL unless an admin gives
 	// another address.
@@ -131,6 +133,8 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		// Notes: 30 at once then 1 every 2 seconds per account.
+		noteLimiter: newBucketLimiter(0.5, 30, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
 		// per account.
 		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
@@ -306,7 +310,12 @@ func (s *Server) routes() []route {
 		{"GET /api/incidents/{id}", accessRead, s.getIncident},
 		{"POST /api/incidents/{id}/ack", accessTeam, s.ackIncident},
 		{"POST /api/incidents/{id}/resolve", accessTeam, s.resolveIncident},
+		{"GET /api/incidents/{id}/notes", accessRead, s.listIncidentNotes},
 		{"POST /api/incidents/{id}/notes", accessTeam, s.addIncidentNote},
+		{"GET /api/runs/{id}/notes", accessRead, s.listRunNotes},
+		{"POST /api/runs/{id}/notes", accessTeam, s.addRunNote},
+		{"PATCH /api/notes/{id}", accessTeam, s.patchNote},
+		{"DELETE /api/notes/{id}", accessTeam, s.deleteNote},
 		{"GET /api/escalations", accessUser, s.listEscalations},
 		{"POST /api/escalations", accessAdmin, s.createEscalation},
 		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},

@@ -252,3 +252,59 @@ func TestUpgradeFrom070SavedViews(t *testing.T) {
 		t.Fatalf("view of a deleted account: %v", err)
 	}
 }
+
+// TestUpgradeFrom070Notes checks the notes of a 0.7 incident's timeline
+// become notes, with their author and date, and leave the timeline.
+func TestUpgradeFrom070Notes(t *testing.T) {
+	dir := openV070(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db")+"?_pragma=foreign_keys(1)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO incident_events (incident_id, at, kind, text) VALUES (7, 100, 'opened', 'failure')`,
+		`INSERT INTO incident_events (incident_id, at, kind, user_id, actor, text) VALUES (7, 200, 'note', 1, 'admin@example.com', 'Looking at the disk')`,
+		`INSERT INTO incident_events (incident_id, at, kind, actor, text) VALUES (7, 300, 'note', 'someone@example.com', 'Fixed')`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	notes, err := s.Notes(ctx, NoteIncident, 7)
+	if err != nil || len(notes) != 2 {
+		t.Fatalf("notes = %+v %v", notes, err)
+	}
+	first := notes[0]
+	if first.Body != "Looking at the disk" || first.Author != "admin@example.com" || first.UserID == nil || *first.UserID != 1 ||
+		first.CreatedAt.Unix() != 200 || first.UpdatedAt != nil || first.JobID != 1 || first.IncidentID == nil || first.RunID != nil {
+		t.Fatalf("first note = %+v", first)
+	}
+	if notes[1].Body != "Fixed" || notes[1].UserID != nil || notes[1].Author != "someone@example.com" {
+		t.Fatalf("second note = %+v", notes[1])
+	}
+	events, err := s.IncidentEvents(ctx, 7)
+	if err != nil || len(events) != 1 || events[0].Kind != "opened" {
+		t.Fatalf("events = %+v %v", events, err)
+	}
+	// Notes go with their incident, and keep their author's name when
+	// the account goes.
+	if _, err := s.DB.Exec(`DELETE FROM users WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if notes, _ := s.Notes(ctx, NoteIncident, 7); len(notes) != 2 || notes[0].UserID != nil || notes[0].Author != "admin@example.com" {
+		t.Fatalf("notes after the account went = %+v", notes)
+	}
+	if _, err := s.DB.Exec(`DELETE FROM incidents WHERE id = 7`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM notes`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("notes left = %d %v", n, err)
+	}
+}

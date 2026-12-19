@@ -179,6 +179,8 @@ type runDTO struct {
 	// null when it was not compared).
 	DurationAnomaly    *string `json:"duration_anomaly"`
 	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
+	// NoteCount: how many notes the run has.
+	NoteCount int `json:"note_count"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -196,6 +198,7 @@ func toRun(r *store.Run) runDTO {
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
 		ExternalURL: r.ExternalURL, DurationAnomaly: r.DurationAnomaly, ExpectedDurationMs: r.ExpectedDurationMs,
+		NoteCount: r.NoteCount,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}

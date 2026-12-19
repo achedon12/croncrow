@@ -312,6 +312,8 @@ export interface Run {
    */
   duration_anomaly?: DurationAnomaly | null
   expected_duration_ms?: number | null
+  /** How many notes the run has (0.8). */
+  note_count?: number
 }
 
 export type DurationAnomaly = 'long' | 'short'
@@ -691,6 +693,24 @@ export interface Alert {
   team_id?: number
   /** The job has a runbook: its own or one of its tags'. */
   has_runbook?: boolean
+}
+
+/** What a note is about. */
+export type NoteTarget = 'run' | 'incident'
+
+/** A note in Markdown on a run or an incident, with what the caller may do with it. */
+export interface Note {
+  id: number
+  run_id: number | null
+  incident_id: number | null
+  author: Actor | null
+  body: string
+  created_at: string
+  /** When it was last changed, null when never. */
+  updated_at: string | null
+  mine: boolean
+  can_edit: boolean
+  can_delete: boolean
 }
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
@@ -1111,6 +1131,8 @@ export interface Incident {
   owner?: Owner | null
   /** The job has a runbook: its own or one of its tags'. */
   has_runbook?: boolean
+  /** What people wrote about it, oldest first (single incident, 0.8). */
+  notes?: Note[]
 }
 
 export interface IncidentFilters {

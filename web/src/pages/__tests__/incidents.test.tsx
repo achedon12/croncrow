@@ -43,7 +43,7 @@ describe('incidents', () => {
     expect(screen.queryByRole('button', { name: 'Acknowledge' })).not.toBeInTheDocument()
 
     await user.type(within(timeline).getByLabelText('Add a note'), 'Upstream API key expired, renewed it.')
-    await user.click(within(timeline).getByRole('button', { name: 'Add Note' }))
+    await user.click(within(timeline).getByRole('button', { name: 'Add note' }))
     expect(await within(timeline).findByText('Upstream API key expired, renewed it.')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Resolve' }))

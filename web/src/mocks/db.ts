@@ -80,6 +80,7 @@ import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
+import type { MockNote } from './v08notes'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -178,6 +179,8 @@ export interface MockState {
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
   /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
   savedViews?: MockSavedView[]
+  /** Notes on runs and incidents (0.8.0), made from the fixtures' incident notes on first use. */
+  notes?: MockNote[]
   duplicateIntents?: Record<string, MockDuplicateIntent>
 }
 

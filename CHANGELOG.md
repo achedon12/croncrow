@@ -100,12 +100,28 @@ always run on their own at startup; back up the data folder first all the same.
   admin) change or delete it. At most 100 views per account; changes are
   in the audit log. Scripts can read the runs list with `GET /api/runs`.
   See [Saved views](https://achedon12.github.io/croncrow/saved-views).
+- **Notes on runs and incidents**: write down what you found or did, in
+  Markdown with a preview, under a run's output on the job's page or under
+  an incident's timeline, with your name and the date; the run history
+  shows which runs have notes. Everyone who sees the job's team reads them,
+  editors write them, their author (or a server admin) changes them, and
+  they or a team admin delete them. HTML and unsafe links are never
+  rendered, notes never go into notifications, and every change is in the
+  audit log, without the text. Scripts can use `GET`/`POST
+  /api/runs/{id}/notes` and `PATCH`/`DELETE /api/notes/{id}`. See
+  [Notes](https://achedon12.github.io/croncrow/incidents#notes).
 
 ### Upgrading
 
 - **Host health** needs agents 0.8.0: older agents keep working and their
   hosts simply show no health. Agents and server can be updated in either
   order: an older server ignores what a 0.8 agent adds to its heartbeat.
+- **Incident notes** become notes: the upgrade moves them out of the
+  incidents' timelines, with their author and date. In the API, an
+  incident's notes are in its new `notes` field rather than `note` events,
+  and adding one is recorded as `note.create` in the audit log (it was
+  `incident.note`). `POST /api/incidents/{id}/notes` still takes `text` and
+  now accepts up to 10,000 characters.
 
 ## [0.7.0] - 2026-12-19
 
