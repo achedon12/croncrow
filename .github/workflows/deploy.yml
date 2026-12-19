@@ -1,0 +1,94 @@
+name: Deploy
+
+# The deployment files of deploy/: the Helm chart (helm lint and helm template
+# with each values file of ci/), and the agent's Ansible role (ansible-lint,
+# a syntax check, its unit file against the packages' one, and its test in a
+# systemd container against a real server).
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - deploy/**
+      - packaging/croncrow-agent.service
+      - .github/workflows/deploy.yml
+  pull_request:
+    paths:
+      - deploy/**
+      - packaging/croncrow-agent.service
+      - .github/workflows/deploy.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: helm lint
+        working-directory: deploy/helm/croncrow
+        run: |
+          helm lint --strict .
+          for values in ci/*.yaml; do
+            echo "::group::helm lint -f $values"
+            helm lint --strict . -f "$values"
+            echo "::endgroup::"
+          done
+
+      - name: helm template
+        working-directory: deploy/helm/croncrow
+        run: |
+          for values in ci/*.yaml; do
+            echo "::group::helm template -f $values"
+            helm template croncrow . -f "$values"
+            echo "::endgroup::"
+          done
+
+  ansible:
+    name: Ansible role
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/ansible
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install ansible-core and ansible-lint
+        run: python -m pip install -r requirements-dev.txt
+
+      # The role installs the packages' unit: both files must stay the same.
+      - name: The unit file is the packages' one
+        run: |
+          if ! cmp ../../packaging/croncrow-agent.service croncrow_agent/files/croncrow-agent.service; then
+            echo "::error::Copy packaging/croncrow-agent.service to deploy/ansible/croncrow_agent/files/"
+            exit 1
+          fi
+
+      - name: ansible-lint (production profile)
+        run: ansible-lint
+
+      - name: Syntax check
+        run: ansible-playbook --syntax-check -i localhost, playbook.yml
+
+      # A Croncrow server, a local copy of a release and a Debian host with
+      # systemd, all in Docker.
+      - name: Run the role in a systemd container
+        run: sh tests/run.sh
