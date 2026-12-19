@@ -71,7 +71,7 @@ describe('formatBytes', () => {
 
 describe('formatMinutes', () => {
   it('leaves out the zero parts', () => {
-    const n = (s: string) => s.replace(/ /g, ' ')
+    const n = norm
     expect(n(formatMinutes(0, 'en'))).toBe('0 min')
     expect(n(formatMinutes(30, 'en'))).toBe('30 min')
     expect(n(formatMinutes(120, 'en'))).toBe('2 h')
