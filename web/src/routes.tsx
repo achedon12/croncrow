@@ -32,6 +32,7 @@ export const routes: RouteObject[] = [
       { path: 'status-pages', lazy: async () => ({ Component: (await import('./pages/status-pages/StatusPagesPage')).StatusPagesPage }) },
       { path: 'storage', lazy: async () => ({ Component: (await import('./pages/storage/StoragePage')).StoragePage }) },
       { path: 'audit', lazy: async () => ({ Component: (await import('./pages/audit/AuditPage')).AuditPage }) },
+      { path: 'tools/cron', lazy: async () => ({ Component: (await import('./pages/tools/CronToolPage')).CronToolPage }) },
       { path: 'settings', lazy: async () => ({ Component: (await import('./pages/settings/SettingsPage')).SettingsPage }) },
       { path: '*', element: <NotFoundPage /> },
     ],
