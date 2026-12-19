@@ -1225,8 +1225,8 @@ type channelBody struct {
 // webhook header whose value is the mask, or the URL sent exactly as
 // masked (or left out, for the types whose URL is a secret). A kept ntfy token is dropped when the URL now points to another
 // host, so it is never sent where it was not meant to go, kept header
-// values are refused then, and nothing kept is carried over when the type
-// changes.
+// values and the kept secrets of an Apprise channel are refused then, and
+// nothing kept is carried over when the type changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
 	if old != nil && b.Type != oldType {
@@ -1237,7 +1237,7 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Type = b.Type
 	c.TeamID = b.TeamID
 	c.Config = map[string]string{}
-	keptToken, keptHeaders := false, false
+	keptToken, keptHeaders, keptSecret := false, false, false
 	for k, v := range b.Config {
 		v = strings.TrimSpace(v)
 		if len(k) > 64 {
@@ -1259,6 +1259,7 @@ func (b *channelBody) apply(c *store.Channel) error {
 			case v == secretMask:
 				v = old[k]
 				keptToken = keptToken || k == "token"
+				keptSecret = keptSecret || v != ""
 			case k == "url" && old["url"] != "" && v == maskURL(old["url"], oldType):
 				v = old["url"]
 			}
@@ -1272,6 +1273,10 @@ func (b *channelBody) apply(c *store.Channel) error {
 	// when an update leaves it out.
 	if old != nil && notify.SecretURL(c.Type) && c.Config["url"] == "" && old["url"] != "" {
 		c.Config["url"] = old["url"]
+	}
+	if keptSecret && c.Type == notify.TypeApprise && urlHost(c.Config["url"]) != urlHost(old["url"]) {
+		// Every secret of an Apprise channel goes to its server.
+		return errors.New("the URL points to another host: enter the configuration key, URLs, token and password again")
 	}
 	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
 		delete(c.Config, "token")

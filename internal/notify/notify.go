@@ -1,7 +1,7 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
 // Discord, Slack, ntfy, Microsoft Teams, Mattermost), push services
 // (Telegram, Gotify, Matrix, Pushover), incident management services
-// (PagerDuty, Opsgenie) and web push to browsers.
+// (PagerDuty, Opsgenie), Apprise API servers and web push to browsers.
 package notify
 
 import (
@@ -169,7 +169,7 @@ const (
 
 // Types lists every channel type.
 var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush,
-	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie}
+	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie, TypeApprise}
 
 // SecretURL reports whether a channel type's whole URL is a secret (its
 // webhook URL lets anyone post): the API never shows it and keeps it when
@@ -178,7 +178,7 @@ func SecretURL(typ string) bool { return typ == TypeTeams || typ == TypeMattermo
 
 // SecretKeys are config keys returned masked by the API (the values of
 // a webhook's headers are masked too, see MaskHeaders).
-var SecretKeys = []string{"secret", "token", "user_key", KeyRoutingKey, KeyAPIKey}
+var SecretKeys = []string{"secret", "token", "user_key", KeyRoutingKey, KeyAPIKey, KeyConfigKey, KeyAppriseURLs, KeyPassword}
 
 // Default API addresses of the hosted services.
 const (
@@ -360,13 +360,18 @@ func Validate(c *store.Channel) error {
 				return fmt.Errorf("invalid address %q", addr)
 			}
 		}
-	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix, TypeTeams, TypeMattermost:
+	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix, TypeTeams, TypeMattermost, TypeApprise:
 		u, err := url.Parse(c.Config["url"])
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("url must be an http(s) URL")
 		}
 		if c.Type == TypeTeams || c.Type == TypeMattermost {
 			if err := validateChat(c, u); err != nil {
+				return err
+			}
+		}
+		if c.Type == TypeApprise {
+			if err := validateApprise(c, u); err != nil {
 				return err
 			}
 		}
@@ -410,7 +415,7 @@ func Validate(c *store.Channel) error {
 	case TypePagerDuty, TypeOpsgenie:
 		return validateIncidentService(c)
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie, apprise")
 	}
 	return nil
 }
@@ -453,6 +458,8 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.sendChat(ctx, c, m)
 	case TypePagerDuty, TypeOpsgenie:
 		return s.sendIncident(ctx, c, m)
+	case TypeApprise:
+		return s.sendApprise(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }

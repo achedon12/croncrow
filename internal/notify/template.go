@@ -47,6 +47,8 @@ func ConfigLimit(key string) int {
 		return MaxTemplateSize
 	case KeyHeaders:
 		return MaxHeadersSize
+	case KeyAppriseURLs:
+		return MaxAppriseURLsSize
 	}
 	return 2048
 }

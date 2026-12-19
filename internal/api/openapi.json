@@ -15697,7 +15697,8 @@
               "pushover",
               "webpush",
               "pagerduty",
-              "opsgenie"
+              "opsgenie",
+              "apprise"
             ]
           },
           "config": {
@@ -15796,7 +15797,8 @@
               "pushover",
               "webpush",
               "pagerduty",
-              "opsgenie"
+              "opsgenie",
+              "apprise"
             ]
           },
           "config": {
