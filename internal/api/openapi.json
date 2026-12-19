@@ -3805,6 +3805,70 @@
         ]
       }
     },
+    "/api/jobs/bulk": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Change many jobs at once",
+        "description": "Applies one action to up to 500 jobs: add or remove a tag, silence each job for a while (one silence per job), set or clear the owner, or move them to a team (null: back to each job's host's team). Each job is checked as its own route would check it: an editor of its team for tags, silences and owners, an admin of its team and of the target team to move it. Allowed jobs are changed and the others reported, one result per job: a job of a team the caller does not see is only its id and `not_found`. Every job changed gets an audit log entry of its own (`job.update`, or `silence.create`). Answers 404 when no job was found, 403 when the caller's role allowed none.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "bulkJobs",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkJobsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What became of each job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkJobsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A silence per job would make more than 200 silences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/runs/{id}": {
       "get": {
         "tags": [
@@ -17479,6 +17543,135 @@
           "intended": {
             "type": "integer",
             "description": "How many groups the caller sees are marked as intended."
+          }
+        }
+      },
+      "BulkJobsInput": {
+        "type": "object",
+        "required": [
+          "job_ids",
+          "action"
+        ],
+        "properties": {
+          "job_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The jobs; repeated ids count once."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add_tag",
+              "remove_tag",
+              "silence",
+              "set_owner",
+              "move_team"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "add_tag and remove_tag: the tag."
+          },
+          "owner": {
+            "description": "set_owner: an account or a team (the job's), or null to clear.",
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "user_id": {
+                    "type": "integer",
+                    "format": "int64"
+                  },
+                  "team_id": {
+                    "type": "integer",
+                    "format": "int64"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "move_team: the team, or null for each job's host's team."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "silence: why."
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 527040,
+            "description": "silence: how long (or ends_at)."
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "silence: when it ends (or duration_minutes)."
+          }
+        }
+      },
+      "BulkJobsResult": {
+        "type": "object",
+        "required": [
+          "updated",
+          "unchanged",
+          "refused",
+          "results"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "integer"
+          },
+          "refused": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "job_id",
+                "status"
+              ],
+              "properties": {
+                "job_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "updated",
+                    "unchanged",
+                    "not_found",
+                    "forbidden",
+                    "invalid"
+                  ]
+                },
+                "error": {
+                  "type": "string",
+                  "description": "Why the job was refused."
+                }
+              }
+            }
           }
         }
       }

@@ -408,6 +408,7 @@ false; it is for admins only (never an API token) and is audited as
 | PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
+| POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
 | GET | `/api/jobs/{id}/runs.csv` | | the runs as CSV, newest first, at most 50000, without their output: `id,status,source,scheduled_at,started_at,ended_at,duration_ms,exit_code,output_size,output_truncated,cpu_user_ms,cpu_system_ms,max_rss_bytes,io_read_bytes,io_write_bytes,duration_anomaly,expected_duration_ms` (the usage columns empty when not measured, the last two when the run was not compared) |
 | GET | `/api/jobs/{id}/changes?page=&per_page=` | | paginated `JobChange`, newest first: see [schedule history](#schedule-history) |
@@ -423,6 +424,32 @@ Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
+
+#### Bulk actions
+
+`POST /api/jobs/bulk` applies one action to up to **500 jobs** (repeated ids
+count once; more is `400`):
+
+| `action` | Other fields | Each job needs |
+|---|---|---|
+| `add_tag`, `remove_tag` | `"tag"` | editor of its team |
+| `silence` | `"duration_minutes"` (1 to 527040) or `"ends_at"`, `"reason"`? (at most 200 characters) | editor of its team |
+| `set_owner` | `"owner"`: `{"user_id"}`, `{"team_id"}` (the job's own team) or `null` | editor of its team |
+| `move_team` | `"team_id"`: a team, or `null` for each job's host's team | admin of its team and of the target team |
+
+Each job is checked as its own route checks it (`PATCH /api/jobs/{id}`,
+`POST /api/silences`). The allowed ones are changed and the others
+reported, in `results`, one entry per job: `{"job_id","status","error"?}`
+where `status` is `updated`, `unchanged` (already that way), `forbidden`
+(the caller's role in its team is too low), `invalid` (`error` says why: an
+owner who does not see the job's team, a GitHub workflow to move…) or
+`not_found`. A job of a team the caller does not see is `not_found`, whether
+it exists or not, and never named. When no job is found the answer is
+`404`; when the caller's role allows none of them, `403`. `silence` gives
+each job a silence of its own, and answers `409` when that would make more
+than 200 silences. Every job changed gets its own [audit log](./audit-log.md)
+entry (`job.update`, or `silence.create`, with `bulk action` in its details).
+API tokens of a member act with their owner's roles.
 
 `Job`:
 

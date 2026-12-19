@@ -68,6 +68,7 @@ var teamRoutes = map[string]bool{
 	"POST /api/gitlab/projects/{id}/test":           true,
 	"POST /api/duplicates/{fingerprint}/intended":   true,
 	"DELETE /api/duplicates/{fingerprint}/intended": true,
+	"POST /api/jobs/bulk":                           true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -453,6 +454,9 @@ func teamCases() map[string]teamCase {
 			path := "/api/duplicates/" + f.duplicateGroup() + "/intended"
 			expect(f.t, f.admin.do("POST", path, map[string]any{}), 200)
 			return path, nil
+		}},
+		"POST /api/jobs/bulk": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/bulk", map[string]any{"job_ids": []int64{f.job}, "action": "add_tag", "tag": "bulk"}
 		}},
 		"POST /api/gitlab/projects/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/gitlab/projects/" + itoa(f.newGitLabProject()) + "/test", nil

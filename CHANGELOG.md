@@ -81,6 +81,15 @@ always run on their own at startup; back up the data folder first all the same.
   You only see, and only mark, the jobs of your teams (marking needs the
   editor role for every job of the group); marks are in the audit log.
   See [Duplicates across hosts](https://achedon12.github.io/croncrow/duplicates).
+- **Bulk actions on jobs**: on the Jobs page, **Select** puts a checkbox on
+  each job (the whole page at once, or a range with Shift), and a bar of
+  actions applies to the selection: add or remove a tag, silence each job
+  for an hour to a week, set the owner, or move the jobs to a team. Roles
+  and teams are respected job by job: you only select what you may change,
+  the server checks each job again, and the message says how many were
+  updated, already that way or refused. Every job changed gets its own
+  entry in the audit log. Scripts can use `POST /api/jobs/bulk`. See
+  [Bulk actions](https://achedon12.github.io/croncrow/teams#bulk-actions).
 
 ### Upgrading
 

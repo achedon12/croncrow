@@ -528,6 +528,28 @@ export interface PushCheckInput {
   team_id?: number
 }
 
+/** A bulk action on jobs (POST /api/jobs/bulk). */
+export type BulkAction = 'add_tag' | 'remove_tag' | 'silence' | 'set_owner' | 'move_team'
+
+export interface BulkJobsInput {
+  job_ids: number[]
+  action: BulkAction
+  tag?: string
+  owner?: { user_id: number } | { team_id: number } | null
+  team_id?: number | null
+  reason?: string
+  duration_minutes?: number
+}
+
+export type BulkJobStatus = 'updated' | 'unchanged' | 'not_found' | 'forbidden' | 'invalid'
+
+export interface BulkJobsResult {
+  updated: number
+  unchanged: number
+  refused: number
+  results: { job_id: number; status: BulkJobStatus; error?: string }[]
+}
+
 export interface JobSettingsInput {
   grace_minutes?: number | null
   muted?: boolean

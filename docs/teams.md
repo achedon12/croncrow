@@ -102,6 +102,24 @@ incidents are routed to it:
 The usual channels still get the alert as their routing says: owners add
 recipients, they never take any away.
 
+## Bulk actions
+
+On the **Jobs** page, **Select** shows a checkbox on each job (and one for
+the whole page; hold Shift to select a range). With jobs selected, a bar
+along the bottom offers: **Add a tag**, **Remove a tag**, **Silence** (a
+silence of its own for each job, from now on, for an hour to a week),
+**Set the owner** (the jobs' team or, when they all belong to one team, one
+of its members, or nobody) and **Move to a team** (for team admins, back to
+the host's team too).
+
+Each job is checked as if changed on its own page: you can only select the
+jobs your role lets you change (editor of their team; admin of their team
+and of the target to move them), and the server checks them again. When
+some jobs could not be changed, the message says how many were updated,
+already that way, or refused. Every job changed gets its own entry in the
+[audit log](./audit-log.md). The API is `POST /api/jobs/bulk`, see the
+[reference](./api.md#bulk-actions).
+
 ## Configuration as code
 
 Teams, members and owners are part of the [exported configuration](./config-as-code.md):

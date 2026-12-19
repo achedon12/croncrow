@@ -24,6 +24,9 @@ What is recorded, when it succeeds:
   resolved or annotated, escalation rules;
 - retention rules and manual cleanups, backups made, downloaded or deleted,
   status pages;
+- [bulk actions](./teams.md#bulk-actions) on the jobs list: one entry per
+  job changed (`job.update` or `silence.create`, marked `bulk action`), never
+  one for the whole selection;
 - [duplicates](./duplicates.md) marked as intended or listed again
   (`duplicate.intended`, `duplicate.unintended`, with the command, the
   hosts and the note);

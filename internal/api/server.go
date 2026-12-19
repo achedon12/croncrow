@@ -295,6 +295,7 @@ func (s *Server) routes() []route {
 		{"POST /api/jobs/{id}/badge", accessTeam, s.enableBadge},
 		{"DELETE /api/jobs/{id}/badge", accessTeam, s.disableBadge},
 		{"POST /api/jobs/{id}/run", accessTeam, s.runNow},
+		{"POST /api/jobs/bulk", accessTeam, s.bulkJobs},
 
 		{"GET /api/incidents", accessRead, s.listIncidents},
 		{"GET /api/incidents/{id}", accessRead, s.getIncident},
