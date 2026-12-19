@@ -86,7 +86,9 @@ to touch a single job:
   are flagged, and can alert.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
-  Microsoft Teams, Mattermost, ntfy), or as notifications on your phone through the installable app, with
+  Microsoft Teams, Mattermost, ntfy), Telegram, Gotify, Matrix, Pushover,
+  PagerDuty, Opsgenie, an [Apprise](https://achedon12.github.io/croncrow/alerts#apprise)
+  server for dozens more services, or as notifications on your phone through the installable app, with
   an opt-in weekly digest. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,

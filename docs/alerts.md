@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, web push to the installed app, and a weekly digest.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, Apprise, web push to the installed app, and a weekly digest.
 ---
 
 # Alerts
@@ -115,6 +115,62 @@ is never shown again once saved, never logged, never exported, and is kept
 when you edit the channel without retyping it. Requests only go to the
 services' public addresses (`events.pagerduty.com`, `events.eu.pagerduty.com`,
 `api.opsgenie.com`, `api.eu.opsgenie.com`).
+
+### Apprise
+
+Since 0.9.0, a channel can send through an [Apprise API](https://github.com/caronc/apprise-api)
+server, which relays to the dozens of services [Apprise](https://github.com/caronc/apprise/wiki)
+knows (email, SMS gateways, Signal, Rocket.Chat, Zulip, Home Assistant,
+Bark…). Run one next to Croncrow:
+
+```sh
+docker run -d --name apprise -p 8000:8000 \
+  -e APPRISE_STATEFUL_MODE=simple \
+  -v apprise-config:/config \
+  caronc/apprise:latest
+```
+
+Then add an **Apprise** channel with the server's address
+(`http://apprise:8000` from the same Docker network, or the `https` address
+of your proxy in front of it) and pick where the services are set:
+
+- **Saved on the server**: the services' URLs are saved on the Apprise
+  server under a **configuration key** (in its web interface at `/cfg/<key>`,
+  or with `POST /add/<key>`), and Croncrow only sends the key, to
+  `POST /notify/<key>`. The key is 1 to 64 letters, digits, `-` or `_`.
+  An optional **tag** only notifies the services of the configuration with
+  that tag (`devops, admins`: either of them; `devops critical`: both).
+- **URLs in Croncrow**: the services' [Apprise URLs](https://github.com/caronc/apprise/wiki#notification-services),
+  one per line (20 at most, 1024 characters each), sent with each
+  notification to `POST /notify/`. Nothing is saved on the Apprise server.
+
+If the server is behind authentication, give a **token** (sent as
+`Authorization: Bearer …`) or a **username and password** (HTTP basic
+authentication). The **format** is plain text, or Markdown for the services
+that render it.
+
+Each notification carries the title, the text and the link to the job, with
+the Apprise type that sets its icon and color: `failure` for failed runs,
+missed runs, offline hosts and chains, `success` for recoveries (and a disk
+or an objective that recovers), `warning` for durations, duration anomalies,
+disk space, reliability objectives and runs during a freeze, `info` for the
+rest (schedule changes, the weekly digest, the test button).
+
+Apprise answers `200` when every service got the notification. When some of
+them failed it answers `424`, and when it had no service to notify (an
+unknown key, a tag that matches nothing) `204`: Croncrow counts both as
+failed deliveries, shown on the channel and by the test button, and the
+Apprise API server's log says which service failed. Its answer is never
+shown nor logged: it can name the services.
+
+The configuration key, the URLs, the token and the password are secrets:
+never shown again once saved, never logged, exported as references in
+[configuration as code](./config-as-code.md), and kept when you edit the
+channel without retyping them, as long as the server's address keeps the
+same scheme, host, port and path; otherwise they must be entered again. Like
+ntfy and Gotify, the server may be on your local network, unless
+`CRONCROW_NOTIFY_BLOCK_PRIVATE=true`; loopback addresses need
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`.
 
 ### Web push
 

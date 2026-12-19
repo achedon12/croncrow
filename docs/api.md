@@ -1133,7 +1133,7 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie"|"apprise","name",
 "config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","freeze","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
@@ -1160,8 +1160,16 @@ every subscribed device); pagerduty `{"routing_key","region"?,"severity"?}`
 the default, or `eu`; `severity` `critical`, `error`, `warning` or `info`, left
 out: by event); opsgenie `{"api_key","region"?,"priority"?}` (the key of an API
 integration; `region` `us` or `eu`; `priority` `P1` to `P5`, left out: by
-event). Secrets (`secret`, `token`, `user_key`, `routing_key`, `api_key`)
-are returned masked (`"••••"`); sending the mask back keeps the stored value.
+event); apprise (0.9.0) `{"url","config_key"?|"urls"?,"tag"?,"format"?,"token"?|"username"?+"password"?}`
+(`url` the Apprise API server's address, without credentials or query;
+exactly one of `config_key`, a saved configuration's key, 1 to 64 of
+`A-Z a-z 0-9 _ -`, and `urls`, the services' Apprise URLs separated by new
+lines, commas or spaces, 20 at most, 1024 characters each, 8 KB in all;
+`tag` with `config_key` only, tags separated by commas or spaces, 256
+characters at most; `format` `text`, the default, or `markdown`; `token`
+sent as a bearer token, or `username` and `password` for basic
+authentication, not both). Secrets (`secret`, `token`, `user_key`,
+`routing_key`, `api_key`, `config_key`, `urls`, `password`) are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
 last path segment of Discord and Slack webhooks (their token), everything but
@@ -1169,9 +1177,12 @@ the scheme and host of Teams and Mattermost webhooks
 (`https://host/••••`: the whole URL is the credential), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
-(`400`): the full URL must be entered to change it. An ntfy `token` sent as the
-mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
-masked value is kept when the channel's type changes.
+(`400`): the full URL must be entered to change it. A secret sent as the mask
+(a token, header values, an Apprise key, URLs or password; not a webhook's
+signing `secret`, which is never sent) is only kept when the URL keeps the
+same scheme, host, port (the default one when left out) and path: otherwise
+the update is refused (`400`) until it is given again. No masked value is
+kept when the channel's type changes.
 Channels also return `created_at`, `last_sent_at` and `last_error`. A config
 value is 2048 characters at most (a `template` 16 KB, `headers` 8 KB), and
 a channel's body 48 KB; longer values are refused (`400`).
@@ -1199,8 +1210,11 @@ signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
-`m.room.message`, `/1/messages.json`); those requests go through the same
-address checks. PagerDuty and Opsgenie channels follow
+`m.room.message`, `/1/messages.json`); Apprise channels post
+`{"title","body","type","format"}` (plus `"tag"`, or `"urls"`) to
+`/notify/<config_key>` or `/notify/` of their server, where only a `200`
+counts as delivered (`424`: some services failed; `204`: nothing to notify);
+those requests go through the same address checks. PagerDuty and Opsgenie channels follow
 [incidents](#incidents) rather than every alert: see
 [PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). Web push channels send to the [subscribed browsers](#web-push)
 (see below).

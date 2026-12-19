@@ -118,6 +118,17 @@ always run on their own at startup; back up the data folder first all the same.
   with a note, and take it back; both go to the audit log. Computed when
   read from what the agents reported, nothing changes on the hosts. Scripts
   can use `GET /api/hygiene`. See [Crontab hygiene](https://achedon12.github.io/croncrow/hygiene).
+- **Apprise channel**: send alerts through an [Apprise API](https://github.com/caronc/apprise-api)
+  server to the dozens of services it knows. Either the server keeps the
+  services' URLs under a configuration key (optionally filtered by tag), or
+  Croncrow keeps the Apprise URLs and sends them along. Events map to
+  Apprise's types (failures, missed runs and offline hosts as `failure`,
+  recoveries as `success`, durations and the like as `warning`), in text or
+  Markdown, with an optional token or basic authentication. A partial
+  failure (`424`) or nothing to notify (`204`) counts as a failed
+  delivery. The key, URLs, token and password are masked, exported as
+  references, and only kept for the same server address. See
+  [Apprise](https://achedon12.github.io/croncrow/alerts#apprise).
 
 ### Upgrading
 
