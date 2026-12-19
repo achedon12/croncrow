@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { renderApp } from '../../test/render'
 import { db, resetMockServer, server } from '../../test/server'
+import { DEMO_ACCOUNT } from '../../mocks/fixtures'
 
 describe('setup and sign-in', () => {
   it('sends a fresh install to the setup page and signs in after it', async () => {
@@ -62,7 +63,7 @@ describe('setup and sign-in', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Wrong email or password.')
 
     await user.clear(screen.getByLabelText('Password'))
-    await user.type(screen.getByLabelText('Password'), db.state.password)
+    await user.type(screen.getByLabelText('Password'), DEMO_ACCOUNT.password)
     await user.click(screen.getByRole('button', { name: 'Sign In' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Alerts' })).toBeInTheDocument()
   })
@@ -93,7 +94,7 @@ describe('setup and sign-in', () => {
     const user = userEvent.setup()
     const { router } = renderApp('/login?next=//evil.example.com')
     await user.type(await screen.findByLabelText('Email'), db.state.email)
-    await user.type(screen.getByLabelText('Password'), db.state.password)
+    await user.type(screen.getByLabelText('Password'), DEMO_ACCOUNT.password)
     await user.click(screen.getByRole('button', { name: 'Sign In' }))
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
   })

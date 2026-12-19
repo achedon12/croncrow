@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -218,7 +219,7 @@ func redact(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	return logsafe.String(u.Scheme + "://" + u.Host)
 }
 
 // innerError strips the *url.Error wrapper, whose message contains the
@@ -503,7 +504,7 @@ func (s *Sender) do(req *http.Request, format string) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		inner := innerError(err)
-		s.logger().Warn("notification delivery failed", "type", format, "target", redact(req.URL), "err", inner)
+		s.logger().Warn("notification delivery failed", "type", format, "target", redact(req.URL), "err", logsafe.Err(inner))
 		if errors.Is(err, ErrBlockedAddress) {
 			return &DeliveryError{Public: "delivery failed (destination address not allowed)", Detail: inner}
 		}

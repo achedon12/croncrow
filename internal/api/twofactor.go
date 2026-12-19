@@ -14,6 +14,7 @@ import (
 	"rsc.io/qr"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 	"github.com/achedon12/croncrow/internal/webauthn"
 )
@@ -429,7 +430,7 @@ func (s *Server) loginPasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.verifyPasskey(r.Context(), u.ID, exp, body); err != nil {
-		s.Log.Warn("failed passkey sign-in", "ip", s.clientIP(r), "err", err)
+		s.Log.Warn("failed passkey sign-in", "ip", s.clientIP(r), "err", logsafe.Err(err))
 		writeError(w, http.StatusUnauthorized, "the passkey was not accepted")
 		return
 	}

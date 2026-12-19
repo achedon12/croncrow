@@ -1,6 +1,6 @@
 // MSW handlers of the 0.5.0 endpoints (docs/api.md), against MockDb.
 import { http, HttpResponse, type HttpResponseResolver } from 'msw'
-import type { MockDb } from './db'
+import { mockPasswordMatches, type MockDb } from './db'
 import type { NotifyPrefs, NotifyPrefsInput } from '../lib/types'
 import { DEMO_TOTP_QR, DEMO_TOTP_SECRET, DEMO_TOTP_URL, buildHeatmap, buildTrend, newRecoveryCodes, twoFactorEnabled, validDemoCode } from './v05'
 
@@ -30,7 +30,7 @@ export function passwordAccepted(db: MockDb) {
 export function v05Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
   const tf = () => db.state.twoFactor
   const me = () => db.state.users[0]
-  const checkPassword = (password: unknown) => password === db.state.password
+  const checkPassword = (password: unknown) => mockPasswordMatches(password, db.state.passwordHash)
   const finishLogin = () => {
     tf().loginPending = false
     db.state.signedIn = true

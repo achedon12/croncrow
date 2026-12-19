@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { renderApp } from '../../test/render'
 import { db, server } from '../../test/server'
+import { mockPasswordHash } from '../../mocks/db'
+import { DEMO_ACCOUNT } from '../../mocks/fixtures'
 
 describe('agents', () => {
   it('creates a token, shows it once with the install command, and revokes tokens', async () => {
@@ -154,9 +156,9 @@ describe('settings', () => {
     await user.click(within(account).getByRole('button', { name: 'Save' }))
     expect(await within(account).findByText('The current password is wrong.')).toBeInTheDocument()
     await user.clear(within(account).getByLabelText('Current password'))
-    await user.type(within(account).getByLabelText('Current password'), db.state.password)
+    await user.type(within(account).getByLabelText('Current password'), DEMO_ACCOUNT.password)
     await user.click(within(account).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(db.state.password).toBe('a new password'))
+    await waitFor(() => expect(db.state.passwordHash).toBe(mockPasswordHash('a new password')))
   })
 })
 

@@ -84,3 +84,17 @@ func TestSealTamper(t *testing.T) {
 		}
 	}
 }
+
+func TestSealRejectsOversizedValue(t *testing.T) {
+	s, _ := NewSealer(testKey(1))
+	if _, err := s.Seal(make([]byte, MaxSealSize+1)); !errors.Is(err, ErrSealTooLarge) {
+		t.Fatalf("oversized value: err = %v, want ErrSealTooLarge", err)
+	}
+	sealed, err := s.Seal(make([]byte, MaxSealSize))
+	if err != nil {
+		t.Fatalf("value of MaxSealSize bytes refused: %v", err)
+	}
+	if got, err := s.Open(sealed); err != nil || len(got) != MaxSealSize {
+		t.Fatalf("open = %d bytes, %v", len(got), err)
+	}
+}

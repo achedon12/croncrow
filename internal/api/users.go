@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/store"
 )
 
@@ -157,7 +158,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		}
 		link.LinkEmail = u.Email
 	}
-	s.Log.Info("account created", "id", u.ID, "role", u.Role, "by", sessionFrom(r.Context()).user.ID)
+	s.Log.Info("account created", "id", u.ID, "role", logsafe.String(u.Role), "by", sessionFrom(r.Context()).user.ID)
 	auditTarget(r, "user", u.ID, u.Email)
 	auditDetail(r, "role: %s", u.Role)
 	if hash == "" {
@@ -248,7 +249,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		u.Role = *body.Role
 		auditDetail(r, "role: %s", u.Role)
-		s.Log.Info("account role changed", "id", u.ID, "role", u.Role, "by", sessionFrom(r.Context()).user.ID)
+		s.Log.Info("account role changed", "id", u.ID, "role", logsafe.String(u.Role), "by", sessionFrom(r.Context()).user.ID)
 	}
 	if body.Password != nil {
 		// A new password signs the account out everywhere.
@@ -279,7 +280,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		auditDetail(r, "single sign-on link allowed: %t", *body.SSOLink)
-		s.Log.Info("account single sign-on link reset", "id", u.ID, "allowed", *body.SSOLink, "by", sessionFrom(r.Context()).user.ID)
+		s.Log.Info("account single sign-on link reset", "id", u.ID, "allowed", email != "", "by", sessionFrom(r.Context()).user.ID)
 	}
 	auditTarget(r, "user", u.ID, u.Email)
 	link, err := s.Store.UserOIDC(r.Context(), u.ID)

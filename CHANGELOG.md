@@ -91,6 +91,22 @@ always run on their own at startup; back up the data folder first all the same.
   atomically and restarts. It refuses packaged binaries and cluster mode.
   Requests are audited.
 
+### Security
+
+- **Log entries can no longer be forged**: values that come from a browser,
+  an agent or a remote server (addresses, labels, error messages, paths) are
+  written to the server's log without line breaks or control characters,
+  and shortened when very long, so nobody can slip a fake line into it.
+- **Cookies over HTTPS**: the session, sign-in, single sign-on and device
+  cookies are marked `Secure` whenever Croncrow is reached over HTTPS,
+  directly or through a reverse proxy, as before, and the decision is now
+  made the same way for every cookie. `CRONCROW_SECURE_COOKIES` still forces
+  it on or off; plain HTTP on localhost keeps working.
+- Saving an SSH host's private key refuses absurdly large values (over
+  1 MiB) instead of trying to encrypt them.
+- The in-browser demo no longer keeps its made-up passwords in clear text in
+  the browser's local storage; the test agent no longer prints its API key.
+
 ### Upgrading
 
 - Existing API tokens stay read-only and have no recorded creator: for
