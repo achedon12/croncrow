@@ -426,6 +426,8 @@ type alertDTO struct {
 	Silenced   bool       `json:"silenced"`
 	// Push: the alert is about a push check (its host is not a server).
 	Push bool `json:"push"`
+	// GitHub: the alert is about a GitHub workflow (its host is GitHub).
+	GitHub bool `json:"github,omitempty"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
@@ -1033,7 +1035,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, IncidentID: a.IncidentID,
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, IncidentID: a.IncidentID,
 			TeamID: a.TeamID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)

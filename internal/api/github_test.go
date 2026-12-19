@@ -153,8 +153,20 @@ func TestGitHubRepos(t *testing.T) {
 	f.SetRuns(githubtest.Run{ID: 902, WorkflowID: 11, Status: "completed", Conclusion: "timed_out", CreatedAt: now.Add(-time.Minute), UpdatedAt: now},
 		githubtest.Run{ID: 901, WorkflowID: 11, Status: "completed", Conclusion: "failure", CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)})
 	e.server.githubPoller().Poll(t.Context(), g.ID)
-	if alerts := e.do("GET", "/api/alerts", nil); !strings.Contains(string(alerts.body), "acme/ops: Nightly") {
+	if alerts := e.do("GET", "/api/alerts", nil); !strings.Contains(string(alerts.body), "acme/ops: Nightly") || !strings.Contains(string(alerts.body), `"github":true`) {
 		t.Fatalf("no alert for a new failure: %s", alerts.body)
+	}
+	// The calendar shows the workflow on the GitHub host.
+	var cal calendarDTO
+	e.do("GET", "/api/calendar?hours=168", nil).json(t, &cal)
+	var gh *calendarHostDTO
+	for i := range cal.Hosts {
+		if cal.Hosts[i].GitHub {
+			gh = &cal.Hosts[i]
+		}
+	}
+	if gh == nil || gh.Hostname != "GitHub" || len(gh.Jobs) != 1 || len(gh.Jobs[0].Runs) != 7 || len(gh.Collisions) != 0 {
+		t.Fatalf("calendar = %+v", cal.Hosts)
 	}
 
 	// The virtual host is not an agent host.
