@@ -1,6 +1,7 @@
 // Package cli is croncrow's command-line client: it lists jobs, runs and
-// incidents, shows run output, acknowledges incidents and exports or
-// imports the configuration, through the API with an API token. The
+// incidents, shows run output, acknowledges incidents, exports or
+// imports the configuration and imports push checks from other services,
+// through the API with an API token. The
 // server binary runs it for these subcommands, and croncrow-cli is the
 // same client on its own.
 package cli
@@ -38,7 +39,7 @@ const (
 )
 
 // commands are the client's subcommands.
-var commands = map[string]bool{"jobs": true, "runs": true, "logs": true, "ack": true, "incidents": true, "config": true, "help": true}
+var commands = map[string]bool{"jobs": true, "runs": true, "logs": true, "ack": true, "incidents": true, "config": true, "import": true, "help": true}
 
 // IsCommand reports whether name is a client subcommand (the server
 // binary hands those over to Main).
@@ -83,6 +84,9 @@ Usage:
   croncrow config export                 the configuration, as YAML, on stdout
   croncrow config diff FILE [--prune] [--exit-code]
   croncrow config apply FILE [--prune] [--yes]
+  croncrow import healthchecks --api-key-env VAR|--api-key-file FILE [--base-url URL] [--team ID] [--apply]
+  croncrow import cronitor FILE [--team ID] [--apply]
+                                         push checks from another service (a dry run without --apply)
 
 Every command takes:
   --url URL        the server (or CRONCROW_URL, or url: in the config file)
@@ -214,6 +218,12 @@ func run(ctx context.Context, args []string, env *Env) error {
 			return usagef("config needs export, diff or apply")
 		}
 		cmd, args = "config "+args[0], args[1:]
+	}
+	if cmd == "import" {
+		if len(args) == 0 {
+			return usagef("import needs healthchecks or cronitor")
+		}
+		cmd, args = "import "+args[0], args[1:]
 	}
 	c, ok := commandTable[cmd]
 	if !ok {
@@ -376,5 +386,5 @@ func newClient(env *Env, o *options) (*client, error) {
 		poll = 2 * time.Second
 	}
 	tty := env.IsTerminal != nil && env.IsTerminal(env.Stdout)
-	return &client{base: u.String(), token: token, http: hc, out: env.Stdout, errOut: env.Stderr, in: env.Stdin, loc: loc, poll: poll, tty: tty}, nil
+	return &client{base: u.String(), token: token, http: hc, out: env.Stdout, errOut: env.Stderr, in: env.Stdin, loc: loc, poll: poll, tty: tty, getenv: env.Getenv}, nil
 }

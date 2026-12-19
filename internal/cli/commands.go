@@ -29,6 +29,13 @@ var commandTable = map[string]command{
 		flags: diffFlags, run: runConfigDiff},
 	"config apply": {args: "FILE", nargs: 1, help: "Applies FILE (- reads stdin), all or nothing, after showing the changes.\nThe token needs the config:write scope.",
 		flags: applyFlags, run: runConfigApply},
+	"import healthchecks": {args: "", help: "Imports the checks of a Healthchecks.io project as push checks: shows what would be created,\n" +
+		"and creates it with --apply. The API key (a read-only one is enough) is read from a variable\n" +
+		"or a file, sent for this request only, and never stored. The token needs the checks:import scope.",
+		flags: healthchecksFlags, run: runImportHealthchecks},
+	"import cronitor": {args: "FILE", nargs: 1, help: "Imports a Cronitor export (the JSON of GET /api/monitors, or cronitor.yaml; - reads stdin)\n" +
+		"as push checks: shows what would be created, and creates it with --apply.\nThe token needs the checks:import scope.",
+		flags: cronitorFlags, run: runImportCronitor},
 }
 
 func noFlags(*flag.FlagSet) any { return nil }
