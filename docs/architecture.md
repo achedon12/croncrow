@@ -124,7 +124,7 @@ runs were missed, and their logs. It does not schedule anything itself.
   Jobs (filters: host, type, status, search), Job detail (schedule in plain words,
   next runs, run history, log viewer with ANSI colours and search), Alerts,
   Settings (account, agents and enrollment, notifications, retention).
-- Works on phone and desktop. Seven languages and five colour themes, each in light and dark, at launch.
+- Works on phone and desktop. Seven languages and five colour themes, each in light and dark, at launch (nine languages since 0.6).
 
 ## Repository and delivery (same conventions as guestroll)
 
