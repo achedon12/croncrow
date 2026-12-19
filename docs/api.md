@@ -225,6 +225,28 @@ rights in both teams). A job's `owner` is
 that tag's owner). `GET /api/session` gives the caller's `teams`
 (`[{"id","name","role"}]`).
 
+### Chains
+
+Job B (downstream) must start within `window_minutes` after job A
+(upstream) ends; see [job chains](./chains.md). Since 0.7.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/chains?job=` | | `[Chain]`, those whose two jobs the caller sees; `?job=` keeps the chains of that job (either end) |
+| POST | `/api/chains` | `{"upstream_job_id","downstream_job_id","window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `201` `Chain`; editors of B's team; `404` when the caller doesn't see A or B; `409` for a chain that exists already, would loop, or past 500 chains |
+| PATCH | `/api/chains/{id}` | `{"window_minutes"?,"alert_missing"?,"alert_after_failure"?}` | `Chain`; editors of B's team; the jobs can't change (`400`) |
+| DELETE | `/api/chains/{id}` | | `204`; editors of B's team |
+
+`Chain` is `{"id","upstream","downstream","window_minutes","alert_missing",
+"alert_after_failure","created_at","team_id","state","upstream_run",
+"downstream_run"}`. `upstream` and `downstream` are
+`{"id","label","hostname","host_id","team_id","status"}`; `team_id` is B's
+team. `window_minutes` is 1 to 10080 (60 by default), both alerts are on by
+default. `state` is `idle`, `waiting`, `ok`, `missed`, `upstream_failed` or
+`after_failure`; `upstream_run` is A's latest finished run and
+`downstream_run` the run of B that followed it (`{"id","status",
+"started_at","ended_at"}` or `null`).
+
 ### Overview
 
 `GET /api/overview?tag=`

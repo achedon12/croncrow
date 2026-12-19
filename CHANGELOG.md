@@ -12,6 +12,13 @@ always run on their own at startup; back up the data folder first all the same.
 
 ### Added
 
+- **Job chains**: say that a job must run after another one, on any host,
+  within a time window: the upload after the backup, the report after the
+  export. Croncrow alerts you when the second job didn't follow, or ran
+  although the first one failed (each alert can be turned off). The new
+  **Chains** page lists them with their state, and each job's page shows its
+  chains as a small graph. Chain alerts go to the channels that receive
+  failures; webhooks see them as the `chain` event.
 - **Cron expression helper** (Tools → Cron helper, `/tools/cron`): type or
   build a cron expression and see it in plain words, field by field, its next
   10 runs in any time zone (with their UTC time), and what the coming
