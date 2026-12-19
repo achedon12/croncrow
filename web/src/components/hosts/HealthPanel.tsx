@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
 import { api } from '../../lib/api'
@@ -7,8 +7,8 @@ import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { useCan } from '../../lib/session'
 import { useFormat } from '../../lib/useFormat'
-import { diskSeries, meterTone } from '../../lib/health'
-import type { HealthRange, HealthSample, HostDetail, HostHealth } from '../../lib/types'
+import { diskSeries, forecastProjections, meterTone, type Projection } from '../../lib/health'
+import type { DiskForecast, HealthRange, HealthSample, HostDetail, HostHealth } from '../../lib/types'
 import { useI18n } from '../../i18n/useI18n'
 import { Panel } from '../ui/Card'
 import { Button } from '../ui/Button'
@@ -43,6 +43,7 @@ function HealthChart({
   max,
   limit,
   limitLabel,
+  projections = [],
   format,
 }: {
   title: string
@@ -53,6 +54,8 @@ function HealthChart({
   limit?: number | null
   /** What the dashed line stands for, in the legend. */
   limitLabel?: string
+  /** Dashed trend lines past the latest sample, in their series' colour. */
+  projections?: Projection[]
   format: (v: number) => string
 }) {
   const { t } = useI18n()
@@ -68,10 +71,12 @@ function HealthChart({
   }
   const times = samples.map((s) => new Date(s.at).getTime())
   const t0 = times[0]!
-  const t1 = Math.max(t0 + 1, times[times.length - 1]!)
+  const tLast = Math.max(t0 + 1, times[times.length - 1]!)
+  const t1 = Math.max(tLast, ...projections.map((p) => p.to.t))
   const peak = Math.max(...shown.flatMap((s) => s.values.filter((v): v is number => v !== null)), limit ?? 0)
   const top = max ?? Math.max(1, peak * 1.15)
-  const x = (i: number) => ((times[i]! - t0) / (t1 - t0)) * W
+  const xt = (t: number) => ((t - t0) / (t1 - t0)) * W
+  const x = (i: number) => xt(times[i]!)
   const y = (v: number) => H - (Math.min(v, top) / top) * H
   const path = (values: (number | null)[]) => {
     let d = ''
@@ -100,13 +105,32 @@ function HealthChart({
           {shown.map((s, i) => (
             <path key={s.label} d={path(s.values)} fill="none" className={COLOURS[i]![0]} strokeWidth={1.75} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
           ))}
+          {t1 > tLast ? <line x1={xt(tLast)} x2={xt(tLast)} y1={0} y2={H} className="stroke-border-strong" strokeDasharray="2 3" vectorEffect="non-scaling-stroke" /> : null}
+          {projections.map((p) => {
+            const i = shown.findIndex((s) => s.label === p.label)
+            if (i < 0) return null
+            return (
+              <line
+                key={p.label}
+                data-testid="health-projection"
+                x1={xt(p.from.t)}
+                y1={y(p.from.v)}
+                x2={xt(p.to.t)}
+                y2={y(p.to.v)}
+                className={COLOURS[i]![0]}
+                strokeWidth={1.5}
+                strokeDasharray="5 4"
+                vectorEffect="non-scaling-stroke"
+              />
+            )
+          })}
         </svg>
       </div>
       <div className="mt-1 flex justify-between text-xs text-fg-3">
         <span>{f.shortDateTime(samples[0]!.at)}</span>
-        <span>{f.shortDateTime(samples[samples.length - 1]!.at)}</span>
+        <span>{t1 > tLast ? t('forecast.projected', { date: f.shortDateTime(new Date(t1)) }) : f.shortDateTime(samples[samples.length - 1]!.at)}</span>
       </div>
-      {shown.length > 1 || limit != null ? (
+      {shown.length > 1 || limit != null || projections.length ? (
         <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-2">
           {shown.map((s, i) => (
             <li key={s.label} className="flex min-w-0 items-center gap-1.5">
@@ -122,6 +146,12 @@ function HealthChart({
               {limitLabel}
             </li>
           ) : null}
+          {projections.length ? (
+            <li className="flex items-center gap-1.5">
+              <span className="h-0 w-3 border-t border-dashed border-fg-2" aria-hidden="true" />
+              {t('forecast.trend')}
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </figure>
@@ -129,7 +159,22 @@ function HealthChart({
 }
 
 /** A labelled bar: how full something is. */
-function Meter({ label, percent, detail, tone, mono }: { label: string; percent: number; detail: string; tone: 'danger' | 'warning' | 'normal'; mono?: boolean }) {
+function Meter({
+  label,
+  percent,
+  detail,
+  tone,
+  mono,
+  note,
+}: {
+  label: string
+  percent: number
+  detail: string
+  tone: 'danger' | 'warning' | 'normal'
+  mono?: boolean
+  /** A line under the detail (a disk's forecast). */
+  note?: ReactNode
+}) {
   const f = useFormat()
   return (
     <li className="min-w-0">
@@ -155,14 +200,46 @@ function Meter({ label, percent, detail, tone, mono }: { label: string; percent:
         />
       </div>
       <p className="tabular mt-0.5 truncate text-xs text-fg-3">{detail}</p>
+      {note}
     </li>
   )
 }
 
-function Latest({ health, threshold }: { health: HostHealth; threshold: number | null }) {
+/** When a disk will be full, under its meter. */
+function ForecastNote({ forecast, days }: { forecast: DiskForecast; days: number | null }) {
+  const { t, tn } = useI18n()
+  const f = useFormat()
+  const left = forecast.days_left
+  let text: string
+  if (forecast.status === 'full') text = t('forecast.full')
+  else if (forecast.status === 'unknown') text = t('forecast.unknown')
+  else if (forecast.status === 'not_filling') text = t('forecast.notFilling')
+  else if (left === null || forecast.full_at === null) text = t('forecast.beyond')
+  else if (left < 1) text = t('forecast.lessThanADay', { date: f.shortDateTime(forecast.full_at) })
+  else text = tn('forecast.fullIn', Math.round(left), { date: f.shortDateTime(forecast.full_at) })
+  const soon = forecast.status === 'full' || (left !== null && left < (days ?? 30))
+  const growth = forecast.growth_bytes_per_day
+  return (
+    <p
+      className={cn('tabular mt-0.5 truncate text-xs', forecast.alerting ? 'font-medium text-danger' : soon ? 'text-warning' : 'text-fg-3')}
+      data-testid="disk-forecast"
+      title={
+        forecast.r2 !== null
+          ? t('forecast.fit', { r2: forecast.r2.toFixed(2), points: f.number(forecast.points), since: forecast.since ? f.shortDateTime(forecast.since) : '' })
+          : undefined
+      }
+    >
+      {text}
+      {forecast.status === 'filling' && growth !== null && growth > 0 ? <span className="text-fg-3"> · {t('forecast.perDay', { size: f.bytes(growth) })}</span> : null}
+    </p>
+  )
+}
+
+function Latest({ health, threshold, forecasts, days }: { health: HostHealth; threshold: number | null; forecasts: DiskForecast[]; days: number | null }) {
   const { t, tn } = useI18n()
   const f = useFormat()
   const load = [health.load1, health.load5, health.load15]
+  const byMount = new Map(forecasts.map((x) => [x.mount, x]))
   return (
     <div className="grid gap-5 md:grid-cols-2">
       <div className="min-w-0">
@@ -177,6 +254,7 @@ function Latest({ health, threshold }: { health: HostHealth; threshold: number |
                 percent={d.used_percent}
                 tone={meterTone(d.used_percent, threshold)}
                 detail={t('health.diskDetail', { available: f.bytes(d.available_bytes), total: f.bytes(d.total_bytes) })}
+                note={byMount.has(d.mount) ? <ForecastNote forecast={byMount.get(d.mount)!} days={days} /> : null}
               />
             ))}
           </ul>
@@ -276,7 +354,53 @@ function DiskAlertForm({ host }: { host: HostDetail }) {
   )
 }
 
-/** A host's disk space, memory and load: the latest report, charts over a range, and the disk alert. */
+/** The disk forecast alert of a host: its team's admins set it. */
+function ForecastAlertForm({ host }: { host: HostDetail }) {
+  const { t, tn } = useI18n()
+  const toast = useToast()
+  const queryClient = useQueryClient()
+  const current = host.disk_forecast_days ?? null
+  const [value, setValue] = useState(current === null ? '' : String(current))
+  const save = useMutation({
+    mutationFn: (days: number | null) => api.updateHost(host.id, { disk_forecast_days: days }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData<HostDetail>(keys.host(host.id), (old) => (old ? { ...old, disk_forecast_days: updated.disk_forecast_days ?? null } : old))
+      void queryClient.invalidateQueries({ queryKey: ['health', host.id] })
+      setValue(updated.disk_forecast_days == null ? '' : String(updated.disk_forecast_days))
+      toast.show(updated.disk_forecast_days == null ? t('forecast.alertOff') : tn('forecast.alertSaved', updated.disk_forecast_days), 'success')
+    },
+  })
+  const n = Number(value)
+  const valid = value !== '' && Number.isInteger(n) && n >= 1 && n <= 90
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (valid) save.mutate(n)
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-start gap-3" aria-label={t('forecast.alertTitle')}>
+      <Field
+        label={t('forecast.alertLabel')}
+        help={t('forecast.alertHelp')}
+        error={value !== '' && !valid ? t('forecast.alertInvalid') : save.isError ? errorMessage(save.error, t) : undefined}
+        className="w-full max-w-sm"
+      >
+        <Input type="number" inputMode="numeric" min={1} max={90} step={1} className="tabular w-28" value={value} onChange={(e) => setValue(e.target.value)} placeholder="7" />
+      </Field>
+      <FieldActions>
+        <Button type="submit" variant="primary" disabled={!valid || n === current} loading={save.isPending && save.variables !== null}>
+          {t('common.save')}
+        </Button>
+        {current !== null ? (
+          <Button type="button" variant="ghost" onClick={() => save.mutate(null)} loading={save.isPending && save.variables === null}>
+            {t('health.alertTurnOff')}
+          </Button>
+        ) : null}
+      </FieldActions>
+    </form>
+  )
+}
+
+/** A host's disk space, memory and load: the latest report, charts over a range, the disk alert and the disk forecast alert. */
 export function HealthPanel({ host }: { host: HostDetail }) {
   const { t, tn } = useI18n()
   const f = useFormat()
@@ -291,6 +415,10 @@ export function HealthPanel({ host }: { host: HostDetail }) {
   const threshold = host.disk_alert_percent ?? null
   const data = history.data
   const samples = data?.samples ?? []
+  const forecasts = data?.forecasts ?? []
+  const forecastDays = host.disk_forecast_days ?? null
+  const filling = forecasts.filter((x) => x.alerting).map((x) => x.mount)
+  const disks = diskSeries(samples)
   return (
     <Panel
       id="health"
@@ -309,6 +437,11 @@ export function HealthPanel({ host }: { host: HostDetail }) {
             {t('health.alerting', { percent: threshold })}
           </Callout>
         ) : null}
+        {filling.length && forecastDays !== null ? (
+          <Callout tone="warning" role="status">
+            {tn('forecast.alerting', forecastDays, { mounts: filling.join(', ') })}
+          </Callout>
+        ) : null}
         {!reported ? (
           <div data-testid="health-empty" className="rounded-xl border border-dashed border-border-strong px-4 py-8 text-center">
             <p className="text-sm font-medium text-fg-2">{t('health.noData')}</p>
@@ -320,15 +453,20 @@ export function HealthPanel({ host }: { host: HostDetail }) {
           <ErrorState error={history.error} onRetry={() => history.refetch()} />
         ) : (
           <>
-            {data!.latest ? <Latest health={data!.latest} threshold={threshold} /> : null}
+            {data!.latest ? <Latest health={data!.latest} threshold={threshold} forecasts={forecasts} days={forecastDays} /> : null}
             <div className="grid gap-5 md:grid-cols-2" data-testid="health-charts">
               <HealthChart
                 title={t('health.diskChart')}
                 samples={samples}
-                series={diskSeries(samples)}
+                series={disks}
                 max={100}
                 limit={threshold}
                 limitLabel={threshold !== null ? t('health.threshold', { percent: threshold }) : undefined}
+                projections={forecastProjections(
+                  samples,
+                  forecasts,
+                  disks.map((d) => d.label),
+                )}
                 format={(v) => f.percent(v / 100)}
               />
               <HealthChart
@@ -356,6 +494,7 @@ export function HealthPanel({ host }: { host: HostDetail }) {
           </>
         )}
         {isAdmin && !host.ssh ? <DiskAlertForm key={threshold ?? 'off'} host={host} /> : null}
+        {isAdmin && !host.ssh ? <ForecastAlertForm key={forecastDays ?? 'off'} host={host} /> : null}
       </div>
     </Panel>
   )

@@ -1,4 +1,4 @@
-import type { HealthSample } from './types'
+import type { DiskForecast, HealthSample } from './types'
 
 /** The most mount points the disk chart draws: the fullest ones. */
 export const MAX_DISK_SERIES = 5
@@ -22,4 +22,36 @@ export function meterTone(percent: number, threshold: number | null): 'danger' |
   if (threshold === null) return percent >= 95 ? 'danger' : percent >= 90 ? 'warning' : 'normal'
   if (percent >= threshold) return 'danger'
   return percent >= threshold - 5 ? 'warning' : 'normal'
+}
+
+/** How far a projection may reach past the samples, as a share of the chart's span. */
+export const PROJECTION_SHARE = 0.25
+
+export interface Projection {
+  label: string
+  /** Where the dashed line starts (the latest sample) and ends, in ms and percent. */
+  from: { t: number; v: number }
+  to: { t: number; v: number }
+}
+
+/**
+ * The trend of each filling disk of the chart, from its latest sample on, over at most
+ * PROJECTION_SHARE of the samples' span: up to 100 % (where it stops) or the end of that.
+ */
+export function forecastProjections(samples: HealthSample[], forecasts: DiskForecast[], labels: string[]): Projection[] {
+  if (samples.length < 2) return []
+  const t0 = new Date(samples[0]!.at).getTime()
+  const last = samples[samples.length - 1]!
+  const t1 = new Date(last.at).getTime()
+  const end = t1 + (t1 - t0) * PROJECTION_SHARE
+  const out: Projection[] = []
+  for (const f of forecasts) {
+    const v = last.disks[f.mount]
+    const perDay = f.growth_percent_per_day
+    if (!labels.includes(f.mount) || v === undefined || f.status !== 'filling' || perDay === null || perDay <= 0) continue
+    const toFull = t1 + ((100 - v) / perDay) * 86_400_000
+    const t = Math.min(end, toFull)
+    out.push({ label: f.mount, from: { t: t1, v }, to: { t, v: Math.min(100, v + (perDay * (t - t1)) / 86_400_000) } })
+  }
+  return out
 }

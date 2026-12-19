@@ -2598,6 +2598,27 @@ export const en = {
   'osearch.moreLines_other': 'and {count} more matching lines',
   'osearch.openLine': 'Open line {line} in the run',
   'palette.searchOutputRegex': 'Search run output for the regular expression “{query}”',
+
+  'forecast.projected': '{date} (trend)',
+  'forecast.trend': 'Trend',
+  'forecast.full': 'Full',
+  'forecast.unknown': 'Not enough history to forecast yet',
+  'forecast.notFilling': 'Not filling up',
+  'forecast.beyond': 'Full in more than a year at this rate',
+  'forecast.lessThanADay': 'Full in less than a day ({date})',
+  'forecast.fullIn_one': 'Full in about {count} day ({date})',
+  'forecast.fullIn_other': 'Full in about {count} days ({date})',
+  'forecast.perDay': '+{size} a day',
+  'forecast.fit': 'A straight line through {points} samples since {since}, R² {r2}',
+  'forecast.alerting_one': '{mounts}: full in less than {count} day at the current rate. The disk forecast alert was sent; it recovers once the forecast goes past one and a half times that, or the disk stops filling up.',
+  'forecast.alerting_other': '{mounts}: full in less than {count} days at the current rate. The disk forecast alert was sent; it recovers once the forecast goes past one and a half times that, or the disk stops filling up.',
+  'forecast.alertTitle': 'Disk forecast alert',
+  'forecast.alertLabel': 'Alert when a disk will be full within (days)',
+  'forecast.alertHelp': 'From the trend of the last 7 days: a disk space alert goes to the channels that take it, once per file system, and again when it is no longer expected full that soon. Empty: no alert.',
+  'forecast.alertInvalid': 'A whole number from 1 to 90.',
+  'forecast.alertSaved_one': 'Disk forecast alert set at {count} day',
+  'forecast.alertSaved_other': 'Disk forecast alert set at {count} days',
+  'forecast.alertOff': 'Disk forecast alert turned off',
 } as const
 
 export type MessageKey = keyof typeof en

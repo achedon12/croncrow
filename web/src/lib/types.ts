@@ -647,6 +647,8 @@ export interface Host {
   disk_alert_percent?: number | null
   /** A file system is over the disk alert threshold. */
   disk_alerting?: boolean
+  /** A disk_space alert is raised when a file system will be full in fewer days than this (null: off). */
+  disk_forecast_days?: number | null
 }
 
 export interface HostDetail extends Host {
@@ -694,12 +696,37 @@ export interface HealthSample {
 
 export type HealthRange = '24h' | '7d' | '30d'
 
+export type ForecastStatus = 'filling' | 'not_filling' | 'full' | 'unknown'
+
+/** When a file system will be full, from a line fitted through its used percentage (docs/host-health.md#disk-forecast). */
+export interface DiskForecast {
+  mount: string
+  status: ForecastStatus
+  used_percent: number
+  /** The slope of the line (negative when it empties; null: unknown). */
+  growth_percent_per_day: number | null
+  growth_bytes_per_day: number | null
+  /** Null: not filling, unknown, or more than a year away. */
+  days_left: number | null
+  full_at: string | null
+  /** How well the line fits, 0 to 1 (null: unknown). */
+  r2: number | null
+  points: number
+  /** The first sample used: the window's start, or the last cleanup. */
+  since: string | null
+  /** The host's forecast alert is raised for this file system. */
+  alerting: boolean
+}
+
 export interface HostHealthHistory {
   range: HealthRange
   latest: HostHealth | null
   samples: HealthSample[]
   disk_alert_percent: number | null
   disk_alerting: boolean
+  forecast_window: HealthRange
+  forecasts: DiskForecast[]
+  disk_forecast_days: number | null
 }
 
 export interface Overview {
