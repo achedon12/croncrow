@@ -14,6 +14,7 @@ import { v05CliHandlers } from './v05cli'
 import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { cronHelperHandlers } from './cronHelper'
+import { importerHandlers } from './importers'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key']
@@ -854,6 +855,7 @@ export function createHandlers(db: MockDb) {
     ...v05Handlers(db, authed, adminOnly),
     ...agentUpdateHandlers(db, authed, adminOnly),
     ...cronHelperHandlers(db, authed),
+    ...importerHandlers(db, authed),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
       '/api/settings',

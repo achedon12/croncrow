@@ -54,6 +54,16 @@ export interface Session {
   sso_linked?: boolean
   /** The server requires two-factor authentication and this account must set it up first. */
   two_factor_setup_required?: boolean
+  /** The teams the account sees and its role in each (every team, as admin, for a server administrator). */
+  teams?: SessionTeam[]
+}
+
+export type TeamRole = 'admin' | 'editor' | 'viewer'
+
+export interface SessionTeam {
+  id: number
+  name: string
+  role: TeamRole
 }
 
 /** The second factors a pending sign-in can finish with. */
@@ -604,7 +614,63 @@ export interface ApiToken {
   token?: string
 }
 
-export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write'
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import'
+
+// Importing push checks from Healthchecks.io and Cronitor (docs/importers.md)
+
+export type ImportSource = 'healthchecks' | 'cronitor'
+export type ImportAction = 'create' | 'skip' | 'exists'
+
+/** Why a check is skipped, or what changed to import it: `code` is translated, `message` says it in English. */
+export interface ImportNote {
+  code: string
+  detail?: string
+  message: string
+}
+
+export interface ImportItem {
+  source_id: string
+  source_name: string
+  action: ImportAction
+  reason?: ImportNote
+  notes: ImportNote[]
+  /** The push check created, or to create. */
+  check?: {
+    name: string
+    period_seconds: number | null
+    schedule: string
+    timezone: string
+    grace_minutes: number
+    tags: string[]
+  }
+  /** Once applied: the new check's id, and its ping URL. */
+  id?: number
+  ping_url?: string
+}
+
+export interface ImportResult {
+  source: ImportSource
+  team_id: number
+  dry_run: boolean
+  items: ImportItem[]
+  create: number
+  skip: number
+  exists: number
+  created: number
+}
+
+export interface HealthchecksImportInput {
+  api_key: string
+  base_url?: string
+  team_id?: number
+  dry_run: boolean
+}
+
+export interface CronitorImportInput {
+  content: string
+  team_id?: number
+  dry_run: boolean
+}
 
 // Configuration as code (docs/config-as-code.md)
 

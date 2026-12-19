@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, setCsrfToken } from './api'
 import { keys } from './queries'
+import type { SessionTeam } from './types'
 
 export async function fetchSession() {
   const session = await api.session()
@@ -24,6 +25,17 @@ export const useAuthMethods = () => useQuery(authMethodsQuery)
 export function useIsAdmin(): boolean {
   const session = useSession()
   return session.data?.role !== 'viewer'
+}
+
+/**
+ * The teams where the signed-in user may add push checks (editor or admin),
+ * or null when the server lists no teams (then useIsAdmin decides).
+ */
+export function useEditableTeams(): SessionTeam[] | null {
+  const session = useSession()
+  const teams = session.data?.teams
+  if (!teams) return null
+  return teams.filter((team) => team.role === 'admin' || team.role === 'editor')
 }
 
 /**
