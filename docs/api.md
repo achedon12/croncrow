@@ -419,6 +419,83 @@ answers of `PATCH` and of the push check routes), not in the lists.
 `@daily`-style shortcut, not `@reboot`, at most 200 characters) or an unknown
 time zone (UTC by default).
 
+### Cron expression helper
+
+`GET /api/cron/explain?expr=&tz=&count=` (any signed-in user, viewers
+included; not API tokens) explains a cron expression for the
+[cron helper](./cron-helper.md): its fields, its next runs and what the
+coming daylight-saving changes do to them, computed by the parser and the
+next-run code the monitor uses to expect runs.
+
+| Parameter | |
+|---|---|
+| `expr` | The expression, required, at most 200 bytes (surrounding spaces trimmed). Classic cron is tried first, then the go-cron syntax (seconds, `?`, `@every`, `CRON_TZ=`) |
+| `tz` | An IANA time zone (`Europe/Paris`, at most 64 characters, not `Local`); UTC by default. A `CRON_TZ=`/`TZ=` prefix in `expr` takes precedence |
+| `count` | How many next runs, 1 to 50; 10 by default |
+
+`400` for a missing or too long `expr`, an unknown zone or a `count` out of
+range. An expression that does not parse is an answer, not a failure: `200`
+with `"valid": false` and `error`. The work is bounded: at most five years
+searched for each run, four offset changes in the next 366 days, a few hours
+of runs around each.
+
+```json
+{
+  "expression": "30 2 * * *",
+  "valid": true,
+  "syntax": "cron",
+  "kind": "fields",
+  "macro": "",
+  "expanded": "30 2 * * *",
+  "every_seconds": 0,
+  "zone_prefix": "",
+  "timezone": "Europe/Paris",
+  "from": "2027-01-01T12:00:00Z",
+  "fields": [{"name": "minute", "text": "30", "values": [30], "all": false}, …],
+  "next_runs": [{"time": "2027-01-02T02:30:00+01:00", "utc": "2027-01-02T01:30:00Z"}, …],
+  "schedule_warnings": [{"code": "dst_skipped", …}, {"code": "dst_repeated", …}],
+  "dst": [
+    {"at": "2027-03-28T01:00:00Z", "date": "2027-03-28", "forward": true,
+     "offset_before": "+01:00", "offset_after": "+02:00", "from": "02:00", "to": "03:00",
+     "skipped": ["02:30"], "skipped_count": 1, "twice": [], "twice_count": 0, "once": [], "once_count": 0},
+    {"at": "2027-10-31T01:00:00Z", "date": "2027-10-31", "forward": false,
+     "offset_before": "+02:00", "offset_after": "+01:00", "from": "02:00", "to": "03:00",
+     "skipped": [], "skipped_count": 0, "twice": [], "twice_count": 0,
+     "once": [{"time": "2027-10-31T02:30:00+01:00", "utc": "2027-10-31T01:30:00Z"}], "once_count": 1}
+  ],
+  "error": null
+}
+```
+
+- `expression` is `expr` with its spaces normalised; `syntax` is `cron`
+  (crontabs accept it) or `go-cron` (only Kubernetes CronJobs, Ofelia,
+  Windows tasks and launchd jobs do); `kind` is `fields`, `macro` (`macro`
+  names it, `expanded` gives its fields), `every` (`every_seconds`) or
+  `reboot` (no fields, no runs).
+- `fields`: one per field, the seconds first when there are some. `name` is
+  `second`, `minute`, `hour`, `day_of_month`, `month` or `day_of_week`;
+  `text` is the field as written; `values` the matching values in order
+  (0 = Sunday, 7 folded into it); `all` whether every value matches.
+- `next_runs`: RFC 3339 times in the zone (`time`, with its offset) and in
+  UTC (`utc`), from now. For `@every`, counted from now as well: the real
+  runs depend on when the scheduler started.
+- `schedule_warnings`: the [schedule hints](#schedule-hints) of the
+  expression in that zone (without `overlap`), for classic five-field
+  expressions and `@reboot`.
+- `dst`: the offset changes of the next 366 days that touch the runs. `at`
+  is the instant of the change; `date`, `from` and `to` the wall-clock
+  stretch skipped (`forward`) or repeated; `skipped` the wall-clock times
+  that do not exist that day (no run, none expected), `twice` those that run
+  at both offsets, `once` the runs of the repeated stretch that happen only
+  once. Each list holds 10 entries at most; the `_count` fields count them
+  all. Times are `HH:MM`, `HH:MM:SS` with a seconds field.
+- `error` (with `valid` false; all the lists are then empty): `code` is
+  `fields` (`got` fields), `macro`, `duration`, `empty_item`, `step`,
+  `value`, `range` (`min` to `max`) or `zone` (a `CRON_TZ=` zone the server
+  does not know); `field` the field at fault (empty for the whole
+  expression); `position` and `length` locate `text`, the faulty part, in
+  bytes in the trimmed expression; `message` is the parser's, in English.
+
 ### Tags
 
 | Method | Path | Response |

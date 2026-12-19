@@ -10,6 +10,20 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Cron expression helper** (Tools → Cron helper, `/tools/cron`): type or
+  build a cron expression and see it in plain words, field by field, its next
+  10 runs in any time zone (with their UTC time), and what the coming
+  daylight-saving changes do to it: runs skipped when the clocks go forward,
+  run twice or once when they go back. The server computes the runs with the
+  parser it uses to expect your jobs, so they are exactly the times Croncrow
+  waits for. A builder sets each field (every N, at, between, a list) or
+  starts from common schedules, errors point at the faulty part, and the
+  link keeps the expression and the zone to share them. Jobs with a cron
+  schedule have an **Explain** button that opens it on their expression and
+  time zone. Scripts can use `GET /api/cron/explain`.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
