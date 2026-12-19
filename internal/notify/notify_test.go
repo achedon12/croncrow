@@ -427,6 +427,38 @@ func TestEmailBodyHeaderInjection(t *testing.T) {
 	}
 }
 
+// Control characters never reach a header, and the body only keeps its
+// line breaks and tabs.
+func TestEmailBodyControlCharacters(t *testing.T) {
+	m := Message{Title: "a\x00b\x1b[31mc\x7fd\u0085e", Text: "out\x1b[0m\tok\rend\x00\nnext",
+		Time: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)}
+	raw := EmailBody("a@example.com\x0b", []string{"b@example.com\x0c"}, m)
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || subject != "[Croncrow] ab[31mcde" {
+		t.Errorf("subject = %q %v", subject, err)
+	}
+	if msg.Header.Get("From") != "a@example.com" || msg.Header.Get("To") != "b@example.com" {
+		t.Errorf("headers = %v", msg.Header)
+	}
+	body, _ := io.ReadAll(quotedprintable.NewReader(msg.Body))
+	if !strings.HasPrefix(string(body), "out [0m\tok end \r\nnext") {
+		t.Errorf("body = %q", body)
+	}
+	for i := range 256 {
+		c := byte(i)
+		if h := emailHeaderBytes[c]; h == '\r' || h == '\n' {
+			t.Errorf("header byte %#x becomes a line break", c)
+		}
+		if b := emailBodyBytes[c]; b == '\r' || (b < 0x20 && b != '\n' && b != '\t') {
+			t.Errorf("body byte %#x kept as %#x", c, b)
+		}
+	}
+}
+
 func TestEmailBodyLongLines(t *testing.T) {
 	m := Message{Title: "t", Text: strings.Repeat("é", 2000)}
 	raw := EmailBody("a@example.com", []string{"b@example.com"}, m)
