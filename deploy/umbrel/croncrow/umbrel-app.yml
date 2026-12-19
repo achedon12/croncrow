@@ -1,0 +1,40 @@
+manifestVersion: 1
+id: croncrow
+category: developer
+name: Croncrow
+version: "0.6.0"
+tagline: Every scheduled job on every server, on one screen
+description: >-
+  Croncrow finds the cron jobs and systemd timers that already run on your
+  Linux servers and shows them on one screen: when each job last ran and runs
+  next, whether it failed, which runs were missed, and their logs. Nothing to
+  change on your servers.
+
+
+  A small agent on each server reads the crontabs and systemd timers that are
+  already there and reports to Croncrow. Get alerts by email, webhooks, ntfy,
+  Gotify, Telegram and more when a job fails, runs too long, or did not run
+  at all. Push checks watch the jobs no agent can see, like a backup on a NAS,
+  a Windows task or a CI pipeline.
+
+
+  On the first start, the app's logs show a one-time setup address to create
+  the admin account. Agents only talk to Croncrow over HTTPS: to watch
+  servers, make Croncrow reachable through an HTTPS reverse proxy (or a
+  tunnel) and set its public address in Settings.
+developer: Achedon12
+website: https://achedon12.github.io/croncrow/
+dependencies: []
+repo: https://github.com/achedon12/croncrow
+support: https://github.com/achedon12/croncrow/issues
+port: 8396
+gallery:
+  - 1.jpg
+  - 2.jpg
+  - 3.jpg
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+releaseNotes: ""
+submitter: Achedon12
+submission: ""

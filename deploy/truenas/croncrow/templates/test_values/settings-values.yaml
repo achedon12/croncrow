@@ -1,0 +1,35 @@
+resources:
+  limits:
+    cpus: 2.0
+    memory: 4096
+
+TZ: Europe/Paris
+
+croncrow:
+  public_url: https://croncrow.example.com
+  setup_token: test-setup-token-0123456789
+  trusted_proxies: 172.16.0.0/12
+  additional_envs:
+    - name: CRONCROW_ANONYMOUS_STATS
+      value: "false"
+
+network:
+  host_network: false
+  web_port:
+    bind_mode: published
+    port_number: 31080
+
+run_as:
+  user: 10001
+  group: 10001
+
+ix_volumes:
+  data: /opt/tests/mnt/croncrow/data
+
+storage:
+  data:
+    type: ix_volume
+    ix_volume_config:
+      dataset_name: data
+      create_host_path: true
+  additional_storage: []
