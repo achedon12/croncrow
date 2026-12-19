@@ -109,7 +109,7 @@ function RepoRow({ repo, manage, onEdit, onDelete }: { repo: GitHubRepo; manage:
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Item label={t('github.lastPoll')}>{repo.last_poll_at ? <RelativeTime value={repo.last_poll_at} /> : t('github.never')}</Item>
         <Item label={t('github.nextPoll')}>{repo.next_poll_at ? <RelativeTime value={repo.next_poll_at} /> : t('github.soon')}</Item>
-        <Item label={t('github.interval')}>{f.duration(repo.interval_seconds * 1000)}</Item>
+        <Item label={t('github.interval')}>{repo.interval_seconds % 60 === 0 ? f.minutes(repo.interval_seconds / 60) : f.duration(repo.interval_seconds * 1000)}</Item>
         <Item label={t('github.rateLimit')}>
           {repo.rate_limit_remaining === null ? '—' : tn('github.rateLeft', repo.rate_limit_remaining)}
         </Item>

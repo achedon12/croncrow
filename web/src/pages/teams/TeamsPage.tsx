@@ -139,7 +139,7 @@ function MembersPanel({ team }: { team: Team }) {
         <ul className="divide-y divide-border">
           {members.data.map((member) => (
             <li key={member.user_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
-              <span className="min-w-0 flex-1 truncate font-medium text-fg" translate="no">
+              <span className="min-w-0 basis-full truncate font-medium text-fg sm:basis-0 sm:flex-1" translate="no">
                 {member.email}
               </span>
               {canManage ? (
