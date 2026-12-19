@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# PROVIDE: croncrow_agent
+# REQUIRE: LOGIN NETWORKING syslogd
+# KEYWORD: shutdown
+#
+# Croncrow agent. Add to /etc/rc.conf (or run sysrc):
+#
+#   croncrow_agent_enable="YES"
+#   croncrow_agent_config="/usr/local/etc/croncrow/agent.yml"  # optional
+#
+# daemon(8) runs the agent as root (it reads every crontab and
+# /var/log/cron), starts it again 10 s after it stops (a self-update
+# ends it on purpose), and writes its output to /var/log/croncrow-agent.log.
+
+. /etc/rc.subr
+
+name="croncrow_agent"
+rcvar="croncrow_agent_enable"
+
+load_rc_config "$name"
+
+: "${croncrow_agent_enable:=NO}"
+: "${croncrow_agent_config:=/usr/local/etc/croncrow/agent.yml}"
+: "${croncrow_agent_logfile:=/var/log/croncrow-agent.log}"
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+command_args="-r -R 10 -P ${pidfile} -o ${croncrow_agent_logfile} /usr/local/bin/croncrow-agent daemon --config ${croncrow_agent_config}"
+required_files="${croncrow_agent_config}"
+
+run_rc_command "$1"

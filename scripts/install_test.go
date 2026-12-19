@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/achedon12/croncrow/internal/plist"
 )
 
 // installEnv runs install.sh up to the download check, with fake id,
@@ -24,6 +26,13 @@ type installEnv struct {
 }
 
 func newInstallEnv(t *testing.T, tools ...string) *installEnv {
+	t.Helper()
+	return newInstallEnvFor(t, "Linux", "x86_64", tools...)
+}
+
+// newInstallEnvFor is newInstallEnv on another system: uname answers
+// system and machine.
+func newInstallEnvFor(t *testing.T, system, machine string, tools ...string) *installEnv {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the installer targets Linux")
@@ -41,7 +50,7 @@ func newInstallEnv(t *testing.T, tools ...string) *installEnv {
 	}
 	fake := map[string]string{
 		"id":    "#!/bin/sh\necho 0\n",
-		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo " + system + " ;; -m) echo " + machine + " ;; esac\n",
 		// curl [opts] -o DEST URL: copy the file named like the URL's last part.
 		"curl": "#!/bin/sh\necho \"$*\" >> " + e.log + "\n" +
 			"for a; do prev=\"$cur\"; cur=\"$a\"; [ \"$prev\" = -o ] && dest=\"$a\"; done\n" +
@@ -199,5 +208,118 @@ func TestSelfUpdateDropIn(t *testing.T) {
 	unit, _, _ = bytes.Cut(unit, []byte("\nUNIT\n"))
 	if bytes.Contains(unit, []byte("/usr/local/bin\n")) || bytes.Contains(unit, []byte("ReadWritePaths=/usr/local/bin")) {
 		t.Error("the unit itself opens /usr/local/bin")
+	}
+}
+
+// FreeBSD and macOS get their own binary, checked like Linux's.
+func TestInstallPicksTheBinaryOfTheSystem(t *testing.T) {
+	for _, c := range []struct{ system, machine, asset string }{
+		{"Darwin", "arm64", "croncrow-agent-darwin-arm64"},
+		{"Darwin", "x86_64", "croncrow-agent-darwin-amd64"},
+		{"FreeBSD", "amd64", "croncrow-agent-freebsd-amd64"},
+		{"Linux", "aarch64", "croncrow-agent-linux-arm64"},
+	} {
+		e := newInstallEnvFor(t, c.system, c.machine, "sha256sum")
+		e.serve(c.asset, "binary")
+		e.serve("checksums.txt", sum("other")+"  croncrow-agent-linux-amd64\n"+sum("binary")+"  "+c.asset+"\n")
+		if out, _ := e.run("https://releases.example.com"); !strings.Contains(out, "downloading "+c.asset+" ") || !strings.Contains(out, "checksum verified") {
+			t.Errorf("%s %s: %s", c.system, c.machine, out)
+		}
+	}
+	for _, c := range [][2]string{{"FreeBSD", "arm64"}, {"Darwin", "armv7l"}, {"OpenBSD", "amd64"}} {
+		e := newInstallEnvFor(t, c[0], c[1], "sha256sum")
+		if out, err := e.run("https://releases.example.com"); err == nil || !strings.Contains(out, "unsupported") {
+			t.Errorf("%v accepted: %s", c, out)
+		}
+	}
+}
+
+// FreeBSD has sha256(1) where Linux has sha256sum.
+func TestInstallChecksWithFreeBSDsSHA256(t *testing.T) {
+	real, err := exec.LookPath("sha256sum")
+	if err != nil {
+		t.Skip("sha256sum not available")
+	}
+	e := newInstallEnvFor(t, "FreeBSD", "amd64")
+	fake := "#!/bin/sh\n[ \"$1\" = -q ] || exit 2\n" + real + " \"$2\" | awk '{print $1}'\n"
+	if err := os.WriteFile(filepath.Join(e.bin, "sha256"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const a = "croncrow-agent-freebsd-amd64"
+	e.serve(a, "binary")
+	e.serve("checksums.txt", sum("binary")+"  "+a+"\n")
+	if out, _ := e.run("https://releases.example.com"); !strings.Contains(out, "checksum verified") {
+		t.Fatalf("output: %s", out)
+	}
+	e.serve("checksums.txt", sum("tampered")+"  "+a+"\n")
+	if out, err := e.run("https://releases.example.com"); err == nil || !strings.Contains(out, "checksum mismatch") {
+		t.Fatalf("mismatch accepted: %v %s", err, out)
+	}
+}
+
+// heredoc returns what install.sh writes between <<'NAME' and NAME.
+func heredoc(t *testing.T, name string) string {
+	t.Helper()
+	_, body, ok := bytes.Cut(InstallSh, []byte("<<'"+name+"'\n"))
+	if ok {
+		body, _, ok = bytes.Cut(body, []byte("\n"+name+"\n"))
+	}
+	if !ok {
+		t.Fatalf("no %s in install.sh", name)
+	}
+	return string(body) + "\n"
+}
+
+// packaging/ holds the rc.d script and the LaunchDaemon install.sh
+// writes, for those who install the agent by hand.
+func TestServiceFilesMatchTheInstaller(t *testing.T) {
+	for file, doc := range map[string]string{
+		"freebsd/croncrow_agent":                         "RCD",
+		"macos/io.github.achedon12.croncrow-agent.plist": "PLIST",
+	} {
+		b, err := os.ReadFile(filepath.Join("..", "packaging", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != heredoc(t, doc) {
+			t.Errorf("packaging/%s differs from install.sh", file)
+		}
+	}
+}
+
+func TestFreeBSDService(t *testing.T) {
+	rc := heredoc(t, "RCD")
+	for _, want := range []string{
+		"# PROVIDE: croncrow_agent", ". /etc/rc.subr", `rcvar="croncrow_agent_enable"`,
+		`: "${croncrow_agent_enable:=NO}"`, `: "${croncrow_agent_config:=/usr/local/etc/croncrow/agent.yml}"`,
+		`procname="/usr/sbin/daemon"`, "-r -R 10 -P ${pidfile}",
+		"/usr/local/bin/croncrow-agent daemon --config ${croncrow_agent_config}", `run_rc_command "$1"`,
+	} {
+		if !strings.Contains(rc, want) {
+			t.Errorf("rc.d script lacks %s", want)
+		}
+	}
+}
+
+func TestMacOSLaunchDaemon(t *testing.T) {
+	v, err := plist.Decode([]byte(heredoc(t, "PLIST")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := plist.Dict(v)
+	args, _ := plist.Strings(m, "ProgramArguments")
+	umask, _ := plist.Int(m, "Umask")
+	if plist.String(m, "Label") != "io.github.achedon12.croncrow-agent" || plist.String(m, "UserName") != "root" ||
+		!plist.Bool(m, "RunAtLoad") || !plist.Bool(m, "KeepAlive") || umask != 0o077 ||
+		strings.Join(args, " ") != "/opt/croncrow/bin/croncrow-agent daemon --config /etc/croncrow/agent.yml" {
+		t.Errorf("LaunchDaemon = %v", m)
+	}
+	for _, want := range []string{
+		`PLIST_PATH="/Library/LaunchDaemons/$PLIST_LABEL.plist"`, `BIN_PATH="/opt/croncrow/bin/croncrow-agent"`,
+		`launchctl bootstrap system "$PLIST_PATH"`, `install -m 0644 -o 0 -g 0 "$TMP/agent.plist" "$PLIST_PATH"`,
+	} {
+		if !bytes.Contains(InstallSh, []byte(want)) {
+			t.Errorf("install.sh lacks %s", want)
+		}
 	}
 }
