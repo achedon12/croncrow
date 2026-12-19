@@ -207,6 +207,7 @@ func (s *Server) routes() []route {
 		{"DELETE /api/checks/{id}", accessAdmin, s.deleteCheck},
 		{"POST /api/checks/{id}/rotate", accessAdmin, s.rotateCheck},
 		{"GET /api/schedule-warnings", accessUser, s.lintSchedule},
+		{"GET /api/cron/explain", accessUser, s.explainCron},
 		{"GET /api/calendar", accessRead, s.calendar},
 		{"GET /api/silences", accessRead, s.listSilences},
 		{"POST /api/silences", accessAdmin, s.createSilence},
