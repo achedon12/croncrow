@@ -696,7 +696,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
 		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars",
 		"/api/search?q=" + marker,
-		"/api/search?scope=output&q=" + marker}
+		"/api/search?scope=output&q=" + marker, "/api/search/output?q=" + marker, "/api/search/output?mode=regex&q=" + marker}
 	for _, path := range lists {
 		r := f.as["outsider"].do("GET", path, nil)
 		body := strings.Replace(string(r.body), `"query":"`+marker+`"`, "", 1)

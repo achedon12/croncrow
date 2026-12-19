@@ -7253,6 +7253,185 @@
         ]
       }
     },
+    "/api/search/output": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "Search run output, with filters, by words or a regular expression",
+        "description": "Access: Any signed-in user.\n\n`text` looks the words up in the full-text index of the first 64 KB of each run's output. `regex` matches a regular expression (RE2 syntax, 200 characters, a compiled size limit) line by line over the whole stored output of the runs of the period, at most 2000 runs, 64 MB and 3 seconds per request: past that, what was found comes back with `truncated` and `reason`, and `next_cursor` goes on from there. Only runs of the caller's teams are read.",
+        "operationId": "searchOutput",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words (`text`) or a regular expression (`regex`), 200 characters at most.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "`text` by default.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "regex"
+              ],
+              "default": "text"
+            }
+          },
+          {
+            "name": "ignore_case",
+            "in": "query",
+            "description": "`regex` only; words always ignore case.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Runs of this job.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Runs of this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Runs of the jobs carrying this tag, or whose host does.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Run status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failed",
+                "missed",
+                "running",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "Runs started in the last 24 hours, 7, 30 or 90 days, or any time. Ignored when `from` or `to` is given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ],
+              "default": "7d"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Runs started at or after this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Runs started before this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Only this team's runs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` of the previous page.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Runs to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutputSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/storage": {
       "get": {
         "tags": [
@@ -17310,6 +17489,115 @@
                 }
               }
             }
+          }
+        }
+      },
+      "OutputSearchResult": {
+        "type": "object",
+        "required": [
+          "query",
+          "mode",
+          "runs",
+          "next_cursor",
+          "truncated",
+          "scanned_runs",
+          "scanned_bytes"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "text",
+              "regex"
+            ]
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "run_id",
+                "job",
+                "started_at",
+                "status",
+                "lines",
+                "match_count"
+              ],
+              "properties": {
+                "run_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "job": {
+                  "$ref": "#/components/schemas/JobRef"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "lines": {
+                  "type": "array",
+                  "description": "The first 5 matching lines, the matches between U+0002 and U+0003, about 300 bytes around the first one.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "line",
+                      "text"
+                    ],
+                    "properties": {
+                      "line": {
+                        "type": "integer",
+                        "description": "Line number, from 1."
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "match_count": {
+                  "type": "integer",
+                  "description": "How many lines match."
+                },
+                "snippet": {
+                  "type": "string",
+                  "description": "`text` mode, when no line holds the words as typed (the index also ignores accents): the indexed text around them."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The next page's `cursor`, null at the end."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "A `regex` search stopped at one of its limits."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "time",
+              "bytes",
+              "runs"
+            ]
+          },
+          "scanned_runs": {
+            "type": "integer"
+          },
+          "scanned_bytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

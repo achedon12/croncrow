@@ -62,8 +62,13 @@ type Server struct {
 	ackLimiter       *bucketLimiter
 	// runNowLimiter: run now requests per admin.
 	runNowLimiter *bucketLimiter
-	// searchLimiter: output searches per account.
+	// searchLimiter: output searches per account; regexLimiter, regular
+	// expression searches on top of it, regexScans the ones running at
+	// once, within outputScan.
 	searchLimiter *bucketLimiter
+	regexLimiter  *bucketLimiter
+	regexScans    chan struct{}
+	outputScan    store.ScanLimits
 	// noteLimiter: notes written per account.
 	noteLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
@@ -138,6 +143,11 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		// Regular expressions: 10 at once then 1 every 5 seconds per
+		// account, 4 running at once on the server.
+		regexLimiter: newBucketLimiter(0.2, 10, 10000),
+		regexScans:   make(chan struct{}, 4),
+		outputScan:   store.DefaultScanLimits,
 		// Notes: 30 at once then 1 every 2 seconds per account.
 		noteLimiter: newBucketLimiter(0.5, 30, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
@@ -347,6 +357,7 @@ func (s *Server) routes() []route {
 		{"GET /api/reports.csv", accessRead, s.reportCSV},
 		{"GET /api/audit", accessAdmin, s.listAudit},
 		{"GET /api/search", accessUser, s.search},
+		{"GET /api/search/output", accessUser, s.searchOutput},
 		{"GET /api/storage", accessAdmin, s.storage},
 		{"POST /api/storage/clean", accessAdmin, s.cleanStorage},
 		{"POST /api/retention-rules", accessAdmin, s.createRetentionRule},

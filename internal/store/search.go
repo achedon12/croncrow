@@ -47,13 +47,12 @@ func FTSQuery(q string) (string, bool) {
 	if len(q) > MaxSearchLength {
 		q = q[:MaxSearchLength]
 	}
-	notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
 	var terms []string
 	last := ""
 	for _, w := range strings.Fields(q) {
 		// The tokens of a word (backup.sh: backup, sh) make a phrase;
 		// quotes and operators are only punctuation.
-		tokens := strings.FieldsFunc(w, notWord)
+		tokens := strings.FieldsFunc(w, notWordRune)
 		if len(tokens) == 0 {
 			continue
 		}
@@ -72,6 +71,9 @@ func FTSQuery(q string) (string, bool) {
 	}
 	return strings.Join(terms, " "), true
 }
+
+// notWordRune is a character that separates words.
+func notWordRune(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
 
 // SearchOutput finds the runs whose output (its first 64 KB) holds every
 // word of q, newest first, among the runs of the teams a scope sees.
