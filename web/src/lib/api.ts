@@ -62,6 +62,8 @@ import type {
   UserInput,
   Owner,
   TagOwner,
+  Chain,
+  ChainInput,
   Team,
   TeamMember,
   TeamRole,
@@ -257,6 +259,11 @@ export const api = {
   tagOwners: () => request<TagOwner[]>('GET', '/api/tag-owners'),
   setTagOwner: (tag: string, owner: Pick<Owner, 'user_id' | 'team_id'> | null) =>
     request<undefined>('PUT', `/api/tag-owners/${encodeURIComponent(tag)}`, owner),
+
+  chains: (job?: number) => request<Chain[]>('GET', '/api/chains', undefined, job ? { job: String(job) } : undefined),
+  createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
+  updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
+  deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),
 
   overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 

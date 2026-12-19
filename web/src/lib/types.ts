@@ -1,11 +1,57 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 
+/** A chain's state, from the latest runs of its two jobs. */
+export type ChainState = 'idle' | 'waiting' | 'ok' | 'missed' | 'upstream_failed' | 'after_failure'
+
+/** One end of a chain. */
+export interface ChainJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+  team_id: number
+  /** The job's alert state ('ok', 'failing', 'missed' or ''). */
+  status: string
+}
+
+/** The run of a chain's job its state comes from. */
+export interface ChainRun {
+  id: number
+  status: RunStatus
+  started_at: string
+  ended_at: string | null
+}
+
+/** Job B (downstream) must run after job A (upstream) within the window. */
+export interface Chain {
+  id: number
+  upstream: ChainJob
+  downstream: ChainJob
+  window_minutes: number
+  alert_missing: boolean
+  alert_after_failure: boolean
+  created_at: string
+  /** The downstream job's team. */
+  team_id: number
+  state: ChainState
+  upstream_run: ChainRun | null
+  downstream_run: ChainRun | null
+}
+
+export interface ChainInput {
+  upstream_job_id?: number
+  downstream_job_id?: number
+  window_minutes?: number
+  alert_missing?: boolean
+  alert_after_failure?: boolean
+}
+
 export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain'
 export type ChannelType =
   | 'email'
   | 'webhook'

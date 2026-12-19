@@ -22,6 +22,7 @@ export const routes: RouteObject[] = [
       { path: 'checks', lazy: async () => ({ Component: (await import('./pages/checks/ChecksPage')).ChecksPage }) },
       { path: 'calendar', lazy: async () => ({ Component: (await import('./pages/CalendarPage')).CalendarPage }) },
       { path: 'silences', lazy: async () => ({ Component: (await import('./pages/silences/SilencesPage')).SilencesPage }) },
+      { path: 'chains', lazy: async () => ({ Component: (await import('./pages/chains/ChainsPage')).ChainsPage }) },
       { path: 'teams', lazy: async () => ({ Component: (await import('./pages/teams/TeamsPage')).TeamsPage }) },
       { path: 'alerts', lazy: async () => ({ Component: (await import('./pages/AlertsPage')).AlertsPage }) },
       { path: 'notifications', lazy: async () => ({ Component: (await import('./pages/channels/ChannelsPage')).ChannelsPage }) },

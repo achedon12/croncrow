@@ -41,6 +41,7 @@ import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
 import { useCan } from '../../lib/session'
 import { OwnerPanel } from './OwnerPanel'
+import { ChainPanel } from '../../components/chains/ChainPanel'
 import { isPush } from '../../lib/checks'
 
 function sourceLocation(job: JobDetail) {
@@ -403,6 +404,7 @@ export function JobDetailPage() {
             <OwnerPanel key={`${data.id}-${data.team_id ?? 0}-${data.owner?.user_id ?? 0}-${data.owner?.team_id ?? 0}`} job={data} />
           </div>
         </div>
+        <ChainPanel job={data} />
         <LiveSection key={data.id} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />

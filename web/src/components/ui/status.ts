@@ -4,12 +4,13 @@ import {
   CircleCheck,
   CircleDashed,
   CircleHelp,
-  Eye,
   Clock3,
   Container,
+  Eye,
   FolderCog,
   Gauge,
   Hourglass,
+  Link2,
   LoaderCircle,
   RadioTower,
   Rocket,
@@ -86,6 +87,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   host_offline: { tone: 'danger', icon: ServerOff },
   recovered: { tone: 'success', icon: CircleCheck },
   duration: { tone: 'warning', icon: Gauge },
+  chain: { tone: 'danger', icon: Link2 },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

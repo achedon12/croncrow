@@ -72,6 +72,7 @@ import {
   type IncidentPatch,
 } from './v04'
 import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
+import { initialChains, type MockChain } from './v07chains'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
 export type MockRole = 'admin' | 'viewer'
@@ -137,6 +138,7 @@ export interface MockState {
   teams: MockTeam[]
   memberships: MockMembership[]
   tagOwners: TagOwner[]
+  chains: MockChain[]
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { passwordHash: string })[]
   /** The signed-in account's second factors. */
@@ -230,6 +232,7 @@ export function freshState(now: Date, ready = false): MockState {
     role: 'admin',
     users: initialUsers(now),
     ...initialTeams(now),
+    chains: initialChains(now),
     tagOwners: [{ tag: 'backups', user_id: null, team_id: 1, created_at: now.toISOString() }],
     auth: { password: true, sso: false },
     ssoLinked: false,

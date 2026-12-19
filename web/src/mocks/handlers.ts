@@ -16,6 +16,7 @@ import { sshHostHandlers } from './sshHosts'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
+import { chainHandlers } from './v07chains'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
@@ -879,6 +880,7 @@ export function createHandlers(db: MockDb) {
     ...cronHelperHandlers(db, authed),
     ...v07LiveHandlers(db, authed),
     ...teamHandlers(db, authed, adminOnly),
+    ...chainHandlers(db, authed),
     ...importerHandlers(db, authed),
     http.get('/api/settings', authed(() => HttpResponse.json(backupView(db, settingsView(db.state.settings, db.now()))))),
     http.put(
