@@ -1,4 +1,9 @@
 import type {
+  HygieneCheck,
+  HygieneIgnore,
+  HygieneList,
+  HygieneSeverity,
+  JobHygiene,
   HealthRange,
   HostHealthHistory,
   DuplicateIntent,
@@ -374,6 +379,11 @@ export const api = {
     request<Paginated<JobChange>>('GET', `/api/jobs/${id}/changes`, undefined, { page, per_page: perPage }),
   scheduleChanges: (params: { page?: number; per_page?: number; host?: number; job?: number; kind?: JobChangeKind; since?: string; team?: number }) =>
     request<Paginated<JobChange>>('GET', '/api/schedule-changes', undefined, params),
+  hygiene: (params: { host?: number; check?: HygieneCheck; severity?: HygieneSeverity; include_ignored?: 1 } = {}) =>
+    request<HygieneList>('GET', '/api/hygiene', undefined, params),
+  jobHygiene: (id: number) => request<JobHygiene>('GET', `/api/jobs/${id}/hygiene`),
+  ignoreHygiene: (job: number, check: HygieneCheck, note: string) => request<HygieneIgnore>('POST', `/api/jobs/${job}/hygiene/${check}/ignore`, { note }),
+  unignoreHygiene: (job: number, check: HygieneCheck) => request<undefined>('DELETE', `/api/jobs/${job}/hygiene/${check}/ignore`),
   duplicates: (params: { include_intended?: 1; job?: number } = {}) => request<DuplicateList>('GET', '/api/duplicates', undefined, params),
   markDuplicateIntended: (fingerprint: string, note: string) =>
     request<DuplicateIntent>('POST', `/api/duplicates/${fingerprint}/intended`, { note }),

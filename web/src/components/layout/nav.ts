@@ -21,6 +21,7 @@ import {
   Server,
   Settings,
   Siren,
+  Stethoscope,
   Target,
   Users,
   type LucideIcon,
@@ -79,7 +80,10 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
   },
   {
     label: 'nav.tools',
-    items: [{ to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog }],
+    items: [
+      { to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog },
+      { to: '/jobs/hygiene', label: 'nav.hygiene', icon: Stethoscope },
+    ],
   },
 ]
 

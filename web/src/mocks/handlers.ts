@@ -31,6 +31,7 @@ import { v08NoteHandlers } from './v08notes'
 import { sloHandlers } from './v09slo'
 import { holidayHandlers, withHolidays } from './v09calendars'
 import { outputSearchHandlers } from './v09outputsearch'
+import { hygieneHandlers } from './v09hygiene'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -209,6 +210,7 @@ export function createHandlers(db: MockDb) {
     ...sloHandlers(db, authed),
     ...holidayHandlers(db, authed),
     ...outputSearchHandlers(db, authed),
+    ...hygieneHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

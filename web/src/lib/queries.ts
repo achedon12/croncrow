@@ -52,6 +52,8 @@ export const keys = {
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
   duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
+  hygiene: (filters: object) => ['hygiene', filters] as const,
+  jobHygiene: (id: number) => ['hygiene', 'job', id] as const,
   jobChains: (id: number) => ['chains', id] as const,
   slos: ['slos'] as const,
   jobSLOs: (id: number) => ['slos', 'job', id] as const,
@@ -187,6 +189,12 @@ export const useDuplicates = (intended = false, job = 0, enabled = true) =>
     refetchInterval: 5 * 60_000,
     enabled,
   })
+/** The crontab hygiene findings the caller sees, filtered. */
+export const useHygiene = (filters: Parameters<typeof api.hygiene>[0] = {}) =>
+  useQuery({ queryKey: keys.hygiene(filters), queryFn: () => api.hygiene(filters), refetchInterval: 5 * 60_000 })
+/** The findings of one job (crontab lines and anacron entries). */
+export const useJobHygiene = (id: number, enabled = true) =>
+  useQuery({ queryKey: keys.jobHygiene(id), queryFn: () => api.jobHygiene(id), enabled })
 export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], queryFn: () => api.chainGraph(), refetchInterval: 60_000 })
 
 export const useSLOs = (job?: number) =>

@@ -71,6 +71,17 @@ function dayMatches(p: Parsed, day: number, weekday: number): boolean {
   return !p.domStar && !p.dowStar ? dom || dow : dom && dow
 }
 
+/** A matcher of the wall-clock times of a cron expression (macros spelled out); null when it does not parse. */
+export function cronMatcher(expr: string): ((wall: Date) => boolean) | null {
+  const p = parse(expr)
+  if (!p) return null
+  return (wall) =>
+    p.sets[0]!.has(wall.getUTCMinutes()) &&
+    p.sets[1]!.has(wall.getUTCHours()) &&
+    p.sets[3]!.has(wall.getUTCMonth() + 1) &&
+    dayMatches(p, wall.getUTCDate(), wall.getUTCDay())
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
 /** The UTC offset of a time zone at an instant, in minutes. */

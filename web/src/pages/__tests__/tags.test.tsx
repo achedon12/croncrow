@@ -62,7 +62,7 @@ describe('tags', () => {
     const filter = await screen.findByRole('group', { name: 'Filter by tag' })
     await user.click(await within(filter).findByRole('button', { name: /^backups/ }))
     await waitFor(() => expect(router.state.location.search).toBe('?tag=backups'))
-    expect(await screen.findByText('8 jobs')).toBeInTheDocument()
+    expect(await screen.findByText('12 jobs')).toBeInTheDocument()
     expect(within(filter).getByRole('button', { name: /^backups/ })).toHaveAttribute('aria-pressed', 'true')
     await user.click(screen.getByRole('button', { name: 'Clear filters' }))
     await waitFor(() => expect(router.state.location.search).toBe(''))

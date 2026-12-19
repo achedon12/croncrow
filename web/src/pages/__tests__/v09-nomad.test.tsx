@@ -34,7 +34,7 @@ describe('Nomad periodic jobs', () => {
   it('filters the job list by the new type', async () => {
     const user = userEvent.setup()
     renderApp('/jobs')
-    await screen.findByText('51 jobs')
+    await screen.findByText('55 jobs')
     await user.selectOptions(screen.getByLabelText('Type'), 'nomad')
     expect(await screen.findByText('2 jobs')).toBeInTheDocument()
     const table = screen.getAllByRole('table')[0]!

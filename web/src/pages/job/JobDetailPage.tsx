@@ -47,6 +47,7 @@ import { RunbookPanel } from './RunbookPanel'
 import { ChainPanel } from '../../components/chains/ChainPanel'
 import { JobSLOPanel } from '../../components/slo/JobSLOPanel'
 import { JobHolidaysPanel } from '../../components/holidays/JobHolidaysPanel'
+import { JobHygienePanel } from '../../components/hygiene/JobHygienePanel'
 import { isPush } from '../../lib/checks'
 import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
 import { GitLabSchedulePanel } from '../gitlab/GitLabSchedulePanel'
@@ -430,6 +431,7 @@ export function JobDetailPage() {
         <ChainPanel job={data} />
         <JobSLOPanel job={data} />
         <JobHolidaysPanel job={data} />
+        <JobHygienePanel job={data} />
         <LiveSection key={`live-${data.id}`} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />

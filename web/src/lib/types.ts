@@ -522,6 +522,63 @@ export interface JobChange {
   team_id: number
 }
 
+/** The crontab hygiene checks (docs/hygiene.md), in the order they are shown. */
+export type HygieneCheck = 'percent' | 'schedule' | 'output_discarded' | 'path' | 'overlap' | 'same_minute' | 'root_user'
+export type HygieneSeverity = 'info' | 'warning' | 'error'
+/** What a finding's fix holds: the crontab line, the command, a line for the top of the crontab, or the schedule. */
+export type HygieneFixKind = 'line' | 'command' | 'env' | 'schedule'
+
+/** Who ignored a check for a job, when and why. */
+export interface HygieneIgnore {
+  note: string
+  actor: string
+  at: string
+}
+
+/** A problem found in a crontab line (GET /api/hygiene). */
+export interface HygieneFinding {
+  job_id: number
+  job_label: string
+  host_id: number
+  hostname: string
+  team_id: number
+  type: JobType
+  source: string
+  line: number
+  user: string
+  schedule: string
+  command: string
+  full_tracking: boolean
+  check: HygieneCheck
+  severity: HygieneSeverity
+  /** The form of the check, which picks its explanation. */
+  code: string
+  params: Record<string, unknown>
+  fix?: string
+  fix_kind?: HygieneFixKind
+  ignored: HygieneIgnore | null
+}
+
+export interface HygieneList {
+  items: HygieneFinding[]
+  total: number
+  ignored: number
+  truncated: boolean
+  by_check: Partial<Record<HygieneCheck, number>>
+  by_severity: Partial<Record<HygieneSeverity, number>>
+  by_host: { host_id: number; hostname: string; count: number }[]
+  jobs: number
+  /** Per check, the jobs it could not look at (the PATH check, for agents older than 0.9.0). */
+  skipped: Partial<Record<HygieneCheck, number>>
+}
+
+/** The findings of one job (GET /api/jobs/{id}/hygiene). */
+export interface JobHygiene {
+  checked: boolean
+  items: HygieneFinding[]
+  skipped: HygieneCheck[]
+}
+
 /** A job of a duplicate group (GET /api/duplicates). */
 export interface DuplicateJob {
   id: number

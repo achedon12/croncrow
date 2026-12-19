@@ -6,6 +6,7 @@ import type { Alert, Channel, EnrollmentToken, Host, Job, JobStatus, JobType, Ru
 import { WINDOWS_HOSTS, WINDOWS_JOBS } from './windows'
 import { BSD_HOSTS, BSD_JOBS } from './macos'
 import { NOMAD_JOBS } from './v09nomad'
+import { HYGIENE_JOBS } from './v09hygiene'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -215,6 +216,7 @@ export const JOBS: JobSeed[] = [
   ...WINDOWS_JOBS,
   ...BSD_JOBS,
   ...NOMAD_JOBS,
+  ...HYGIENE_JOBS,
   // docker-1: the shop's scheduler, still in the crontab it was copied
   // with when the shop moved off web-1 (the duplicates page finds it).
   { id: 40, host_id: 6, label: 'artisan schedule:run', type: 'cron', source: '/etc/cron.d/shop', line: 1, user: 'www-data', schedule: '*/5 * * * *', command: 'cd /var/www/shop  && php artisan schedule:run >> /dev/null 2>&1', every: 5, offset: 2, status: 'unknown', runSource: 'cron-log', output: 'none' },

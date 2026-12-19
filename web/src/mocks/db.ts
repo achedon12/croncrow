@@ -6,6 +6,8 @@ import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
 import { gitlabJobs, gitlabRuns, type MockGitLabProject } from './gitlab'
 import { giteaJobs, giteaRuns, type MockGiteaRepo } from './v09gitea'
 import type {
+  HygieneCheck,
+  HygieneIgnore,
   Alert,
   AuditEntry,
   AuthMethods,
@@ -192,6 +194,8 @@ export interface MockState {
   /** Notes on runs and incidents (0.8.0), made from the fixtures' incident notes on first use. */
   notes?: MockNote[]
   duplicateIntents?: Record<string, MockDuplicateIntent>
+  /** Crontab hygiene checks ignored, by job then by check. */
+  hygieneIgnores?: Record<number, Partial<Record<HygieneCheck, HygieneIgnore>>>
 }
 
 function randomToken(length: number) {
