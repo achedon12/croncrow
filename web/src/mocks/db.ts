@@ -109,7 +109,8 @@ export interface MockState {
   setupDone: boolean
   setupToken: string
   email: string
-  password: string
+  /** The demo account's password, as mockPasswordHash: never in clear text (the state is saved to localStorage). */
+  passwordHash: string
   signedIn: boolean
   csrf: string
   channels: Channel[]
@@ -125,7 +126,7 @@ export interface MockState {
   /** The signed-in user's role. */
   role: Role
   /** Accounts, the first one being the signed-in demo account. */
-  users: (Omit<User, 'self'> & { password: string })[]
+  users: (Omit<User, 'self'> & { passwordHash: string })[]
   /** The signed-in account's second factors. */
   twoFactor: MockTwoFactor
   /** The signed-in account's notification preferences (undefined: never saved). */
@@ -155,12 +156,53 @@ function randomToken(length: number) {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')
 }
 
+/**
+ * mockPasswordHash stands in for the server's password hashing, so the mock
+ * state, saved to localStorage, never holds a password in clear text. It is
+ * a fast, non-cryptographic digest (cyrb53): enough for a demo with made-up
+ * accounts, not for real passwords. The empty password stays empty (no
+ * password set).
+ */
+export function mockPasswordHash(password: string): string {
+  if (password === '') return ''
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < password.length; i++) {
+    const c = password.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `mock:${(h2 >>> 0).toString(16).padStart(8, '0')}${(h1 >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/** Whether password matches a hash made by mockPasswordHash. */
+export function mockPasswordMatches(password: unknown, hash: string): boolean {
+  return typeof password === 'string' && password !== '' && mockPasswordHash(password) === hash
+}
+
+type Legacy<T> = T & { password?: unknown }
+
+/** A state saved before the mock hashed passwords: hash the clear-text ones it holds, and drop them. */
+function withHashedPasswords(saved: Legacy<Partial<MockState>>): Partial<MockState> {
+  const { password, ...state } = saved
+  if (typeof password === 'string' && typeof state.passwordHash !== 'string') state.passwordHash = mockPasswordHash(password)
+  if (Array.isArray(state.users)) {
+    state.users = state.users.map((user: Legacy<MockState['users'][number]>) => {
+      const { password: old, ...u } = user
+      return typeof old === 'string' && typeof u.passwordHash !== 'string' ? { ...u, passwordHash: mockPasswordHash(old) } : u
+    })
+  }
+  return state
+}
+
 export function freshState(now: Date, ready = false): MockState {
   return {
     setupDone: ready,
     setupToken: DEMO_SETUP_TOKEN,
     email: ready ? DEMO_ACCOUNT.email : '',
-    password: ready ? DEMO_ACCOUNT.password : '',
+    passwordHash: ready ? mockPasswordHash(DEMO_ACCOUNT.password) : '',
     signedIn: ready,
     csrf: randomToken(32),
     channels: structuredClone(INITIAL_CHANNELS),
@@ -213,10 +255,10 @@ function initialPushDevices(now: Date): MockState['pushDevices'] {
 function initialUsers(now: Date): MockState['users'] {
   const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
   return [
-    { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, password: DEMO_ACCOUNT.password },
-    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, password: 'oncall-password', two_factor: true },
-    { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, password: 'viewer-password' },
-    { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, password: '' },
+    { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, passwordHash: mockPasswordHash(DEMO_ACCOUNT.password) },
+    { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, passwordHash: mockPasswordHash('oncall-password'), two_factor: true },
+    { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, passwordHash: mockPasswordHash('viewer-password') },
+    { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, passwordHash: '' },
   ]
 }
 
@@ -487,7 +529,7 @@ export class MockDb {
           return { ...freshState(at, preset === 'ready' || preset === 'viewer'), ...(preset === 'viewer' ? { role: 'viewer' as const } : {}) }
         }
         const saved = storage.getItem(STORAGE_KEY)
-        if (saved) return { ...freshState(at), ...(JSON.parse(saved) as MockState) }
+        if (saved) return { ...freshState(at), ...withHashedPasswords(JSON.parse(saved) as Legacy<Partial<MockState>>) }
       } catch {
         // Corrupt or blocked storage: start over.
       }

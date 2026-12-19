@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -129,7 +130,7 @@ func (s *Server) createPushSubscription(w http.ResponseWriter, r *http.Request) 
 		s.internalError(w, r, err)
 		return
 	}
-	s.Log.Info("web push device added", "user", p.UserID, "service", urlHost(p.Endpoint), "label", p.Label)
+	s.Log.Info("web push device added", "user", p.UserID, "service", logsafe.String(urlHost(p.Endpoint)), "label", logsafe.String(p.Label))
 	writeJSON(w, http.StatusCreated, pushDTO(*p, true))
 }
 

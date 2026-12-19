@@ -27,9 +27,14 @@ const sealContext = "croncrow ssh private key"
 
 // Sealing errors.
 var (
-	ErrWrongKey = errors.New("sealed with another CRONCROW_SECRET_KEY: enter the private key again")
-	ErrSealed   = errors.New("sealed value is damaged or was altered")
+	ErrWrongKey     = errors.New("sealed with another CRONCROW_SECRET_KEY: enter the private key again")
+	ErrSealed       = errors.New("sealed value is damaged or was altered")
+	ErrSealTooLarge = errors.New("value too large to seal")
 )
+
+// MaxSealSize bounds what Seal accepts: far more than any SSH private key,
+// and small enough that the size of the sealed value cannot overflow.
+const MaxSealSize = 1 << 20
 
 // Sealer encrypts the private keys of SSH hosts at rest with the server's
 // secret key (CRONCROW_SECRET_KEY).
@@ -82,11 +87,15 @@ func NewSealer(key []byte) (*Sealer, error) {
 
 // Seal encrypts plaintext with a fresh random nonce.
 func (s *Sealer) Seal(plaintext []byte) ([]byte, error) {
+	if len(plaintext) > MaxSealSize {
+		return nil, ErrSealTooLarge
+	}
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	head := make([]byte, 0, 1+len(s.keyID)+len(nonce)+len(plaintext)+s.aead.Overhead())
+	size := 1 + len(s.keyID) + len(nonce) + len(plaintext) + s.aead.Overhead()
+	head := make([]byte, 0, size)
 	head = append(append(append(head, sealVersion), s.keyID[:]...), nonce...)
 	return s.aead.Seal(head, nonce, plaintext, []byte(sealContext)), nil
 }

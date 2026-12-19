@@ -5,6 +5,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/stats"
 	"io"
 	"io/fs"
@@ -328,7 +329,7 @@ func (s *Server) recoverer(next http.Handler) http.Handler {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				s.Log.Error("panic", "path", r.URL.Path, "err", v, "stack", string(debug.Stack()))
+				s.Log.Error("panic", "path", logsafe.String(r.URL.Path), "err", logsafe.Any(v), "stack", string(debug.Stack()))
 				writeError(w, http.StatusInternalServerError, "internal error")
 			}
 		}()
@@ -368,7 +369,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) internalError(w http.ResponseWriter, r *http.Request, err error) {
-	s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	s.Log.Error("request failed", "method", logsafe.String(r.Method), "path", logsafe.String(r.URL.Path), "err", logsafe.Err(err))
 	writeError(w, http.StatusInternalServerError, "internal error")
 }
 

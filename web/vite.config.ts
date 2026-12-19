@@ -4,7 +4,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { msw } from 'msw/vite'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // The Go server embeds web/dist and needs it to exist in a clean checkout, so the
@@ -31,9 +31,17 @@ function stampServiceWorker(): Plugin {
     closeBundle() {
       const dist = resolve(import.meta.dirname, 'dist')
       const sw = resolve(dist, 'sw.js')
-      if (!existsSync(sw)) return
+      // Read, then write back what was read: no separate existence check
+      // that the file could outdate.
+      let source: string
+      try {
+        source = readFileSync(sw, 'utf8')
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw err
+      }
       const build = createHash('sha256').update(readFileSync(resolve(dist, 'index.html'))).digest('hex').slice(0, 12)
-      writeFileSync(sw, readFileSync(sw, 'utf8').replace(`'__CRONCROW_BUILD__'`, `'${build}'`))
+      writeFileSync(sw, source.replace(`'__CRONCROW_BUILD__'`, `'${build}'`))
     },
   }
 }
