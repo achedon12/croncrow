@@ -34,6 +34,13 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # ESLint 10: eslint-plugin-jsx-a11y (6.10.2) only accepts ESLint up to 9.
+      # Remove these two entries once it supports ESLint 10.
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
     groups:
       web:
         update-types:
