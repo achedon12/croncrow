@@ -14,6 +14,8 @@ import { Button } from '../../components/ui/Button'
 import { Checkbox, Field, Input, Segmented, Select } from '../../components/ui/Form'
 import { InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
+import { TeamPicker } from '../../components/teams/TeamPicker'
+import { EVERY_TEAM } from '../../lib/teams'
 
 type When = 'once' | 'weekly'
 type Preset = (typeof SILENCE_PRESETS)[number] | 'custom'
@@ -45,6 +47,7 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
   const [length, setLength] = useState<number>(120)
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [reason, setReason] = useState('')
+  const [team, setTeam] = useState<number | undefined>(undefined)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const now = useNow()
   const names = useMemo(() => weekdayNames(locale, 'short'), [locale])
@@ -71,6 +74,8 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
       if (!tag) found.tag = t('channels.required')
       else body.tag = tag
     }
+    // A host or a job has its own team.
+    if ((scope === 'tag' || scope === 'all') && team !== undefined && team !== EVERY_TEAM) body.team_id = team
     if (when === 'once') {
       if (preset === 'custom') {
         const end = new Date(until)
@@ -146,6 +151,7 @@ export function SilenceDialog({ open, onClose, target }: { open: boolean; onClos
                 </Select>
               </Field>
             ) : null}
+            {scope === 'tag' || scope === 'all' ? <TeamPicker value={team} onChange={setTeam} need="editor" allowAll help={t('silences.teamHelp')} /> : null}
           </div>
         ) : null}
 

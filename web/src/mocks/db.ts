@@ -20,7 +20,7 @@ import type {
   JobDetail,
   Overview,
   PushDevice,
-  Role,
+  TagOwner,
   Settings,
   TagCount,
   User,
@@ -71,6 +71,10 @@ import {
   initialStatusPages,
   type IncidentPatch,
 } from './v04'
+import { DEFAULT_TEAM, initialTeams, ownerOf, type MockMembership, type MockTeam } from './v07teams'
+
+/** The mock's signed-in account: 'viewer' is a member who views the Default team. */
+export type MockRole = 'admin' | 'viewer'
 import { TAGS_MAX, isValidTag } from '../lib/filters'
 
 /** Validates and normalizes a list of tags like the server; a string is the error. */
@@ -101,6 +105,8 @@ interface JobPatch {
   badge_id?: string | null
   output_success_pattern?: string
   output_failure_pattern?: string
+  team_id?: number | null
+  owner?: { user_id?: number | null; team_id?: number | null } | null
 }
 
 export interface MockStats {
@@ -126,8 +132,11 @@ export interface MockState {
   silences: MockSilence[]
   apiTokens: MockApiToken[]
   stats: MockStats
-  /** The signed-in user's role. */
-  role: Role
+  /** The signed-in account: a server admin, or a member who views the Default team. */
+  role: MockRole
+  teams: MockTeam[]
+  memberships: MockMembership[]
+  tagOwners: TagOwner[]
   /** Accounts, the first one being the signed-in demo account. */
   users: (Omit<User, 'self'> & { passwordHash: string })[]
   /** The signed-in account's second factors. */
@@ -220,6 +229,8 @@ export function freshState(now: Date, ready = false): MockState {
     stats: { enabled: true, notice: true },
     role: 'admin',
     users: initialUsers(now),
+    ...initialTeams(now),
+    tagOwners: [{ tag: 'backups', user_id: null, team_id: 1, created_at: now.toISOString() }],
     auth: { password: true, sso: false },
     ssoLinked: false,
     jobTags: structuredClone(INITIAL_JOB_TAGS),
@@ -260,8 +271,8 @@ function initialUsers(now: Date): MockState['users'] {
   return [
     { id: 1, email: DEMO_ACCOUNT.email, role: 'admin', created_at: ago(40), last_login_at: ago(0.01), has_password: true, owner: true, passwordHash: mockPasswordHash(DEMO_ACCOUNT.password) },
     { id: 2, email: 'oncall@example.com', role: 'admin', created_at: ago(21), last_login_at: ago(2), has_password: true, owner: false, passwordHash: mockPasswordHash('oncall-password'), two_factor: true },
-    { id: 3, email: 'dev-team@example.com', role: 'viewer', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, passwordHash: mockPasswordHash('viewer-password') },
-    { id: 4, email: 'auditor@example.com', role: 'viewer', created_at: ago(1), last_login_at: null, has_password: false, owner: false, passwordHash: '' },
+    { id: 3, email: 'dev-team@example.com', role: 'member', created_at: ago(9), last_login_at: ago(0.3), has_password: true, owner: false, passwordHash: mockPasswordHash('viewer-password') },
+    { id: 4, email: 'auditor@example.com', role: 'member', created_at: ago(1), last_login_at: null, has_password: false, owner: false, passwordHash: '' },
   ]
 }
 
@@ -478,8 +489,16 @@ export class MockDb {
       output_success_pattern: patch.output_success_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_success_pattern ?? '',
       output_failure_pattern: patch.output_failure_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_failure_pattern ?? '',
       schedule_warnings: this.warnings(job),
+      ...this.teamOf(job, patch),
       ...this.tagsOf(job),
     }
+  }
+
+  /** A job's team (its own, else its host's) and owner. */
+  private teamOf(job: Job, patch: JobPatch): Pick<Job, 'team_id' | 'own_team' | 'owner'> {
+    const tags = [...(this.state.jobTags[job.id] ?? []), ...(this.state.hostTags[job.host_id] ?? [])]
+    const owner = ownerOf(this.state, patch.owner ? { user_id: patch.owner.user_id ?? null, team_id: patch.owner.team_id ?? null } : null, tags)
+    return { team_id: patch.team_id ?? DEFAULT_TEAM, own_team: patch.team_id != null, ...(owner ? { owner } : {}) }
   }
 
   /** A job's own tags and, with its host's, the ones that count. */
@@ -653,6 +672,7 @@ export class MockDb {
         spool_size: seed.status === 'offline' ? 3 : 0,
         heartbeat_interval: 60,
         tags: [...(this.state.hostTags[seed.id] ?? [])],
+        team_id: DEFAULT_TEAM,
         allow_run_now: RUN_NOW_HOSTS.has(seed.id),
         ...(olderVersion(seed.agent_version, MOCK_VERSION)
           ? { agent_outdated: true, upgrade_command: `curl -fsSL '${baseUrl(this.state.settings.public_url)}/install.sh' | sudo sh` }

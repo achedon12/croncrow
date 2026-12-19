@@ -21,7 +21,7 @@ import { keys, useIncident } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { useIncidentText } from '../../lib/incidents'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
@@ -239,11 +239,12 @@ function Summary({ incident }: { incident: Incident }) {
 
 export function IncidentDetailPage() {
   const { t } = useI18n()
-  const isAdmin = useIsAdmin()
   const toast = useToast()
   const queryClient = useQueryClient()
   const id = Number(useParams().id)
   const incident = useIncident(id)
+  // Editors of the job's team acknowledge, resolve and write notes.
+  const isAdmin = useCan(incident.data?.team_id, 'editor')
   const [resolving, setResolving] = useState(0)
   useDocumentTitle(incident.data?.title ?? t('incidents.title'))
   const back = { to: '/incidents', label: t('incidents.title') }

@@ -31,6 +31,7 @@ export interface MockSilence {
   host_id: number | null
   job_id: number | null
   tag?: string
+  team_id?: number
   reason: string
   starts_at: string
   ends_at: string | null
@@ -198,6 +199,7 @@ export function silenceFromInput(body: SilenceInput, now: Date, id: number): Moc
     host_id: tag ? null : (body.host_id ?? null),
     job_id: tag ? null : (body.job_id ?? null),
     ...(tag ? { tag } : {}),
+    ...((body.scope === 'tag' || body.scope === 'all') && body.team_id ? { team_id: body.team_id } : {}),
     reason: (body.reason ?? '').trim(),
     created_at: now.toISOString(),
   }

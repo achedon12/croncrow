@@ -30,7 +30,56 @@ export interface Health {
   version: string
 }
 
-export type Role = 'admin' | 'viewer'
+/** An account's role on the server: an admin sees and manages every team, a member what its teams allow. */
+export type Role = 'admin' | 'member'
+
+/** A role in a team. */
+export type TeamRole = 'admin' | 'editor' | 'viewer'
+
+/** A team the signed-in account sees, with its role there. */
+export interface SessionTeam {
+  id: number
+  name: string
+  role: TeamRole
+}
+
+/** A team, as GET /api/teams lists it. */
+export interface Team {
+  id: number
+  name: string
+  created_at: string
+  members: number
+  hosts: number
+  jobs: number
+  /** The caller's role in the team. */
+  my_role: TeamRole
+}
+
+/** A member of a team. */
+export interface TeamMember {
+  team_id: number
+  user_id: number
+  email: string
+  role: TeamRole
+  since: string
+  team_name: string
+}
+
+/** Who answers for a job: an account or a team (set from the job, or from one of its tags). */
+export interface Owner {
+  user_id: number | null
+  team_id: number | null
+  /** Set when the owner comes from a tag. */
+  tag?: string
+  email?: string
+  team_name?: string
+}
+
+/** The owner of every job carrying a tag. */
+export interface TagOwner extends Owner {
+  tag: string
+  created_at: string
+}
 
 /** How one may sign in, for the login page. */
 export interface AuthMethods {
@@ -54,6 +103,8 @@ export interface Session {
   sso_linked?: boolean
   /** The server requires two-factor authentication and this account must set it up first. */
   two_factor_setup_required?: boolean
+  /** The teams the account sees and its role in each (every team, as admin, for a server admin). */
+  teams?: SessionTeam[]
 }
 
 /** The second factors a pending sign-in can finish with. */
@@ -133,12 +184,21 @@ export interface User {
   self: boolean
   /** The account has a second factor (an authenticator app or a passkey). */
   two_factor?: boolean
+  /** A member's teams and roles (none for a server admin, who sees every team). */
+  teams?: TeamMember[]
+}
+
+/** A membership, as an account's teams are set. */
+export interface TeamRoleInput {
+  team_id: number
+  role: TeamRole
 }
 
 export interface UserInput {
   email: string
   role: Role
   password?: string
+  teams?: TeamRoleInput[]
 }
 
 export interface Run {
@@ -249,6 +309,12 @@ export interface Job {
   /** Output assertions: RE2 patterns, "" when unset. */
   output_success_pattern?: string
   output_failure_pattern?: string
+  /** The job's team: its own, or its host's. */
+  team_id?: number
+  /** The job has a team of its own (not its host's). */
+  own_team?: boolean
+  /** Who answers for the job (its own owner or a tag's), when the caller may see them. */
+  owner?: Owner | null
 }
 
 export type RunNowState = 'pending' | 'started' | 'failed'
@@ -301,6 +367,8 @@ export interface PushCheckInput {
   schedule?: string
   timezone?: string
   grace_minutes?: number
+  /** The team of a new check. */
+  team_id?: number
 }
 
 export interface JobSettingsInput {
@@ -313,6 +381,10 @@ export interface JobSettingsInput {
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
+  /** Move the job to a team (null: back with its host's team). */
+  team_id?: number | null
+  /** Its owner: an account or a team (null: none of its own). */
+  owner?: { user_id?: number; team_id?: number } | null
 }
 
 export interface Host {
@@ -343,6 +415,7 @@ export interface Host {
   allow_run_now?: boolean
   /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
   ssh?: boolean
+  team_id?: number
 }
 
 export interface HostDetail extends Host {
@@ -376,6 +449,7 @@ export interface Alert {
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
+  team_id?: number
 }
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
@@ -397,9 +471,11 @@ export interface Channel {
   created_at?: string
   last_sent_at?: string | null
   last_error?: string | null
+  /** Only this team's alerts (null: every team). */
+  team_id?: number | null
 }
 
-export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled' | 'tags' | 'exclude_tags'>
+export type ChannelInput = Pick<Channel, 'type' | 'name' | 'config' | 'events' | 'enabled' | 'tags' | 'exclude_tags' | 'team_id'>
 
 export interface EnrollmentToken {
   id: number
@@ -413,6 +489,8 @@ export interface EnrollmentToken {
   revoked: boolean
   last_used_at?: string | null
   expired?: boolean
+  /** The team the hosts it registers join. */
+  team_id?: number
 }
 
 export interface CreatedEnrollmentToken {
@@ -539,6 +617,8 @@ export interface Silence {
   window_start: string | null
   window_end: string | null
   created_at: string
+  /** The silence's team (null: every team). */
+  team_id?: number | null
 }
 
 export interface SilenceInput {
@@ -551,6 +631,8 @@ export interface SilenceInput {
   ends_at?: string
   duration_minutes?: number
   weekly?: WeeklyWindow
+  /** A silence on a tag or everything: only this team's alerts. */
+  team_id?: number
 }
 
 export interface CalendarJob {
@@ -617,6 +699,8 @@ export interface ApiToken {
   owner: string
   /** Only in the answer to its creation. */
   token?: string
+  /** Only this team (null: what its account sees). */
+  team_id?: number | null
 }
 
 export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write'
@@ -720,6 +804,8 @@ export interface Incident {
   resolved_by: Actor | null
   tags: string[]
   events?: IncidentEvent[]
+  team_id?: number
+  owner?: Owner | null
 }
 
 export interface IncidentFilters {
@@ -940,11 +1026,14 @@ export interface StatusPage {
   items: StatusItem[]
   created_at: string
   updated_at: string
+  team_id?: number
 }
 
 export interface StatusPageInput {
   title: string
   items: StatusItem[]
+  /** The team of a new page. */
+  team_id?: number
 }
 
 /** A run on a job's trend charts. */
@@ -999,6 +1088,8 @@ export interface NotifyPrefs {
   /** That address was confirmed with the link sent to it: personal email goes nowhere else. */
   email_verified: boolean
   smtp_configured: boolean
+  /** Channels that also get the alerts of the jobs the account owns. */
+  owner_channels?: number[]
 }
 
 export type NotifyPrefsInput = Omit<NotifyPrefs, 'set' | 'address' | 'email_verified' | 'smtp_configured'>

@@ -15,6 +15,7 @@ import {
   Server,
   Settings,
   Siren,
+  Users,
   type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
@@ -26,8 +27,10 @@ export interface NavItem {
   end?: boolean
   /** Where the attention count comes from. */
   badge?: 'jobs' | 'hosts'
-  /** Only for admins (viewers can't use the page). */
+  /** Only for server admins (members can't use the page). */
   adminOnly?: boolean
+  /** Only for server admins and the admins of a team. */
+  teamAdmin?: boolean
 }
 
 export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
@@ -50,8 +53,9 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
-      { to: '/agents', label: 'nav.agents', icon: KeyRound, adminOnly: true },
-      { to: '/storage', label: 'nav.storage', icon: HardDrive },
+      { to: '/agents', label: 'nav.agents', icon: KeyRound, teamAdmin: true },
+      { to: '/teams', label: 'nav.teams', icon: Users },
+      { to: '/storage', label: 'nav.storage', icon: HardDrive, adminOnly: true },
       { to: '/audit', label: 'nav.audit', icon: ScrollText, adminOnly: true },
       { to: '/settings', label: 'nav.settings', icon: Settings },
     ],
@@ -62,9 +66,9 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
   },
 ]
 
-/** The items a user sees: viewers don't get the admin-only pages. */
-export function visibleItems(items: NavItem[], isAdmin: boolean): NavItem[] {
-  return isAdmin ? items : items.filter((item) => !item.adminOnly)
+/** The items a user sees: members don't get the admin-only pages, nor the team admin ones unless they administer a team. */
+export function visibleItems(items: NavItem[], isAdmin: boolean, isTeamAdmin = false): NavItem[] {
+  return isAdmin ? items : items.filter((item) => !item.adminOnly && (!item.teamAdmin || isTeamAdmin))
 }
 
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)

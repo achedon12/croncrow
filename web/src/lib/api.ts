@@ -57,6 +57,12 @@ import type {
   DigestSendResult,
   User,
   UserInput,
+  Owner,
+  TagOwner,
+  Team,
+  TeamMember,
+  TeamRole,
+  TeamRoleInput,
   SettingsInput,
   PasskeyCreationOptions,
   PasskeyRequestOptions,
@@ -235,15 +241,26 @@ export const api = {
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
   linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
   unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
-  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean }) => request<User>('PATCH', `/api/users/${id}`, body),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
+
+  teams: () => request<Team[]>('GET', '/api/teams'),
+  createTeam: (name: string) => request<Team>('POST', '/api/teams', { name }),
+  renameTeam: (id: number, name: string) => request<Team>('PATCH', `/api/teams/${id}`, { name }),
+  deleteTeam: (id: number) => request<undefined>('DELETE', `/api/teams/${id}`),
+  teamMembers: (id: number) => request<TeamMember[]>('GET', `/api/teams/${id}/members`),
+  setTeamMember: (id: number, email: string, role: TeamRole) => request<TeamMember>('PUT', `/api/teams/${id}/members`, { email, role }),
+  removeTeamMember: (id: number, userId: number) => request<undefined>('DELETE', `/api/teams/${id}/members/${userId}`),
+  tagOwners: () => request<TagOwner[]>('GET', '/api/tag-owners'),
+  setTagOwner: (tag: string, owner: Pick<Owner, 'user_id' | 'team_id'> | null) =>
+    request<undefined>('PUT', `/api/tag-owners/${encodeURIComponent(tag)}`, owner),
 
   overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
-  updateHost: (id: number, body: { tags: string[] }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  updateHost: (id: number, body: { tags?: string[]; team_id?: number }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
   requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
   tags: () => request<TagCount[]>('GET', '/api/tags'),
@@ -283,7 +300,7 @@ export const api = {
   sendDigest: () => request<DigestSendResult>('POST', '/api/digest/send'),
 
   enrollmentTokens: () => request<EnrollmentToken[]>('GET', '/api/enrollment-tokens'),
-  createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number }) =>
+  createEnrollmentToken: (body: { name: string; expires_in_hours?: number; uses?: number; team_id?: number }) =>
     request<CreatedEnrollmentToken>('POST', '/api/enrollment-tokens', body),
   revokeEnrollmentToken: (id: number) => request<undefined>('DELETE', `/api/enrollment-tokens/${id}`),
 

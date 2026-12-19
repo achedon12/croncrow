@@ -21,7 +21,8 @@ import { SilenceDialog } from './silences/SilenceDialog'
 import { LoadingRegion, Skeleton, SkeletonRows } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { useToast } from '../components/ui/toast-context'
-import { useIsAdmin } from '../lib/session'
+import { useCan } from '../lib/session'
+import { HostTeamPanel } from '../components/teams/HostTeamPanel'
 import { JobTable } from '../components/jobs/JobTable'
 import { TagsPanel } from '../components/tags/TagsPanel'
 import { AgentUpdatePanel } from '../components/hosts/AgentUpdatePanel'
@@ -77,10 +78,12 @@ function HostInfo({ host }: { host: HostDetail }) {
 }
 
 export function HostDetailPage() {
-  const isAdmin = useIsAdmin()
   const { t, tn } = useI18n()
   const id = Number(useParams().id)
   const host = useHost(id)
+  // Editors of the host's team silence it, its admins change and delete it.
+  const canEdit = useCan(host.data?.team_id, 'editor')
+  const isAdmin = useCan(host.data?.team_id, 'admin')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -164,11 +167,12 @@ export function HostDetailPage() {
           </>
         }
         actions={
-          isAdmin ? (
+          canEdit ? (
           <>
             <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
               {t('silences.silence')}
             </Button>
+            {isAdmin ? (
             <Button
               variant="danger-ghost"
               onClick={() => {
@@ -179,6 +183,7 @@ export function HostDetailPage() {
             >
               {t('host.delete')}
             </Button>
+            ) : null}
           </>
           ) : undefined
         }
@@ -197,6 +202,7 @@ export function HostDetailPage() {
         {data.ssh ? <SshHostPanel hostId={data.id} /> : <AgentUpdatePanel host={data} />}
         <HostInfo host={data} />
         <TagsPanel kind="host" tags={data.tags ?? []} onSave={isAdmin ? saveTags : undefined} />
+        <HostTeamPanel host={data} />
         <Panel
           id="host-jobs"
           title={t('host.jobs')}

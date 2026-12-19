@@ -22,6 +22,7 @@ import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { CodeBox } from '../../components/ui/CodeBox'
 import { useToast } from '../../components/ui/toast-context'
+import { TeamPicker } from '../../components/teams/TeamPicker'
 import { DEFAULT_EXPIRY, EXPIRY_CHOICES, MAX_USES, tokenState, type Expiry, type TokenState } from '../../lib/tokens'
 
 function TokenStatus({ state }: { state: TokenState }) {
@@ -61,10 +62,12 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
   const [usesMode, setUsesMode] = useState<UsesMode>('single')
   const [uses, setUses] = useState('5')
   const [errors, setErrors] = useState<{ name?: string; uses?: string }>({})
+  const [team, setTeam] = useState<number | undefined>(undefined)
 
   const create = useMutation({
     mutationFn: () =>
       api.createEnrollmentToken({
+        ...(team === undefined ? {} : { team_id: team }),
         name: name.trim(),
         uses: usesMode === 'single' ? 1 : Number(uses),
         expires_in_hours: Number(expiry),
@@ -120,6 +123,7 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose: ()
             required
           />
         </Field>
+        <TeamPicker value={team} onChange={setTeam} need="admin" help={t('agents.teamHelp')} />
         <fieldset className="space-y-2">
           <legend className="text-13 font-medium text-fg">{t('agents.uses')}</legend>
           <Segmented<UsesMode>

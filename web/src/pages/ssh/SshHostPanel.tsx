@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, Clock, Pencil, PlugZap, ShieldAlert, ShieldCh
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
 import { isSshOff, sshApi, sshKeys, useSshHost, type SshHost, type SshHostStatus } from '../../lib/ssh'
 import { useFormat } from '../../lib/useFormat'
 import { useI18n } from '../../i18n/useI18n'
@@ -41,8 +41,8 @@ function Item({ label, children, mono }: { label: string; children: ReactNode; m
 /** How the server reaches an agentless host: status, host key, public key, interval. */
 export function SshHostPanel({ hostId }: { hostId: number }) {
   const { t } = useI18n()
-  const isAdmin = useIsAdmin()
   const query = useSshHost(hostId)
+  const isAdmin = useCan(query.data?.team_id, 'admin')
   const queryClient = useQueryClient()
   const { duration } = useFormat()
   const [editing, setEditing] = useState(0)

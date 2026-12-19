@@ -6,7 +6,7 @@ import { useFormat } from '../../lib/useFormat'
 import { useHealth } from '../../lib/queries'
 import { CrowMark, Wordmark } from '../Logo'
 import { NAV_GROUPS, visibleItems, type NavItem } from './nav'
-import { useIsAdmin } from '../../lib/session'
+import { useCanAny, useIsAdmin } from '../../lib/session'
 import { useAttention } from './useAttention'
 
 function Count({ value, collapsed }: { value: number; collapsed: boolean }) {
@@ -59,6 +59,7 @@ function Item({ item, collapsed, count }: { item: NavItem; collapsed: boolean; c
 /** The desktop sidebar: grouped navigation, collapsible to an icon rail. */
 export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const isAdmin = useIsAdmin()
+  const isTeamAdmin = useCanAny('admin')
   const { t } = useI18n()
   const attention = useAttention()
   const health = useHealth()
@@ -86,7 +87,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
               <p className="px-2.5 pb-1.5 text-xs font-medium text-fg-3">{t(group.label)}</p>
             )}
             <ul className="space-y-0.5">
-              {visibleItems(group.items, isAdmin).map((item) => (
+              {visibleItems(group.items, isAdmin, isTeamAdmin).map((item) => (
                 <Item key={item.to} item={item} collapsed={collapsed} count={item.badge ? attention[item.badge] : 0} />
               ))}
             </ul>

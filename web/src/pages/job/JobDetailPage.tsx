@@ -39,7 +39,8 @@ import { CronHelperButton } from './CronHelperButton'
 import { hasCronSchedule } from '../../lib/cron'
 import { PingPanel } from '../checks/PingPanel'
 import { SilenceDialog } from '../silences/SilenceDialog'
-import { useIsAdmin } from '../../lib/session'
+import { useCan } from '../../lib/session'
+import { OwnerPanel } from './OwnerPanel'
 import { isPush } from '../../lib/checks'
 
 function sourceLocation(job: JobDetail) {
@@ -277,10 +278,11 @@ function JobSkeleton() {
 }
 
 export function JobDetailPage() {
-  const isAdmin = useIsAdmin()
   const { t } = useI18n()
   const id = Number(useParams().id)
   const job = useJob(id)
+  // Editors of the job's team change it; the others read.
+  const isAdmin = useCan(job.data?.team_id, 'editor')
   const hosts = useHosts()
   const [silencing, setSilencing] = useState(0)
   const f = useFormat()
@@ -398,6 +400,7 @@ export function JobDetailPage() {
           <div className="min-w-0 space-y-5">
             <SchedulePanel job={data} />
             {push && !isAdmin && !data.tags?.length ? null : <JobTagsPanel job={data} editable={isAdmin} />}
+            <OwnerPanel key={`${data.id}-${data.team_id ?? 0}-${data.owner?.user_id ?? 0}-${data.owner?.team_id ?? 0}`} job={data} />
           </div>
         </div>
         <LiveSection key={data.id} job={data} />

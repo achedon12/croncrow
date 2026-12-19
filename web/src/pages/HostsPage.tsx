@@ -14,7 +14,7 @@ import { LoadingRegion, Skeleton } from '../components/ui/Skeleton'
 import { RelativeTime } from '../components/ui/RelativeTime'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { TagChips } from '../components/tags/TagChips'
-import { useIsAdmin } from '../lib/session'
+import { useCanAny } from '../lib/session'
 import { SshBadge } from './ssh/SshBadge'
 import { SshHostForm } from './ssh/SshHostForm'
 
@@ -105,7 +105,7 @@ export function HostsPage() {
   const { t, tn } = useI18n()
   useDocumentTitle(t('hosts.title'))
   const hosts = useHosts()
-  const isAdmin = useIsAdmin()
+  const isAdmin = useCanAny('admin')
   const navigate = useNavigate()
   const [addingSsh, setAddingSsh] = useState(0)
   const sorted = hosts.data

@@ -41,6 +41,9 @@ export const keys = {
   apiTokens: ['api-tokens'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
+  teams: ['teams'] as const,
+  teamMembers: (id: number) => ['teams', id, 'members'] as const,
+  tagOwners: ['tag-owners'] as const,
   scheduleWarnings: (schedule: string, timezone: string) => ['schedule-warnings', schedule, timezone] as const,
   pushKey: ['push', 'key'] as const,
   pushDevices: ['push', 'devices'] as const,
@@ -127,6 +130,9 @@ export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, query
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
+export const useTeams = () => useQuery({ queryKey: keys.teams, queryFn: api.teams })
+export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKey: keys.teamMembers(id), queryFn: () => api.teamMembers(id), enabled })
+export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */
 export const useScheduleWarnings = (schedule: string, timezone: string) =>
   useQuery({

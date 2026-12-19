@@ -19,7 +19,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
-import { useIsAdmin } from '../../lib/session'
+import { atLeast, teamRoleIn, useCanAny, useSession } from '../../lib/session'
 import { SilenceDialog } from './SilenceDialog'
 
 const SCOPE_ICON = { all: Globe, host: Server, job: ListChecks, tag: Tag }
@@ -132,8 +132,11 @@ export function SilencesPage() {
       toast.show(t('silences.endedToast'), 'success')
     },
   })
-  const isAdmin = useIsAdmin()
-  const button = !isAdmin ? undefined : (
+  const session = useSession().data
+  const canCreate = useCanAny('editor')
+  // A silence of every team is for server admins, the others for the editors of their team.
+  const canEnd = (s: Silence) => session?.role === 'admin' || (s.team_id != null && atLeast(teamRoleIn(session, s.team_id), 'editor'))
+  const button = !canCreate ? undefined : (
     <Button variant="primary" onClick={() => setCreating(Date.now())} icon={<Plus className="size-4" aria-hidden="true" />}>
       {t('silences.new')}
     </Button>
@@ -154,7 +157,7 @@ export function SilencesPage() {
         ) : (
           <ul className="divide-y divide-border">
             {list.map((silence) => (
-              <SilenceRow key={silence.id} silence={silence} onEnd={isAdmin ? () => setEnding(silence) : undefined} />
+              <SilenceRow key={silence.id} silence={silence} onEnd={canEnd(silence) ? () => setEnding(silence) : undefined} />
             ))}
           </ul>
         )}
