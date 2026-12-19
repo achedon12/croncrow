@@ -2,6 +2,7 @@
 // settings, job changes) are kept in localStorage in the browser so the demo
 // survives a reload; fixtures are rebuilt from the current time on each load.
 import type { MockSshHost } from './sshHosts'
+import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
 import type {
   Alert,
   AuditEntry,
@@ -150,6 +151,8 @@ export interface MockState {
   audit: AuditEntry[]
   /** Agentless SSH hosts (mocks/sshHosts.ts); seeded on first use. */
   sshHosts?: MockSshHost[]
+  /** GitHub repositories (mocks/github.ts); seeded on first use. */
+  githubRepos?: MockGitHubRepo[]
 }
 
 function randomToken(length: number) {
@@ -287,6 +290,7 @@ export class MockDb {
     this.save()
     this.runs = buildRuns(at)
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
+    for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
     this.alerts = [...buildAlerts(at, this.runs), ...this.extraAlerts(at)].sort((a, b) => b.created_at.localeCompare(a.created_at))
@@ -586,7 +590,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs()]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {
@@ -618,7 +622,13 @@ export class MockDb {
     const job = this.jobs().find((j) => j.id === id)
     if (!job) return null
     const seed = JOBS.find((j) => j.id === id)
-    const next = seed ? nextRuns(seed, this.runsOf(id), this.now()) : job.check?.next_expected_at ? [job.check.next_expected_at] : []
+    const next = seed
+      ? nextRuns(seed, this.runsOf(id), this.now())
+      : job.check?.next_expected_at
+        ? [job.check.next_expected_at]
+        : job.next_run_at
+          ? [job.next_run_at]
+          : []
     const median = this.median(id)
     const finished = this.runsOf(id).filter((r) => r.duration_ms != null && r.status !== 'running').length
     const runNow = this.runNowOf(id)

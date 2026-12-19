@@ -97,7 +97,7 @@ export function SuspendedTag({ type }: { type: JobType }) {
   const { t } = useI18n()
   return (
     <Badge tone="neutral" icon={CirclePause}>
-      {t(type === 'schtask' || type === 'launchd' ? 'job.disabled' : 'job.suspended')}
+      {t(type === 'schtask' || type === 'launchd' || type === 'github' ? 'job.disabled' : 'job.suspended')}
     </Badge>
   )
 }

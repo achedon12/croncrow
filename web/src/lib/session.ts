@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, setCsrfToken } from './api'
 import { keys } from './queries'
+import type { SessionTeam } from './types'
 
 export async function fetchSession() {
   const session = await api.session()
@@ -43,4 +44,17 @@ export function safeNext(next: string | null | undefined): string {
   } catch {
     return '/'
   }
+}
+
+/**
+ * The teams the signed-in user administers: what they may add things to,
+ * and change. Without teams in the session (older servers), an admin
+ * manages the default team.
+ */
+export function useAdminTeams(): SessionTeam[] {
+  const session = useSession()
+  const data = session.data
+  if (!data) return []
+  if (data.teams) return data.teams.filter((team) => team.role === 'admin')
+  return data.role === 'admin' ? [{ id: 1, name: 'Default', role: 'admin' }] : []
 }

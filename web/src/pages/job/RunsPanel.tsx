@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
+import { ExternalLink, FileDown, GitCompareArrows, Hand, History, Regex } from 'lucide-react'
 import { api } from '../../lib/api'
 import { Button, ButtonAnchor } from '../../components/ui/Button'
 import { useSearchParams } from 'react-router'
@@ -19,6 +19,7 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
+import { GitHubMark } from '../../components/ui/GitHubMark'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -184,6 +185,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   let message: string | null = null
   if (data.status === 'missed') message = t('log.noOutputMissed')
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
+  else if (data.source === 'github') message = t('github.noOutput')
   else if (!data.output) message = t('log.empty')
 
   return (
@@ -194,6 +196,19 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
         <span className="tabular text-13 text-fg-3">{f.dateTime(data.status === 'missed' ? (data.scheduled_at ?? data.started_at) : data.started_at)}</span>
       </div>
       <RunMeta run={data} timezone={job.timezone} />
+      {data.external_url ? (
+        <a
+          href={data.external_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
+        >
+          <GitHubMark className="size-4" aria-hidden="true" />
+          {t('github.openRun')}
+          <ExternalLink className="size-3.5" aria-hidden="true" />
+          <span className="sr-only">{t('github.opensNewTab')}</span>
+        </a>
+      ) : null}
       {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}
       {reason ? (
         <Callout tone="danger" icon={Regex}>

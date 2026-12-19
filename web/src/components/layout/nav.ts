@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
+import { GitHubMark } from '../ui/GitHubMark'
 
 export interface NavItem {
   to: string
@@ -50,6 +51,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
+      { to: '/github', label: 'nav.github', icon: GitHubMark },
       { to: '/agents', label: 'nav.agents', icon: KeyRound, adminOnly: true },
       { to: '/storage', label: 'nav.storage', icon: HardDrive },
       { to: '/audit', label: 'nav.audit', icon: ScrollText, adminOnly: true },
