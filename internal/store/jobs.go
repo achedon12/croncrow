@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -102,6 +103,9 @@ type Job struct {
 	// ProhibitOverlap: a Nomad periodic job that does not start while its
 	// previous run is still going.
 	ProhibitOverlap bool `json:"prohibit_overlap"`
+	// CronEnv: the environment of a cron line, as its agent reports it
+	// (nil: not reported, an agent older than 0.9.0 or another type).
+	CronEnv *protocol.CronEnv `json:"-"`
 	// Output assertions (RE2 patterns, empty: none).
 	OutputSuccessPattern string `json:"-"`
 	OutputFailurePattern string `json:"-"`
@@ -194,13 +198,14 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
 	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
 	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds, j.anomaly_alert,
-	j.prohibit_overlap, j.skip_holidays`
+	j.prohibit_overlap, j.skip_holidays, j.cron_env`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
 	var hostOff, full, trackable, muted, suspended, runNow, ownTeam, overlap, skipHolidays int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam, maxMem, maxCPU sql.NullInt64
 	var slow sql.NullFloat64
+	var cronEnv sql.NullString
 	var first int64
 	var tags, hostTags string
 	if err := sc.Scan(&j.ID, &j.HostID, &j.Hostname, &j.HostTimezone, &hostOff, &j.Key, &j.Type, &j.Source, &j.Line, &j.User,
@@ -208,7 +213,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
 		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
-		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert, &overlap, &skipHolidays); err != nil {
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert, &overlap, &skipHolidays, &cronEnv); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
@@ -226,6 +231,12 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		j.SlowFactor = &slow.Float64
 	}
 	j.Tags, j.HostTags = splitTags(tags), splitTags(hostTags)
+	if cronEnv.Valid {
+		var env protocol.CronEnv
+		if json.Unmarshal([]byte(cronEnv.String), &env) == nil {
+			j.CronEnv = &env
+		}
+	}
 	return &j, nil
 }
 
@@ -252,21 +263,21 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 		keys = append(keys, j.Key)
 		_, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, source, line, user, schedule, timezone, command, unit, service,
 			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until, suspended, container, image,
-			prohibit_overlap)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			prohibit_overlap, cron_env)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (host_id, key) DO UPDATE SET type = excluded.type, source = excluded.source, line = excluded.line,
 				user = excluded.user, schedule = excluded.schedule, timezone = excluded.timezone, command = excluded.command,
 				unit = excluded.unit, service = excluded.service, description = excluded.description,
 				next_run_at = excluded.next_run_at, last_trigger_at = excluded.last_trigger_at,
 				full_tracking = excluded.full_tracking, trackable = excluded.trackable,
 				suspended = excluded.suspended, container = excluded.container, image = excluded.image,
-				prohibit_overlap = excluded.prohibit_overlap,
+				prohibit_overlap = excluded.prohibit_overlap, cron_env = excluded.cron_env,
 				tracking_pending = CASE WHEN jobs.tracking_pending = excluded.full_tracking THEN NULL ELSE jobs.tracking_pending END,
 				checked_until = CASE WHEN jobs.removed_at IS NOT NULL THEN excluded.checked_until ELSE jobs.checked_until END,
 				removed_at = NULL`,
 			hostID, j.Key, j.Type, j.Source, j.Line, j.User, j.Schedule, j.Timezone, j.Command, j.Unit, j.Service,
 			j.Description, nullTime(j.NextRunAt), nullTime(j.LastRunAt), b2i(j.FullTracking), b2i(j.Trackable), now, now,
-			b2i(j.Suspended), j.Container, j.Image, b2i(j.ProhibitOverlap))
+			b2i(j.Suspended), j.Container, j.Image, b2i(j.ProhibitOverlap), cronEnvJSON(j.CronEnv))
 		if err != nil {
 			return err
 		}
@@ -293,6 +304,19 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 	}
 	s.notifyChanges(ctx, hostID, changes)
 	return nil
+}
+
+// cronEnvJSON is how a cron line's environment is stored: JSON, NULL when
+// the agent did not report it.
+func cronEnvJSON(env *protocol.CronEnv) any {
+	if env == nil {
+		return nil
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return nil
+	}
+	return string(b)
 }
 
 // JobFilter selects jobs.

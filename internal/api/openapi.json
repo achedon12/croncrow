@@ -12653,6 +12653,306 @@
           }
         ]
       }
+    },
+    "/api/hygiene": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Crontab hygiene",
+        "description": "The usual mistakes found in the crontab lines (and anacron entries) the caller sees, computed from the stored inventory when read and kept 30 seconds per set of teams: an unescaped `%`, error output thrown away, programs out of cron's PATH, runs that overlap, root jobs that could run as a user, schedules that never run, many jobs of a host starting in the same minute (docs/hygiene.md). The findings of the checks ignored for a job are left out unless `include_ignored` is set. The counts cover the findings not ignored, whatever the filters. At most 20000 jobs of each type are checked and 2000 findings returned (`truncated`).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listHygiene",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "description": "Only this check.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "Only this severity.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "include_ignored",
+            "in": "query",
+            "description": "`1` also lists the findings of ignored checks.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HygieneList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/hygiene": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "A job's crontab hygiene",
+        "description": "The findings of one job, ignored ones included (with who ignored them). `checked` is false for the job types that are not checked (only crontab lines and anacron entries are).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getJobHygiene",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobHygiene"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/hygiene/{check}/ignore": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Ignore a hygiene check for a job",
+        "description": "The check's finding for this job leaves the list (again: the note and author are replaced). The caller must be at least an editor of the job's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "ignoreHygieneCheck",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "description": "The check's id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HygieneIgnoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HygieneIgnore"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Check a job again",
+        "description": "Takes back an ignored check: its finding is listed again. The caller must be at least an editor of the job's team; 404 when the check was not ignored.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "unignoreHygieneCheck",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "description": "The check's id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -18735,6 +19035,25 @@
           "prohibit_overlap": {
             "type": "boolean",
             "description": "Nomad periodic jobs only (0.9.0)."
+          },
+          "cron_env": {
+            "type": "object",
+            "description": "Cron lines only (0.9.0): the environment the crontab sets for the line. Only the values of PATH and SHELL are sent; the other variables by name.",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "shell": {
+                "type": "string"
+              },
+              "names": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -21617,6 +21936,217 @@
                   "description": "The same for punctuality."
                 }
               }
+            }
+          }
+        }
+      },
+      "HygieneIgnore": {
+        "type": "object",
+        "description": "Who ignored a check for a job, when and why.",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HygieneIgnoreRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why (optional)."
+          }
+        }
+      },
+      "HygieneFinding": {
+        "type": "object",
+        "description": "A problem found in a job.",
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_label": {
+            "type": "string"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "cron",
+              "anacron"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "full_tracking": {
+            "type": "boolean"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "percent",
+              "schedule",
+              "output_discarded",
+              "path",
+              "overlap",
+              "same_minute",
+              "root_user"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "description": "The form of the check: `percent`; `invalid`, `date_never`, `date_leap_year`, `date_skips_months`; `devnull`; `path`; `overlap`; `same_minute`; `home`, `www`, `switches_user` (docs/api.md lists their parameters)."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "What the explanation needs (the programs, the user, the durations…)."
+          },
+          "fix": {
+            "type": "string",
+            "description": "The line (or command, schedule, or line to add at the top of the crontab, after fix_kind) as it could be written; absent when there is none."
+          },
+          "fix_kind": {
+            "type": "string",
+            "enum": [
+              "line",
+              "command",
+              "env",
+              "schedule"
+            ]
+          },
+          "ignored": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HygieneIgnore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HygieneList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HygieneFinding"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "The findings matching the filters."
+          },
+          "ignored": {
+            "type": "integer",
+            "description": "How many of them are ignored."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Some jobs or findings were left out."
+          },
+          "by_check": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "by_severity": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "by_host": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "The jobs checked."
+          },
+          "skipped": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per check, the jobs it could not look at (`path`: agents older than 0.9.0 do not report the crontab's environment)."
+          }
+        }
+      },
+      "JobHygiene": {
+        "type": "object",
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HygieneFinding"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

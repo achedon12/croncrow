@@ -129,6 +129,8 @@ var auditActions = map[string]string{
 	"DELETE /api/holiday-calendars/{id}/jobs/{job}":      "holiday_calendar.detach_job",
 	"PUT /api/jobs/{id}/runbook":                         "runbook.update",
 	"PUT /api/tag-runbooks/{tag}":                        "runbook.update",
+	"POST /api/jobs/{id}/hygiene/{check}/ignore":         "job.hygiene_ignore",
+	"DELETE /api/jobs/{id}/hygiene/{check}/ignore":       "job.hygiene_unignore",
 	"POST /api/duplicates/{fingerprint}/intended":        "duplicate.intended",
 	"DELETE /api/duplicates/{fingerprint}/intended":      "duplicate.unintended",
 	"POST /api/views":                                    "view.create",

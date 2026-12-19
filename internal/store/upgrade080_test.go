@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -268,5 +269,60 @@ func TestUpgradeFrom080DiskForecast(t *testing.T) {
 	f, err := s.HostDiskForecasts(ctx, 5, ForecastWindow, now)
 	if err != nil || len(f) != 1 || f[0].Status != ForecastFilling || f[0].Points != 24 || f[0].DaysLeft == nil {
 		t.Fatalf("forecast = %+v %v", f, err)
+	}
+}
+
+// TestUpgradeFrom080Hygiene checks a 0.8 database keeps its jobs, whose
+// crontab environment is unknown until their agent reports it, gets the
+// table of ignored hygiene checks, and reads the median durations of its
+// runs.
+func TestUpgradeFrom080Hygiene(t *testing.T) {
+	dir := openV080(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, ms := range []int{4000, 1000, 3000, 2000} {
+		if _, err := old.Exec(`INSERT INTO runs (job_id, host_id, source, status, started_at, duration_ms) VALUES (1, 5, 'wrapper', 'success', ?, ?)`, i, ms); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if j, err := s.JobByID(ctx, 1); err != nil || j.CronEnv != nil {
+		t.Fatalf("0.8 job = %+v %v", j, err)
+	}
+	medians, err := s.MedianDurations(ctx, []int64{1, 2}, 3)
+	if err != nil || len(medians) != 1 || medians[1].Median != 2*time.Second || medians[1].Runs != 3 {
+		t.Fatalf("medians = %+v %v", medians, err)
+	}
+	err = s.SyncInventory(ctx, 5, []protocol.Job{{Key: "a", Type: protocol.JobCron, Source: "/etc/crontab", Schedule: "30 3 * * *",
+		Command: "/usr/local/bin/vacuum.sh", CronEnv: &protocol.CronEnv{Path: "/usr/bin:/bin", Names: []string{"PATH", "MAILTO"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, err := s.JobByID(ctx, 1); err != nil || j.CronEnv == nil || j.CronEnv.Path != "/usr/bin:/bin" || len(j.CronEnv.Names) != 2 {
+		t.Fatalf("job after the inventory = %+v %v", j, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.IgnoreHygiene(ctx, 1, "percent", "on purpose", "admin@example.com", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IgnoreHygiene(ctx, 1, "percent", "still", "admin@example.com", now); err != nil {
+		t.Fatal(err)
+	}
+	ignores, err := s.HygieneIgnores(ctx, []int64{1})
+	if err != nil || ignores[1]["percent"].Note != "still" || !ignores[1]["percent"].At.Equal(now) {
+		t.Fatalf("ignores = %+v %v", ignores, err)
+	}
+	if err := s.UnignoreHygiene(ctx, 1, "percent"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UnignoreHygiene(ctx, 1, "percent"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("again = %v", err)
 	}
 }

@@ -255,7 +255,29 @@ type Job struct {
 	// ProhibitOverlap (0.9.0): a Nomad periodic job that does not start
 	// while its previous run is still going. Older servers ignore it.
 	ProhibitOverlap bool `json:"prohibit_overlap,omitempty"`
+	// CronEnv (0.9.0): the environment the crontab sets for a cron line,
+	// for the crontab hygiene checks. Sent for every cron line, empty or
+	// not; nil from older agents (the checks that need it are skipped).
+	// Older servers ignore it.
+	CronEnv *CronEnv `json:"cron_env,omitempty"`
 }
+
+// CronEnv is what a crontab sets before a line. Only PATH and SHELL are
+// sent with their values: the others can hold secrets, so only their
+// names are.
+type CronEnv struct {
+	// Path is the PATH in effect for the line, empty when the crontab
+	// sets none (cron then uses /usr/bin:/bin).
+	Path string `json:"path,omitempty"`
+	// Shell is the SHELL in effect, empty for cron's /bin/sh.
+	Shell string `json:"shell,omitempty"`
+	// Names are the names of the variables set, in order (MAILTO,
+	// CRON_TZ…), at most MaxCronEnvNames.
+	Names []string `json:"names,omitempty"`
+}
+
+// MaxCronEnvNames bounds the variable names of a CronEnv.
+const MaxCronEnvNames = 64
 
 // EventsRequest carries a batch of run updates.
 type EventsRequest struct {

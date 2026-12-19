@@ -204,9 +204,26 @@ func cronJobs(entries []sourced) []protocol.Job {
 			Command:      cmd,
 			FullTracking: e.Tracked && e.TrackedKey == key,
 			Trackable:    true,
+			CronEnv:      cronEnv(e),
 		})
 	}
 	return jobs
+}
+
+// cronEnv is the environment of a crontab line as the server gets it:
+// the values of PATH and SHELL, the names of the others.
+func cronEnv(e Entry) *protocol.CronEnv {
+	env := &protocol.CronEnv{Shell: e.Shell}
+	for _, kv := range e.Env {
+		name, value, _ := strings.Cut(kv, "=")
+		if name == "PATH" {
+			env.Path = value
+		}
+		if len(env.Names) < protocol.MaxCronEnvNames {
+			env.Names = append(env.Names, name)
+		}
+	}
+	return env
 }
 
 func occurrenceKey(base, source string, e Entry, cmd string, n int) string {

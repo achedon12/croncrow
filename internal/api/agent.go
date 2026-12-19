@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/hygiene"
 	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -130,6 +131,20 @@ func cleanJob(j *protocol.Job) {
 	}
 	if j.Type != protocol.JobNomad {
 		j.ProhibitOverlap = false
+	}
+	if j.Type != protocol.JobCron {
+		j.CronEnv = nil
+	}
+	if e := j.CronEnv; e != nil {
+		e.Path = cleanText(e.Path, 1024)
+		e.Shell = cleanText(e.Shell, 256)
+		names := e.Names[:0]
+		for _, n := range e.Names {
+			if len(names) < protocol.MaxCronEnvNames && len(n) <= 64 && hygiene.IsEnvName(n) {
+				names = append(names, n)
+			}
+		}
+		e.Names = names
 	}
 }
 

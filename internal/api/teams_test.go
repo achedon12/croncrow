@@ -76,6 +76,8 @@ var teamRoutes = map[string]bool{
 	"POST /api/gitea/repos/{id}/test":                    true,
 	"POST /api/duplicates/{fingerprint}/intended":        true,
 	"DELETE /api/duplicates/{fingerprint}/intended":      true,
+	"POST /api/jobs/{id}/hygiene/{check}/ignore":         true,
+	"DELETE /api/jobs/{id}/hygiene/{check}/ignore":       true,
 	"POST /api/jobs/bulk":                                true,
 	"POST /api/slos":                                     true,
 	"PATCH /api/slos/{id}":                               true,
@@ -573,6 +575,14 @@ func teamCases() map[string]teamCase {
 			expect(f.t, f.admin.do("POST", path, map[string]any{}), 200)
 			return path, nil
 		}},
+		"POST /api/jobs/{id}/hygiene/{check}/ignore": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/" + itoa(f.job) + "/hygiene/output_discarded/ignore", map[string]any{"note": marker}
+		}},
+		"DELETE /api/jobs/{id}/hygiene/{check}/ignore": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			path := "/api/jobs/" + itoa(f.job) + "/hygiene/root_user/ignore"
+			expect(f.t, f.admin.do("POST", path, map[string]any{}), 200)
+			return path, nil
+		}},
 		"POST /api/jobs/bulk": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/jobs/bulk", map[string]any{"job_ids": []int64{f.job}, "action": "add_tag", "tag": "bulk"}
 		}},
@@ -679,6 +689,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/gitlab/projects/" + itoa(project), "/api/gitea/repos/" + itoa(gtRepo),
 		"/api/jobs?team=" + itoa(f.a), "/api/slos/" + itoa(slo), "/api/slos/" + itoa(slo) + "/history", "/api/slos?job=" + itoa(f.job),
 		"/api/holiday-calendars/" + itoa(holidays), "/api/holiday-calendars?job=" + itoa(f.job),
+		"/api/jobs/" + itoa(f.job) + "/hygiene",
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)

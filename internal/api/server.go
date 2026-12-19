@@ -82,6 +82,9 @@ type Server struct {
 	importLoopback bool
 	importTLS      *tls.Config
 
+	// hygieneCache: the recent crontab hygiene scans, per scope.
+	hygieneCache hygieneCache
+
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
 	budgets        budgets
@@ -288,6 +291,10 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/runbook/versions", accessRead, s.jobRunbookVersions},
 		{"GET /api/jobs/{id}/changes", accessRead, s.jobChanges},
 		{"GET /api/schedule-changes", accessRead, s.listScheduleChanges},
+		{"GET /api/hygiene", accessRead, s.listHygiene},
+		{"GET /api/jobs/{id}/hygiene", accessRead, s.jobHygiene},
+		{"POST /api/jobs/{id}/hygiene/{check}/ignore", accessTeam, s.ignoreHygiene},
+		{"DELETE /api/jobs/{id}/hygiene/{check}/ignore", accessTeam, s.unignoreHygiene},
 		{"GET /api/duplicates", accessRead, s.listDuplicates},
 		{"POST /api/duplicates/{fingerprint}/intended", accessTeam, s.markDuplicateIntended},
 		{"DELETE /api/duplicates/{fingerprint}/intended", accessTeam, s.unmarkDuplicateIntended},
