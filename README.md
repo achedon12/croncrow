@@ -43,8 +43,9 @@ to touch a single job:
   anacron, the `cron.daily`-style folders and systemd timers, read as they are,
   the Task Scheduler on
   [Windows servers](https://achedon12.github.io/croncrow/windows), launchd jobs
-  on [Macs](https://achedon12.github.io/croncrow/macos) and the crontabs of
-  [FreeBSD](https://achedon12.github.io/croncrow/freebsd).
+  on [Macs](https://achedon12.github.io/croncrow/macos), the crontabs of
+  [FreeBSD](https://achedon12.github.io/croncrow/freebsd) and the periodic jobs
+  of a [Nomad cluster](https://achedon12.github.io/croncrow/nomad).
   Nothing is modified on your servers by default.
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status

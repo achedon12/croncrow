@@ -2286,4 +2286,15 @@ export const it: Messages = {
   'chains.graphRemoved': 'Rimosso',
   'chains.graphNode': '{job} su {host}, ultima esecuzione: {status}',
   'chains.graphEdge': '{upstream} poi {downstream} entro {window}: {state}',
+
+  'type.nomad': 'Attività periodica Nomad',
+  'source.nomad': 'API di Nomad',
+  'nomad.jobId': 'ID del job Nomad',
+  'nomad.prohibitOverlap': 'Esecuzioni sovrapposte',
+  'nomad.overlapProhibited': 'Vietate: nessuna esecuzione parte finché la precedente è in corso',
+  'nomad.overlapAllowed': 'Consentite',
+  'nomad.stopped': 'Fermata',
+  'nomad.stoppedNote': 'Questa attività è fermata in Nomad, oppure i suoi avvii periodici sono disattivati: nessuna esecuzione parte e nessuna viene segnalata come mancata finché non viene riavviata.',
+  'nomad.stoppedNextRuns': 'Nessuna finché l’attività è fermata.',
+  'nomad.notTrackable': 'Le attività Nomad sono seguite tramite l’API di Nomad: l’agente si limita a leggerle e non le modifica mai.',
 }

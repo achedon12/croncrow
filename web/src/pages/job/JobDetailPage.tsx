@@ -50,6 +50,8 @@ import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
 import { GitLabSchedulePanel } from '../gitlab/GitLabSchedulePanel'
 
 function sourceLocation(job: JobDetail) {
+  // A Nomad job's source is <namespace>/<job ID>: the namespace has its own line.
+  if (job.type === 'nomad') return job.source.slice(job.source.indexOf('/') + 1)
   return job.line ? `${job.source}:${job.line}` : job.source
 }
 
@@ -147,7 +149,7 @@ function CommandPanel({ job }: { job: JobDetail }) {
             {job.hostname}
           </Link>
         </Detail>
-        {job.type === 'k8s-cronjob' ? (
+        {job.type === 'k8s-cronjob' || job.type === 'nomad' ? (
           <Detail label={t('job.namespace')} mono>
             {job.source.split('/')[0] || '—'}
           </Detail>
@@ -164,7 +166,9 @@ function CommandPanel({ job }: { job: JobDetail }) {
                   ? t('job.task')
                   : job.type === 'launchd'
                     ? t('job.plist')
-                    : t('job.source')} mono wrap className="col-span-2">
+                    : job.type === 'nomad'
+                      ? t('nomad.jobId')
+                      : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
         {job.container ? (
@@ -175,6 +179,11 @@ function CommandPanel({ job }: { job: JobDetail }) {
         {job.image ? (
           <Detail label={t('job.image')} mono wrap className="col-span-2">
             {job.image}
+          </Detail>
+        ) : null}
+        {job.type === 'nomad' ? (
+          <Detail label={t('nomad.prohibitOverlap')} className="col-span-2">
+            {t(job.prohibit_overlap ? 'nomad.overlapProhibited' : 'nomad.overlapAllowed')}
           </Detail>
         ) : null}
         {job.unit ? (
@@ -220,7 +229,7 @@ function SchedulePanel({ job }: { job: JobDetail }) {
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.suspended ? (
-        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : job.type === 'launchd' ? 'job.launchdDisabledNextRuns' : 'job.suspendedNextRuns')}</p>
+        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : job.type === 'launchd' ? 'job.launchdDisabledNextRuns' : job.type === 'nomad' ? 'nomad.stoppedNextRuns' : 'job.suspendedNextRuns')}</p>
       ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
@@ -378,7 +387,7 @@ export function JobDetailPage() {
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
         {data.suspended ? (
-          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : data.type === 'gitlab' ? 'gitlab.inactiveNote' : 'job.suspendedNote')}</Callout>
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : data.type === 'gitlab' ? 'gitlab.inactiveNote' : data.type === 'nomad' ? 'nomad.stoppedNote' : 'job.suspendedNote')}</Callout>
         ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">

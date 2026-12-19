@@ -77,7 +77,7 @@ func TestKubernetesAndOfeliaJobs(t *testing.T) {
 	r := e.agent(key, "/events", protocol.EventsRequest{Runs: []protocol.RunEvent{
 		{RunID: "k8s-uid-1", JobKey: "report", Source: protocol.SourceKubernetes, StartedAt: now, EndedAt: &end, ExitCode: &fail, Output: "connection refused\n"},
 		{RunID: "ofelia-5a8f", JobKey: "every", Source: protocol.SourceOfelia, StartedAt: now, EndedAt: &end, ExitCode: &ok},
-		{RunID: "x", JobKey: "every", Source: "nomad", StartedAt: now},
+		{RunID: "x", JobKey: "every", Source: "rundeck", StartedAt: now},
 	}})
 	expect(t, r, 200)
 	var er protocol.EventsResponse

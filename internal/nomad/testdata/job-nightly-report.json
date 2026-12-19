@@ -1,0 +1,52 @@
+{
+  "Region": "global",
+  "Namespace": "batch",
+  "ID": "nightly-report",
+  "ParentID": "",
+  "Name": "nightly-report",
+  "Type": "batch",
+  "Priority": 50,
+  "AllAtOnce": false,
+  "Datacenters": ["dc1"],
+  "Constraints": null,
+  "TaskGroups": [
+    {
+      "Name": "report",
+      "Count": 1,
+      "RestartPolicy": {"Attempts": 1, "Interval": 86400000000000, "Delay": 15000000000, "Mode": "fail"},
+      "Tasks": [
+        {
+          "Name": "report",
+          "Driver": "docker",
+          "User": "",
+          "Config": {
+            "image": "registry.example.com/report:1.4",
+            "command": "/app/report",
+            "args": ["--all", "--format=pdf"]
+          },
+          "Env": {"REPORT_BUCKET": "reports"},
+          "Resources": {"CPU": 500, "MemoryMB": 512}
+        }
+      ]
+    }
+  ],
+  "Update": {"Stagger": 0, "MaxParallel": 0},
+  "Periodic": {
+    "Enabled": true,
+    "Spec": "30 2 * * *",
+    "Specs": ["30 2 * * *"],
+    "SpecType": "cron",
+    "ProhibitOverlap": true,
+    "TimeZone": "Europe/Paris"
+  },
+  "ParameterizedJob": null,
+  "Payload": null,
+  "Meta": {"team": "data"},
+  "Stop": false,
+  "Status": "running",
+  "Version": 0,
+  "SubmitTime": 1797300000123456789,
+  "CreateIndex": 812,
+  "ModifyIndex": 2044,
+  "JobModifyIndex": 812
+}

@@ -2464,4 +2464,15 @@ export const pl: Messages = {
   'chains.graphRemoved': 'Usunięte',
   'chains.graphNode': '{job} na {host}, ostatnie uruchomienie: {status}',
   'chains.graphEdge': '{upstream}, potem {downstream} w ciągu {window}: {state}',
+
+  'type.nomad': 'Zadanie okresowe Nomad',
+  'source.nomad': 'API Nomad',
+  'nomad.jobId': 'ID zadania',
+  'nomad.prohibitOverlap': 'Nakładające się uruchomienia',
+  'nomad.overlapProhibited': 'Zabronione: żadne uruchomienie nie rozpocznie się, dopóki poprzednie trwa',
+  'nomad.overlapAllowed': 'Dozwolone',
+  'nomad.stopped': 'Zatrzymane',
+  'nomad.stoppedNote': 'To zadanie jest zatrzymane w Nomad albo jego okresowe uruchamianie jest wyłączone: żadne uruchomienie się nie rozpocznie i żadne nie zostanie oznaczone jako pominięte, dopóki nie zostanie wznowione.',
+  'nomad.stoppedNextRuns': 'Brak, dopóki zadanie jest zatrzymane.',
+  'nomad.notTrackable': 'Zadania Nomad są śledzone przez API Nomad: agent tylko je odczytuje i nigdy ich nie zmienia.',
 }

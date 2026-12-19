@@ -756,12 +756,13 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
-		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd:
+		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd, protocol.JobNomad:
 			switch {
 			case j.Suspended:
 				// Nothing is expected while a CronJob is suspended (or a
-				// Windows task or launchd job disabled), nor for the time
-				// it was: the check resumes from now.
+				// Windows task or launchd job disabled, or a Nomad job
+				// stopped), nor for the time it was: the check resumes
+				// from now.
 				until := minTime(now, seen).Add(-grace)
 				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
 			case j.Period() > 0:

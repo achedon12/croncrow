@@ -275,6 +275,9 @@ type jobDTO struct {
 	Suspended bool    `json:"suspended"`
 	Container *string `json:"container"`
 	Image     *string `json:"image"`
+	// ProhibitOverlap (0.9.0): a Nomad periodic job that does not start
+	// while its previous run is still going.
+	ProhibitOverlap bool `json:"prohibit_overlap"`
 	// Run now: whether it applies, and the latest request (job detail).
 	Runnable bool          `json:"runnable"`
 	RunNow   *store.RunNow `json:"run_now,omitempty"`
@@ -365,7 +368,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
 		GraceIsDefault: j.GraceSeconds == nil,
 		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
-		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
+		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image), ProhibitOverlap: j.ProhibitOverlap,
 		Runnable: j.Runnable(), OutputSuccessPattern: j.OutputSuccessPattern, OutputFailurePattern: j.OutputFailurePattern,
 		TeamID: j.TeamID, OwnTeam: j.OwnTeam,
 	}
@@ -741,7 +744,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, protocol.JobNomad: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

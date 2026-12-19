@@ -2286,4 +2286,15 @@ export const de: Messages = {
   'chains.graphRemoved': 'Entfernt',
   'chains.graphNode': '{job} auf {host}, letzter Lauf: {status}',
   'chains.graphEdge': '{upstream}, dann {downstream} innerhalb von {window}: {state}',
+
+  'type.nomad': 'Periodischer Nomad-Job',
+  'source.nomad': 'Nomad-API',
+  'nomad.jobId': 'Job-ID',
+  'nomad.prohibitOverlap': 'Überlappende Läufe',
+  'nomad.overlapProhibited': 'Verboten: Kein Lauf startet, solange der vorherige noch läuft',
+  'nomad.overlapAllowed': 'Erlaubt',
+  'nomad.stopped': 'Gestoppt',
+  'nomad.stoppedNote': 'Dieser Job ist in Nomad gestoppt oder seine periodischen Starts sind deaktiviert: Kein Lauf startet und keiner wird als verpasst gemeldet, bis er wieder läuft.',
+  'nomad.stoppedNextRuns': 'Keine, solange der Job gestoppt ist.',
+  'nomad.notTrackable': 'Nomad-Jobs werden über die Nomad-API verfolgt: Der Agent liest sie nur und ändert sie nie.',
 }

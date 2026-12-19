@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,6 +43,30 @@ type Config struct {
 	SelfUpdate bool
 	// TaskScheduler selects the Windows tasks reported.
 	TaskScheduler TaskSchedulerConfig
+	Nomad         NomadConfig
+}
+
+// NomadConfig is the nomad: section: the periodic jobs of a Nomad
+// cluster, read through its HTTP API, reported as jobs of this host.
+type NomadConfig struct {
+	Enabled bool
+	// Address of the HTTP API (https://nomad.service.consul:4646).
+	Address string
+	// TokenFile holds the ACL token; read before each request, never
+	// logged. Empty: no token (a cluster without ACLs).
+	TokenFile string
+	// Namespace to read; "*": every one the token can see.
+	Namespace string
+	// Region to read; empty: the region of the Nomad agent at Address.
+	Region string
+	// CAFile, CertFile, KeyFile and ServerName: see nomad.TLS.
+	CAFile     string
+	CertFile   string
+	KeyFile    string
+	ServerName string
+	// Insecure allows a plain http:// address that is not on this
+	// machine.
+	Insecure bool
 }
 
 // TaskSchedulerConfig is the task_scheduler: section, read on Windows:
@@ -76,6 +101,7 @@ type DockerConfig struct {
 const (
 	DefaultDockerSocket   = "/var/run/docker.sock"
 	DefaultKubernetesZone = "UTC"
+	DefaultNomadNamespace = "*"
 )
 
 // DefaultConfig returns the defaults applied before reading a file.
@@ -83,6 +109,7 @@ func DefaultConfig() *Config {
 	return &Config{Interval: DefaultInterval, AllowCrontabEdits: true, StateDir: DefaultStateDir,
 		Kubernetes:    KubernetesConfig{Timezone: DefaultKubernetesZone},
 		Docker:        DockerConfig{Socket: DefaultDockerSocket},
+		Nomad:         NomadConfig{Namespace: DefaultNomadNamespace},
 		TaskScheduler: TaskSchedulerConfig{Exclude: append([]string(nil), schtasks.DefaultExclude...)}}
 }
 
@@ -165,6 +192,26 @@ func ParseConfig(content string) (*Config, error) {
 			cfg.Docker.Enabled, err = strconv.ParseBool(v)
 		case "docker.socket":
 			cfg.Docker.Socket = v
+		case "nomad.enabled":
+			cfg.Nomad.Enabled, err = strconv.ParseBool(v)
+		case "nomad.address":
+			cfg.Nomad.Address = strings.TrimRight(v, "/")
+		case "nomad.token_file":
+			cfg.Nomad.TokenFile = v
+		case "nomad.namespace":
+			cfg.Nomad.Namespace = v
+		case "nomad.region":
+			cfg.Nomad.Region = v
+		case "nomad.ca_file":
+			cfg.Nomad.CAFile = v
+		case "nomad.cert_file":
+			cfg.Nomad.CertFile = v
+		case "nomad.key_file":
+			cfg.Nomad.KeyFile = v
+		case "nomad.server_name":
+			cfg.Nomad.ServerName = v
+		case "nomad.insecure":
+			cfg.Nomad.Insecure, err = strconv.ParseBool(v)
 		case "self_update":
 			cfg.SelfUpdate, err = strconv.ParseBool(v)
 		case "task_scheduler.include":
@@ -208,6 +255,9 @@ func parseList(v string) []string {
 
 // validNamespace matches a Kubernetes namespace name (an RFC 1123 label).
 var validNamespace = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// validNomadName matches a Nomad namespace or region name.
+var validNomadName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 
 func parseInterval(v string) (time.Duration, error) {
 	if n, err := strconv.Atoi(v); err == nil {
@@ -255,6 +305,11 @@ func (c *Config) Validate() error {
 	if runtime.GOOS == "windows" && (c.Docker.Enabled || c.Kubernetes.Enabled) {
 		return errors.New("docker and kubernetes are not supported on Windows")
 	}
+	if c.Nomad.Enabled {
+		if err := c.Nomad.validate(); err != nil {
+			return err
+		}
+	}
 	for _, list := range [][]string{c.TaskScheduler.Include, c.TaskScheduler.Exclude} {
 		if len(list) > 100 {
 			return errors.New("task_scheduler: at most 100 patterns per list")
@@ -266,6 +321,49 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (n NomadConfig) validate() error {
+	u, err := url.Parse(n.Address)
+	if n.Address == "" || err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return fmt.Errorf("nomad.address %q is not the URL of Nomad's HTTP API (https://host:4646)", n.Address)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		// The token travels in clear: only to this machine, unless asked.
+		if !n.Insecure && !isLoopback(u.Hostname()) {
+			return errors.New("nomad.address uses http:// to another machine: use https:// or set nomad.insecure: true")
+		}
+	default:
+		return fmt.Errorf("nomad.address scheme %q is not supported", u.Scheme)
+	}
+	for k, p := range map[string]string{"token_file": n.TokenFile, "ca_file": n.CAFile, "cert_file": n.CertFile, "key_file": n.KeyFile} {
+		if p != "" && !filepath.IsAbs(p) {
+			return fmt.Errorf("nomad.%s must be an absolute path", k)
+		}
+	}
+	if (n.CertFile == "") != (n.KeyFile == "") {
+		return errors.New("nomad.cert_file and nomad.key_file go together")
+	}
+	if n.Namespace != "*" && !validNomadName.MatchString(n.Namespace) {
+		return fmt.Errorf("nomad.namespace: %q is not a namespace name (or * for all)", n.Namespace)
+	}
+	if n.Region != "" && !validNomadName.MatchString(n.Region) {
+		return fmt.Errorf("nomad.region: %q is not a region name", n.Region)
+	}
+	if len(n.ServerName) > 253 || strings.ContainsAny(n.ServerName, " /\x00") {
+		return fmt.Errorf("nomad.server_name: %q is not a host name", n.ServerName)
+	}
+	return nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Marshal renders the config as YAML.
@@ -300,6 +398,19 @@ func (c *Config) Marshal() string {
 	if d := c.Docker; d.Enabled {
 		b.WriteString("# Jobs of Ofelia labels, read through the Docker socket.\n")
 		fmt.Fprintf(&b, "docker:\n  enabled: true\n  socket: %q\n", d.Socket)
+	}
+	if n := c.Nomad; n.Enabled {
+		b.WriteString("# Periodic jobs of a Nomad cluster, read through its HTTP API.\n")
+		fmt.Fprintf(&b, "nomad:\n  enabled: true\n  address: %q\n", n.Address)
+		for _, kv := range [][2]string{{"token_file", n.TokenFile}, {"namespace", n.Namespace}, {"region", n.Region},
+			{"ca_file", n.CAFile}, {"cert_file", n.CertFile}, {"key_file", n.KeyFile}, {"server_name", n.ServerName}} {
+			if kv[1] != "" {
+				fmt.Fprintf(&b, "  %s: %q\n", kv[0], kv[1])
+			}
+		}
+		if n.Insecure {
+			b.WriteString("  insecure: true\n")
+		}
 	}
 	if runtime.GOOS == "windows" {
 		ts := c.TaskScheduler

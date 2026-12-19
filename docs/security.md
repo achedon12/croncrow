@@ -282,6 +282,17 @@ user with a read-only root filesystem and a ServiceAccount that can only
 each request. Pod logs can hold secrets: they reach Croncrow like any job
 output, capped and kept for the retention period.
 
+The `nomad:` section (0.9.0, off by default) lets the agent read a Nomad
+cluster's periodic jobs with an ACL token that only needs `list-jobs` and
+`read-job` (see [Nomad periodic jobs](./nomad.md#a-read-only-token)). Its
+client only sends `GET` requests, never follows redirects (the token goes to
+the configured address only), refuses a plain `http://` address on another
+machine unless `nomad.insecure` is set, and has a 30-second timeout and a
+16 MB cap per response. The token is read from its file before each request,
+is never logged, and is masked if Nomad, or a proxy in front of it, echoes it
+in an error. The agent does not read the tasks' logs: a run's output is the
+task events Nomad records.
+
 ### Windows
 
 On Windows the agent runs as the `croncrow-agent` service, as LocalSystem,

@@ -156,10 +156,12 @@ are only re-read when their modification time changes, and timers come from
 For each job the server shows its schedule in plain words ("every day at
 03:00"), its next runs, the user it runs as and the command.
 
-Two more sources are off by default:
+Three more sources are off by default:
 
 - the jobs that [Ofelia](#docker-containers-ofelia) runs from the labels of
   Docker containers, read through the Docker socket (`docker:` section);
+- the periodic jobs of a [Nomad cluster](./nomad.md) and the child jobs they
+  launch, read through Nomad's HTTP API (`nomad:` section, 0.9.0);
 - the CronJobs of a Kubernetes cluster, with the agent running in the cluster
   in [cluster mode](./kubernetes.md) instead of on a host.
 
@@ -443,9 +445,14 @@ and two optional sections (below). Unknown keys are ignored.
 | `kubernetes.enabled` | `false` | [Cluster mode](./kubernetes.md): report the cluster's CronJobs instead of this host's jobs. Set by `croncrow-agent kubernetes`. |
 | `kubernetes.namespaces` | all | Namespaces to read, comma-separated (`batch, reports`) or as a list (`[batch, reports]`). |
 | `kubernetes.timezone` | `UTC` | Zone of the CronJobs without `spec.timeZone`: the zone of the cluster's `kube-controller-manager`. |
+| `nomad.enabled` | `false` | `true` reads the [periodic jobs of a Nomad cluster](./nomad.md) through its HTTP API. |
+| `nomad.address` | (required) | Nomad's HTTP API, `https://host:4646` (`http://` to this machine only, unless `nomad.insecure`). |
+| `nomad.token_file` | none | Absolute path of the file holding the ACL token, read before each request. |
+| `nomad.namespace`, `nomad.region` | `*`, the agent's region | What to read. |
+| `nomad.ca_file`, `nomad.cert_file`, `nomad.key_file`, `nomad.server_name`, `nomad.insecure` | | TLS settings: see [Nomad periodic jobs](./nomad.md#configuration). |
 | `task_scheduler.include`, `task_scheduler.exclude` | all, except `\Microsoft\` | Windows only: the task paths to report ([Windows servers](./windows.md#configuration)). |
 
-`docker` and `kubernetes` are sections: write `docker:` on its own line and its
+`docker`, `kubernetes` and `nomad` are sections: write `docker:` on its own line and its
 keys indented below it (as above), or flat with a dot (`docker.enabled: true`).
 
 The `register` command, which the install script runs, takes `--insecure`,

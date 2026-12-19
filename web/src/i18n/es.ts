@@ -2286,4 +2286,15 @@ export const es: Messages = {
   'chains.graphRemoved': 'Eliminada',
   'chains.graphNode': '{job} en {host}, última ejecución: {status}',
   'chains.graphEdge': '{upstream} y luego {downstream} en {window}: {state}',
+
+  'type.nomad': 'Tarea periódica de Nomad',
+  'source.nomad': 'API de Nomad',
+  'nomad.jobId': 'ID del job de Nomad',
+  'nomad.prohibitOverlap': 'Ejecuciones solapadas',
+  'nomad.overlapProhibited': 'Prohibidas: no se inicia ninguna ejecución mientras la anterior siga en curso',
+  'nomad.overlapAllowed': 'Permitidas',
+  'nomad.stopped': 'Detenida',
+  'nomad.stoppedNote': 'Esta tarea está detenida en Nomad, o sus lanzamientos periódicos están deshabilitados: no se inicia ninguna ejecución ni se marca ninguna como perdida hasta que vuelva a funcionar.',
+  'nomad.stoppedNextRuns': 'Ninguna mientras la tarea esté detenida.',
+  'nomad.notTrackable': 'Las tareas de Nomad se siguen a través de la API de Nomad: el agente solo las lee y nunca las modifica.',
 }

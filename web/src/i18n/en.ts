@@ -2284,6 +2284,17 @@ export const en = {
   'chains.graphRemoved': 'Removed',
   'chains.graphNode': '{job} on {host}, latest run: {status}',
   'chains.graphEdge': '{upstream} then {downstream} within {window}: {state}',
+
+  'type.nomad': 'Nomad periodic job',
+  'source.nomad': 'Nomad API',
+  'nomad.jobId': 'Job ID',
+  'nomad.prohibitOverlap': 'Overlapping runs',
+  'nomad.overlapProhibited': 'Prohibited: no run starts while the previous one is still going',
+  'nomad.overlapAllowed': 'Allowed',
+  'nomad.stopped': 'Stopped',
+  'nomad.stoppedNote': 'This job is stopped in Nomad, or its periodic launches are disabled: no run starts and none is flagged as missed until it is running again.',
+  'nomad.stoppedNextRuns': 'None while the job is stopped.',
+  'nomad.notTrackable': 'Nomad jobs are followed through the Nomad API: the agent only reads them and never changes them.',
 } as const
 
 export type MessageKey = keyof typeof en

@@ -1,6 +1,6 @@
 import type { JobFilters, JobStatus, JobType } from './types'
 
-export const JOB_TYPES: JobType[] = ['cron', 'anacron', 'run-parts', 'timer', 'k8s-cronjob', 'ofelia', 'schtask', 'launchd', 'push', 'github', 'gitlab']
+export const JOB_TYPES: JobType[] = ['cron', 'anacron', 'run-parts', 'timer', 'k8s-cronjob', 'ofelia', 'schtask', 'launchd', 'nomad', 'push', 'github', 'gitlab']
 export const JOB_STATUSES: JobStatus[] = ['ok', 'failing', 'missed', 'running', 'unknown']
 export const JOBS_PER_PAGE = 25
 

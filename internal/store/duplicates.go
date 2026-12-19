@@ -25,8 +25,8 @@ const MaxDuplicateJobs = 50000
 const MaxDuplicateNote = 500
 
 // duplicateTypes are the job types compared: the jobs of a host's own
-// scheduler. CI workflows, push checks, Kubernetes CronJobs and Ofelia
-// jobs run once whatever host reports them.
+// scheduler. CI workflows, push checks, Kubernetes CronJobs, Ofelia and
+// Nomad jobs run once whatever host reports them.
 var duplicateTypes = []string{protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer}
 
 // DuplicateJob is one job of a duplicate group.

@@ -107,10 +107,10 @@ export interface ChainInput {
   alert_after_failure?: boolean
 }
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github' | 'gitlab'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
 export type ChannelType =
@@ -427,6 +427,8 @@ export interface Job {
   container?: string | null
   /** Kubernetes CronJobs and Ofelia jobs: the container image. */
   image?: string | null
+  /** Nomad periodic jobs: no run starts while the previous one is still going. */
+  prohibit_overlap?: boolean
   /** Possible mistakes in a cron schedule: hints, never errors. */
   schedule_warnings?: ScheduleWarning[]
   /** The job's own tags (set by an admin). */

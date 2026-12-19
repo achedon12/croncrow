@@ -2197,4 +2197,15 @@ export const ja: Messages = {
   'chains.graphRemoved': '削除済み',
   'chains.graphNode': '{host} の {job}、最新の実行：{status}',
   'chains.graphEdge': '{upstream} の後 {window} 以内に {downstream}：{state}',
+
+  'type.nomad': 'Nomad 定期ジョブ',
+  'source.nomad': 'Nomad API',
+  'nomad.jobId': 'ジョブ ID',
+  'nomad.prohibitOverlap': '実行の重複',
+  'nomad.overlapProhibited': '禁止：前回の実行が終わるまで次の実行は開始されません',
+  'nomad.overlapAllowed': '許可',
+  'nomad.stopped': '停止中',
+  'nomad.stoppedNote': 'このジョブは Nomad で停止しているか、定期起動が無効になっています。再び動き出すまで、実行は開始されず、実行漏れとしても扱われません。',
+  'nomad.stoppedNextRuns': 'ジョブの停止中はありません。',
+  'nomad.notTrackable': 'Nomad のジョブは Nomad API で追跡されます。エージェントは読み取るだけで、変更することはありません。',
 }

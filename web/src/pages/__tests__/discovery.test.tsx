@@ -35,7 +35,7 @@ describe('Kubernetes CronJobs and Ofelia jobs', () => {
   it('filters by the new types, with their tags in the list', async () => {
     const user = userEvent.setup()
     renderApp('/jobs')
-    await screen.findByText('47 jobs')
+    await screen.findByText('49 jobs')
     await user.selectOptions(screen.getByLabelText('Type'), 'k8s-cronjob')
     expect(await screen.findByText('3 jobs')).toBeInTheDocument()
     const table = screen.getAllByRole('table')[0]!

@@ -2286,4 +2286,15 @@ export const nl: Messages = {
   'chains.graphRemoved': 'Verwijderd',
   'chains.graphNode': '{job} op {host}, laatste run: {status}',
   'chains.graphEdge': '{upstream}, dan {downstream} binnen {window}: {state}',
+
+  'type.nomad': 'Periodieke Nomad-taak',
+  'source.nomad': 'Nomad-API',
+  'nomad.jobId': 'Nomad-job-ID',
+  'nomad.prohibitOverlap': 'Overlappende uitvoeringen',
+  'nomad.overlapProhibited': 'Verboden: er start geen uitvoering zolang de vorige nog loopt',
+  'nomad.overlapAllowed': 'Toegestaan',
+  'nomad.stopped': 'Gestopt',
+  'nomad.stoppedNote': 'Deze taak is gestopt in Nomad, of de periodieke starts zijn uitgeschakeld: er start geen uitvoering en geen enkele wordt als gemist gemeld tot ze weer draait.',
+  'nomad.stoppedNextRuns': 'Geen zolang de taak gestopt is.',
+  'nomad.notTrackable': 'Nomad-taken worden gevolgd via de Nomad-API: de agent leest ze alleen en wijzigt ze nooit.',
 }

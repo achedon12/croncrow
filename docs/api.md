@@ -420,7 +420,8 @@ false; it is for admins only (never an API token) and is audited as
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
-`push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
+`launchd` (a [macOS launchd job](./macos.md), 0.6.0), `nomad` (a
+[Nomad periodic job](./nomad.md), 0.9.0), `push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
 0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
@@ -498,6 +499,16 @@ go-cron syntax: an optional leading seconds field (6 fields), `?` for an
 unrestricted day, `@every <duration>` (next runs one interval apart from the
 latest run) and a leading `CRON_TZ=<zone>`. A 5-field expression means what it
 means in a crontab.
+
+Nomad periodic jobs (0.9.0) carry `suspended` too (a stopped job, or one whose
+periodic launches are disabled), `image` (the first task's `image`, else
+`null`) and `prohibit_overlap` (`true` when the job does not start while its
+previous run is still going; always `false` for other types). Their `source`
+is `<namespace>/<job ID>`, `label` the job's name, `timezone` the job's
+`time_zone` (`UTC` when unset), and `schedule` the cron spec as Nomad reads
+it: 5 fields, 6 (a year after them) or 7 (seconds first, a year last), or a
+macro. `next_runs` is empty for a spec limited to some years, one with `L`,
+`W` or `#`, or several specs.
 
 `Run`:
 
@@ -1761,13 +1772,21 @@ older server ignores the field.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
-"full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
+"full_tracking","trackable","suspended"?,"container"?,"image"?,"prohibit_overlap"?}`. The last
 three (0.3.0) are left out when empty: an agent without the Kubernetes or
 Docker sources sends exactly what earlier agents sent. `container` is cut to
-256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob` and `schtask` (a disabled task).
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`, `schtask` (a disabled task), `launchd` and `nomad`.
 `type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
-`ofelia`, `schtask` (0.5.0); jobs of another type are left out of the
-inventory. A `schtask`'s `schedule` is a go-cron expression (as for
+`ofelia`, `schtask` (0.5.0), `launchd` (0.6.0), `nomad` (0.9.0); jobs of another type are left out of the
+inventory. A `nomad` job's `source` is `<namespace>/<job ID>`, its `schedule`
+the cron spec as Nomad reads it (5 fields, 6 with a year last, 7 with
+seconds first and a year last, or a macro; several specs joined by `; `), its
+`timezone` the job's `time_zone` (`UTC` when unset), `suspended` set when the
+job is stopped or its periodic launches are disabled, and `prohibit_overlap`
+(0.9.0, kept for `nomad` jobs only) its `prohibit_overlap`. Runs are expected
+from a spec whose year is `*`; none from one limited to some years, using
+`L`, `W` or `#`, or from several specs. An older server leaves `nomad` jobs
+out and ignores their runs. A `schtask`'s `schedule` is a go-cron expression (as for
 `k8s-cronjob`, `@every` included) when its triggers follow one exactly, and
 otherwise a description in words, from which no run is expected. A 0.2 server
 leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
@@ -1777,7 +1796,7 @@ from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler"|"launchd"|"nomad",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?,"manual"?,"usage"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -1879,6 +1898,14 @@ A host is offline after three heartbeat intervals without a heartbeat.
 - **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
   log, read through the Docker API; the output is what Ofelia logs of the run
   (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
+- **Nomad periodic jobs** (`nomad`, 0.9.0): each child job the periodic
+  dispatcher launches (`<job>/periodic-<unix time>`), from the Nomad API: its
+  allocations give when its first task started and its last one finished, the
+  first non-zero exit code of a `Terminated` task event (1 when an allocation
+  failed or was lost and no task says how), and the output is the task events
+  that tell how it ended (`Terminated`, `Killed`, events that fail the task);
+  the tasks' logs are not read. Run ids are `nomad-` and a hash of the child
+  job's namespace and ID.
 - **Windows tasks** (`task-scheduler`): the history of the Task Scheduler,
   read with `wevtutil` from the `Microsoft-Windows-TaskScheduler/Operational`
   event log. Events 100 (started), 201 (action completed, with its result

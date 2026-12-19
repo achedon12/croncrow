@@ -96,6 +96,9 @@ type Job struct {
 	Suspended bool   `json:"suspended"`
 	Container string `json:"container"`
 	Image     string `json:"image"`
+	// ProhibitOverlap: a Nomad periodic job that does not start while its
+	// previous run is still going.
+	ProhibitOverlap bool `json:"prohibit_overlap"`
 	// Output assertions (RE2 patterns, empty: none).
 	OutputSuccessPattern string `json:"-"`
 	OutputFailurePattern string `json:"-"`
@@ -125,8 +128,13 @@ func (j *Job) IsPush() bool { return j.Type == JobPush }
 // ParseSchedule parses the job's schedule: the go-cron syntax (seconds,
 // "@every") for Kubernetes CronJobs, Ofelia jobs and Windows tasks, classic
 // cron for the others. A Windows task whose triggers have no calendar has
-// a description instead, which does not parse: no run is expected.
+// a description instead, which does not parse: no run is expected. A
+// Nomad job's spec is read as Nomad reads it (cronexpr.ParseNomad); one
+// with several specs does not parse either.
 func (j *Job) ParseSchedule() (*cronexpr.Schedule, error) {
+	if j.Type == protocol.JobNomad {
+		return cronexpr.ParseNomad(j.Schedule)
+	}
 	if j.HasGoCronSchedule() {
 		return cronexpr.ParseExtended(j.Schedule)
 	}
@@ -182,11 +190,12 @@ const jobCols = `j.id, j.host_id, h.hostname, h.timezone, h.offline, j.key, j.ty
 	(SELECT p.period_seconds FROM push_checks p WHERE p.job_id = j.id),
 	COALESCE((SELECT p.uuid FROM push_checks p WHERE p.job_id = j.id), ''),
 	j.max_runtime_seconds, j.slow_factor, COALESCE(j.badge_id, ''), j.suspended, j.container, j.image, j.output_success_pattern, j.output_failure_pattern, h.allow_run_now, ` + jobTagsCol + `, ` + hostTagsCol + `,
-	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds, j.anomaly_alert`
+	` + jobTeam + `, j.team_id IS NOT NULL, j.owner_user_id, j.owner_team_id, j.max_memory_mb, j.max_cpu_seconds, j.anomaly_alert,
+	j.prohibit_overlap`
 
 func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 	var j Job
-	var hostOff, full, trackable, muted, suspended, runNow, ownTeam int
+	var hostOff, full, trackable, muted, suspended, runNow, ownTeam, overlap int
 	var next, trig, pending, grace, last, checked, expected, removed, exit, dur, period, maxRuntime, ownerUser, ownerTeam, maxMem, maxCPU sql.NullInt64
 	var slow sql.NullFloat64
 	var first int64
@@ -196,11 +205,11 @@ func scanJob(sc interface{ Scan(...any) error }) (*Job, error) {
 		&pending, &j.TrackingError, &grace, &muted, &j.Status, &j.AlertState, &last, &first, &checked, &expected, &removed,
 		&exit, &dur, &j.RunCount, &period, &j.PushUUID, &maxRuntime, &slow, &j.BadgeID,
 		&suspended, &j.Container, &j.Image, &j.OutputSuccessPattern, &j.OutputFailurePattern, &runNow, &tags, &hostTags,
-		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert); err != nil {
+		&j.TeamID, &ownTeam, &ownerUser, &ownerTeam, &maxMem, &maxCPU, &j.AnomalyAlert, &overlap); err != nil {
 		return nil, err
 	}
 	j.HostOffline, j.FullTracking, j.Trackable, j.Muted = hostOff != 0, full != 0, trackable != 0, muted != 0
-	j.Suspended, j.HostAllowRunNow, j.OwnTeam = suspended != 0, runNow != 0, ownTeam != 0
+	j.Suspended, j.HostAllowRunNow, j.OwnTeam, j.ProhibitOverlap = suspended != 0, runNow != 0, ownTeam != 0, overlap != 0
 	j.OwnerUserID, j.OwnerTeamID = int64Ptr(ownerUser), int64Ptr(ownerTeam)
 	j.NextRunAt, j.LastTriggerAt, j.LastRunAt = timePtr(next), timePtr(trig), timePtr(last)
 	j.TrackingPending, j.GraceSeconds = boolPtr(pending), intPtr(grace)
@@ -238,20 +247,22 @@ func (s *Store) SyncInventory(ctx context.Context, hostID int64, jobs []protocol
 		}
 		keys = append(keys, j.Key)
 		_, err := tx.ExecContext(ctx, `INSERT INTO jobs (host_id, key, type, source, line, user, schedule, timezone, command, unit, service,
-			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until, suspended, container, image)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			description, next_run_at, last_trigger_at, full_tracking, trackable, first_seen_at, checked_until, suspended, container, image,
+			prohibit_overlap)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (host_id, key) DO UPDATE SET type = excluded.type, source = excluded.source, line = excluded.line,
 				user = excluded.user, schedule = excluded.schedule, timezone = excluded.timezone, command = excluded.command,
 				unit = excluded.unit, service = excluded.service, description = excluded.description,
 				next_run_at = excluded.next_run_at, last_trigger_at = excluded.last_trigger_at,
 				full_tracking = excluded.full_tracking, trackable = excluded.trackable,
 				suspended = excluded.suspended, container = excluded.container, image = excluded.image,
+				prohibit_overlap = excluded.prohibit_overlap,
 				tracking_pending = CASE WHEN jobs.tracking_pending = excluded.full_tracking THEN NULL ELSE jobs.tracking_pending END,
 				checked_until = CASE WHEN jobs.removed_at IS NOT NULL THEN excluded.checked_until ELSE jobs.checked_until END,
 				removed_at = NULL`,
 			hostID, j.Key, j.Type, j.Source, j.Line, j.User, j.Schedule, j.Timezone, j.Command, j.Unit, j.Service,
 			j.Description, nullTime(j.NextRunAt), nullTime(j.LastRunAt), b2i(j.FullTracking), b2i(j.Trackable), now, now,
-			b2i(j.Suspended), j.Container, j.Image)
+			b2i(j.Suspended), j.Container, j.Image, b2i(j.ProhibitOverlap))
 		if err != nil {
 			return err
 		}

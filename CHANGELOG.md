@@ -10,6 +10,28 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Nomad periodic jobs**: an agent with the new `nomad:` section reads the
+  periodic jobs of a Nomad cluster through its HTTP API and reports them as
+  jobs of its host (type **Nomad periodic job**), with their namespace, job
+  ID, cron spec in plain words, time zone and whether they prohibit
+  overlapping runs. Each child job the periodic dispatcher launches becomes
+  a run, from its allocations: start and end of its tasks, the first
+  non-zero exit code, and the task events that tell how it ended. Failed
+  runs alert, missed runs are flagged in the job's time zone (5, 6 and
+  7-field specs and the macros; nothing is expected of a spec limited to
+  some years or with several specs), and a stopped job expects nothing. The
+  agent only sends GET requests, with an ACL token read from a file before
+  each request and never logged; https with your CA and an optional client
+  certificate, plain http to the same machine only unless allowed.
+
+### Upgrading
+
+- Upgrade the server before turning on `nomad:` in an agent: an older server
+  leaves Nomad jobs out and ignores their runs. Turn it on in one agent per
+  cluster, or the jobs show up once per agent.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

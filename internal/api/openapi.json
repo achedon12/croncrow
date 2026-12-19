@@ -2843,6 +2843,7 @@
                 "ofelia",
                 "schtask",
                 "launchd",
+                "nomad",
                 "push",
                 "github",
                 "gitlab"
@@ -3910,6 +3911,7 @@
                 "ofelia",
                 "schtask",
                 "launchd",
+                "nomad",
                 "push",
                 "github",
                 "gitlab"
@@ -12203,6 +12205,7 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
               "gitlab"
@@ -12595,6 +12598,8 @@
               "kubernetes",
               "ofelia",
               "task-scheduler",
+              "launchd",
+              "nomad",
               "push",
               "github",
               "gitlab"
@@ -12846,6 +12851,7 @@
           "suspended",
           "container",
           "image",
+          "prohibit_overlap",
           "runnable",
           "output_success_pattern",
           "output_failure_pattern",
@@ -12890,6 +12896,7 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
               "gitlab"
@@ -13057,7 +13064,7 @@
           },
           "suspended": {
             "type": "boolean",
-            "description": "A suspended CronJob or a disabled Windows task."
+            "description": "A suspended CronJob, a disabled Windows task or launchd job, a stopped Nomad job."
           },
           "container": {
             "type": [
@@ -13070,6 +13077,10 @@
               "string",
               "null"
             ]
+          },
+          "prohibit_overlap": {
+            "type": "boolean",
+            "description": "A Nomad periodic job that does not start while its previous run is still going (0.9.0)."
           },
           "runnable": {
             "type": "boolean",
@@ -15141,6 +15152,7 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
               "gitlab"
@@ -16841,7 +16853,8 @@
               "k8s-cronjob",
               "ofelia",
               "schtask",
-              "launchd"
+              "launchd",
+              "nomad"
             ]
           },
           "source": {
@@ -16893,6 +16906,10 @@
           },
           "image": {
             "type": "string"
+          },
+          "prohibit_overlap": {
+            "type": "boolean",
+            "description": "Nomad periodic jobs only (0.9.0)."
           }
         }
       },
@@ -16964,7 +16981,9 @@
               "cron-log",
               "kubernetes",
               "ofelia",
-              "task-scheduler"
+              "task-scheduler",
+              "launchd",
+              "nomad"
             ]
           },
           "started_at": {

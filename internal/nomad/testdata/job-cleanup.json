@@ -1,0 +1,36 @@
+{
+  "Region": "global",
+  "Namespace": "default",
+  "ID": "cleanup",
+  "Name": "cleanup",
+  "Type": "sysbatch",
+  "Datacenters": ["dc1"],
+  "TaskGroups": [
+    {
+      "Name": "prune",
+      "Count": 1,
+      "Tasks": [
+        {
+          "Name": "prune",
+          "Driver": "raw_exec",
+          "User": "nobody",
+          "Config": {"command": "/usr/local/bin/prune-tmp", "args": ["--older-than", "7d"]}
+        }
+      ]
+    }
+  ],
+  "Periodic": {
+    "Enabled": true,
+    "Spec": "0 0 4 * * * *",
+    "Specs": null,
+    "SpecType": "cron",
+    "ProhibitOverlap": false,
+    "TimeZone": ""
+  },
+  "Stop": true,
+  "Status": "dead",
+  "Version": 3,
+  "CreateIndex": 300,
+  "ModifyIndex": 1500,
+  "JobModifyIndex": 1500
+}
