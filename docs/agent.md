@@ -163,6 +163,12 @@ Two more sources are off by default:
 - the CronJobs of a Kubernetes cluster, with the agent running in the cluster
   in [cluster mode](./kubernetes.md) instead of on a host.
 
+With every heartbeat, agents 0.8.0 and later also send the **health of
+their host**: the space of its file systems, its memory and its load average
+(see [Host health](./host-health.md) for what each platform reports). It
+costs a few reads of `/proc` and one `statfs` per file system, and whatever
+cannot be read is left out.
+
 ## Run history
 
 How much Croncrow knows about each run depends on the kind of job.

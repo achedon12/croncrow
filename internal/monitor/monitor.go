@@ -252,6 +252,10 @@ func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
 	if err != nil {
 		return n, err
 	}
+	// Host health samples are kept as long as the runs.
+	if _, err := m.Store.PruneHostHealth(ctx, m.now().AddDate(0, 0, -days)); err != nil {
+		return n, err
+	}
 	if n > 0 {
 		m.log().Info("retention: old runs deleted", "runs", n)
 	}
@@ -289,6 +293,8 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	}
 	base := m.Settings(ctx).PublicURL
 	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
+	// A disk alert recorded resolved is the recovery of the host's disks.
+	msg.Resolve = a.Type == store.AlertDiskSpace && a.ResolvedAt != nil
 	if base != "" && link != "" {
 		msg.URL = base + link
 	}

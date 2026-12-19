@@ -544,6 +544,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Enrollment token | 1 host, 1 hour | `uses`, `expires_in_hours` when creating it |
 | Setup token | once, until the admin exists | `CRONCROW_SETUP_TOKEN` (16 characters or more) |
 | Instructions per heartbeat | 20 | fixed |
+| Host health (0.8.0) | 32 file systems per report, mount points of 256 bytes, the heartbeat itself 64 KB; one sample kept every 5 minutes per host, for the runs' retention | fixed |
 | Inbox, per local user and cycle | 20 files, 100 runs; runs from the last 24 hours to 5 minutes ahead; 1000 results kept | fixed |
 | Agent log reading per cycle | 10 chunks of 2000 entries; lines over 64 KB skipped | fixed |
 | Agent tracker | 1000 trusted and 200 untrusted open runs, 16 MB of pending output, 600 trusted and 60 untrusted starts per job and chunk | fixed |

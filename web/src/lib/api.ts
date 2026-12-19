@@ -1,4 +1,6 @@
 import type {
+  HealthRange,
+  HostHealthHistory,
   JobChange,
   JobChangeKind,
   NotifyPrefs,
@@ -283,7 +285,8 @@ export const api = {
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
-  updateHost: (id: number, body: { tags?: string[]; team_id?: number }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  updateHost: (id: number, body: { tags?: string[]; team_id?: number; disk_alert_percent?: number | null }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  hostHealth: (id: number, range: HealthRange) => request<HostHealthHistory>('GET', `/api/hosts/${id}/health`, undefined, { range }),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
   requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
   tags: () => request<TagCount[]>('GET', '/api/tags'),

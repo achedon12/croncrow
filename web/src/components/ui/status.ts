@@ -10,6 +10,7 @@ import {
   FilePenLine,
   FolderCog,
   Gauge,
+  HardDrive,
   Hourglass,
   Link2,
   LoaderCircle,
@@ -94,6 +95,7 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   duration: { tone: 'warning', icon: Gauge },
   chain: { tone: 'danger', icon: Link2 },
   schedule_changed: { tone: 'info', icon: FilePenLine },
+  disk_space: { tone: 'warning', icon: HardDrive },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

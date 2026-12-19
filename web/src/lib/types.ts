@@ -79,7 +79,7 @@ export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
 export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -521,10 +521,65 @@ export interface Host {
   /** Polled over SSH by the server, without an agent (see /api/ssh-hosts). */
   ssh?: boolean
   team_id?: number
+  /** The agent's latest health report (null: none, an agent older than 0.8). */
+  health_at?: string | null
+  /** A disk_space alert is raised when a file system is fuller than this (null: off). */
+  disk_alert_percent?: number | null
+  /** A file system is over the disk alert threshold. */
+  disk_alerting?: boolean
 }
 
 export interface HostDetail extends Host {
   jobs: Job[]
+  /** The latest health report; absent when the host never sent one. */
+  health?: HostHealth
+}
+
+/** A mounted file system's space. */
+export interface DiskUsage {
+  mount: string
+  fs_type?: string
+  total_bytes: number
+  used_bytes: number
+  available_bytes: number
+  used_percent: number
+}
+
+/** What an agent 0.8 or later last reported of its host (null: not reported by the platform). */
+export interface HostHealth {
+  at: string
+  disks: DiskUsage[]
+  memory_total_bytes: number | null
+  memory_available_bytes: number | null
+  memory_percent: number | null
+  swap_total_bytes: number | null
+  swap_free_bytes: number | null
+  swap_percent: number | null
+  load1: number | null
+  load5: number | null
+  load15: number | null
+  cpus: number
+}
+
+export interface HealthSample {
+  at: string
+  /** Used percentage per mount point. */
+  disks: Record<string, number>
+  memory_percent: number | null
+  swap_percent: number | null
+  load1: number | null
+  load5: number | null
+  load15: number | null
+}
+
+export type HealthRange = '24h' | '7d' | '30d'
+
+export interface HostHealthHistory {
+  range: HealthRange
+  latest: HostHealth | null
+  samples: HealthSample[]
+  disk_alert_percent: number | null
+  disk_alerting: boolean
 }
 
 export interface Overview {
@@ -566,7 +621,7 @@ export interface Alert {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space'
 
 export interface Channel {
   id: number

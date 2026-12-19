@@ -689,6 +689,11 @@ func SampleMessage(kind string) Message {
 		m.Text = `backup: schedule "30 3 * * *" → "0 4 * * *"`
 		m.Changes = []ScheduleChange{{JobID: 12, Job: "backup", URL: "https://croncrow.example.com/jobs/12", Kind: "changed",
 			Fields: map[string]FieldChange{"schedule": {Old: "30 3 * * *", New: "0 4 * * *"}}}}
+	case store.AlertDiskSpace:
+		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
+		m.URL = "https://croncrow.example.com/hosts/3"
+		m.Title = "Disk space low on db-1: /var at 93%"
+		m.Text = "/var is 93% full: 6.8 GiB available of 98.3 GiB.\nThe host's disk alert threshold is 90%."
 	case store.AlertOffline:
 		m.Job, m.JobID, m.JobType, m.Schedule = "", 0, "", ""
 		m.URL = "https://croncrow.example.com/hosts/3"

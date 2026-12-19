@@ -47,6 +47,22 @@ always run on their own at startup; back up the data folder first all the same.
   inventory, the `schedule_changed` webhook event with the old and new
   values, never a command line. `GET /api/jobs/{id}/changes` and
   `GET /api/schedule-changes` list them. See [Schedule history](https://achedon12.github.io/croncrow/schedule-history).
+- **Host health**: agents 0.8 report their host's disk space (each real
+  file system, not tmpfs, overlay or network mounts), memory, swap and load
+  average with every heartbeat, on Linux, FreeBSD, macOS (total memory only)
+  and Windows (no load average there). Each host's page has a **Health**
+  panel with the latest values and charts over 24 hours, 7 or 30 days, kept
+  as long as runs. A team admin can set a **disk alert** threshold per host:
+  a file system fuller than it raises a **Disk space** alert once, for the
+  channels that take the new event, and again when the disks are back a few
+  points under it. PagerDuty and Opsgenie open and resolve an alert of their
+  own for it. See [Host health](https://achedon12.github.io/croncrow/host-health).
+
+### Upgrading
+
+- **Host health** needs agents 0.8.0: older agents keep working and their
+  hosts simply show no health. Agents and server can be updated in either
+  order: an older server ignores what a 0.8 agent adds to its heartbeat.
 
 ## [0.7.0] - 2026-12-19
 

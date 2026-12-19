@@ -23,10 +23,14 @@ const (
 	// changed, appeared or disappeared (0.8.0). Only channels subscribed
 	// to it get it: none by default.
 	AlertScheduleChanged = "schedule_changed"
+	// AlertDiskSpace: a file system of a host is fuller than the host's
+	// disk alert threshold, or went back below it (0.8.0). Only channels
+	// subscribed to it get it.
+	AlertDiskSpace = "disk_space"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace}
 
 // Alert is an event worth notifying.
 type Alert struct {

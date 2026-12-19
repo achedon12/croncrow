@@ -148,3 +148,25 @@ func TestUpgradeFrom070JobChanges(t *testing.T) {
 		t.Fatalf("changes = %+v %d %v", items, total, err)
 	}
 }
+
+// TestUpgradeFrom070HostHealth checks a 0.7 host gets no health and no
+// disk alert, then records a report.
+func TestUpgradeFrom070HostHealth(t *testing.T) {
+	s, err := Open(openV070(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h, err := s.HostByID(ctx, 5)
+	if err != nil || h.HealthAt != nil || h.DiskAlertPercent != nil || h.DiskAlerting {
+		t.Fatalf("host = %+v %v", h, err)
+	}
+	total, avail := int64(100), int64(40)
+	if err := s.RecordHostHealth(ctx, 5, &protocol.HostHealth{MemoryTotalBytes: &total, MemoryAvailableBytes: &avail}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	latest, at, err := s.LatestHostHealth(ctx, 5)
+	if err != nil || latest == nil || at == nil || *latest.MemoryTotalBytes != 100 {
+		t.Fatalf("latest = %+v %v %v", latest, at, err)
+	}
+}

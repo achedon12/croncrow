@@ -305,7 +305,8 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
-| PATCH | `/api/hosts/{id}` | `{"tags": [string]}` → `Host` (admins) |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent"}` → `Host` (admins) |
+| GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
 | POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
@@ -320,6 +321,47 @@ reruns the installer on the host to upgrade it (the PowerShell one for a
 Windows host, whose `os` starts with `Windows`). `tags` lists the host's
 [tags](#tags), which all its jobs carry too. `ssh` is `true` for a host the
 server polls over SSH (see [SSH hosts](#ssh-hosts)).
+Since 0.8.0, `health_at` is the time of the agent's latest health report
+(`null`: none, an agent older than 0.8.0), `disk_alert_percent` the host's
+disk alert threshold (`null`: off) and `disk_alerting` whether a file system
+is over it; `GET /api/hosts/{id}` also has the latest report as `health`
+(left out when there is none).
+
+#### Host health
+
+Agents 0.8.0 and later report their host's disk space, memory and load with
+every heartbeat ([host health](./host-health.md)).
+`GET /api/hosts/{id}/health?range=24h|7d|30d` (24h by default; 400 for
+anything else) answers:
+
+```json
+{
+  "range": "24h",
+  "latest": {
+    "at": "2026-12-19T10:00:00Z",
+    "disks": [{"mount": "/", "fs_type": "ext4", "total_bytes": 42949672960,
+               "used_bytes": 19756849561, "available_bytes": 21045339750, "used_percent": 48.4}],
+    "memory_total_bytes": 4294967296, "memory_available_bytes": 1717986918, "memory_percent": 60,
+    "swap_total_bytes": 2147483648, "swap_free_bytes": 2040109465, "swap_percent": 5,
+    "load1": 0.42, "load5": 0.38, "load15": 0.31, "cpus": 2
+  },
+  "samples": [{"at": "2026-12-18T10:05:00Z", "disks": {"/": 48.1},
+               "memory_percent": 58.2, "swap_percent": 5, "load1": 0.4, "load5": 0.36, "load15": 0.3}],
+  "disk_alert_percent": 90,
+  "disk_alerting": false
+}
+```
+
+`latest` is `null` when the host never reported; a figure its platform does
+not report is `null` (`cpus`: 0). `used_percent` is used space over used
+plus available, as `df` shows it. `samples` are oldest first: one every five
+minutes over 24h, averaged over 30 minutes for 7d and two hours for 30d.
+
+`PATCH /api/hosts/{id}` with `{"disk_alert_percent": 90}` (a whole number
+from 1 to 99, or `null` to turn it off; the team's admins) sets the
+threshold of the `disk_space` alert: raised once when a file system is fuller
+than it, recovered when every file system is 5 points under it (at most half
+the threshold). Changing it forgets a raised alert.
 
 #### Agent updates
 
@@ -1556,7 +1598,7 @@ only talks to the server (outbound HTTPS); the server never connects to hosts.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/register` | `{"token","hostname","host":HostInfo}` | `201` `{"agent_id","api_key","heartbeat_interval"}`; `403` for an invalid, revoked or expired token |
-| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
+| POST | `/heartbeat` | `{"host":HostInfo,"spool_size","update"?,"health"?}` | `{"heartbeat_interval","instructions":[Instruction]}` |
 | POST | `/inventory` | `{"host":HostInfo,"jobs":[Job]}` | `204` |
 | POST | `/events` | `{"runs":[RunEvent],"inbox_user"?}` | `{"accepted","ignored"}` |
 | POST | `/instructions/{id}/result` | `{"ok","error"?}` | `204` |
@@ -1573,6 +1615,16 @@ agent reports `log_source: "task-scheduler"`, and `allow_crontab_edits` and
 one of `pending`, `downloading`, `verifying`, `installing`, `restarting`,
 `done`, `failed`. The server keeps it only for the version it asked for, and
 marks the update done once `agent_version` is that version.
+
+`health` (0.8.0, left out by older agents and in cluster mode):
+`{"disks":[{"mount","fs_type","total_bytes","used_bytes","available_bytes"}],
+"memory_total_bytes","memory_available_bytes","swap_total_bytes","swap_free_bytes",
+"load1","load5","load15","cpus"}`, each field left out when the platform does
+not report it. The server keeps at most 32 disks with a mount point of at
+most 256 bytes, and drops sizes that are negative, over an exbibyte or that do
+not add up, and load averages that are not between 0 and 1,000,000; a
+`health` that does not decode is ignored and the heartbeat goes through. An
+older server ignores the field.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",

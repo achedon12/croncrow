@@ -55,6 +55,14 @@ type hostDTO struct {
 	SSH bool `json:"ssh"`
 	// TeamID: the team of the host and of its jobs.
 	TeamID int64 `json:"team_id"`
+	// HealthAt: the agent's latest health report (nil: none, an agent
+	// older than 0.8.0); Health is that report, on a single host.
+	HealthAt *time.Time `json:"health_at"`
+	Health   *healthDTO `json:"health,omitempty"`
+	// DiskAlertPercent: the disk alert threshold (nil: off);
+	// DiskAlerting: a file system is over it.
+	DiskAlertPercent *int `json:"disk_alert_percent"`
+	DiskAlerting     bool `json:"disk_alerting"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -134,6 +142,7 @@ func toHost(h *store.Host) hostDTO {
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
 		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH, TeamID: h.TeamID,
+		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting,
 	}
 }
 
@@ -583,6 +592,12 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := s.toHost(r, h)
+	if latest, at, err := s.Store.LatestHostHealth(r.Context(), h.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if latest != nil {
+		d.Health = toHealth(latest, *at)
+	}
 	d.Jobs = make([]jobDTO, 0, len(jobs))
 	for i := range jobs {
 		d.Jobs = append(d.Jobs, s.toJob(r, &jobs[i], false))
@@ -643,6 +658,22 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		auditDetail(r, "tags: %s", strings.Join(tags, ", "))
+	}
+	if raw, ok := body["disk_alert_percent"]; ok {
+		p, valid := readDiskAlert(raw)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "disk_alert_percent must be a whole percentage from 1 to 99, or null")
+			return
+		}
+		if err := s.Store.SetHostDiskAlert(r.Context(), id, p); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if p == nil {
+			auditDetail(r, "disk alert: off")
+		} else {
+			auditDetail(r, "disk alert: %d%%", *p)
+		}
 	}
 	if newTeam != nil && *newTeam != cur.TeamID {
 		if err := s.Store.SetHostTeam(r.Context(), id, *newTeam); err != nil {

@@ -20,6 +20,7 @@ import { usageLimitError, v07LiveHandlers } from './v07live'
 import { sessionTeams, setUserTeams, teamHandlers, userTeams } from './v07teams'
 import { chainHandlers } from './v07chains'
 import { v08ChangeHandlers } from './v08changes'
+import { v08HealthHandlers } from './v08health'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
@@ -179,7 +180,9 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
-    // Before the hosts' own routes: SSH hosts join the host list and pages.
+    // Before the hosts' own routes: the health of the agents' hosts, then
+    // SSH hosts join the host list and pages.
+    ...v08HealthHandlers(db, authed),
     ...sshHostHandlers(db, authed, adminOnly),
     ...githubHandlers(db, authed, adminOnly),
     ...gitlabHandlers(db, authed, adminOnly),

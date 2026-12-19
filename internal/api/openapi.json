@@ -2409,7 +2409,7 @@
         "tags": [
           "Hosts"
         ],
-        "summary": "Change a host's tags or team",
+        "summary": "Change a host's tags, team or disk alert",
         "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "patchHost",
         "x-croncrow-access": "team",
@@ -2553,6 +2553,76 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/hosts/{id}/health": {
+      "get": {
+        "tags": [
+          "Hosts"
+        ],
+        "summary": "A host's health",
+        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, and their samples over a range.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "hostHealth",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "description": "24h (the default), 7d or 30d.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostHealthHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -11227,7 +11297,10 @@
           "agent_outdated",
           "tags",
           "ssh",
-          "team_id"
+          "team_id",
+          "health_at",
+          "disk_alert_percent",
+          "disk_alerting"
         ],
         "properties": {
           "id": {
@@ -11318,6 +11391,25 @@
             "type": "integer",
             "format": "int64",
             "description": "The team it belongs to."
+          },
+          "health_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the agent last reported the host's health (null: never, an agent older than 0.8.0)."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "A disk_space alert is raised when a file system is fuller than this percentage (null: off)."
+          },
+          "disk_alerting": {
+            "type": "boolean",
+            "description": "A file system is over the disk alert threshold."
           }
         }
       },
@@ -11338,6 +11430,10 @@
                 "items": {
                   "$ref": "#/components/schemas/Job"
                 }
+              },
+              "health": {
+                "$ref": "#/components/schemas/HostHealth",
+                "description": "The latest health report; left out when the host never sent one."
               }
             }
           }
@@ -11357,6 +11453,15 @@
             "type": "integer",
             "format": "int64",
             "description": "Moves the host to that team: admin rights in both teams."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 99,
+            "description": "Raise a disk_space alert when a file system is fuller than this percentage; null turns it off."
           }
         }
       },
@@ -12515,7 +12620,8 @@
               "recovered",
               "duration",
               "chain",
-              "schedule_changed"
+              "schedule_changed",
+              "disk_space"
             ]
           },
           "host_id": {
@@ -12666,6 +12772,7 @@
                 "duration",
                 "chain",
                 "schedule_changed",
+                "disk_space",
                 "digest"
               ]
             }
@@ -12761,6 +12868,7 @@
                 "duration",
                 "chain",
                 "schedule_changed",
+                "disk_space",
                 "digest"
               ]
             }
@@ -12812,6 +12920,7 @@
               "duration",
               "chain",
               "schedule_changed",
+              "disk_space",
               "digest",
               "test"
             ],
@@ -16785,6 +16894,239 @@
           "total": {
             "type": "integer",
             "description": "Items in all pages."
+          }
+        }
+      },
+      "DiskUsage": {
+        "type": "object",
+        "description": "A mounted file system's space.",
+        "required": [
+          "mount",
+          "total_bytes",
+          "used_bytes",
+          "available_bytes",
+          "used_percent"
+        ],
+        "properties": {
+          "mount": {
+            "type": "string",
+            "description": "The mount point (a drive's root on Windows)."
+          },
+          "fs_type": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "available_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Free space users other than root can use."
+          },
+          "used_percent": {
+            "type": "number",
+            "description": "used / (used + available), as df shows it."
+          }
+        }
+      },
+      "HostHealth": {
+        "type": "object",
+        "description": "A host's latest health report (agents 0.8.0 and later). A figure the platform does not report is null.",
+        "required": [
+          "at",
+          "disks",
+          "memory_total_bytes",
+          "memory_available_bytes",
+          "memory_percent",
+          "swap_total_bytes",
+          "swap_free_bytes",
+          "swap_percent",
+          "load1",
+          "load5",
+          "load15",
+          "cpus"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskUsage"
+            }
+          },
+          "memory_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memory_available_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "memory_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Memory in use."
+          },
+          "swap_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "swap_free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "swap_percent": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Swap in use."
+          },
+          "load1": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load5": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load15": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cpus": {
+            "type": "integer",
+            "description": "Logical CPUs (0: not reported)."
+          }
+        }
+      },
+      "HealthSample": {
+        "type": "object",
+        "description": "The host's health at a time (an average over the bucket for 7d and 30d).",
+        "required": [
+          "at",
+          "disks",
+          "memory_percent",
+          "swap_percent",
+          "load1",
+          "load5",
+          "load15"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "Used percentage per mount point."
+          },
+          "memory_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "swap_percent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load1": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load5": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "load15": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "HostHealthHistory": {
+        "type": "object",
+        "required": [
+          "range",
+          "latest",
+          "samples",
+          "disk_alert_percent",
+          "disk_alerting"
+        ],
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ]
+          },
+          "latest": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HealthSample"
+            },
+            "description": "Oldest first: one every five minutes over 24h, averaged over 30 minutes for 7d and 2 hours for 30d."
+          },
+          "disk_alert_percent": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "disk_alerting": {
+            "type": "boolean"
           }
         }
       }

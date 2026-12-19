@@ -233,6 +233,7 @@ func (s *Server) routes() []route {
 		{"GET /api/hosts", accessRead, s.listHosts},
 		{"GET /api/hosts/{id}", accessRead, s.getHost},
 		{"GET /api/hosts/{id}/heatmap", accessRead, s.hostHeatmap},
+		{"GET /api/hosts/{id}/health", accessRead, s.hostHealth},
 		{"PATCH /api/hosts/{id}", accessTeam, s.patchHost},
 		{"DELETE /api/hosts/{id}", accessTeam, s.deleteHost},
 		{"GET /api/hosts/{id}/agent-update", accessRead, s.getAgentUpdate},
