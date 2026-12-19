@@ -197,7 +197,7 @@ func (ed *Editor) FindEntry(key string) (discovery.Entry, error) {
 		if err != nil {
 			continue
 		}
-		if e, ok := findKey(string(b), src, key); ok {
+		if e, ok := ed.findKey(string(b), src, key); ok {
 			return e, nil
 		}
 	}

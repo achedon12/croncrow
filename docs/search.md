@@ -1,5 +1,5 @@
 ---
-description: Searching Croncrow, jobs, hosts and tags by name and runs by their output, from the command palette or the search page.
+description: Searching Croncrow, jobs, hosts and tags by name and runs by their output, from the command palette or the search page, and the keyboard shortcuts.
 ---
 
 # Search
@@ -27,3 +27,20 @@ to 30 at once, then one per second.
 
 When upgrading from 0.3, existing output is indexed once at startup; on a
 large database the first start takes a little longer.
+
+## Keyboard shortcuts
+
+Press <kbd>?</kbd> anywhere to list them (or search "shortcuts" in the
+command palette):
+
+| Keys | Does |
+|---|---|
+| <kbd>g</kbd> then <kbd>o</kbd>, <kbd>j</kbd> or <kbd>h</kbd> | Go to the overview, the jobs or the hosts |
+| <kbd>/</kbd> | Focus the page's search field, or open the command palette on a page without one |
+| <kbd>j</kbd> / <kbd>k</kbd> | Move to the next / previous item of the page's list (jobs, hosts, runs) |
+| <kbd>Enter</kbd> | Open the selected item |
+| <kbd>Ctrl</kbd> <kbd>K</kbd> | Open the command palette (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac) |
+| <kbd>Esc</kbd> | Close a dialog or the palette |
+
+Shortcuts are off while you type in a field, and keys pressed with
+<kbd>Ctrl</kbd>, <kbd>⌘</kbd> or <kbd>Alt</kbd> are left to the browser.

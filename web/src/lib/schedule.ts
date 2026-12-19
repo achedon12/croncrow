@@ -5,12 +5,47 @@ import 'cronstrue/locales/es'
 import 'cronstrue/locales/de'
 import 'cronstrue/locales/pt_BR'
 import 'cronstrue/locales/nl'
+import 'cronstrue/locales/pl'
+import 'cronstrue/locales/ja'
 import type { Locale } from '../i18n/context'
 import type { JobType } from './types'
 
 export type ScheduleLocale = Locale
 
 type IntervalUnit = 'second' | 'minute' | 'hour' | 'day'
+
+/** Polish plural of a unit after a number: 1 minuta, 2–4 minuty, 5+ minut (22–24 minuty again). */
+function plUnit(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one
+  const tens = n % 100
+  return n % 10 >= 2 && n % 10 <= 4 && (tens < 12 || tens > 14) ? few : many
+}
+
+/** Polish weekdays: as "w poniedziałki" (every Monday) and as "od poniedziałku" (from Monday). */
+const PL_DAYS = ['poniedziałki', 'wtorki', 'środy', 'czwartki', 'piątki', 'soboty', 'niedziele']
+const PL_DAYS_FROM: Record<string, string> = {
+  poniedziałki: 'poniedziałku',
+  wtorki: 'wtorku',
+  środy: 'środy',
+  czwartki: 'czwartku',
+  piątki: 'piątku',
+  soboty: 'soboty',
+  niedziele: 'niedzieli',
+}
+// cronstrue's Polish names the days in the nominative.
+const PL_CRON_DAYS: Record<string, string> = {
+  poniedziałek: 'poniedziałki',
+  wtorek: 'wtorki',
+  środa: 'środy',
+  czwartek: 'czwartki',
+  piątek: 'piątki',
+  sobota: 'soboty',
+  niedziela: 'niedziele',
+}
+const PL_CRON_DAY = Object.keys(PL_CRON_DAYS).join('|')
+
+/** Japanese reads without spaces between a number and its unit. */
+const jaSpan = (span: string) => span.replace(/\s+/g, '')
 
 const WORDS = {
   en: {
@@ -242,6 +277,70 @@ const WORDS = {
     interval: (n: number, unit: IntervalUnit, span: string) =>
       n === 1 ? { second: 'Elke seconde', minute: 'Elke minuut', hour: 'Elk uur', day: 'Elke dag' }[unit] : `Elke ${span}`,
   },
+  pl: {
+    reboot: 'Przy starcie systemu',
+    yearly: 'Raz w roku, 1 stycznia o 00:00',
+    monthly: 'Raz w miesiącu, 1. dnia o 00:00',
+    weekly: 'Raz w tygodniu, w niedzielę o 00:00',
+    weeklyMonday: 'Raz w tygodniu, w poniedziałek o 00:00',
+    daily: 'Codziennie o 00:00',
+    hourly: 'Co godzinę, o pełnej godzinie',
+    minutely: 'Co minutę',
+    quarterly: 'Co trzy miesiące, 1. dnia o 00:00',
+    semiannually: 'Co pół roku, 1. dnia o 00:00',
+    everyDayAt: (time: string) => `Codziennie o ${time}`,
+    everyDays: (n: number) => (n === 1 ? 'Raz dziennie' : `Raz na ${n} dni`),
+    anacronMonthly: 'Raz w miesiącu',
+    anacronWeekly: 'Raz w tygodniu',
+    anacronYearly: 'Raz w roku',
+    anacronDaily: 'Raz dziennie',
+    onDays: (days: string, time: string) => `W ${days} o ${time}`,
+    onRange: (from: string, to: string, time: string) => `Od ${PL_DAYS_FROM[from] ?? from} do ${PL_DAYS_FROM[to] ?? to} o ${time}`,
+    monthDay: (day: string, time: string) => `${day}. dnia każdego miesiąca o ${time}`,
+    everyMinutes: (n: number) => `Co ${n} ${plUnit(n, 'minutę', 'minuty', 'minut')}`,
+    everyHourAt: (minute: string) => `Co godzinę, ${minute} po pełnej godzinie`,
+    and: ' i ',
+    through: '–',
+    joiner: '; ',
+    days: PL_DAYS,
+    atStart: /^O (\d{2}:\d{2})$/,
+    monotonic: (span: string) => `${span} po poprzednim uruchomieniu`,
+    afterBoot: (span: string) => `${span} po starcie systemu`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: 'Co sekundę', minute: 'Co minutę', hour: 'Co godzinę', day: 'Codziennie' }[unit] : `Co ${span}`,
+  },
+  ja: {
+    reboot: 'システム起動時',
+    yearly: '毎年1月1日 00:00',
+    monthly: '毎月1日 00:00',
+    weekly: '毎週日曜日 00:00',
+    weeklyMonday: '毎週月曜日 00:00',
+    daily: '毎日 00:00',
+    hourly: '毎時0分',
+    minutely: '毎分',
+    quarterly: '3か月ごと、1日 00:00',
+    semiannually: '半年ごと、1日 00:00',
+    everyDayAt: (time: string) => `毎日 ${time}`,
+    everyDays: (n: number) => (n === 1 ? '1日に1回' : `${n}日に1回`),
+    anacronMonthly: '月に1回',
+    anacronWeekly: '週に1回',
+    anacronYearly: '年に1回',
+    anacronDaily: '1日に1回',
+    onDays: (days: string, time: string) => `毎週${days} ${time}`,
+    onRange: (from: string, to: string, time: string) => `毎週${from}〜${to} ${time}`,
+    monthDay: (day: string, time: string) => `毎月${day}日 ${time}`,
+    everyMinutes: (n: number) => `${n}分ごと`,
+    everyHourAt: (minute: string) => `毎時${minute.replace(/^:/, '')}分`,
+    and: '、',
+    through: '〜',
+    joiner: '、',
+    days: ['月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日', '日曜日'],
+    atStart: /^(\d{2}:\d{2})$/,
+    monotonic: (span: string) => `前回の実行から${jaSpan(span)}後`,
+    afterBoot: (span: string) => `起動から${jaSpan(span)}後`,
+    interval: (n: number, unit: IntervalUnit, span: string) =>
+      n === 1 ? { second: '毎秒', minute: '毎分', hour: '毎時', day: '毎日' }[unit] : `${jaSpan(span)}ごと`,
+  },
 }
 
 /** Small corrections to cronstrue's wording, per language. */
@@ -254,9 +353,32 @@ const CRON_FIXES: Partial<Record<ScheduleLocale, [RegExp, (match: string, ...gro
     [/somente de (domingo|sábado)/g, (_, day: string) => `somente aos ${day}s`],
     [/somente de (segunda|terça|quarta|quinta|sexta)-feira/g, (_, day: string) => `somente às ${day}s-feiras`],
   ],
+  pl: [
+    // "tylko niedziela" → "tylko w niedziele", "od sobota do niedziela" → "od soboty do niedzieli".
+    [
+      new RegExp(`tylko ((?:${PL_CRON_DAY})(?:(?:, | i )(?:${PL_CRON_DAY}))*)`, 'g'),
+      (_, days: string) => `tylko w ${days.replace(new RegExp(PL_CRON_DAY, 'g'), (day) => PL_CRON_DAYS[day]!)}`,
+    ],
+    [
+      new RegExp(`od (${PL_CRON_DAY}) do (${PL_CRON_DAY})`, 'g'),
+      (_, from: string, to: string) => `od ${PL_DAYS_FROM[PL_CRON_DAYS[from]!]} do ${PL_DAYS_FROM[PL_CRON_DAYS[to]!]}`,
+    ],
+    [/co (\d+) (godzin|minut|sekund)\b/g, (_, n: string, unit: string) => `co ${n} ${plUnit(Number(n), unit, `${unit}y`, unit)}`],
+  ],
+  // cronstrue's Japanese is word for word; these make it read like a schedule.
+  ja: [
+    [/次において実施\s*/g, () => ''],
+    [/\s+/g, () => ''],
+    [/[にで]のみ/g, () => 'のみ'],
+    [/月の(\d+)日目/g, (_, day: string) => `毎月${day}日`],
+    [/月のうち(\d+)日ごと/g, (_, n: string) => `${n}日ごと`],
+    [/,/g, () => '、'],
+    // The time last: "日曜日のみ 04:00".
+    [/^(\d{2}:\d{2}(?:と\d{2}:\d{2})*)、(.+)$/, (_, time: string, rest: string) => `${rest} ${time}`],
+  ],
 }
 
-const CRONSTRUE_LOCALE: Record<ScheduleLocale, string> = { en: 'en', fr: 'fr', it: 'it', es: 'es', de: 'de', pt: 'pt_BR', nl: 'nl' }
+const CRONSTRUE_LOCALE: Record<ScheduleLocale, string> = { en: 'en', fr: 'fr', it: 'it', es: 'es', de: 'de', pt: 'pt_BR', nl: 'nl', pl: 'pl', ja: 'ja' }
 
 type Words = (typeof WORDS)['en']
 
@@ -463,6 +585,13 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'ofelia':
     case 'schtask':
       return goCron(schedule, locale)
+    // A launchd job: go-cron, or several cron expressions joined by "; "
+    // when its calendar intervals make no single one.
+    case 'launchd': {
+      const parts = schedule.split(/\s*;\s*/).filter(Boolean)
+      const texts = parts.map((part) => goCron(part, locale))
+      return texts.length && texts.every((t): t is string => t !== null) ? texts.join(WORDS[locale].joiner) : null
+    }
     case 'anacron':
       return anacron(schedule, locale)
     case 'timer': {

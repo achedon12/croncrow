@@ -12,6 +12,7 @@ import {
   Hourglass,
   LoaderCircle,
   RadioTower,
+  Rocket,
   RotateCcw,
   ServerOff,
   ShipWheel,
@@ -75,6 +76,7 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   'k8s-cronjob': ShipWheel,
   ofelia: Container,
   schtask: CalendarClock,
+  launchd: Rocket,
   push: RadioTower,
 }
 

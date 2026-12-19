@@ -1,0 +1,11 @@
+categories:
+- monitoring
+icon_url: https://media.sys.truenas.net/apps/croncrow/icons/icon.svg
+screenshots:
+- https://media.sys.truenas.net/apps/croncrow/screenshots/screenshot1.png
+- https://media.sys.truenas.net/apps/croncrow/screenshots/screenshot2.png
+tags:
+- cron
+- crontab
+- systemd
+- monitoring

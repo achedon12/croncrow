@@ -72,6 +72,7 @@ function JobTitle({ job, showHost }: { job: Job; showHost: boolean }) {
       <div className="flex min-w-0 items-center gap-2">
         <Link
           to={`/jobs/${job.id}`}
+          data-shortcut-item=""
           className="truncate text-sm font-medium text-fg after:absolute after:inset-0 hover:underline"
           title={job.label}
           translate="no"
@@ -132,7 +133,7 @@ export function JobTable({ jobs, showHost = true, stickyHeader = true }: { jobs:
         </thead>
         <tbody>
           {jobs.map((job) => (
-            <tr key={job.id} className="group relative transition-colors duration-100 hover:bg-surface-2/60 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
+            <tr key={job.id} className="group relative transition-colors duration-100 hover:bg-surface-2/60 has-[[data-shortcut-item]:focus-visible]:bg-surface-2/60 [&>td]:border-b [&>td]:border-border [&:last-child>td]:border-b-0">
               <td className="py-3 pr-3 pl-5">
                 <JobTitle job={job} showHost={showHost} />
               </td>

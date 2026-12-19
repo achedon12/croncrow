@@ -41,8 +41,10 @@ to touch a single job:
 
 - 🔍 **Discovery without changes.** System and user crontabs, `/etc/cron.d`,
   anacron, the `cron.daily`-style folders and systemd timers, read as they are,
-  and the Task Scheduler on
-  [Windows servers](https://achedon12.github.io/croncrow/windows).
+  the Task Scheduler on
+  [Windows servers](https://achedon12.github.io/croncrow/windows), launchd jobs
+  on [Macs](https://achedon12.github.io/croncrow/macos) and the crontabs of
+  [FreeBSD](https://achedon12.github.io/croncrow/freebsd).
   Nothing is modified on your servers by default.
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status
@@ -74,7 +76,7 @@ to touch a single job:
   embedded), one for the agent. No external database, no message broker.
   Agents can update themselves from the interface, opt-in, after checking the
   release's checksum and signed build provenance.
-- 📱 **Phone and desktop**, in 7 languages (English, French, German, Spanish, Italian, Portuguese, Dutch), with 5 colour themes in light and dark.
+- 📱 **Phone and desktop**, in 9 languages (English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Japanese), with 5 colour themes in light and dark.
 
 Croncrow does not schedule anything itself: your jobs stay in cron and systemd.
 
@@ -98,7 +100,7 @@ turns them off. See [Security](docs/security.md#anonymous-statistics).
   <img src="docs/public/screenshots/themes.png" alt="The overview in the five themes: Crow, Fjord, Forest, Dusk and Mono, in light and dark" width="100%">
 </p>
 
-Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and seven languages.
+Five themes (Crow, Fjord, Forest, Dusk and Mono), each in light and dark, and nine languages.
 
 ## Quick start
 
@@ -160,9 +162,10 @@ curl -fsSL 'https://croncrow.example.com/install.sh' | CRONCROW_TOKEN='the-enrol
 The token goes through the environment, never on a command line, registers one
 server and expires after an hour (both can be changed when you create it).
 
-It downloads the agent for the machine (linux amd64, arm64 or armv7) from the
+It downloads the agent for the machine (linux amd64, arm64 or armv7, FreeBSD
+amd64, macOS arm64 or amd64) from the
 [releases](https://github.com/achedon12/croncrow/releases), checks it, enrolls
-it and starts its systemd service. A minute later, the server lists every job
+it and starts its service (systemd, rc.d or a LaunchDaemon). A minute later, the server lists every job
 of that host. Rather use apt or dnf? The releases also have `.deb` and `.rpm`
 packages of the agent: [install from a package](docs/agent.md#install-from-a-package).
 

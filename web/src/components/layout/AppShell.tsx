@@ -16,6 +16,8 @@ import { TopBar } from './TopBar'
 import { BottomNav, MoreSheet } from './MobileNav'
 import { CommandPalette } from './CommandPalette'
 import { SilenceBanner } from './SilenceBanner'
+import { ShortcutPending, ShortcutsHelp } from './KeyboardShortcuts'
+import { useKeyboardShortcuts } from './useKeyboardShortcuts'
 
 const SIDEBAR_KEY = 'croncrow.sidebar'
 
@@ -63,6 +65,7 @@ export function AppShell() {
   const logout = useLogout()
   const [moreOpen, setMoreOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(savedCollapsed)
   const mainRef = useRef<HTMLElement>(null)
   const firstRender = useRef(true)
@@ -113,6 +116,8 @@ export function AppShell() {
     })
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
+  const openHelp = useCallback(() => setHelpOpen(true), [])
+  const shortcuts = useKeyboardShortcuts({ onHelp: openHelp, onPalette: () => setPaletteOpen(true) })
 
   if (setup.isPending || (setup.data?.needed === false && session.isPending)) return <FullPageLoader />
   if (setup.isError) return <ErrorState error={setup.error} onRetry={() => setup.refetch()} className="min-h-dvh justify-center" />
@@ -169,7 +174,9 @@ export function AppShell() {
       </main>
       <BottomNav onMore={() => setMoreOpen(true)} moreOpen={moreOpen} />
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} email={email} onLogout={logout} />
-      <CommandPalette open={paletteOpen} onClose={closePalette} />
+      <CommandPalette open={paletteOpen} onClose={closePalette} onShortcuts={openHelp} />
+      <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <ShortcutPending pending={shortcuts.pending} />
     </div>
   )
 }

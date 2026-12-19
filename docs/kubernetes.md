@@ -23,6 +23,9 @@ What you get for each CronJob:
 The agent only reads: it needs `get`, `list` and `watch` on `cronjobs`, `jobs`,
 `pods` and `pods/log`, and its HTTP client refuses any other method than GET.
 
+To run the Croncrow **server** in Kubernetes as well, see the
+[Helm chart](./helm.md).
+
 ## How it works
 
 Every interval (60 s by default) the agent lists the CronJobs (in every

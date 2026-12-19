@@ -1,0 +1,194 @@
+# Default values for the Croncrow chart. Every setting of the server is listed
+# in the configuration reference: https://achedon12.github.io/croncrow/api#configuration
+
+image:
+  # Also published as ghcr.io/achedon12/croncrow, with the same tags.
+  repository: achedon12/croncrow
+  # Defaults to the chart's appVersion.
+  tag: ""
+  # When set (sha256:...), the image is pulled by digest and tag is ignored.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Server settings, rendered as CRONCROW_* environment variables: each key is
+# the variable's name without the prefix, in camelCase (publicUrl is
+# CRONCROW_PUBLIC_URL). Unset or empty keys are left out, so the server's
+# default applies. Secrets (SMTP password, setup token, OIDC client secret,
+# SSH key encryption key, metrics token, OpenTelemetry headers) do not go
+# here: see secrets below.
+config: {}
+  # publicUrl: https://croncrow.example.com
+  # trustedProxies: 10.0.0.0/8          # the ingress controller's pods; a string or a list
+  # logLevel: info                       # debug, info, warn or error
+  # anonymousStats: true                 # false never shares and deletes the identifier
+  # statsUrl: https://stats.leoderoin.fr
+  # retentionDays: 30
+  # defaultGraceMinutes: 5
+  # auditRetentionDays: 365
+  # backupIntervalHours: 24              # 0 turns the database backups off
+  # backupKeep: 3
+  # heartbeatInterval: 60
+  # outputLimitKb: 256
+  # maxRunsPerJobHour: 240
+  # maxRunsPerHostDay: 20000
+  # maxOutputMbPerHostDay: 512
+  # alertThrottleMinutes: 15
+  # sessionDays: 30
+  # secureCookies: auto                  # auto, true or false
+  # agentDownloadUrl: https://github.com/achedon12/croncrow/releases
+  # smtpHost: smtp.example.com
+  # smtpPort: 587
+  # smtpUsername: croncrow
+  # smtpFrom: croncrow@example.com
+  # smtpTls: starttls                    # starttls, tls or none
+  # notifyAllowLoopback: false
+  # notifyBlockPrivate: false
+  # oidcIssuer: https://auth.example.com
+  # oidcClientId: croncrow
+  # oidcName: SSO
+  # oidcScopes: openid email profile
+  # oidcAllowedEmails: ""
+  # oidcAllowedDomains: example.com
+  # oidcGroupsClaim: groups
+  # oidcAdminGroups: croncrow-admins
+  # oidcViewerGroups: croncrow-viewers
+  # oidcCreateUsers: false
+  # passwordLogin: true
+  # otelEndpoint: http://otel-collector:4318
+  # otelServiceName: croncrow
+  # otelInterval: 30
+  # webpushSubject: mailto:admin@example.com
+
+# Sensitive settings, read from a Secret with envFrom: each key of the Secret
+# is the full variable name, for example
+#
+#   kubectl create secret generic croncrow-secrets \
+#     --from-literal=CRONCROW_SMTP_PASSWORD='...' \
+#     --from-literal=CRONCROW_SETUP_TOKEN="$(openssl rand -hex 16)" \
+#     --from-literal=CRONCROW_SECRET_KEY="$(openssl rand -base64 32)"
+#
+# Usual keys: CRONCROW_SETUP_TOKEN, CRONCROW_SMTP_PASSWORD,
+# CRONCROW_OIDC_CLIENT_SECRET, CRONCROW_SECRET_KEY, CRONCROW_METRICS_TOKEN,
+# CRONCROW_OTEL_HEADERS, and the CRONCROW_CFG_* variables that configuration
+# as code refers to.
+secrets:
+  # Name of an existing Secret (recommended: the values stay out of Helm).
+  existingSecret: ""
+  # Or let the chart create a Secret from these values (they are then also
+  # stored in the Helm release). Ignored when existingSecret is set.
+  create: false
+  values: {}
+    # CRONCROW_SETUP_TOKEN: change-me-to-16-characters-or-more
+
+# More environment variables, as in a container spec (valueFrom allowed).
+extraEnv: []
+  # - name: TZ
+  #   value: Europe/Paris
+  # - name: CRONCROW_SMTP_PASSWORD
+  #   valueFrom:
+  #     secretKeyRef: { name: mail, key: password }
+
+# More envFrom sources (ConfigMaps or Secrets).
+extraEnvFrom: []
+
+persistence:
+  # The SQLite database, its backups and the setup token live in /data.
+  # Without persistence the data is lost whenever the pod is replaced.
+  enabled: true
+  # Use this claim instead of creating one.
+  existingClaim: ""
+  # Empty: the cluster's default storage class. "-": no storage class.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+  # Keep the created claim when the release is uninstalled.
+  keep: true
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+    # cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: croncrow.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+    # - secretName: croncrow-tls
+    #   hosts:
+    #     - croncrow.example.com
+
+serviceAccount:
+  # The server does not use the Kubernetes API: no token is mounted either way.
+  create: false
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+
+# Matches the image: uid and gid 10001 own /data.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  privileged: false
+  capabilities:
+    drop:
+      - ALL
+
+# The server answers GET /api/health once it is ready.
+startupProbe:
+  enabled: true
+  periodSeconds: 5
+  timeoutSeconds: 3
+  # Up to 5 minutes for database migrations on a large instance.
+  failureThreshold: 60
+livenessProbe:
+  enabled: true
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+readinessProbe:
+  enabled: true
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+# The server uses about 50 MB of memory on a small fleet.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+priorityClassName: ""
+
+# Extra volumes and mounts, for example a CA bundle for SMTP or OIDC.
+extraVolumes: []
+extraVolumeMounts: []

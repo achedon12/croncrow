@@ -25,6 +25,9 @@ type Entry struct {
 	// Env holds the NAME=value assignments in effect for the line, in
 	// order (at most MaxEnv of them).
 	Env []string
+	// Options are the FreeBSD cron options written before the command
+	// (-n, -q, -s), in order.
+	Options []string
 
 	// Set when the command is wrapped by croncrow-agent run.
 	Tracked    bool
@@ -45,10 +48,23 @@ const MaxEnv = 64
 
 var envLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
+// ParseOptions selects the dialect of a crontab.
+type ParseOptions struct {
+	// FreeBSD reads what FreeBSD's cron accepts beyond Vixie cron: the
+	// options -n, -q and -s between the schedule (and user) and the
+	// command, and the @every_minute macro.
+	FreeBSD bool
+}
+
 // ParseCrontab parses crontab content. system is true for /etc/crontab
 // and /etc/cron.d files, which carry a user field after the schedule.
 // owner is used as the user for per-user crontabs.
 func ParseCrontab(content string, system bool, owner string) []Entry {
+	return ParseCrontabWith(content, system, owner, ParseOptions{})
+}
+
+// ParseCrontabWith is ParseCrontab for a given dialect.
+func ParseCrontabWith(content string, system bool, owner string, opts ParseOptions) []Entry {
 	var out []Entry
 	tz, shell := "", ""
 	var env []string
@@ -74,7 +90,7 @@ func ParseCrontab(content string, system bool, owner string) []Entry {
 			}
 			continue
 		}
-		e, ok := parseJobLine(line, system)
+		e, ok := parseJobLine(line, system, opts)
 		if !ok {
 			continue
 		}
@@ -125,7 +141,11 @@ func splitFields(line string, n int) ([]string, string, bool) {
 	return fields, rest, true
 }
 
-func parseJobLine(line string, system bool) (Entry, bool) {
+// freeBSDOptions are the options FreeBSD's cron reads before a command:
+// no mail when the command succeeds, no log line, a single instance.
+var freeBSDOptions = map[string]bool{"-n": true, "-q": true, "-s": true}
+
+func parseJobLine(line string, system bool, opts ParseOptions) (Entry, bool) {
 	var e Entry
 	nSched := 5
 	if strings.HasPrefix(line, "@") {
@@ -140,11 +160,29 @@ func parseJobLine(line string, system bool) (Entry, bool) {
 		return e, false
 	}
 	e.Schedule = strings.Join(fields[:nSched], " ")
+	if opts.FreeBSD && strings.EqualFold(e.Schedule, "@every_minute") {
+		e.Schedule = "* * * * *"
+	}
 	if _, err := cronexpr.Parse(e.Schedule); err != nil {
 		return e, false
 	}
 	if system {
 		e.User = fields[nSched]
+	}
+	if opts.FreeBSD {
+		// The options stay in the line, before the command: a wrapped
+		// line keeps them.
+		for {
+			f, after, ok := splitFields(rest, 1)
+			if !ok || !freeBSDOptions[f[0]] {
+				break
+			}
+			e.Options = append(e.Options, f[0])
+			rest = after
+		}
+		if rest == "" {
+			return e, false
+		}
 	}
 	e.Command = rest
 	return e, true

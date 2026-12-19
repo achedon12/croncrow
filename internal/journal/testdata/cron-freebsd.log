@@ -1,0 +1,7 @@
+Dec 19 09:00:00 nas /usr/sbin/cron[2101]: (root) CMD (newsyslog)
+Dec 19 09:00:00 nas /usr/sbin/cron[2102]: (alice) CMD (/home/alice/bin/poll.sh)
+Dec 19 09:01:00 nas /usr/sbin/cron[2110]: (alice) CMD (/home/alice/bin/poll.sh)
+Dec 19 09:11:00 nas /usr/sbin/cron[2120]: (operator) CMD (/usr/libexec/save-entropy)
+Dec 19 09:31:00 nas /usr/sbin/cron[2131]: (alice) CMD (/usr/libexec/save-entropy)
+Dec 19 09:40:00 nas cron[2140]: (root) CMD (newsyslog)
+Dec 19 09:45:00 nas /usr/sbin/cron[2150]: (root) MAIL (mailed 120 bytes of output but got status 0x0000 from MTA)

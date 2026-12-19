@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# The unit next to this folder is packaging/croncrow-agent.service, as in the
+# .deb and .rpm packages, where the binary is /usr/bin/croncrow-agent. The
+# role installs it in /usr/local/bin, like install.sh.
+[Service]
+ExecStart=
+ExecStart={{ croncrow_agent_bin }} daemon --config {{ croncrow_agent_config }}
+{% if croncrow_agent_self_update %}
+# self_update is on: the agent replaces its own binary, the only change to
+# the sandbox.
+ReadWritePaths={{ croncrow_agent_bin | dirname }}
+{% endif %}

@@ -1,0 +1,97 @@
+name: croncrow
+services:
+  # Gives the data folder to the server's user (uid and gid 10001) before it
+  # starts: CasaOS creates it as root. Runs once, then exits.
+  croncrow-init:
+    image: achedon12/croncrow:0.5.0
+    user: "0:0"
+    entrypoint: ["chown", "10001:10001", "/data"]
+    network_mode: none
+    restart: "no"
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/data
+        target: /data
+    container_name: croncrow-init
+
+  croncrow:
+    image: achedon12/croncrow:0.5.0
+    depends_on:
+      croncrow-init:
+        condition: service_completed_successfully
+    deploy:
+      resources:
+        reservations:
+          memory: "64M"
+    environment:
+      TZ: $TZ
+      CRONCROW_PUBLIC_URL: ""
+      CRONCROW_TRUSTED_PROXIES: ""
+    network_mode: bridge
+    ports:
+      - target: 8080
+        published: "8080"
+        protocol: tcp
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: /DATA/AppData/$AppID/data
+        target: /data
+    x-casaos:
+      envs:
+        - container: TZ
+          description:
+            en_US: Time zone
+        - container: CRONCROW_PUBLIC_URL
+          description:
+            en_US: The HTTPS address Croncrow is reached at through your reverse proxy (install commands and alert links use it)
+        - container: CRONCROW_TRUSTED_PROXIES
+          description:
+            en_US: Addresses or ranges of your reverse proxy, comma-separated (172.16.0.0/12 for a proxy in Docker)
+      ports:
+        - container: "8080"
+          description:
+            en_US: WebUI Port
+      volumes:
+        - container: /data
+          description:
+            en_US: Croncrow data directory (database, backups, setup token)
+    container_name: croncrow
+
+x-casaos:
+  architectures:
+    - amd64
+    - arm64
+  main: croncrow
+  author: Achedon12
+  developer: Achedon12
+  category: Developer
+  description:
+    en_US: |
+      Croncrow finds the cron jobs and systemd timers that already run on your Linux servers and shows them on one screen: when each job last ran and runs next, whether it failed, which runs were missed, and their logs. Nothing to change on your servers.
+
+      A small agent on each server reads the crontabs and systemd timers that are already there and reports to Croncrow. Alerts by email, webhooks, ntfy, Gotify, Telegram and more when a job fails, runs too long, or did not run at all. Push checks watch the jobs no agent can see.
+
+      **First start:** the app's logs show a one-time setup address to create the admin account. Agents only talk to Croncrow over HTTPS: put it behind a reverse proxy and set the public URL.
+
+      **Learn more:**
+      - [Documentation](https://achedon12.github.io/croncrow/)
+      - [GitHub repository](https://github.com/achedon12/croncrow)
+  tagline:
+    en_US: Every scheduled job on every server, on one screen
+  title:
+    en_US: Croncrow
+  icon: https://cdn.jsdelivr.net/gh/achedon12/croncrow@main/assets/brand/logo-512.png
+  screenshot_link:
+    - https://cdn.jsdelivr.net/gh/achedon12/croncrow@main/docs/public/screenshots/overview.png
+    - https://cdn.jsdelivr.net/gh/achedon12/croncrow@main/docs/public/screenshots/jobs.png
+    - https://cdn.jsdelivr.net/gh/achedon12/croncrow@main/docs/public/screenshots/job-dark.png
+  thumbnail: https://cdn.jsdelivr.net/gh/achedon12/croncrow@main/assets/brand/logo-512.png
+  tips: {}
+  index: /
+  port_map: "8080"
+  version: 0.5.0
+  website: https://achedon12.github.io/croncrow/
+  repo: https://github.com/achedon12/croncrow
+  support: https://github.com/achedon12/croncrow/issues
+  docs: https://achedon12.github.io/croncrow/getting-started

@@ -631,7 +631,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, store.JobPush: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

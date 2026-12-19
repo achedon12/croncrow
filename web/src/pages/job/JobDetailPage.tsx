@@ -151,7 +151,9 @@ function CommandPanel({ job }: { job: JobDetail }) {
                 ? t('job.labels')
                 : job.type === 'schtask'
                   ? t('job.task')
-                  : t('job.source')} mono wrap className="col-span-2">
+                  : job.type === 'launchd'
+                    ? t('job.plist')
+                    : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
         {job.container ? (
@@ -202,7 +204,7 @@ function SchedulePanel({ job }: { job: JobDetail }) {
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.suspended ? (
-        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : 'job.suspendedNextRuns')}</p>
+        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : job.type === 'launchd' ? 'job.launchdDisabledNextRuns' : 'job.suspendedNextRuns')}</p>
       ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
@@ -345,7 +347,7 @@ export function JobDetailPage() {
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
         {data.suspended ? (
-          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : 'job.suspendedNote')}</Callout>
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : 'job.suspendedNote')}</Callout>
         ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">

@@ -1507,3 +1507,84 @@ func TestInventoryUnchangedWithoutSources(t *testing.T) {
 		}
 	}
 }
+
+// On FreeBSD the cron options stay before the command when a line is
+// wrapped, and the line is restored exactly.
+func TestSetTrackingFreeBSDOptions(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "usr/local/etc/cron.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "0 0,12 * * * root -q /usr/local/bin/certbot renew --quiet\n"
+	if err := os.WriteFile(filepath.Join(dir, "certbot"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := discovery.ParseOptions{FreeBSD: true}
+	jobs, errs := (&discovery.Discoverer{Root: root, Options: opts}).Discover()
+	if len(errs) > 0 || len(jobs) != 1 {
+		t.Fatalf("jobs %+v, errs %v", jobs, errs)
+	}
+	ed := &Editor{Root: root, StateDir: filepath.Join(root, "state"), Binary: "/usr/local/bin/croncrow-agent", Options: opts}
+	if err := ed.SetTracking(jobs[0].Key, true); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "certbot"))
+	want := "0 0,12 * * * root -q /usr/local/bin/croncrow-agent run --job " + jobs[0].Key + " -- /bin/sh -c '/usr/local/bin/certbot renew --quiet'\n"
+	if string(data) != want {
+		t.Fatalf("wrapped:\n got %q\nwant %q", data, want)
+	}
+	after, _ := (&discovery.Discoverer{Root: root, Options: opts}).Discover()
+	if len(after) != 1 || after[0].Key != jobs[0].Key || !after[0].FullTracking {
+		t.Errorf("after: %+v", after)
+	}
+	if err := ed.SetTracking(jobs[0].Key, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "certbot")); string(data) != content {
+		t.Errorf("not restored: %q", data)
+	}
+}
+
+func TestHostInfoMacOSAndFreeBSD(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "System/Library/CoreServices")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "SystemVersion.plist"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>ProductBuildVersion</key><string>24C101</string>
+<key>ProductName</key><string>macOS</string>
+<key>ProductVersion</key><string>15.2</string>
+</dict></plist>`), 0o644)
+	if got := osName(root, "darwin"); got != "macOS 15.2" {
+		t.Errorf("macOS name %q", got)
+	}
+	empty := t.TempDir()
+	for goos, want := range map[string]string{"darwin": "macOS", "freebsd": "FreeBSD", "linux": "Linux"} {
+		if got := osName(empty, goos); got != want {
+			t.Errorf("%s: %q", goos, got)
+		}
+	}
+	// FreeBSD 13 and later have an os-release.
+	_ = os.MkdirAll(filepath.Join(empty, "etc"), 0o755)
+	_ = os.WriteFile(filepath.Join(empty, "etc/os-release"), []byte("NAME=FreeBSD\nVERSION=\"14.2-RELEASE\"\nPRETTY_NAME=\"FreeBSD 14.2-RELEASE\"\n"), 0o644)
+	if got := osName(empty, "freebsd"); got != "FreeBSD 14.2-RELEASE" {
+		t.Errorf("FreeBSD name %q", got)
+	}
+	// FreeBSD's tzsetup records the zone in /var/db/zoneinfo; macOS links
+	// /etc/localtime into /var/db/timezone.
+	_ = os.MkdirAll(filepath.Join(empty, "var/db"), 0o755)
+	_ = os.WriteFile(filepath.Join(empty, "var/db/zoneinfo"), []byte("Europe/Berlin\n"), 0o644)
+	if tz := Timezone(empty); tz != "Europe/Berlin" {
+		t.Errorf("FreeBSD zone %q", tz)
+	}
+	_ = os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+	_ = os.Symlink("/var/db/timezone/zoneinfo/Asia/Tokyo", filepath.Join(root, "etc/localtime"))
+	if tz := Timezone(root); tz != "Asia/Tokyo" {
+		t.Errorf("macOS zone %q", tz)
+	}
+	if unameRelease() == "" {
+		t.Error("no kernel release from uname")
+	}
+}

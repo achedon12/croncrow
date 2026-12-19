@@ -124,6 +124,10 @@ func AssetName(goos, goarch string) (string, error) {
 		return "croncrow-agent-linux-armv7", nil
 	case goos == "windows" && goarch == "amd64":
 		return "croncrow-agent-windows-amd64.exe", nil
+	case goos == "darwin" && (goarch == "amd64" || goarch == "arm64"):
+		return "croncrow-agent-darwin-" + goarch, nil
+	case goos == "freebsd" && goarch == "amd64":
+		return "croncrow-agent-freebsd-amd64", nil
 	}
 	return "", fmt.Errorf("no agent release for %s/%s", goos, goarch)
 }

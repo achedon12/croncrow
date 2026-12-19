@@ -1,8 +1,8 @@
 // Captures every page at phone and desktop sizes against the mock API: the default
-// theme in light and dark, each other theme in one mode, and the overview in French
-// and German. Skipped unless SCREENSHOTS=1 (`npm run screenshots`).
+// theme in light and dark, each other theme in one mode, and a few pages in French,
+// German, Polish and Japanese. Skipped unless SCREENSHOTS=1 (`npm run screenshots`).
 // SHOTS=crow-light,fjord-dark limits the variants; SHOT_SIZES=desktop the sizes.
-// SHOT_PAGES=overview,checks the pages.
+// SHOT_PAGES=overview,checks the pages; SHOT_LOCALES=pl,ja the languages.
 import { test, type Page } from '@playwright/test'
 
 test.skip(!process.env.SCREENSHOTS, 'set SCREENSHOTS=1 to capture screenshots')
@@ -147,6 +147,26 @@ const ALL_PAGES: { name: string; path: string; prepare?: (page: Page) => Promise
     },
   },
   {
+    name: 'shortcuts',
+    path: '/',
+    prepare: async (page) => {
+      await page.keyboard.press('?')
+      await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor()
+    },
+  },
+  {
+    name: 'run-diff',
+    path: '/jobs/2',
+    prepare: async (page) => {
+      const history = page.getByRole('region', { name: 'Run history' })
+      await history.getByRole('button', { name: 'Compare' }).click()
+      await history.getByRole('checkbox', { name: /Succeeded/ }).first().click()
+      await page.getByRole('region', { name: 'Differences between the two outputs' }).waitFor()
+      await page.waitForLoadState('networkidle')
+      await page.locator('#output').scrollIntoViewIfNeeded()
+    },
+  },
+  {
     name: 'menu',
     path: '/',
     prepare: async (page) => {
@@ -249,12 +269,13 @@ for (const size of SIZES) {
     })
   }
 
-  test(`${size.name} overview in French and German`, async ({ page }) => {
+  test(`${size.name} pages in other languages`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     await page.goto('/login')
     await setUp(page)
-    for (const locale of ['fr', 'de']) {
+    const locales = ['fr', 'de', 'pl', 'ja'].filter((locale) => !process.env.SHOT_LOCALES || process.env.SHOT_LOCALES.split(',').includes(locale))
+    for (const locale of locales) {
       await appearance(page, 'crow', 'light', locale)
       for (const [name, path] of [
         ['overview', '/'],

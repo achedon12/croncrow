@@ -44,7 +44,10 @@ agents:
 	GOOS=linux GOARCH=arm64 $(GOBUILD) -o bin/croncrow-agent-linux-arm64 ./cmd/croncrow-agent
 	GOOS=linux GOARCH=arm GOARM=7 $(GOBUILD) -o bin/croncrow-agent-linux-armv7 ./cmd/croncrow-agent
 	GOOS=windows GOARCH=amd64 $(GOBUILD) -o bin/croncrow-agent-windows-amd64.exe ./cmd/croncrow-agent
-	cd bin && sha256sum croncrow-agent-linux-* croncrow-agent-windows-amd64.exe > checksums.txt
+	GOOS=darwin GOARCH=arm64 $(GOBUILD) -o bin/croncrow-agent-darwin-arm64 ./cmd/croncrow-agent
+	GOOS=darwin GOARCH=amd64 $(GOBUILD) -o bin/croncrow-agent-darwin-amd64 ./cmd/croncrow-agent
+	GOOS=freebsd GOARCH=amd64 $(GOBUILD) -o bin/croncrow-agent-freebsd-amd64 ./cmd/croncrow-agent
+	cd bin && sha256sum croncrow-agent-linux-* croncrow-agent-windows-amd64.exe croncrow-agent-darwin-* croncrow-agent-freebsd-* > checksums.txt
 
 # The agent's .deb and .rpm for every architecture, into bin/packages/.
 # VERSION must look like X.Y.Z (git describe gives that from a tag).

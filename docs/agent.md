@@ -11,7 +11,8 @@ host.** The only change it can make is [full tracking](#full-tracking), one
 crontab line at a time, when you ask for it.
 
 On Windows it runs as a service and reports the Task Scheduler: see
-[Windows servers](./windows.md).
+[Windows servers](./windows.md). It also runs on [macOS](./macos.md), where
+it reports launchd jobs, and on [FreeBSD](./freebsd.md).
 
 The [install script](./getting-started.md#_4-install-the-agent-on-a-server)
 sets it up in one command. If you would rather manage it with apt or dnf, or
@@ -146,6 +147,8 @@ are only re-read when their modification time changes, and timers come from
 | Package and admin crontabs | `/etc/cron.d/*` |
 | User crontabs (Debian, Ubuntu) | `/var/spool/cron/crontabs/*` |
 | User crontabs (RHEL, Fedora, Alpine) | `/var/spool/cron/*` |
+| User crontabs (FreeBSD, macOS) | `/var/cron/tabs/*`, `/var/at/tabs/*` |
+| Package crontabs (FreeBSD) | `/usr/local/etc/cron.d/*` |
 | anacron | `/etc/anacrontab` |
 | Periodic folders | `/etc/cron.hourly`, `/etc/cron.daily`, `/etc/cron.weekly`, `/etc/cron.monthly` (run by `run-parts`) |
 | systemd timers | every timer `systemctl list-timers --all` lists, with the service it starts |
@@ -190,6 +193,7 @@ This is best effort, and depends on what your cron daemon writes:
 | Debian cron (Vixie cron with Debian's patches) | Debian, Ubuntu and derivatives | logged by default: `CRON[1234]: (root) CMD (command)` | only with `-L 2` (see below) | only "failed" with `-L 4` |
 | cronie | RHEL and its rebuilds, Fedora, Arch, openSUSE | logged by default: `CROND[1234]: (root) CMD (command)` | logged by recent versions (1.5.6 and later): `CROND[1234]: (root) CMDEND (command)` | never |
 | BusyBox crond | Alpine, embedded systems | logged at the default level (`-l 8`): `crond[1234]: USER root pid 1235 cmd command` | never | never |
+| FreeBSD cron | FreeBSD, TrueNAS CORE, OPNsense, pfSense | logged to `/var/log/cron` by default: `/usr/sbin/cron[1234]: (root) CMD (command)`, unless the line has `-q` | never | never |
 
 What it means in practice:
 

@@ -10,6 +10,48 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **macOS agent**: the agent runs on Apple silicon and Intel Macs, installed
+  by the same `install.sh` command as a LaunchDaemon. It reports the launchd
+  jobs of `/Library/LaunchDaemons`, `/Library/LaunchAgents` and each user's
+  `~/Library/LaunchAgents` that start on a calendar or an interval (as a new
+  **launchd job** type, disabled ones shown as such), with their runs, exit
+  status and output from the unified log and the files they write, and the
+  Mac's crontabs. The documentation has a macOS page.
+- **FreeBSD agent**: the agent runs on FreeBSD (and TrueNAS CORE, OPNsense,
+  pfSense) with an rc.d script that `install.sh` sets up. It reads
+  `/etc/crontab`, `/usr/local/etc/cron.d` and the user crontabs in
+  `/var/cron/tabs`, with FreeBSD's `-n`, `-q` and `-s` options, and the runs
+  cron logs to `/var/log/cron`. Full tracking works as on Linux. The
+  documentation has a FreeBSD page.
+- **Keyboard shortcuts**: `?` lists them, `g` then `o`, `j` or `h` goes to
+  the overview, the jobs or the hosts, `/` focuses the search, `j` and `k`
+  move in lists and `Enter` opens. They are off while you type in a field.
+- **Compare two runs**: on a job's page, pick two runs in the history to see
+  what changed in their output, line by line (colours aside): side by side on
+  a computer, in one column on a phone.
+- The interface in **Polish** and **Japanese**.
+- **Helm chart** for the server, in `deploy/helm/croncrow`: one replica with a
+  persistent volume for `/data`, an optional Ingress, every setting as a value,
+  secrets from an existing Secret, and a locked-down pod. See the new *Server
+  on Kubernetes (Helm)* page.
+- **Ansible role** to install the agent on a fleet (`deploy/ansible`). It
+  checks the release binary against `checksums.txt`, keeps the enrollment
+  token in Ansible Vault and out of the output, installs the hardened systemd
+  service, and changes nothing on a second run. See *Deploy with Ansible*.
+- **Templates for Unraid, TrueNAS SCALE, CasaOS and Umbrel** in `deploy/`,
+  listed on the getting started page.
+- **Guide: monitor restic, borg and rsync backups**: a restic cron job with
+  full tracking, a borgmatic systemd timer, an rsync script, push checks for
+  hosts without the agent, recommended settings, and alerts when a backup did
+  not run at all.
+
+### Upgrading
+
+- Update the server before installing the agent on a Mac: an older server
+  leaves launchd jobs out of the host's inventory.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added

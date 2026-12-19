@@ -10,10 +10,17 @@
 # list while the script runs). It is handed to the agent in its
 # environment, never on a command line.
 #
-# Downloads croncrow-agent for this machine's architecture, registers it
-# with the server (writing /etc/croncrow/agent.yml) and installs a systemd
-# service. Run it again to upgrade the binary; registration is skipped when
-# a configuration already exists (use --force-register to redo it).
+# Downloads croncrow-agent for this machine's system and architecture,
+# registers it with the server (writing its configuration) and installs it
+# as a service: a systemd unit on Linux, an rc.d script on FreeBSD, a
+# LaunchDaemon on macOS. Run it again to upgrade the binary; registration
+# is skipped when a configuration already exists (use --force-register to
+# redo it).
+#
+#                 Linux                       FreeBSD                            macOS
+#   binary        /usr/local/bin              /usr/local/bin                     /opt/croncrow/bin
+#   configuration /etc/croncrow/agent.yml     /usr/local/etc/croncrow/agent.yml  /etc/croncrow/agent.yml
+#   state         /var/lib/croncrow           /var/db/croncrow                   /var/db/croncrow
 #
 # The binary is downloaded over https only and checked against the
 # release's checksums.txt; the script stops when either is not possible.
@@ -23,7 +30,11 @@ VERSION="__CRONCROW_VERSION__"
 DOWNLOAD_URL="__CRONCROW_DOWNLOAD_URL__"
 BIN_PATH="/usr/local/bin/croncrow-agent"
 CONFIG_PATH="/etc/croncrow/agent.yml"
+STATE_DIR="/var/lib/croncrow"
 UNIT_PATH="/etc/systemd/system/croncrow-agent.service"
+RC_PATH="/usr/local/etc/rc.d/croncrow_agent"
+PLIST_LABEL="io.github.achedon12.croncrow-agent"
+PLIST_PATH="/Library/LaunchDaemons/$PLIST_LABEL.plist"
 
 SERVER=""
 TOKEN="${CRONCROW_TOKEN:-}"
@@ -80,18 +91,33 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-[ "$(id -u)" -eq 0 ] || die "run as root (the agent reads every crontab and the system journal)"
-[ "$(uname -s)" = "Linux" ] || die "only Linux is supported"
+[ "$(id -u)" -eq 0 ] || die "run as root (the agent reads every crontab and the system logs)"
+case "$(uname -s)" in
+	Linux) OS="linux" ;;
+	FreeBSD)
+		OS="freebsd"
+		CONFIG_PATH="/usr/local/etc/croncrow/agent.yml"
+		STATE_DIR="/var/db/croncrow"
+		;;
+	Darwin)
+		OS="darwin"
+		# Not /usr/local/bin: Homebrew may hand /usr/local to an admin
+		# user, who could then replace a binary that runs as root.
+		BIN_PATH="/opt/croncrow/bin/croncrow-agent"
+		STATE_DIR="/var/db/croncrow"
+		;;
+	*) die "unsupported system $(uname -s): Linux, FreeBSD and macOS are (Windows has install-windows.ps1)" ;;
+esac
 # The .deb and .rpm packages put the agent in /usr/bin and link it here.
 if [ -L "$BIN_PATH" ] && [ "$(readlink "$BIN_PATH")" = "/usr/bin/croncrow-agent" ]; then
 	die "the agent is installed from a package on this host: upgrade it with apt or dnf"
 fi
 
-case "$(uname -m)" in
-	x86_64|amd64) ARCH="amd64" ;;
-	aarch64|arm64) ARCH="arm64" ;;
-	armv7l|armv7*|armhf) ARCH="armv7" ;;
-	*) die "unsupported architecture $(uname -m)" ;;
+case "$OS/$(uname -m)" in
+	*/x86_64|*/amd64) ARCH="amd64" ;;
+	linux/aarch64|linux/arm64|darwin/arm64) ARCH="arm64" ;;
+	linux/armv7l|linux/armv7*|linux/armhf) ARCH="armv7" ;;
+	*) die "unsupported architecture $(uname -m) on $(uname -s)" ;;
 esac
 
 if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
@@ -129,17 +155,24 @@ fetch() {
 		else
 			die "this wget cannot be limited to https: install curl"
 		fi
+	elif [ "$OS" = "freebsd" ] && command -v fetch >/dev/null 2>&1; then
+		# FreeBSD's fetch(1) checks the server's certificate; it cannot
+		# refuse a redirect to http, but the checksums are verified all
+		# the same.
+		fetch -q -o "$2" "$1"
 	else
 		die "curl or wget is required"
 	fi
 }
 
-sha256() {
-	# sha256 FILE: prints the file's SHA-256 in hex.
+sha256_of() {
+	# sha256_of FILE: prints the file's SHA-256 in hex.
 	if command -v sha256sum >/dev/null 2>&1; then
 		sha256sum "$1" | awk '{print $1}'
 	elif command -v shasum >/dev/null 2>&1; then
 		shasum -a 256 "$1" | awk '{print $1}'
+	elif command -v sha256 >/dev/null 2>&1; then
+		sha256 -q "$1"
 	else
 		die "sha256sum or shasum is required to check the download"
 	fi
@@ -148,7 +181,7 @@ sha256() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-ASSET="croncrow-agent-linux-${ARCH}"
+ASSET="croncrow-agent-${OS}-${ARCH}"
 if [ -n "$LOCAL_BINARY" ]; then
 	cp "$LOCAL_BINARY" "$TMP/$ASSET"
 else
@@ -159,7 +192,7 @@ else
 	fi
 	say "downloading $ASSET from $BASE"
 	# Check for a SHA-256 tool before downloading anything.
-	command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 ||
+	command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v sha256 >/dev/null 2>&1 ||
 		die "sha256sum or shasum is required to check the download"
 	fetch "$BASE/$ASSET" "$TMP/$ASSET" || die "download failed: $BASE/$ASSET"
 	fetch "$BASE/checksums.txt" "$TMP/checksums.txt" || die "download failed: $BASE/checksums.txt (the binary cannot be checked)"
@@ -169,12 +202,20 @@ else
 		*[!0-9a-f]*) die "invalid checksum entry for $ASSET in checksums.txt" ;;
 	esac
 	[ "${#EXPECTED}" -eq 64 ] || die "invalid checksum entry for $ASSET in checksums.txt"
-	ACTUAL="$(sha256 "$TMP/$ASSET")"
+	ACTUAL="$(sha256_of "$TMP/$ASSET")"
 	[ "$EXPECTED" = "$ACTUAL" ] || die "checksum mismatch for $ASSET: expected $EXPECTED, got $ACTUAL"
 	say "checksum verified"
 fi
 
-install -m 0755 "$TMP/$ASSET" "$BIN_PATH"
+if [ "$OS" = "darwin" ]; then
+	# Every folder above the binary must be root's alone.
+	install -d -m 0755 -o 0 -g 0 /opt/croncrow /opt/croncrow/bin
+	for d in /opt /opt/croncrow /opt/croncrow/bin; do
+		[ ! -L "$d" ] && [ "$(stat -f '%u' "$d")" = 0 ] && [ "$(( 0$(stat -f '%Lp' "$d") & 022 ))" -eq 0 ] ||
+			die "$d must be a folder of root that others cannot write to"
+	done
+fi
+install -m 0755 -o 0 -g 0 "$TMP/$ASSET" "$BIN_PATH"
 say "installed $("$BIN_PATH" version) to $BIN_PATH"
 
 if [ ! -f "$CONFIG_PATH" ] || [ -n "$FORCE_REGISTER" ]; then
@@ -192,10 +233,95 @@ fi
 # State directory. The inbox, where wrapped jobs running as other users
 # drop their results, is sticky and write-only for others: each user writes
 # into inbox/<uid>/, a 0700 directory of their own.
-install -d -m 0755 -o root -g root /var/lib/croncrow
-install -d -m 1733 -o root -g root /var/lib/croncrow/inbox
+install -d -m 0755 -o 0 -g 0 "$STATE_DIR"
+install -d -m 1733 -o 0 -g 0 "$STATE_DIR/inbox"
 
-if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+if [ "$OS" = "freebsd" ]; then
+	install -d -m 0755 "$(dirname "$RC_PATH")"
+	cat > "$RC_PATH" <<'RCD'
+#!/bin/sh
+#
+# PROVIDE: croncrow_agent
+# REQUIRE: LOGIN NETWORKING syslogd
+# KEYWORD: shutdown
+#
+# Croncrow agent. Add to /etc/rc.conf (or run sysrc):
+#
+#   croncrow_agent_enable="YES"
+#   croncrow_agent_config="/usr/local/etc/croncrow/agent.yml"  # optional
+#
+# daemon(8) runs the agent as root (it reads every crontab and
+# /var/log/cron), starts it again 10 s after it stops (a self-update
+# ends it on purpose), and writes its output to /var/log/croncrow-agent.log.
+
+. /etc/rc.subr
+
+name="croncrow_agent"
+rcvar="croncrow_agent_enable"
+
+load_rc_config "$name"
+
+: "${croncrow_agent_enable:=NO}"
+: "${croncrow_agent_config:=/usr/local/etc/croncrow/agent.yml}"
+: "${croncrow_agent_logfile:=/var/log/croncrow-agent.log}"
+
+pidfile="/var/run/${name}.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+command_args="-r -R 10 -P ${pidfile} -o ${croncrow_agent_logfile} /usr/local/bin/croncrow-agent daemon --config ${croncrow_agent_config}"
+required_files="${croncrow_agent_config}"
+
+run_rc_command "$1"
+RCD
+	chmod 0555 "$RC_PATH"
+	sysrc -q croncrow_agent_enable=YES >/dev/null
+	service croncrow_agent restart >/dev/null 2>&1 || service croncrow_agent start
+	say "service croncrow_agent started (logs: /var/log/croncrow-agent.log)"
+elif [ "$OS" = "darwin" ]; then
+	cat > "$TMP/agent.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>io.github.achedon12.croncrow-agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/croncrow/bin/croncrow-agent</string>
+		<string>daemon</string>
+		<string>--config</string>
+		<string>/etc/croncrow/agent.yml</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>/var/log/croncrow-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/croncrow-agent.log</string>
+</dict>
+</plist>
+PLIST
+	install -m 0644 -o 0 -g 0 "$TMP/agent.plist" "$PLIST_PATH"
+	# Reload: stop the running agent (if any), then load the new definition.
+	launchctl bootout "system/$PLIST_LABEL" >/dev/null 2>&1 || true
+	i=0
+	until launchctl bootstrap system "$PLIST_PATH" 2>/dev/null; do
+		i=$((i + 1))
+		[ "$i" -lt 10 ] || die "launchctl bootstrap system $PLIST_PATH failed"
+		sleep 1
+	done
+	say "LaunchDaemon $PLIST_LABEL started (logs: /var/log/croncrow-agent.log)"
+elif command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 	cat > "$UNIT_PATH" <<'UNIT'
 [Unit]
 Description=Croncrow agent

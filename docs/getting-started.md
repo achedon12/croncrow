@@ -149,6 +149,11 @@ Arch…). For a host without systemd, see the
 Prefer apt or dnf? Each release also has `.deb` and `.rpm` packages of the
 agent: see [Install from a package](./agent.md#install-from-a-package).
 
+The same command installs the agent on [macOS](./macos.md) (as a
+LaunchDaemon, reporting launchd jobs too) and on [FreeBSD](./freebsd.md)
+(with an rc.d script). Windows has its own installer: see
+[Windows servers](./windows.md).
+
 ## 5. See your jobs
 
 Within a minute the host appears under **Hosts**, and its jobs under **Jobs**:
@@ -165,6 +170,12 @@ From now on:
 - for a cron job whose output and exit code you want, turn on
   [full tracking](./agent.md#full-tracking) on that job.
 
+On a job's page, **Compare** in the run history picks two runs and shows what
+changed between their outputs, line by line (colours aside): side by side on a
+wide screen, in one column on a phone. It is the quickest answer to "it worked
+yesterday". An output the server cut at its size limit is compared as far as
+it was kept, and the page says so.
+
 **Calendar** shows what runs when, over the next 24 hours or 7 days, as a
 timeline per host. Minutes where three jobs or more start together on the same
 host are highlighted: they compete for the disk, the CPU or the database, and
@@ -172,6 +183,26 @@ spreading them (`17 3 * * *` rather than `0 3 * * *`) is an easy win.
 
 Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
 stops reporting reaches you.
+
+## Other ways to install
+
+The repository's [`deploy`](https://github.com/achedon12/croncrow/tree/develop/deploy)
+folder has ready-made files for other platforms:
+
+| Platform | For | |
+|---|---|---|
+| Kubernetes | the server | [Helm chart](./helm.md) |
+| Ansible | the agent, on a fleet | [Ansible role](./ansible.md) |
+| Unraid | the server | [`deploy/unraid/croncrow.xml`](https://github.com/achedon12/croncrow/blob/develop/deploy/unraid/croncrow.xml), a container template |
+| TrueNAS SCALE | the server | [`deploy/truenas/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/truenas/croncrow), an app in the format of the TrueNAS apps catalog |
+| CasaOS | the server | [`deploy/casaos/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/casaos/croncrow), a compose app (**App Store → Custom Install → Import**) |
+| Umbrel | the server | [`deploy/umbrel/croncrow`](https://github.com/achedon12/croncrow/tree/develop/deploy/umbrel/croncrow), an app in the format of the Umbrel app store |
+
+The Unraid, TrueNAS, CasaOS and Umbrel files run the same image, with its data
+folder and port 8080, and are not yet in those stores: see the
+[folder's README](https://github.com/achedon12/croncrow/blob/develop/deploy/README.md)
+for how to use them. Whatever the platform, the agents still need the server
+behind [HTTPS](#_2-put-it-behind-https).
 
 ## Removing the agent
 

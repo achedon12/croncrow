@@ -1,0 +1,141 @@
+# helm lint and helm template with every option set: CI renders the chart
+# with this file to catch template errors outside the defaults.
+image:
+  repository: ghcr.io/achedon12/croncrow
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+imagePullSecrets:
+  - name: registry
+fullnameOverride: croncrow-full
+config:
+  publicUrl: https://croncrow.example.com
+  trustedProxies: [10.0.0.0/8, 172.16.0.0/12]
+  logLevel: debug
+  anonymousStats: false
+  statsUrl: https://stats.example.com
+  retentionDays: 60
+  defaultGraceMinutes: 10
+  auditRetentionDays: 730
+  backupIntervalHours: 12
+  backupKeep: 5
+  heartbeatInterval: 60
+  outputLimitKb: 512
+  maxRunsPerJobHour: 120
+  maxRunsPerHostDay: 10000
+  maxOutputMbPerHostDay: 256
+  alertThrottleMinutes: 30
+  sessionDays: 7
+  secureCookies: "true"
+  agentDownloadUrl: https://mirror.example.com/croncrow/releases
+  smtpHost: smtp.example.com
+  smtpPort: 465
+  smtpUsername: croncrow
+  smtpFrom: croncrow@example.com
+  smtpTls: tls
+  notifyAllowLoopback: false
+  notifyBlockPrivate: true
+  oidcIssuer: https://auth.example.com
+  oidcClientId: croncrow
+  oidcName: Company SSO
+  oidcScopes: openid email profile groups
+  oidcAllowedEmails: ""
+  oidcAllowedDomains: example.com
+  oidcGroupsClaim: groups
+  oidcAdminGroups: croncrow-admins
+  oidcViewerGroups: croncrow-viewers
+  oidcCreateUsers: true
+  passwordLogin: false
+  otelEndpoint: http://otel-collector.monitoring:4318
+  otelServiceName: croncrow
+  otelInterval: 60
+  webpushSubject: mailto:admin@example.com
+secrets:
+  create: true
+  values:
+    CRONCROW_SETUP_TOKEN: ci-setup-token-0123456789
+    CRONCROW_SMTP_PASSWORD: ci-password
+extraEnv:
+  - name: TZ
+    value: Europe/Paris
+  - name: CRONCROW_CFG_OPS_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: croncrow-config-as-code
+        key: ops-token
+extraEnvFrom:
+  - configMapRef:
+      name: croncrow-extra
+persistence:
+  enabled: true
+  storageClass: fast
+  size: 5Gi
+  annotations:
+    backup.example.com/enabled: "true"
+  keep: false
+service:
+  type: LoadBalancer
+  port: 80
+  annotations:
+    service.example.com/internal: "true"
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  hosts:
+    - host: croncrow.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: croncrow-tls
+      hosts:
+        - croncrow.example.com
+serviceAccount:
+  create: true
+  name: croncrow
+  annotations:
+    example.com/role: croncrow
+podAnnotations:
+  prometheus.io/scrape: "false"
+podLabels:
+  team: ops
+startupProbe:
+  enabled: true
+  failureThreshold: 120
+livenessProbe:
+  enabled: false
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 2
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: ops
+    effect: NoSchedule
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/arch
+              operator: In
+              values: [amd64, arm64]
+priorityClassName: high
+extraVolumes:
+  - name: ca
+    configMap:
+      name: company-ca
+extraVolumeMounts:
+  - name: ca
+    mountPath: /etc/ssl/certs/company-ca.pem
+    subPath: ca.pem
+    readOnly: true

@@ -49,7 +49,7 @@ function HostCard({ host }: { host: Host }) {
           <Icon className="size-5" aria-hidden="true" />
         </span>
         <div className="min-w-0 flex-1">
-          <Link to={`/hosts/${host.id}`} className="block truncate text-[0.9375rem] font-semibold text-fg after:absolute after:inset-0 group-hover:underline" translate="no">
+          <Link data-shortcut-item="" to={`/hosts/${host.id}`} className="block truncate text-[0.9375rem] font-semibold text-fg after:absolute after:inset-0 group-hover:underline" translate="no">
             {host.hostname}
           </Link>
           <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-3">

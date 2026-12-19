@@ -4,6 +4,7 @@
 // `now` so the demo always looks current.
 import type { Alert, Channel, EnrollmentToken, Host, Job, JobStatus, JobType, Run, RunSource, RunStatus, Settings } from '../lib/types'
 import { WINDOWS_HOSTS, WINDOWS_JOBS } from './windows'
+import { BSD_HOSTS, BSD_JOBS } from './macos'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -111,6 +112,7 @@ export const HOSTS: HostSeed[] = [
     last_seen_ago: 25_000,
   },
   ...WINDOWS_HOSTS,
+  ...BSD_HOSTS,
 ]
 
 type OutputKind =
@@ -208,6 +210,7 @@ export const JOBS: JobSeed[] = [
   { id: 30, host_id: 6, label: 'backup', type: 'ofelia', source: 'ofelia:ofelia.job-run.backup', line: null, user: '', schedule: '@every 6h', timezone: 'Europe/Paris', command: 'backup /data --tag ofelia', image: 'restic/restic:0.17.3', description: 'backup', every: 6 * 60, status: 'ok', runSource: 'ofelia', output: 'restic', trackable: false },
   { id: 31, host_id: 6, label: 'docker system prune', type: 'cron', source: '/etc/cron.d/docker-prune', line: 2, user: 'root', schedule: '0 3 * * 0', command: 'docker system prune --force --filter until=168h', every: 7 * DAY / MIN, at: { h: 3, m: 0, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
   ...WINDOWS_JOBS,
+  ...BSD_JOBS,
 ]
 
 /** Small deterministic PRNG so the demo looks the same on every load. */

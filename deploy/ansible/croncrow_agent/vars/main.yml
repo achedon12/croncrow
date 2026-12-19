@@ -1,0 +1,16 @@
+---
+# Paths of install.sh: not meant to be changed.
+croncrow_agent_bin: /usr/local/bin/croncrow-agent
+croncrow_agent_config: /etc/croncrow/agent.yml
+croncrow_agent_state_dir: /var/lib/croncrow
+croncrow_agent_unit: /etc/systemd/system/croncrow-agent.service
+
+# ansible_facts.architecture -> the release's architecture.
+croncrow_agent_arch_map:
+  x86_64: amd64
+  amd64: amd64
+  aarch64: arm64
+  arm64: arm64
+  armv7l: armv7
+  armv7: armv7
+  armhf: armv7

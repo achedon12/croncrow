@@ -582,7 +582,7 @@ func TestAgentFlowAndUI(t *testing.T) {
 	inv := protocol.Inventory{Jobs: []protocol.Job{
 		{Key: "k-backup", Type: protocol.JobCron, Source: "/etc/cron.d/backup", Line: 3, User: "root", Schedule: "30 3 * * *", Command: "/usr/local/bin/backup.sh --all", Trackable: true},
 		{Key: "k-cert", Type: protocol.JobTimer, Source: "certbot.timer", Unit: "certbot.timer", Service: "certbot.service", Schedule: "OnCalendar=*-*-* 00,12:00:00", Command: "/usr/bin/certbot -q renew", NextRunAt: &next},
-		{Key: "bad", Type: "launchd"},
+		{Key: "bad", Type: "at-job"},
 	}}
 	expect(t, e.agent(key, "/inventory", inv), 204)
 

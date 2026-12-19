@@ -124,7 +124,7 @@ func cleanJob(j *protocol.Job) {
 	j.Description = cleanText(j.Description, 512)
 	j.Container = cleanText(j.Container, 256)
 	j.Image = cleanText(j.Image, 512)
-	if j.Type != protocol.JobK8sCronJob && j.Type != protocol.JobSchTask {
+	if j.Type != protocol.JobK8sCronJob && j.Type != protocol.JobSchTask && j.Type != protocol.JobLaunchd {
 		j.Suspended = false
 	}
 }
@@ -213,7 +213,7 @@ func (s *Server) syncJobs(ctx context.Context, hostID int64, all []protocol.Job)
 	for _, j := range all {
 		switch j.Type {
 		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer,
-			protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask:
+			protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd:
 		default:
 			continue
 		}
@@ -265,7 +265,7 @@ func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs
 		}
 		switch ev.Source {
 		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog,
-			protocol.SourceKubernetes, protocol.SourceOfelia, protocol.SourceTaskScheduler:
+			protocol.SourceKubernetes, protocol.SourceOfelia, protocol.SourceTaskScheduler, protocol.SourceLaunchd:
 		default:
 			resp.Ignored++
 			continue

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Array</key>
+	<array>
+		<string>a</string>
+		<integer>1</integer>
+		<dict>
+			<key>Nested</key>
+			<array>
+				<string>deep</string>
+			</array>
+		</dict>
+	</array>
+	<key>Big</key>
+	<integer>9223372036854775813</integer>
+	<key>Data</key>
+	<data>
+	AAFiaW5hcnk=
+	</data>
+	<key>Date</key>
+	<date>2026-12-19T10:30:00Z</date>
+	<key>Empty</key>
+	<dict/>
+	<key>False</key>
+	<false/>
+	<key>Int</key>
+	<integer>42</integer>
+	<key>Label</key>
+	<string>com.example.types</string>
+	<key>Long</key>
+	<string>xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx</string>
+	<key>Medium</key>
+	<integer>70000</integer>
+	<key>Negative</key>
+	<integer>-7</integer>
+	<key>Real</key>
+	<real>1.5</real>
+	<key>Short</key>
+	<integer>200</integer>
+	<key>String</key>
+	<string>héllo 🌍 wörld</string>
+	<key>True</key>
+	<true/>
+</dict>
+</plist>
