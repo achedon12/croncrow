@@ -81,10 +81,33 @@ them:
 | `CRONCROW_OIDC_ISSUER` | | The provider's issuer URL: turns single sign-on on. |
 | `CRONCROW_OIDC_CLIENT_ID`, `CRONCROW_OIDC_CLIENT_SECRET` | | The client registered on the provider, with `<public URL>/api/oidc/callback` as its redirect URI. |
 | `CRONCROW_OIDC_NAME` | `SSO` | The sign-in button's label. |
-| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off. |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on or LDAP). |
 
 Allowed emails, domains and groups, roles from groups, account creation and
 copy-paste examples are in [Single sign-on](./sso.md).
+
+## LDAP and Active Directory
+
+People can sign in with their directory username and password (OpenLDAP,
+Active Directory, FreeIPA, LLDAP…), over TLS only, next to passwords and single
+sign-on or instead of passwords. Roles and team memberships can follow
+directory groups. Every variable, with OpenLDAP and Active Directory examples,
+is in [LDAP and Active Directory](./ldap.md#all-the-variables):
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_LDAP_URL` | | `ldaps://host[:port]`, or `ldap://host[:port]` with StartTLS, always: turns LDAP sign-in on. |
+| `CRONCROW_LDAP_CA_FILE`, `CRONCROW_LDAP_SERVER_NAME` | | The authorities to trust for the directory's certificate (PEM), and the name it must hold. |
+| `CRONCROW_LDAP_BIND_DN`, `CRONCROW_LDAP_BIND_PASSWORD` (or `_FILE`) | | The service account that searches the directory. |
+| `CRONCROW_LDAP_USER_BASE`, `CRONCROW_LDAP_USER_FILTER` | `(&(objectClass=person)(uid={username}))` | Where and how a person is searched; exactly one entry must match. |
+| `CRONCROW_LDAP_USER_DN` | | Instead of a search: the person's DN with `{username}`, bound directly. |
+| `CRONCROW_LDAP_ID_ATTRIBUTE`, `CRONCROW_LDAP_EMAIL_ATTRIBUTE`, `CRONCROW_LDAP_NAME_ATTRIBUTE` | `entryUUID`, `mail`, `cn` | The entry's lasting identifier (`objectGUID` on Active Directory), email and display name. |
+| `CRONCROW_LDAP_GROUP_ATTRIBUTE` | `memberOf` | The person's groups, or with `CRONCROW_LDAP_GROUP_BASE` and `CRONCROW_LDAP_GROUP_FILTER` (`(member={dn})`) a group search. |
+| `CRONCROW_LDAP_ADMIN_GROUPS`, `CRONCROW_LDAP_MEMBER_GROUPS` | | Group DNs, separated by `;`, giving the role. |
+| `CRONCROW_LDAP_TEAM_GROUPS` | | `<group DN>=<team>:<viewer\|editor\|admin>` entries, separated by `;`. |
+| `CRONCROW_LDAP_CREATE_USERS` | `false` | Create accounts at first sign-in. |
+| `CRONCROW_LDAP_NAME` | `LDAP` | The form's label. |
+| `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then each operation. |
 
 ## SSH hosts
 

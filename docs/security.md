@@ -237,6 +237,35 @@ password sign-in like a wrong password, in the same time.
 `CRONCROW_PASSWORD_LOGIN=false` turns passwords off; setting it back to
 `true` is the way back in when the provider is down.
 
+### LDAP and Active Directory
+
+With [LDAP sign-in](./ldap.md) on, Croncrow checks a username and password
+against the directory:
+
+- Over **TLS only**: `ldaps://`, or `ldap://` with StartTLS before anything
+  else; there is no setting to send a password in clear. The certificate is
+  checked against the system's authorities or `CRONCROW_LDAP_CA_FILE`.
+- The username is **escaped** wherever it goes (RFC 4515 in filters, RFC 4514
+  in a DN template), so it can only be compared, never change what a filter
+  tests (`*)(uid=*` is searched as that name). The user search must find
+  **exactly one** entry, aliases are never dereferenced, and an **empty
+  password never reaches the directory** (an unauthenticated bind that many
+  servers accept).
+- The limits of password sign-ins apply, shared with them: per address, per
+  address and username, and the per-username backoff. Every failure gets the
+  same answer, not sooner than 750 ms, whether the name exists or not.
+- An account is reached through the entry's identifying attribute
+  (`entryUUID`, `objectGUID`), never through an email alone: an existing
+  account links only when its owner links it from **Settings → Account**
+  (current password, then directory password) or an admin allows it, as with
+  single sign-on.
+- Roles and team memberships from groups never change the owner, and only
+  the memberships the directory gave are changed or removed with the groups.
+- An account with a second factor needs it after an LDAP sign-in too.
+- The service account's password is never logged nor returned; the person's
+  password is only sent in the bind. Answers from the directory are read with
+  bounded sizes by Croncrow's own LDAP client, fuzz-tested.
+
 ## TLS
 
 The server speaks plain HTTP on port 8080 and expects a reverse proxy in front
@@ -561,6 +590,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
 | Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
+| LDAP sign-in (0.9.0) | the login attempts above, shared with password sign-ins (per username instead of email); a failure answered after 750 ms at least; 8 sign-ins talking to the directory at once; a username of 256 bytes, a password of 1024; a message from the directory 1 MB, 32 levels of nesting; 1 user entry, 1000 groups; each operation within `CRONCROW_LDAP_TIMEOUT` | `CRONCROW_LDAP_TIMEOUT` (1s to 1m) |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect, public addresses only | private networks: `CRONCROW_IMPORT_ALLOW_PRIVATE` |

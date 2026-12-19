@@ -99,6 +99,10 @@ to touch a single job:
   `croncrow config diff` and `croncrow config apply`. See the
   [command-line client](docs/cli.md) and
   [configuration as code](docs/config-as-code.md).
+- 🔑 **Sign-in your way.** Passwords with two-factor authentication,
+  [single sign-on](https://achedon12.github.io/croncrow/sso) through OpenID
+  Connect, or your [LDAP or Active Directory](https://achedon12.github.io/croncrow/ldap)
+  directory, with roles and team memberships that follow its groups.
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

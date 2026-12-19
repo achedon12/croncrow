@@ -149,6 +149,25 @@ always run on their own at startup; back up the data folder first all the same.
   trackers must be on public `https` addresses unless
   `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or the new
   `CRONCROW_JIRA_ALLOW_PRIVATE` is set. See [Automatic tickets](https://achedon12.github.io/croncrow/tickets).
+- **LDAP and Active Directory sign-in**: people sign in with their
+  directory username and password (OpenLDAP, Active Directory, FreeIPA,
+  LLDAP…) from a **Sign in with LDAP** form next to the password form or
+  instead of it, set up with the new `CRONCROW_LDAP_*` variables. Croncrow
+  searches the person's entry with a read-only service account (exactly one
+  must match) or builds its DN from a template, then binds as it, over TLS
+  only (`ldaps://`, or `ldap://` with StartTLS: there is no cleartext mode).
+  Accounts are linked by the entry's `entryUUID` or `objectGUID`; an existing
+  account is only linked when its owner links it from **Settings → Account**
+  or an admin allows it, as with single sign-on, and accounts can be created
+  at first sign-in. Admin and member groups give the role, and
+  `CRONCROW_LDAP_TEAM_GROUPS` gives team memberships, kept in step with the
+  groups at every sign-in: a membership the directory gave goes when the
+  group does, one set by an admin stays. Sign-ins share the limits of
+  password sign-ins, answer the same way whether the name exists or not, and
+  still ask for the second factor of accounts that have one. The name typed
+  is escaped in filters and DNs, so it can never change what a filter tests.
+  **Settings → Users** shows linked accounts. See
+  [LDAP and Active Directory](https://achedon12.github.io/croncrow/ldap).
 
 ### Upgrading
 
@@ -185,6 +204,10 @@ always run on their own at startup; back up the data folder first all the same.
 - Migration 048 adds the table of the issues ticket channels open for
   incidents. Nothing changes until a GitHub Issues, GitLab Issues or Jira
   channel is added.
+- Migration 049 adds the LDAP link of accounts and, to team memberships,
+  whether the directory gave them (none did before). Nothing changes until
+  `CRONCROW_LDAP_URL` is set. `CRONCROW_PASSWORD_LOGIN=false` is now also
+  accepted with LDAP alone.
 
 ## [0.8.0] - 2026-12-19
 

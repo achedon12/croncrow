@@ -69,18 +69,21 @@ minute.
 | GET | `/api/openapi.json` | | the [OpenAPI 3.1 document](./api-reference.md) of the API, `info.version` being the server's; public, `Cache-Control: no-cache` with an `ETag` (`304` to a matching `If-None-Match`) |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
-| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
+| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?,"ldap","ldap_name"?}`: whether password sign-in, single sign-on and LDAP sign-in are on, and their labels |
 | POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `200` `{"two_factor":{"totp","passkey","recovery"}}` when the account has a second factor (see below); `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login/ldap` | `{"username","password"}` | Like `/api/login`, with a directory name and password (see below): `204` or `200` `{"two_factor":…}`; `401` `wrong username or password`, whatever failed; `403` `{"error","code"}` when the password was right but the account cannot sign in; `404` when LDAP is off; `429`; `503` when the directory is unavailable |
 | POST | `/api/login/2fa` | `{"code"}` or `{"recovery_code"}` | `204`, opens the session of the pending sign-in; `401` on a wrong code; `410` when the pending sign-in expired or used up its attempts |
 | POST | `/api/login/2fa/passkey/options` | | `{"challenge","rp_id","allow_credentials","timeout_ms"}` for `navigator.credentials.get()`; `410` as above |
 | POST | `/api/login/2fa/passkey` | `{"id","client_data_json","authenticator_data","signature"}` (base64url) | `204`, opens the session; `401` when the passkey does not verify; `410` as above |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","two_factor_setup_required"}` or `401` |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","ldap_linked","two_factor_setup_required"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
 | GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
 | GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
 | POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
 | DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
+| POST | `/api/account/ldap` | `{"current_password","username","password"}` | `204`, links the caller's account to their directory entry; `403` on a wrong current password; `401` on a wrong directory name or password (with the limits of `/api/login/ldap`); `409` for an account without a password, or an entry linked to another account; `404` when LDAP is off |
+| DELETE | `/api/account/ldap` | | `204`, unlinks the caller's entry; `409` for an account without a password |
 | GET | `/api/account/2fa` | | `{"totp","passkeys":[{"id","name","created_at","last_used_at"}],"recovery_codes_left","required","available"}` |
 | POST | `/api/account/2fa/totp` | `{"current_password"}` | `{"secret","url","qr"}`: a new authenticator secret, its `otpauth://` address and its QR code (rows of `0`/`1`); not used until confirmed |
 | POST | `/api/account/2fa/totp/confirm` | `{"code"}` | `{"recovery_codes"?}`: the app is on; ten recovery codes when the account had none; `400` on a wrong code; `409` without a setup in progress |
@@ -157,6 +160,19 @@ answer `404` when single sign-on is off, and share a limit of 30 requests per
 15 minutes per client address. An account without a password fails
 `POST /api/login` like a wrong password.
 
+**LDAP sign-in** (see [LDAP and Active Directory](./ldap.md)):
+`POST /api/login/ldap` searches the directory for the name with the service
+account (exactly one entry), binds as that entry with the password, finds the
+account (linked by the entry's identifying attribute; else the account of the
+entry's email when an admin allowed its link; else a new one with
+`CRONCROW_LDAP_CREATE_USERS`), applies the role and team memberships of its
+groups, and answers like `POST /api/login`, second factor included. It shares
+the login limits with `POST /api/login` (per address, per address and name,
+and the backoff per name, keyed by the name instead of the email). Every
+failure before the password is checked answers `401` after 750 ms at least;
+after it, `403` with a `code`: `not_allowed` (no allowed group),
+`no_account`, `link_required`, `identity_taken` or `no_email`.
+
 ### Users and roles
 
 Every account has a role:
@@ -182,8 +198,8 @@ handler.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
-| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
+| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on or LDAP: the account then links at its first single sign-on or LDAP sign-in with that email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off) |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
@@ -191,11 +207,12 @@ Admins only. `teams` is a member's memberships, `[{"team_id","role"}]`
 (replaced as a whole; ignored for an admin; at most 100); a member created
 without it is a viewer of the Default team. `User` is
 `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed","two_factor","teams"}`
+"has_password","owner","self","sso_linked","sso_link_allowed","ldap_linked","ldap_dn"?,"ldap_name"?,"ldap_link_allowed","two_factor","teams"}`
 (`teams`: a member's `[{"team_id","team_name","role","since"}]`; `has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
-sign-on with its email links it). An admin changes their own account in
+sign-on with its email links it; `ldap_linked`, `ldap_link_allowed` the same
+for LDAP, with the entry's DN and display name at its last sign-in). An admin changes their own account in
 `PUT /api/account`, not here (`409`), and the owner cannot be demoted or
 removed (`409`). Passwords need at least 10 characters; a server holds at most
 200 accounts.
@@ -2308,7 +2325,28 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_ADMIN_GROUPS` | | Comma-separated groups whose members are admins; with viewer groups, only members of one of them may sign in, and the role follows the groups at every sign-in (not the owner's, nor on the sign-in that links an account). |
 | `CRONCROW_OIDC_VIEWER_GROUPS` | | Comma-separated groups whose members are viewers. |
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
-| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
+| `CRONCROW_LDAP_URL` | | Turns [LDAP sign-in](./ldap.md) on: `ldaps://host[:port]`, or `ldap://host[:port]` with StartTLS (always: no cleartext). The other `CRONCROW_LDAP_*` variables need it. |
+| `CRONCROW_LDAP_CA_FILE` | | PEM certificates of the authorities that sign the directory's certificate (instead of the system's). |
+| `CRONCROW_LDAP_SERVER_NAME` | the URL's host | The name the directory's certificate must hold. |
+| `CRONCROW_LDAP_BIND_DN` | | The read-only service account that searches people (and groups). |
+| `CRONCROW_LDAP_BIND_PASSWORD` | | Its password (1024 bytes at most); never logged nor returned. |
+| `CRONCROW_LDAP_BIND_PASSWORD_FILE` | | Or a file holding it; a final newline is dropped. |
+| `CRONCROW_LDAP_USER_BASE` | | Where people are searched (subtree). |
+| `CRONCROW_LDAP_USER_FILTER` | `(&(objectClass=person)(uid={username}))` | RFC 4515 filter; `{username}` is the name typed, escaped. Exactly one entry must match. |
+| `CRONCROW_LDAP_USER_DN` | | Instead of the service account and the search: the person's DN with `{username}` (escaped as RFC 4514 says), bound directly. |
+| `CRONCROW_LDAP_ID_ATTRIBUTE` | `entryUUID` | The attribute that identifies an entry for good (`objectGUID` on Active Directory). |
+| `CRONCROW_LDAP_EMAIL_ATTRIBUTE` | `mail` | The account's email. |
+| `CRONCROW_LDAP_NAME_ATTRIBUTE` | `cn` | The display name shown in Settings → Users. |
+| `CRONCROW_LDAP_GROUP_ATTRIBUTE` | `memberOf` | The person's groups, on their entry. |
+| `CRONCROW_LDAP_GROUP_BASE` | | Search the groups here instead. |
+| `CRONCROW_LDAP_GROUP_FILTER` | `(member={dn})` | The group search's filter: `{dn}` is the person's DN, `{username}` the name typed, both escaped. |
+| `CRONCROW_LDAP_ADMIN_GROUPS` | | Group DNs, separated by `;`, whose members are admins; with member or team groups, only members of a mapped group may sign in, and what the groups give follows them at every sign-in (not the owner's, nor on the sign-in that links an account). |
+| `CRONCROW_LDAP_MEMBER_GROUPS` | | Group DNs, separated by `;`, whose members are members. |
+| `CRONCROW_LDAP_TEAM_GROUPS` | | `<group DN>=<team>:<viewer\|editor\|admin>` entries, separated by `;`: team memberships from groups, removed with them. |
+| `CRONCROW_LDAP_CREATE_USERS` | `false` | Create an account at the first LDAP sign-in. |
+| `CRONCROW_LDAP_NAME` | `LDAP` | The sign-in form's label, 40 characters at most. |
+| `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting to the directory, then for each operation (1s to 1m). |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on or LDAP). Set it back to `true` and restart if the provider or the directory is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
 | `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and [Gitea and Forgejo repositories](./gitea-actions.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
