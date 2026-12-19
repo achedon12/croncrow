@@ -458,3 +458,55 @@ func TestWrapUsesTheCrontabShell(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeBSD(t *testing.T) {
+	d := &Discoverer{Root: "testdata/freebsd", Options: ParseOptions{FreeBSD: true}}
+	jobs, errs := d.Discover()
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	type row struct{ source, user, schedule, command string }
+	var got []row
+	for _, j := range jobs {
+		if j.Type != protocol.JobCron || !j.Trackable {
+			t.Errorf("job %+v", j)
+		}
+		got = append(got, row{j.Source, j.User, j.Schedule, j.Command})
+	}
+	want := []row{
+		{"/etc/crontab", "operator", "*/11 * * * *", "/usr/libexec/save-entropy"},
+		{"/etc/crontab", "root", "0 * * * *", "newsyslog"},
+		{"/etc/crontab", "root", "1 3 * * *", "periodic daily"},
+		{"/etc/crontab", "root", "15 4 * * 6", "periodic weekly"},
+		{"/etc/crontab", "root", "30 5 1 * *", "periodic monthly"},
+		{"/etc/crontab", "root", "1,31 0-5 * * *", "adjkerntz -a"},
+		// The ports' cron.d folder, with an option before the command.
+		{"/usr/local/etc/cron.d/certbot", "root", "0 0,12 * * *", "/usr/local/bin/certbot renew --quiet"},
+		// @every_minute is every minute; @every_second has no cron
+		// equivalent and is left out.
+		{"/var/cron/tabs/alice", "alice", "* * * * *", "/home/alice/bin/poll.sh"},
+		{"/var/cron/tabs/alice", "alice", "0 2 * * *", "/home/alice/bin/backup.sh --full"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d jobs: %+v", len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("job %d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	entries := ParseCrontabWith(fixture(t, "freebsd/var/cron/tabs/alice"), false, "alice", ParseOptions{FreeBSD: true})
+	if len(entries) != 2 || strings.Join(entries[1].Options, " ") != "-n -s" {
+		t.Errorf("options: %+v", entries)
+	}
+	// Elsewhere the options are part of the command, as Vixie cron and
+	// cronie run them.
+	plain := ParseCrontab(fixture(t, "freebsd/var/cron/tabs/alice"), false, "alice")
+	if len(plain) != 1 || plain[0].Command != "-n -s /home/alice/bin/backup.sh --full" {
+		t.Errorf("without the FreeBSD dialect: %+v", plain)
+	}
+	// A line with options and no command is not a job.
+	if e := ParseCrontabWith("* * * * * -q\n", false, "bob", ParseOptions{FreeBSD: true}); len(e) != 0 {
+		t.Errorf("options without a command: %+v", e)
+	}
+}

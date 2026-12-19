@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -24,10 +25,11 @@ import (
 func runService() (int, bool) { return 0, false }
 
 // setupLocal makes the agent report the host's crontabs, anacron,
-// run-parts folders and systemd timers, with their runs from the logs.
-func setupLocal(a *agent.Agent, cfg *agent.Config, cfgPath, bin string, _ *slog.Logger) {
+// run-parts folders and systemd timers, with their runs from the logs,
+// and on macOS its launchd jobs.
+func setupLocal(a *agent.Agent, cfg *agent.Config, cfgPath, bin string, log *slog.Logger) {
 	a.Discoverer = newDiscoverer()
-	a.Editor = &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}}
+	a.Editor = &agent.Editor{Root: "/", StateDir: cfg.StateDir, Binary: bin, Crontab: agent.SystemCrontab{}, Options: a.Discoverer.Options}
 	if cfg.AllowRunNow && os.Geteuid() == 0 {
 		start := agent.DetachedStart
 		if agent.HasSystemd() {
@@ -36,6 +38,7 @@ func setupLocal(a *agent.Agent, cfg *agent.Config, cfgPath, bin string, _ *slog.
 		a.RunNow = &agent.RunNow{StateDir: cfg.StateDir, Binary: bin, ConfigPath: cfgPath, Editor: a.Editor, Start: start}
 	}
 	a.Logs = agent.DetectLogSource(cfg.StateDir, a.Units)
+	setupPlatform(a, cfg, log)
 }
 
 // restart replaces the process with the updated binary, same arguments
@@ -61,7 +64,8 @@ func localZone() *time.Location {
 }
 
 func newDiscoverer() *discovery.Discoverer {
-	d := &discovery.Discoverer{Root: "/", Location: localZone()}
+	d := &discovery.Discoverer{Root: "/", Location: localZone(),
+		Options: discovery.ParseOptions{FreeBSD: runtime.GOOS == "freebsd"}}
 	if _, err := exec.LookPath("systemctl"); err == nil {
 		d.Exec = execRunner{}
 	}
@@ -147,6 +151,7 @@ done:
 
 func discover() int {
 	jobs, errs := newDiscoverer().Discover()
+	jobs = append(jobs, platformJobs()...)
 	for _, err := range errs {
 		if !errors.Is(err, os.ErrPermission) {
 			fmt.Fprintln(os.Stderr, "warning:", err)

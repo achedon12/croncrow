@@ -1,0 +1,2 @@
+# Installed by the py-certbot package.
+0	0,12	*	*	*	root	-q /usr/local/bin/certbot renew --quiet

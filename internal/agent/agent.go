@@ -41,8 +41,11 @@ type Agent struct {
 	Discoverer *discovery.Discoverer
 	Editor     *Editor
 	// RunNow starts jobs on demand; nil where it cannot (cluster mode).
-	RunNow  *RunNow
-	Logs    LogSource
+	RunNow *RunNow
+	Logs   LogSource
+	// LogName is the log source reported when Logs is nil and the runs
+	// come from a job source (launchd's unified log on macOS).
+	LogName string
 	Sources []JobSource
 	// Host describes what the agent reports on; HostInfo of the machine
 	// when nil.
@@ -161,6 +164,8 @@ func (a *Agent) Cycle(ctx context.Context) {
 		host.AllowRunNow = a.Config.AllowRunNow && a.RunNow != nil
 		if a.Logs != nil {
 			host.LogSource = a.Logs.Name()
+		} else {
+			host.LogSource = a.LogName
 		}
 	}
 	host.SelfUpdate = a.Config.SelfUpdate
@@ -516,7 +521,7 @@ func sourceRank(src string) int {
 	switch {
 	case src == discovery.SystemCrontab:
 		return 0
-	case strings.HasPrefix(src, discovery.CronD+"/"):
+	case strings.HasPrefix(src, discovery.CronD+"/"), strings.HasPrefix(src, discovery.LocalCronD+"/"):
 		return 1
 	default:
 		return 2

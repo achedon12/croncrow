@@ -111,8 +111,9 @@ func (j *Job) Label() string {
 		}
 	case JobPush:
 		return j.Description
-	case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask:
-		// The CronJob's name, the Ofelia job's name, the task's name.
+	case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd:
+		// The CronJob's name, the Ofelia job's name, the task's name, the
+		// launchd job's label.
 		if j.Description != "" {
 			return j.Description
 		}

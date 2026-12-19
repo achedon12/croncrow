@@ -67,12 +67,15 @@ func TestAssetName(t *testing.T) {
 		{"linux", "arm64", "croncrow-agent-linux-arm64"},
 		{"linux", "arm", "croncrow-agent-linux-armv7"},
 		{"windows", "amd64", "croncrow-agent-windows-amd64.exe"},
+		{"darwin", "arm64", "croncrow-agent-darwin-arm64"},
+		{"darwin", "amd64", "croncrow-agent-darwin-amd64"},
+		{"freebsd", "amd64", "croncrow-agent-freebsd-amd64"},
 	} {
 		if got, err := AssetName(c.goos, c.goarch); err != nil || got != c.want {
 			t.Errorf("%s/%s = %q %v", c.goos, c.goarch, got, err)
 		}
 	}
-	for _, p := range [][2]string{{"windows", "arm64"}, {"darwin", "amd64"}, {"linux", "386"}} {
+	for _, p := range [][2]string{{"windows", "arm64"}, {"darwin", "386"}, {"freebsd", "arm64"}, {"linux", "386"}} {
 		if _, err := AssetName(p[0], p[1]); err == nil {
 			t.Errorf("%v accepted", p)
 		}

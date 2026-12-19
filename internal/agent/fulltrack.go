@@ -51,6 +51,8 @@ type Editor struct {
 	Binary   string // absolute path of croncrow-agent
 	Crontab  CrontabTool
 	Now      func() time.Time
+	// Options is the crontab dialect, the discoverer's.
+	Options discovery.ParseOptions
 
 	beforeWrite func() // tests: runs just before the concurrent-change check
 }
@@ -77,14 +79,16 @@ type crontabSource struct {
 
 func (ed *Editor) sources() []crontabSource {
 	out := []crontabSource{{path: discovery.SystemCrontab, system: true}}
-	if ents, err := os.ReadDir(ed.path(discovery.CronD)); err == nil {
-		for _, e := range ents {
-			if e.Type().IsRegular() {
-				out = append(out, crontabSource{path: discovery.CronD + "/" + e.Name(), system: true})
+	for _, dir := range discovery.CronDDirs {
+		if ents, err := os.ReadDir(ed.path(dir)); err == nil {
+			for _, e := range ents {
+				if e.Type().IsRegular() {
+					out = append(out, crontabSource{path: dir + "/" + e.Name(), system: true})
+				}
 			}
 		}
 	}
-	for _, dir := range []string{discovery.DebianSpool, discovery.RedHatSpool, discovery.BusyboxSpool} {
+	for _, dir := range discovery.SpoolDirs {
 		if ents, err := os.ReadDir(ed.path(dir)); err == nil {
 			for _, e := range ents {
 				if e.Type().IsRegular() && !strings.HasPrefix(e.Name(), ".") {
@@ -112,7 +116,7 @@ func (ed *Editor) SetTracking(jobKey string, enable bool) error {
 		if err != nil {
 			continue
 		}
-		if _, ok := findKey(string(b), src, jobKey); !ok {
+		if _, ok := ed.findKey(string(b), src, jobKey); !ok {
 			continue
 		}
 		content := string(b)
@@ -121,7 +125,7 @@ func (ed *Editor) SetTracking(jobKey string, enable bool) error {
 				return fmt.Errorf("crontab -u %s -l: %w", src.user, err)
 			}
 		}
-		e, ok := findKey(content, src, jobKey)
+		e, ok := ed.findKey(content, src, jobKey)
 		if !ok {
 			return ErrJobNotFound
 		}
@@ -133,8 +137,8 @@ func (ed *Editor) SetTracking(jobKey string, enable bool) error {
 // maxCrontabSize bounds what the agent reads of one crontab file.
 const maxCrontabSize = 1 << 20
 
-func findKey(content string, src crontabSource, key string) (discovery.Entry, bool) {
-	entries := discovery.ParseCrontab(content, src.system, src.user)
+func (ed *Editor) findKey(content string, src crontabSource, key string) (discovery.Entry, bool) {
+	entries := discovery.ParseCrontabWith(content, src.system, src.user, ed.Options)
 	for i := range entries {
 		if discovery.KeyForEntry(src.path, entries, i) == key {
 			return entries[i], true
@@ -194,7 +198,7 @@ func (ed *Editor) apply(src crontabSource, content string, e discovery.Entry, ke
 	updated := strings.Join(lines, "\n")
 
 	// Check the result before writing it.
-	check := discovery.ParseCrontab(updated, src.system, src.user)
+	check := discovery.ParseCrontabWith(updated, src.system, src.user, ed.Options)
 	ok := false
 	for _, c := range check {
 		if c.Line == e.Line && c.Tracked == enable && c.EffectiveCommand() == e.EffectiveCommand() && (!enable || c.TrackedKey == key) {

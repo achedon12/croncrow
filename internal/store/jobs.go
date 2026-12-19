@@ -120,9 +120,11 @@ func (j *Job) ParseSchedule() (*cronexpr.Schedule, error) {
 }
 
 // HasGoCronSchedule reports whether the job's schedule uses the go-cron
-// syntax (Kubernetes CronJobs, Ofelia jobs and Windows tasks).
+// syntax (Kubernetes CronJobs, Ofelia jobs, Windows tasks and launchd
+// jobs).
 func (j *Job) HasGoCronSchedule() bool {
-	return j.Type == protocol.JobK8sCronJob || j.Type == protocol.JobOfelia || j.Type == protocol.JobSchTask
+	return j.Type == protocol.JobK8sCronJob || j.Type == protocol.JobOfelia || j.Type == protocol.JobSchTask ||
+		j.Type == protocol.JobLaunchd
 }
 
 // Period returns the fixed interval between two runs: a push check's

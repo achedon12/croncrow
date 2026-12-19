@@ -33,6 +33,8 @@ type Discoverer struct {
 	// Crontabs are user crontabs read by other means than their spool
 	// file (crontab -l over SSH), parsed like spool files.
 	Crontabs []Crontab
+	// Options is the crontab dialect (FreeBSD's on FreeBSD).
+	Options ParseOptions
 }
 
 // Files is a read-only view of a filesystem, with absolute paths.
@@ -77,9 +79,20 @@ const (
 	DebianSpool   = "/var/spool/cron/crontabs"
 	RedHatSpool   = "/var/spool/cron"
 	BusyboxSpool  = "/etc/crontabs"
+	// FreeBSD: the user crontabs, and the cron.d folder for packages.
+	FreeBSDSpool = "/var/cron/tabs"
+	LocalCronD   = "/usr/local/etc/cron.d"
+	// macOS: the user crontabs (/usr/lib/cron/tabs links there).
+	MacSpool      = "/var/at/tabs"
 	Anacrontab    = "/etc/anacrontab"
 	AnacronBinary = "/usr/sbin/anacron"
 )
+
+// CronDDirs are the folders of system crontabs with a user field.
+var CronDDirs = []string{CronD, LocalCronD}
+
+// SpoolDirs are the folders of user crontabs, one file per user.
+var SpoolDirs = []string{DebianSpool, RedHatSpool, BusyboxSpool, FreeBSDSpool, MacSpool}
 
 // RunPartsDirs maps each run-parts folder to its default schedule.
 var RunPartsDirs = []struct {
@@ -114,17 +127,19 @@ func (d *Discoverer) Discover() ([]protocol.Job, []error) {
 			}
 			return
 		}
-		for _, e := range ParseCrontab(string(data), system, owner) {
+		for _, e := range ParseCrontabWith(string(data), system, owner, d.Options) {
 			allEntries = append(allEntries, sourced{source, e})
 		}
 	}
 
 	add(SystemCrontab, true, "")
-	for _, name := range d.listFiles(CronD, validCronDName) {
-		add(CronD+"/"+name, true, "")
+	for _, dir := range CronDDirs {
+		for _, name := range d.listFiles(dir, validCronDName) {
+			add(dir+"/"+name, true, "")
+		}
 	}
 	seenSpool := map[string]bool{}
-	for _, dir := range []string{DebianSpool, RedHatSpool, BusyboxSpool} {
+	for _, dir := range SpoolDirs {
 		for _, name := range d.listFiles(dir, validUserName) {
 			if name == "cron.update" {
 				continue
@@ -138,7 +153,7 @@ func (d *Discoverer) Discover() ([]protocol.Job, []error) {
 		}
 	}
 	for _, c := range d.Crontabs {
-		for _, e := range ParseCrontab(c.Content, false, c.Owner) {
+		for _, e := range ParseCrontabWith(c.Content, false, c.Owner, d.Options) {
 			allEntries = append(allEntries, sourced{c.Source, e})
 		}
 	}

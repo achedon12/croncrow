@@ -19,6 +19,8 @@ const (
 	JobOfelia     = "ofelia"      // a job defined by Ofelia labels on a Docker container
 	// Since 0.5.0. An older server leaves these jobs out of the inventory.
 	JobSchTask = "schtask" // a task of the Windows Task Scheduler
+	// Since 0.6.0. An older server leaves these jobs out of the inventory.
+	JobLaunchd = "launchd" // a macOS launchd job with a calendar or an interval
 )
 
 // Run sources.
@@ -31,6 +33,8 @@ const (
 	SourceOfelia     = "ofelia"     // Ofelia's log lines, from the Docker API
 	// Since 0.5.0.
 	SourceTaskScheduler = "task-scheduler" // the Task Scheduler's history (Windows event log)
+	// Since 0.6.0.
+	SourceLaunchd = "launchd" // launchd's messages in the macOS unified log
 )
 
 // Instruction types.
@@ -160,7 +164,10 @@ type Job struct {
 	// Schedule: cron expression or @macro for cron jobs; anacron period;
 	// OnCalendar / monotonic specs joined by "; " for timers; for a
 	// Windows task, a cron expression (or "@every <interval>") when its
-	// triggers follow a calendar exactly, else a description in words.
+	// triggers follow a calendar exactly, else a description in words;
+	// for a launchd job, a cron expression or "@every <interval>", or
+	// several cron expressions joined by "; " when its calendar intervals
+	// do not make one.
 	Schedule string `json:"schedule"`
 	// Timezone set by CRON_TZ / TZ in the crontab, empty for the host zone.
 	Timezone    string     `json:"timezone,omitempty"`
@@ -177,7 +184,8 @@ type Job struct {
 	// Since 0.3.0, all optional (left out when empty, so an agent that
 	// finds no such job sends what older agents sent).
 	// Suspended: a Kubernetes CronJob with spec.suspend, or (0.5.0) a
-	// disabled Windows task; no run is expected while it is set.
+	// disabled Windows task, or (0.6.0) a disabled launchd job; no run is
+	// expected while it is set.
 	Suspended bool `json:"suspended,omitempty"`
 	// Container: for an Ofelia job, the container it runs in (job-exec),
 	// or that it starts (job-run with a container).
