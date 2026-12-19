@@ -24,6 +24,32 @@ export interface ChainRun {
 }
 
 /** Job B (downstream) must run after job A (upstream) within the window. */
+/** A runbook (docs/runbooks.md): a job's, or every job's carrying a tag. */
+export interface Runbook {
+  job_id?: number
+  tag?: string
+  /** Markdown, at most 64 KB. */
+  body: string
+  version: number
+  updated_at: string
+  updated_by: string
+}
+
+/** One saved version of a runbook; an empty body is a deletion. */
+export interface RunbookVersion {
+  version: number
+  body: string
+  saved_at: string
+  user_id: number | null
+  email: string
+}
+
+/** What a job's page shows: its own runbook and its tags'. */
+export interface JobRunbooks {
+  runbook: Runbook | null
+  tags: Runbook[]
+}
+
 export interface Chain {
   id: number
   upstream: ChainJob
@@ -503,6 +529,8 @@ export interface Alert {
   /** The incident the alert belongs to. */
   incident_id?: number | null
   team_id?: number
+  /** The job has a runbook: its own or one of its tags'. */
+  has_runbook?: boolean
 }
 
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
@@ -918,6 +946,8 @@ export interface Incident {
   events?: IncidentEvent[]
   team_id?: number
   owner?: Owner | null
+  /** The job has a runbook: its own or one of its tags'. */
+  has_runbook?: boolean
 }
 
 export interface IncidentFilters {

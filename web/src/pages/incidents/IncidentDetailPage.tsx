@@ -27,6 +27,7 @@ import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
+import { IncidentRunbook } from './IncidentRunbook'
 import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -322,6 +323,11 @@ export function IncidentDetailPage() {
           ) : undefined
         }
       />
+      {data.has_runbook ? (
+        <div className="mb-5">
+          <IncidentRunbook incident={data} />
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <Panel id="timeline" title={t('incident.timeline')} description={t('incident.timelineLead')} icon={<MessageSquare className="size-4" aria-hidden="true" />}>
           <div className="relative">

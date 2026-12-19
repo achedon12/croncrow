@@ -63,6 +63,9 @@ import type {
   Owner,
   TagOwner,
   Chain,
+  JobRunbooks,
+  Runbook,
+  RunbookVersion,
   ChainInput,
   Team,
   TeamMember,
@@ -264,6 +267,14 @@ export const api = {
   createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
   updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
   deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),
+
+  jobRunbooks: (id: number) => request<JobRunbooks>('GET', `/api/jobs/${id}/runbook`),
+  /** Saves a new version; an empty body deletes the runbook (undefined then). */
+  saveJobRunbook: (id: number, body: string) => request<Runbook | undefined>('PUT', `/api/jobs/${id}/runbook`, { body }),
+  jobRunbookVersions: (id: number) => request<RunbookVersion[]>('GET', `/api/jobs/${id}/runbook/versions`),
+  tagRunbooks: () => request<Runbook[]>('GET', '/api/tag-runbooks'),
+  saveTagRunbook: (tag: string, body: string) => request<Runbook | undefined>('PUT', `/api/tag-runbooks/${encodeURIComponent(tag)}`, { body }),
+  tagRunbookVersions: (tag: string) => request<RunbookVersion[]>('GET', `/api/tag-runbooks/${encodeURIComponent(tag)}/versions`),
 
   overview: (tag?: string) => request<Overview>('GET', '/api/overview', undefined, { tag }),
 

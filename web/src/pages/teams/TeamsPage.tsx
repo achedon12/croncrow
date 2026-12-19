@@ -19,6 +19,7 @@ import { Field, Input, Select } from '../../components/ui/Form'
 import { Callout, EmptyState, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
+import { TagRunbooksPanel } from './TagRunbooksPanel'
 
 const ROLES: TeamRole[] = ['viewer', 'editor', 'admin']
 const NAME_MAX = 60
@@ -378,6 +379,7 @@ export function TeamsPage() {
         </Panel>
         {current ? <MembersPanel key={current.id} team={current} /> : null}
         <TagOwnersPanel teams={list} />
+        <TagRunbooksPanel />
         <Callout>{t('teams.rolesNote')}</Callout>
       </div>
       {editing ? <TeamDialog key={editing.key} team={editing.team} onClose={() => setEditing(null)} /> : null}
