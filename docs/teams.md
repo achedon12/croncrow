@@ -55,8 +55,14 @@ members on the **Teams** page, by email: the account must exist.
 - **GitLab projects** belong to the team chosen when adding them, and their
   pipeline schedules with them; moving a project moves its schedules. See
   [GitLab CI](./gitlab-ci.md).
+- **Gitea and Forgejo repositories** belong to the team chosen when adding
+  them, and their workflows with them; moving a repository moves its
+  workflows. See [Gitea and Forgejo Actions](./gitea-actions.md).
 - **Chains** belong to the team of the job that must follow; you see one
   when you see both jobs. See [job chains](./chains.md).
+- **Reliability objectives** (0.9.0) belong to their job's team, or to the
+  team chosen for an objective on a tag or a team, whose jobs only they
+  count; editors manage them. See [reliability objectives](./slo.md).
 - **Runbooks** of a job follow its team: its members read it, its editors
   write it. Runbooks of a tag are written by server admins, and members read
   those of the tags their jobs carry. See [runbooks](./runbooks.md).

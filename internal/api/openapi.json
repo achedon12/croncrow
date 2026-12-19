@@ -74,6 +74,14 @@
       "description": "Jobs that must run after other jobs (0.7.0)."
     },
     {
+      "name": "Reliability objectives",
+      "description": "Success-rate and punctuality objectives of a job, a tag or a team, their error budget and burn rate (since 0.9.0)."
+    },
+    {
+      "name": "Holiday calendars",
+      "description": "Public holidays and freeze periods of a team, in a time zone: the jobs they cover are not expected on holidays (when they skip them), and their runs during a freeze are flagged."
+    },
+    {
       "name": "Alerts",
       "description": "Alerts and notification channels."
     },
@@ -136,6 +144,10 @@
     {
       "name": "GitLab CI",
       "description": "Pipeline schedules of GitLab projects, on gitlab.com or a self-hosted GitLab (0.8.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
+    },
+    {
+      "name": "Gitea and Forgejo Actions",
+      "description": "Scheduled workflows of repositories on a Gitea or a Forgejo, such as Codeberg or a self-hosted one (0.9.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
     },
     {
       "name": "Agent",
@@ -387,6 +399,109 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/login/ldap": {
+      "post": {
+        "tags": [
+          "Setup and session"
+        ],
+        "summary": "Sign in with LDAP",
+        "description": "Checks a directory name and password against the LDAP directory (CRONCROW_LDAP_*), with the same limits as the password sign-in, then opens a session, or, for an account with a second factor, answers its methods and sets the `croncrow_2fa` cookie for one of the `/api/login/2fa` routes. An unknown name, a name that matches several entries and a wrong password get the same answer.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "loginLDAP",
+        "x-croncrow-access": "public",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LDAPCredentials"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A second factor is needed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "two_factor"
+                  ],
+                  "properties": {
+                    "two_factor": {
+                      "$ref": "#/components/schemas/TwoFactorMethods"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Signed in: the session cookie is set."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "description": "Wrong username or password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The directory checked the password, but the account cannot sign in: `code` says why (`not_allowed`, `no_account`, `link_required`, `identity_taken`, `no_email`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "error",
+                    "code"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LDAP sign-in is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "The directory is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": []
@@ -865,6 +980,123 @@
         "summary": "Unlink one's identity",
         "description": "Access: Any signed-in user.",
         "operationId": "unlinkOIDC",
+        "x-croncrow-access": "user",
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The account has no password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/account/ldap": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Link one's directory entry",
+        "description": "Links the caller's account to their LDAP directory entry: the account's current password, then the directory name and password, checked with the limits of the LDAP sign-in.\n\nAccess: Any signed-in user.",
+        "operationId": "linkLDAP",
+        "x-croncrow-access": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LDAPLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Wrong current password.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "LDAP sign-in is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account has no password, or the entry is linked to another account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "The directory is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Unlink one's directory entry",
+        "description": "Access: Any signed-in user.",
+        "operationId": "unlinkLDAP",
         "x-croncrow-access": "user",
         "responses": {
           "204": {
@@ -2413,7 +2645,7 @@
         "tags": [
           "Hosts"
         ],
-        "summary": "Change a host's tags, team or disk alert",
+        "summary": "Change a host's tags, team, disk alert or disk forecast alert",
         "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "patchHost",
         "x-croncrow-access": "team",
@@ -2583,7 +2815,7 @@
           "Hosts"
         ],
         "summary": "A host's health",
-        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, and their samples over a range.\n\nAccess: Any signed-in user, or any API token.",
+        "description": "The latest disk space, memory and load an agent 0.8.0 or later reported, their samples over a range, and when each file system will be full.\n\nAccess: Any signed-in user, or any API token.",
         "operationId": "hostHealth",
         "x-croncrow-access": "read",
         "x-croncrow-scopes": [
@@ -2604,6 +2836,19 @@
             "name": "range",
             "in": "query",
             "description": "24h (the default), 7d or 30d.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            }
+          },
+          {
+            "name": "forecast_window",
+            "in": "query",
+            "description": "The samples the disk forecasts are fitted on: 24h, 7d (the default, the one the forecast alert uses) or 30d.",
             "schema": {
               "type": "string",
               "enum": [
@@ -2843,9 +3088,11 @@
                 "ofelia",
                 "schtask",
                 "launchd",
+                "nomad",
                 "push",
                 "github",
-                "gitlab"
+                "gitlab",
+                "gitea"
               ]
             }
           },
@@ -3910,9 +4157,11 @@
                 "ofelia",
                 "schtask",
                 "launchd",
+                "nomad",
                 "push",
                 "github",
-                "gitlab"
+                "gitlab",
+                "gitea"
               ]
             }
           },
@@ -7237,6 +7486,185 @@
         ]
       }
     },
+    "/api/search/output": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "summary": "Search run output, with filters, by words or a regular expression",
+        "description": "Access: Any signed-in user.\n\n`text` looks the words up in the full-text index of the first 64 KB of each run's output. `regex` matches a regular expression (RE2 syntax, 200 characters, a compiled size limit) line by line over the whole stored output of the runs of the period, at most 2000 runs, 64 MB and 3 seconds per request: past that, what was found comes back with `truncated` and `reason`, and `next_cursor` goes on from there. Only runs of the caller's teams are read.",
+        "operationId": "searchOutput",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Words (`text`) or a regular expression (`regex`), 200 characters at most.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "`text` by default.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "regex"
+              ],
+              "default": "text"
+            }
+          },
+          {
+            "name": "ignore_case",
+            "in": "query",
+            "description": "`regex` only; words always ignore case.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Runs of this job.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Runs of this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Runs of the jobs carrying this tag, or whose host does.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Run status.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failed",
+                "missed",
+                "running",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "description": "Runs started in the last 24 hours, 7, 30 or 90 days, or any time. Ignored when `from` or `to` is given.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d",
+                "90d",
+                "all"
+              ],
+              "default": "7d"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Runs started at or after this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Runs started before this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Only this team's runs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` of the previous page.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Runs to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutputSearchResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
     "/api/storage": {
       "get": {
         "tags": [
@@ -9941,6 +10369,1036 @@
         ]
       }
     },
+    "/api/slos": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "List reliability objectives",
+        "description": "The objectives of the teams the caller sees, by name, with where they stand now.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listSLOs",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "description": "Only the objectives of this team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "description": "Only the objectives that cover this job: on the job, on one of its tags (or its host's) in its team, or on its team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SLO"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Create a reliability objective",
+        "description": "Needs the editor role in the job's team (an objective on a job), or in the team of the objective (on a tag or a team; `team_id` may be left out when the caller is an editor of one team only). At most 500 objectives.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createSLO",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLOInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "There are 500 objectives already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/slos/{id}": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Get a reliability objective",
+        "description": "The objective and where it stands now.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getSLO",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Change a reliability objective",
+        "description": "Fields left out keep their value; `null` turns an objective or an alert off (one objective must stay). Needs the editor role in the objective's team, and in the new target's when the target changes.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "updateSLO",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLOInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLO"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Delete a reliability objective",
+        "description": "Its open alerts are resolved. Needs the editor role in the objective's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteSLO",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/slos/{id}/history": {
+      "get": {
+        "tags": [
+          "Reliability objectives"
+        ],
+        "summary": "Error budget over the window",
+        "description": "One point per UTC day of the objective's window, oldest first (7, 30 or 90 points): the day's events and the error budget left counting the events from the start of the window to the end of that day.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "sloHistory",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLOHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars": {
+      "get": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "List holiday calendars",
+        "description": "The calendars of the teams the caller sees, by name, with their tags, attached jobs and how many holidays and freeze periods they hold (not the entries).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listHolidayCalendars",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "team",
+            "in": "query",
+            "required": false,
+            "description": "Only the calendars of this team.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "required": false,
+            "description": "Only the calendars that cover this job: of its team, attached to it, or with one of its tags (or its host's).",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HolidayCalendar"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Create a holiday calendar",
+        "description": "Needs the editor role in the calendar's team (`team_id` may be left out when the caller is an editor of one team only). At most 500 calendars.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createHolidayCalendar",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayCalendarInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendar"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "There are 500 calendars already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}": {
+      "get": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Get a holiday calendar",
+        "description": "The calendar with its entries, by start.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getHolidayCalendar",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendar"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Change a holiday calendar",
+        "description": "Fields left out keep their value; `tags` replaces the calendar's tags. Moving it to another team needs the editor role there too, and detaches its jobs. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "updateHolidayCalendar",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayCalendarInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendar"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Delete a holiday calendar",
+        "description": "With its entries and attachments. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteHolidayCalendar",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}/entries": {
+      "post": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Add a holiday or a freeze period",
+        "description": "A holiday is one or more whole days (`start` and `end` dates, `end` included, the same day when left out); a freeze period runs from `start` to `end` (date-times, `end` excluded). Both are in the calendar's time zone and span at most 366 days. At most 2000 entries per calendar. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "addHolidayEntry",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayEntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The calendar has 2000 entries already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}/entries/{entry}": {
+      "patch": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Change a holiday or a freeze period",
+        "description": "Fields left out keep their value. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "updateHolidayEntry",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "description": "The entry's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayEntryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Delete a holiday or a freeze period",
+        "description": "Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteHolidayEntry",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "description": "The entry's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}/import": {
+      "post": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Import holidays from an iCalendar file",
+        "description": "Reads the holidays of an iCalendar (.ics) file sent in the request (nothing is fetched): its VEVENTs, all-day or timed (their days in the calendar's time zone), and their yearly recurrences, kept from last year to five years ahead. Other recurrences, unknown time zones and cancelled events are skipped and counted. The file is at most 1 MB, 5000 events, lines of 8 KB. `dry_run` only previews; otherwise the holidays the calendar does not have yet are added, after deleting those of earlier imports when `replace` is set. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "importHolidays",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayImportInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          },
+          "409": {
+            "description": "The calendar would hold more than 2000 entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}/jobs": {
+      "post": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Attach a job to a holiday calendar",
+        "description": "The job must be in the calendar's team. Attaching it again changes nothing. At most 1000 jobs per calendar. Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "attachHolidayJob",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HolidayJobInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendar"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The calendar has 1000 jobs attached already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/holiday-calendars/{id}/jobs/{job}": {
+      "delete": {
+        "tags": [
+          "Holiday calendars"
+        ],
+        "summary": "Detach a job from a holiday calendar",
+        "description": "Needs the editor role in the calendar's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "detachHolidayJob",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The calendar's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "description": "The job's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayCalendar"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/tag-runbooks": {
       "get": {
         "tags": [
@@ -10882,6 +12340,360 @@
         ]
       }
     },
+    "/api/gitea/repos": {
+      "get": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "List Gitea and Forgejo repositories",
+        "description": "Those of the caller's teams.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listGiteaRepos",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepoPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Monitor a Gitea or Forgejo repository",
+        "description": "Needs the admin role in the team. The first poll starts at once; the test route checks the token.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createGiteaRepo",
+        "x-croncrow-access": "team",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiteaRepoInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off (no `CRONCROW_SECRET_KEY`), or (create) the repository is monitored already or there are 100.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitea/repos/{id}": {
+      "get": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "A Gitea or Forgejo repository",
+        "description": "Its token is never returned.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getGiteaRepo",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Change a Gitea or Forgejo repository",
+        "description": "Needs the admin role in its team (and in the new one when `team_id` changes). Changing `base_url`, `owner` or `name` needs a new `token` (`400`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GiteaRepoInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off, or the repository is monitored already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Stop monitoring a Gitea or Forgejo repository",
+        "description": "Deletes the jobs of its workflows and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/gitea/repos/{id}/test": {
+      "post": {
+        "tags": [
+          "Gitea and Forgejo Actions"
+        ],
+        "summary": "Test a Gitea or Forgejo repository's access",
+        "description": "Reads the repository, its workflow folder and its Actions runs with the stored token; the answer says what failed (a forge too old to list runs among others).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "testGiteaRepo",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GiteaRepoTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Gitea repositories are off, or the repository is being polled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/duplicates": {
       "get": {
         "tags": [
@@ -11061,6 +12873,306 @@
           }
         ]
       }
+    },
+    "/api/hygiene": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Crontab hygiene",
+        "description": "The usual mistakes found in the crontab lines (and anacron entries) the caller sees, computed from the stored inventory when read and kept 30 seconds per set of teams: an unescaped `%`, error output thrown away, programs out of cron's PATH, runs that overlap, root jobs that could run as a user, schedules that never run, many jobs of a host starting in the same minute (docs/hygiene.md). The findings of the checks ignored for a job are left out unless `include_ignored` is set. The counts cover the findings not ignored, whatever the filters. At most 20000 jobs of each type are checked and 2000 findings returned (`truncated`).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listHygiene",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only this host's jobs.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "query",
+            "description": "Only this check.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "Only this severity.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "error"
+              ]
+            }
+          },
+          {
+            "name": "include_ignored",
+            "in": "query",
+            "description": "`1` also lists the findings of ignored checks.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HygieneList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/hygiene": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "A job's crontab hygiene",
+        "description": "The findings of one job, ignored ones included (with who ignored them). `checked` is false for the job types that are not checked (only crontab lines and anacron entries are).\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "getJobHygiene",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobHygiene"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/jobs/{id}/hygiene/{check}/ignore": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Ignore a hygiene check for a job",
+        "description": "The check's finding for this job leaves the list (again: the note and author are replaced). The caller must be at least an editor of the job's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "ignoreHygieneCheck",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "description": "The check's id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HygieneIgnoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HygieneIgnore"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Check a job again",
+        "description": "Takes back an ignored check: its finding is listed again. The caller must be at least an editor of the job's team; 404 when the check was not ignored.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "unignoreHygieneCheck",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "check",
+            "in": "path",
+            "required": true,
+            "description": "The check's id.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "percent",
+                "schedule",
+                "output_discarded",
+                "path",
+                "overlap",
+                "same_minute",
+                "root_user"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -11101,7 +13213,8 @@
         "type": "object",
         "required": [
           "password",
-          "sso"
+          "sso",
+          "ldap"
         ],
         "properties": {
           "password": {
@@ -11115,6 +13228,52 @@
           "sso_name": {
             "type": "string",
             "description": "The single sign-on button's label; left out without single sign-on."
+          },
+          "ldap": {
+            "type": "boolean",
+            "description": "LDAP sign-in is on."
+          },
+          "ldap_name": {
+            "type": "string",
+            "description": "The LDAP sign-in form's label; left out without LDAP."
+          }
+        }
+      },
+      "LDAPCredentials": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "The directory name (uid, sAMAccountName…), as the user filter expects it."
+          },
+          "password": {
+            "type": "string",
+            "description": "Never empty: an empty password is refused before reaching the directory."
+          }
+        }
+      },
+      "LDAPLink": {
+        "type": "object",
+        "required": [
+          "current_password",
+          "username",
+          "password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "The account's current password."
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "description": "The directory password."
           }
         }
       },
@@ -11189,6 +13348,7 @@
           "csrf_token",
           "has_password",
           "sso_linked",
+          "ldap_linked",
           "two_factor_setup_required",
           "teams"
         ],
@@ -11219,6 +13379,10 @@
           "sso_linked": {
             "type": "boolean",
             "description": "An identity of the identity provider is linked."
+          },
+          "ldap_linked": {
+            "type": "boolean",
+            "description": "An LDAP directory entry is linked."
           },
           "two_factor_setup_required": {
             "type": "boolean",
@@ -11750,6 +13914,8 @@
           "self",
           "sso_linked",
           "sso_link_allowed",
+          "ldap_linked",
+          "ldap_link_allowed",
           "two_factor",
           "teams"
         ],
@@ -11797,6 +13963,22 @@
           "sso_link_allowed": {
             "type": "boolean",
             "description": "The next single sign-on with its email links it."
+          },
+          "ldap_linked": {
+            "type": "boolean",
+            "description": "An LDAP directory entry is linked."
+          },
+          "ldap_dn": {
+            "type": "string",
+            "description": "The linked entry's DN at its last sign-in."
+          },
+          "ldap_name": {
+            "type": "string",
+            "description": "The linked entry's display name at its last sign-in."
+          },
+          "ldap_link_allowed": {
+            "type": "boolean",
+            "description": "The next LDAP sign-in with its email links it."
           },
           "two_factor": {
             "type": "boolean"
@@ -11860,6 +14042,10 @@
           "sso_link": {
             "type": "boolean",
             "description": "`true` lets the next single sign-on link the account; `false` unlinks it."
+          },
+          "ldap_link": {
+            "type": "boolean",
+            "description": "`true` lets the next LDAP sign-in with its email link the account; `false` unlinks it."
           },
           "teams": {
             "type": "array",
@@ -12203,9 +14389,11 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           }
         }
@@ -12238,7 +14426,8 @@
           "team_id",
           "health_at",
           "disk_alert_percent",
-          "disk_alerting"
+          "disk_alerting",
+          "disk_forecast_days"
         ],
         "properties": {
           "id": {
@@ -12348,6 +14537,13 @@
           "disk_alerting": {
             "type": "boolean",
             "description": "A file system is over the disk alert threshold."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "A disk_space alert is raised when a file system will be full in fewer days than this, by its forecast (null: off)."
           }
         }
       },
@@ -12400,6 +14596,15 @@
             "minimum": 1,
             "maximum": 99,
             "description": "Raise a disk_space alert when a file system is fuller than this percentage; null turns it off."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 90,
+            "description": "Raise a disk_space alert when a file system will be full in fewer days than this, by its forecast; null turns it off."
           }
         }
       },
@@ -12574,7 +14779,8 @@
           "io_read_bytes",
           "io_write_bytes",
           "duration_anomaly",
-          "expected_duration_ms"
+          "expected_duration_ms",
+          "in_freeze"
         ],
         "properties": {
           "id": {
@@ -12595,9 +14801,12 @@
               "kubernetes",
               "ofelia",
               "task-scheduler",
+              "launchd",
+              "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "status": {
@@ -12727,6 +14936,10 @@
           "note_count": {
             "type": "integer",
             "description": "How many notes the run has."
+          },
+          "in_freeze": {
+            "type": "boolean",
+            "description": "The run started during a freeze period of a holiday calendar covering its job."
           }
         }
       },
@@ -12846,11 +15059,13 @@
           "suspended",
           "container",
           "image",
+          "prohibit_overlap",
           "runnable",
           "output_success_pattern",
           "output_failure_pattern",
           "team_id",
-          "own_team"
+          "own_team",
+          "skip_holidays"
         ],
         "properties": {
           "id": {
@@ -12890,9 +15105,11 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "source": {
@@ -13057,7 +15274,7 @@
           },
           "suspended": {
             "type": "boolean",
-            "description": "A suspended CronJob or a disabled Windows task."
+            "description": "A suspended CronJob, a disabled Windows task or launchd job, a stopped Nomad job."
           },
           "container": {
             "type": [
@@ -13070,6 +15287,10 @@
               "string",
               "null"
             ]
+          },
+          "prohibit_overlap": {
+            "type": "boolean",
+            "description": "A Nomad periodic job that does not start while its previous run is still going (0.9.0)."
           },
           "runnable": {
             "type": "boolean",
@@ -13092,6 +15313,10 @@
           },
           "owner": {
             "$ref": "#/components/schemas/Owner"
+          },
+          "skip_holidays": {
+            "type": "boolean",
+            "description": "The job is not expected on the holidays of the calendars covering it: no missed run is recorded then."
           }
         }
       },
@@ -13200,6 +15425,9 @@
               "gitlab": {
                 "$ref": "#/components/schemas/GitLabJobInfo"
               },
+              "gitea": {
+                "$ref": "#/components/schemas/GiteaJobInfo"
+              },
               "schedule_changed_at": {
                 "type": "string",
                 "format": "date-time",
@@ -13305,6 +15533,10 @@
           },
           "owner": {
             "$ref": "#/components/schemas/OwnerInput"
+          },
+          "skip_holidays": {
+            "type": "boolean",
+            "description": "Not expected on the holidays of the calendars covering the job."
           }
         }
       },
@@ -13562,6 +15794,10 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
           },
+          "gitea": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a Gitea or Forgejo workflow; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
@@ -13572,6 +15808,80 @@
               "$ref": "#/components/schemas/Note"
             },
             "description": "What people wrote about the incident, oldest first; only on a single incident. Notes were `note` events of the timeline until 0.7."
+          },
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentTicket"
+            },
+            "description": "The issues ticket channels (GitHub Issues, GitLab Issues, Jira) opened for the incident; incident detail only, left out when there is none."
+          }
+        }
+      },
+      "IncidentTicket": {
+        "type": "object",
+        "description": "An issue a ticket channel opened for an incident.",
+        "required": [
+          "channel_id",
+          "channel_name",
+          "service",
+          "state",
+          "key",
+          "url",
+          "comments",
+          "created_at",
+          "closed_at"
+        ],
+        "properties": {
+          "channel_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Empty when the channel is gone."
+          },
+          "service": {
+            "type": "string",
+            "enum": [
+              "github_issues",
+              "gitlab_issues",
+              "jira"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "open",
+              "closed",
+              "failed",
+              "unknown"
+            ],
+            "description": "pending: being created; failed: not created, tried again by the next event; unknown: the answer was lost, looked up before trying again."
+          },
+          "key": {
+            "type": "string",
+            "description": "owner/repo#12, group/project#12 or OPS-34; empty until created."
+          },
+          "url": {
+            "type": "string",
+            "description": "The issue's page (an http(s) URL), empty until created."
+          },
+          "comments": {
+            "type": "integer",
+            "description": "Comments Croncrow added while the incident lasted (20 at most)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -13593,7 +15903,8 @@
           "push",
           "incident_id",
           "team_id",
-          "has_runbook"
+          "has_runbook",
+          "slo_id"
         ],
         "properties": {
           "id": {
@@ -13612,7 +15923,9 @@
               "chain",
               "schedule_changed",
               "disk_space",
-              "duration_anomaly"
+              "duration_anomaly",
+              "slo",
+              "freeze"
             ]
           },
           "host_id": {
@@ -13692,9 +16005,21 @@
             "type": "boolean",
             "description": "Set (true) when the job is a GitLab pipeline schedule; left out otherwise."
           },
+          "gitea": {
+            "type": "boolean",
+            "description": "Set (true) when the job is a Gitea or Forgejo workflow; left out otherwise."
+          },
           "has_runbook": {
             "type": "boolean",
             "description": "The job has a runbook: its own or one of its tags'."
+          },
+          "slo_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The reliability objective an `slo` alert is about (since 0.9.0)."
           }
         }
       },
@@ -13740,7 +16065,11 @@
               "pushover",
               "webpush",
               "pagerduty",
-              "opsgenie"
+              "opsgenie",
+              "apprise",
+              "github_issues",
+              "gitlab_issues",
+              "jira"
             ]
           },
           "config": {
@@ -13765,6 +16094,8 @@
                 "schedule_changed",
                 "disk_space",
                 "duration_anomaly",
+                "slo",
+                "freeze",
                 "digest"
               ]
             }
@@ -13837,7 +16168,8 @@
               "pushover",
               "webpush",
               "pagerduty",
-              "opsgenie"
+              "opsgenie",
+              "apprise"
             ]
           },
           "config": {
@@ -13862,6 +16194,8 @@
                 "schedule_changed",
                 "disk_space",
                 "duration_anomaly",
+                "slo",
+                "freeze",
                 "digest"
               ]
             }
@@ -13915,6 +16249,8 @@
               "schedule_changed",
               "disk_space",
               "duration_anomaly",
+              "slo",
+              "freeze",
               "digest",
               "test"
             ],
@@ -15141,9 +17477,11 @@
               "ofelia",
               "schtask",
               "launchd",
+              "nomad",
               "push",
               "github",
-              "gitlab"
+              "gitlab",
+              "gitea"
             ]
           },
           "schedule": {
@@ -15176,6 +17514,22 @@
               "type": "string",
               "format": "date-time"
             }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "The starts on a holiday of a calendar covering the job, which skips holidays (not in runs); left out when none."
+          },
+          "calendars": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The holiday calendars covering the job; left out when none."
           }
         }
       },
@@ -15215,6 +17569,10 @@
             "type": "boolean",
             "description": "The virtual host of GitLab pipeline schedules; left out otherwise."
           },
+          "gitea": {
+            "type": "boolean",
+            "description": "The virtual host of Gitea and Forgejo workflows; left out otherwise."
+          },
           "jobs": {
             "type": "array",
             "items": {
@@ -15253,7 +17611,8 @@
           "from",
           "to",
           "hosts",
-          "truncated"
+          "truncated",
+          "holidays"
         ],
         "properties": {
           "from": {
@@ -15272,6 +17631,48 @@
           },
           "truncated": {
             "type": "boolean"
+          },
+          "holidays": {
+            "type": "array",
+            "description": "The holidays and freeze periods over the window of the holiday calendars the caller sees, by start.",
+            "items": {
+              "type": "object",
+              "required": [
+                "calendar_id",
+                "calendar",
+                "kind",
+                "label",
+                "start",
+                "end"
+              ],
+              "properties": {
+                "calendar_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "calendar": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "holiday",
+                    "freeze"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "end": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
           }
         }
       },
@@ -15791,6 +18192,115 @@
                 }
               }
             }
+          }
+        }
+      },
+      "OutputSearchResult": {
+        "type": "object",
+        "required": [
+          "query",
+          "mode",
+          "runs",
+          "next_cursor",
+          "truncated",
+          "scanned_runs",
+          "scanned_bytes"
+        ],
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "text",
+              "regex"
+            ]
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "run_id",
+                "job",
+                "started_at",
+                "status",
+                "lines",
+                "match_count"
+              ],
+              "properties": {
+                "run_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "job": {
+                  "$ref": "#/components/schemas/JobRef"
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "lines": {
+                  "type": "array",
+                  "description": "The first 5 matching lines, the matches between U+0002 and U+0003, about 300 bytes around the first one.",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "line",
+                      "text"
+                    ],
+                    "properties": {
+                      "line": {
+                        "type": "integer",
+                        "description": "Line number, from 1."
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "match_count": {
+                  "type": "integer",
+                  "description": "How many lines match."
+                },
+                "snippet": {
+                  "type": "string",
+                  "description": "`text` mode, when no line holds the words as typed (the index also ignores accents): the indexed text around them."
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The next page's `cursor`, null at the end."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "A `regex` search stopped at one of its limits."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "time",
+              "bytes",
+              "runs"
+            ]
+          },
+          "scanned_runs": {
+            "type": "integer"
+          },
+          "scanned_bytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -16841,7 +19351,8 @@
               "k8s-cronjob",
               "ofelia",
               "schtask",
-              "launchd"
+              "launchd",
+              "nomad"
             ]
           },
           "source": {
@@ -16893,6 +19404,29 @@
           },
           "image": {
             "type": "string"
+          },
+          "prohibit_overlap": {
+            "type": "boolean",
+            "description": "Nomad periodic jobs only (0.9.0)."
+          },
+          "cron_env": {
+            "type": "object",
+            "description": "Cron lines only (0.9.0): the environment the crontab sets for the line. Only the values of PATH and SHELL are sent; the other variables by name.",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "shell": {
+                "type": "string"
+              },
+              "names": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -16964,7 +19498,9 @@
               "cron-log",
               "kubernetes",
               "ofelia",
-              "task-scheduler"
+              "task-scheduler",
+              "launchd",
+              "nomad"
             ]
           },
           "started_at": {
@@ -17939,6 +20475,263 @@
           }
         }
       },
+      "GiteaRepo": {
+        "type": "object",
+        "description": "A repository on a Gitea or a Forgejo whose scheduled workflows are monitored. Its token is never returned.",
+        "required": [
+          "id",
+          "base_url",
+          "flavour",
+          "owner",
+          "name",
+          "full_name",
+          "label",
+          "web_url",
+          "token_hint",
+          "interval_seconds",
+          "default_branch",
+          "status",
+          "last_poll_at",
+          "last_success_at",
+          "last_error",
+          "last_warning",
+          "last_duration_ms",
+          "next_poll_at",
+          "failures",
+          "jobs",
+          "created_at",
+          "team_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "base_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "The forge it lives on, like `https://codeberg.org`."
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ],
+            "description": "Which forge it is: the workflow folders read and the names shown."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "`owner/name`."
+          },
+          "label": {
+            "type": "string",
+            "description": "The forge's host, then `owner/name`."
+          },
+          "web_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "token_hint": {
+            "type": "string",
+            "description": "The token's last 4 characters, like `…x7Qe`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "The branch whose workflows are read, as the last poll found it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "ok",
+              "error"
+            ],
+            "description": "`new`: never polled."
+          },
+          "last_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_warning": {
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "failures": {
+            "type": "integer",
+            "description": "Failed polls in a row."
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "Jobs of its workflows' crons."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "GiteaRepoInput": {
+        "type": "object",
+        "description": "`base_url`, `owner`, `name` and `token` are required on creation (`flavour` defaults to `gitea`). Changing `base_url`, `owner` or `name` needs a new `token` in the same request: a token is only ever sent to the forge it was given for.",
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "description": "An https URL without `/api/v1`, user, query or fragment. Private addresses need `CRONCROW_GITEA_ALLOW_PRIVATE`."
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "description": "A user or an organization."
+          },
+          "name": {
+            "type": "string",
+            "description": "The repository's name; a trailing `.git` is dropped."
+          },
+          "token": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "An access token with the `read:repository` scope. Sealed with `CRONCROW_SECRET_KEY` together with `base_url`."
+          },
+          "interval_seconds": {
+            "type": "integer",
+            "minimum": 120,
+            "maximum": 3600
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The repository's team; changing it moves its jobs."
+          }
+        }
+      },
+      "GiteaRepoPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GiteaRepo"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "GiteaRepoTest": {
+        "type": "object",
+        "required": [
+          "ok",
+          "repo"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "repo": {
+            "$ref": "#/components/schemas/GiteaRepo"
+          }
+        }
+      },
+      "GiteaJobInfo": {
+        "type": "object",
+        "description": "Where the job of a Gitea or Forgejo workflow comes from (job detail only).",
+        "required": [
+          "repo_id",
+          "repo",
+          "repo_url",
+          "flavour",
+          "path",
+          "file_url",
+          "workflow"
+        ],
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "repo": {
+            "type": "string",
+            "description": "The repository's label (host, then owner/name)."
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "flavour": {
+            "type": "string",
+            "enum": [
+              "gitea",
+              "forgejo"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "description": "The workflow file in the repository."
+          },
+          "file_url": {
+            "type": "string"
+          },
+          "workflow": {
+            "type": "string",
+            "description": "The workflow's name."
+          }
+        }
+      },
       "FieldChange": {
         "type": "object",
         "description": "The old and the new value of a field of a job's definition.",
@@ -18241,7 +21034,10 @@
           "latest",
           "samples",
           "disk_alert_percent",
-          "disk_alerting"
+          "disk_alerting",
+          "forecast_window",
+          "forecasts",
+          "disk_forecast_days"
         ],
         "properties": {
           "range": {
@@ -18277,6 +21073,116 @@
           },
           "disk_alerting": {
             "type": "boolean"
+          },
+          "forecast_window": {
+            "type": "string",
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ]
+          },
+          "forecasts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiskForecast"
+            },
+            "description": "One per file system of the latest report, in its order (empty when there is none)."
+          },
+          "disk_forecast_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      },
+      "DiskForecast": {
+        "type": "object",
+        "description": "When a file system will be full: a straight line fitted by least squares through its used percentage over the forecast window, after its last cleanup (a fall of 5 points within an hour).",
+        "required": [
+          "mount",
+          "status",
+          "used_percent",
+          "growth_percent_per_day",
+          "growth_bytes_per_day",
+          "days_left",
+          "full_at",
+          "r2",
+          "points",
+          "since",
+          "alerting"
+        ],
+        "properties": {
+          "mount": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "filling",
+              "not_filling",
+              "full",
+              "unknown"
+            ],
+            "description": "unknown: fewer than 12 samples, or over less than 6 hours, since the window's start or the last cleanup."
+          },
+          "used_percent": {
+            "type": "number",
+            "description": "Now, from the latest report."
+          },
+          "growth_percent_per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Points of used percentage a day, the slope of the line (negative when it empties; null: unknown)."
+          },
+          "growth_bytes_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The same in bytes, from the file system's size."
+          },
+          "days_left": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Days until it is full at that rate (0 when full; null: not filling, unknown, or more than 365 days)."
+          },
+          "full_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it will be full (null like days_left)."
+          },
+          "r2": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "How well the line fits the samples, from 0 to 1 (null: unknown)."
+          },
+          "points": {
+            "type": "integer",
+            "description": "The samples the line is fitted on."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The first of them."
+          },
+          "alerting": {
+            "type": "boolean",
+            "description": "The host's disk forecast alert is raised for this file system."
           }
         }
       },
@@ -18712,6 +21618,909 @@
           "body": {
             "type": "string",
             "description": "The note, in Markdown: 1 to 10,000 characters."
+          }
+        }
+      },
+      "SLOInput": {
+        "type": "object",
+        "description": "A new objective (name, target, and one objective at least), or a change to one.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 1000 characters."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "job",
+              "tag",
+              "team"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job of an objective on a job."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag of an objective on a tag: the jobs of its team carrying it (or whose host does)."
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The team of an objective on a tag or a team."
+          },
+          "window_days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30,
+              90
+            ],
+            "description": "30 by default."
+          },
+          "success_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of scheduled runs that succeed (missed ones count as not), 50 to 100 (3 decimals at most); null: none."
+          },
+          "punctuality_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of expected runs that start on time (not missed), 50 to 100; null: none."
+          },
+          "alert_budget_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Alert when the error budget left is at or below this percentage, 0 to 99; null: off."
+          },
+          "alert_burn_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Alert when the burn rate over both the last hour and the last 24 hours reaches this factor, 1 to 1000; null: off."
+          }
+        }
+      },
+      "SLO": {
+        "type": "object",
+        "description": "A reliability objective and where it stands now.",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "target",
+          "job_id",
+          "tag",
+          "team_id",
+          "window_days",
+          "success_objective",
+          "punctuality_objective",
+          "alert_budget_percent",
+          "alert_burn_rate",
+          "job",
+          "budget_alerting",
+          "burn_alerting",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "jobs",
+          "success",
+          "punctuality",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 1000 characters."
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "job",
+              "tag",
+              "team"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The job of an objective on a job."
+          },
+          "tag": {
+            "type": "string",
+            "description": "The tag of an objective on a tag: the jobs of its team carrying it (or whose host does)."
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The team the objective belongs to: its job's, or the tag's or team's objective's own."
+          },
+          "window_days": {
+            "type": "integer",
+            "enum": [
+              7,
+              30,
+              90
+            ],
+            "description": "30 by default."
+          },
+          "success_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of scheduled runs that succeed (missed ones count as not), 50 to 100 (3 decimals at most); null: none."
+          },
+          "punctuality_objective": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Percentage of expected runs that start on time (not missed), 50 to 100; null: none."
+          },
+          "alert_budget_percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Alert when the error budget left is at or below this percentage, 0 to 99; null: off."
+          },
+          "alert_burn_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Alert when the burn rate over both the last hour and the last 24 hours reaches this factor, 1 to 1000; null: off."
+          },
+          "job": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The job of an objective on a job.",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "label": {
+                "type": "string"
+              },
+              "hostname": {
+                "type": "string"
+              },
+              "host_id": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          },
+          "budget_alerting": {
+            "type": "boolean",
+            "description": "Its budget alert is raised."
+          },
+          "burn_alerting": {
+            "type": "boolean",
+            "description": "Its burn rate alert is raised."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The email of the account that created it, empty when it is gone."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "The jobs it covers (removed ones left out)."
+          },
+          "success": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SLOReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "punctuality": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SLOReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "at_risk",
+              "exhausted"
+            ],
+            "description": "The worst of its objectives'."
+          }
+        }
+      },
+      "HolidayCalendar": {
+        "type": "object",
+        "description": "A holiday calendar of a team.",
+        "required": [
+          "id",
+          "team_id",
+          "name",
+          "description",
+          "timezone",
+          "alert_freeze",
+          "tags",
+          "jobs",
+          "holidays",
+          "freezes",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "1 to 100 characters."
+          },
+          "description": {
+            "type": "string",
+            "description": "At most 1000 characters."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The IANA time zone of its entries."
+          },
+          "alert_freeze": {
+            "type": "boolean",
+            "description": "A run that starts during one of its freeze periods raises a freeze alert."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "It covers the jobs of its team carrying one of these tags (or whose host does)."
+          },
+          "jobs": {
+            "type": "array",
+            "description": "The jobs attached to it (not removed).",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "hostname",
+                "host_id"
+              ],
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "host_id": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "holidays": {
+            "type": "integer",
+            "description": "How many holidays it holds."
+          },
+          "freezes": {
+            "type": "integer",
+            "description": "How many freeze periods it holds."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The email of the account that created it (empty when deleted)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HolidayEntry"
+            },
+            "description": "Its holidays and freeze periods, by start (one calendar only)."
+          }
+        }
+      },
+      "HolidayCalendarInput": {
+        "type": "object",
+        "description": "A new calendar (`name` required), or the fields to change.",
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its team."
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "An IANA time zone (UTC by default)."
+          },
+          "alert_freeze": {
+            "type": "boolean"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          }
+        }
+      },
+      "HolidayEntry": {
+        "type": "object",
+        "description": "A holiday or a freeze period of a calendar, in its time zone.",
+        "required": [
+          "id",
+          "calendar_id",
+          "kind",
+          "label",
+          "start",
+          "end",
+          "source",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "calendar_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "holiday",
+              "freeze"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "1 to 200 characters."
+          },
+          "start": {
+            "type": "string",
+            "description": "A holiday's first day (YYYY-MM-DD), or a freeze period's start (YYYY-MM-DDTHH:MM)."
+          },
+          "end": {
+            "type": "string",
+            "description": "A holiday's last day (included), or a freeze period's end (excluded)."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "ical"
+            ],
+            "description": "Typed in, or imported from an iCalendar file."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HolidayEntryInput": {
+        "type": "object",
+        "description": "A new entry (`label` and `start` required; `kind` holiday by default), or the fields to change.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "holiday",
+              "freeze"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          }
+        }
+      },
+      "HolidayImportInput": {
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "The iCalendar file, at most 1 MB."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Only preview what would be imported."
+          },
+          "replace": {
+            "type": "boolean",
+            "description": "Delete the holidays of earlier imports first."
+          }
+        }
+      },
+      "HolidayImportResult": {
+        "type": "object",
+        "required": [
+          "holidays",
+          "events",
+          "skipped",
+          "skipped_reasons",
+          "added",
+          "dry_run"
+        ],
+        "properties": {
+          "holidays": {
+            "type": "array",
+            "description": "The holidays read, by start.",
+            "items": {
+              "type": "object",
+              "required": [
+                "start",
+                "end",
+                "label"
+              ],
+              "properties": {
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "events": {
+            "type": "integer",
+            "description": "The events of the file."
+          },
+          "skipped": {
+            "type": "integer",
+            "description": "The events (or occurrences past the limit) that gave no holiday."
+          },
+          "skipped_reasons": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many were skipped, by reason: recurrence, timezone, invalid, cancelled, too_long, out_of_range, limit."
+          },
+          "added": {
+            "type": "integer",
+            "description": "The holidays stored (0 for a preview): those the calendar already had are left out."
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        }
+      },
+      "HolidayJobInput": {
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SLOReport": {
+        "type": "object",
+        "description": "Where one objective stands over the window.",
+        "required": [
+          "objective",
+          "good",
+          "total",
+          "bad",
+          "sli",
+          "allowed_failures",
+          "consumed_percent",
+          "remaining_percent",
+          "burn_rate_1h",
+          "burn_rate_24h",
+          "status"
+        ],
+        "properties": {
+          "objective": {
+            "type": "number",
+            "description": "The percentage of good events aimed at."
+          },
+          "good": {
+            "type": "integer",
+            "description": "Good events: successful runs (success rate), runs started on time (punctuality)."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Events: scheduled runs that succeeded, failed or were missed (success rate), runs expected, missed ones included (punctuality)."
+          },
+          "bad": {
+            "type": "integer"
+          },
+          "sli": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The percentage of good events; null without events."
+          },
+          "allowed_failures": {
+            "type": "number",
+            "description": "The error budget: (1 - objective) × total."
+          },
+          "consumed_percent": {
+            "type": "number",
+            "description": "Bad events over the error budget, in percent, at most 1000."
+          },
+          "remaining_percent": {
+            "type": "number",
+            "description": "What is left of the error budget, 0 to 100."
+          },
+          "burn_rate_1h": {
+            "type": "number",
+            "description": "The share of bad events over the last hour, over the share the objective allows (1: the budget lasts exactly the window); 0 without events, at most 1000."
+          },
+          "burn_rate_24h": {
+            "type": "number",
+            "description": "The same over the last 24 hours."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "at_risk",
+              "exhausted"
+            ]
+          }
+        }
+      },
+      "SLOHistory": {
+        "type": "object",
+        "required": [
+          "points"
+        ],
+        "properties": {
+          "points": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "day",
+                "success_good",
+                "success_total",
+                "punctual_good",
+                "punctual_total",
+                "success_remaining_percent",
+                "punctuality_remaining_percent"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "success_good": {
+                  "type": "integer"
+                },
+                "success_total": {
+                  "type": "integer"
+                },
+                "punctual_good": {
+                  "type": "integer"
+                },
+                "punctual_total": {
+                  "type": "integer"
+                },
+                "success_remaining_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Budget left at the end of the day, from the start of the window; null without a success objective."
+                },
+                "punctuality_remaining_percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "The same for punctuality."
+                }
+              }
+            }
+          }
+        }
+      },
+      "HygieneIgnore": {
+        "type": "object",
+        "description": "Who ignored a check for a job, when and why.",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "HygieneIgnoreRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why (optional)."
+          }
+        }
+      },
+      "HygieneFinding": {
+        "type": "object",
+        "description": "A problem found in a job.",
+        "properties": {
+          "job_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "job_label": {
+            "type": "string"
+          },
+          "host_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "cron",
+              "anacron"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "string"
+          },
+          "schedule": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "full_tracking": {
+            "type": "boolean"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "percent",
+              "schedule",
+              "output_discarded",
+              "path",
+              "overlap",
+              "same_minute",
+              "root_user"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "info",
+              "warning",
+              "error"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "description": "The form of the check: `percent`; `invalid`, `date_never`, `date_leap_year`, `date_skips_months`; `devnull`; `path`; `overlap`; `same_minute`; `home`, `www`, `switches_user` (docs/api.md lists their parameters)."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "What the explanation needs (the programs, the user, the durations…)."
+          },
+          "fix": {
+            "type": "string",
+            "description": "The line (or command, schedule, or line to add at the top of the crontab, after fix_kind) as it could be written; absent when there is none."
+          },
+          "fix_kind": {
+            "type": "string",
+            "enum": [
+              "line",
+              "command",
+              "env",
+              "schedule"
+            ]
+          },
+          "ignored": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HygieneIgnore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "HygieneList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HygieneFinding"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "The findings matching the filters."
+          },
+          "ignored": {
+            "type": "integer",
+            "description": "How many of them are ignored."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Some jobs or findings were left out."
+          },
+          "by_check": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "by_severity": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "by_host": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "host_id": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "jobs": {
+            "type": "integer",
+            "description": "The jobs checked."
+          },
+          "skipped": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Per check, the jobs it could not look at (`path`: agents older than 0.9.0 do not report the crontab's environment)."
+          }
+        }
+      },
+      "JobHygiene": {
+        "type": "object",
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HygieneFinding"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

@@ -77,12 +77,34 @@ func (t *ConfigTx) CreateTeam(ctx context.Context, name string) (int64, error) {
 
 // SetTeamMembers replaces a team's members: account id to role.
 func (t *ConfigTx) SetTeamMembers(ctx context.Context, teamID int64, members map[int64]string) error {
-	if _, err := t.tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ?`, teamID); err != nil {
+	rows, err := t.tx.QueryContext(ctx, `SELECT user_id FROM team_members WHERE team_id = ?`, teamID)
+	if err != nil {
 		return err
+	}
+	var gone []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if _, ok := members[id]; !ok {
+			gone = append(gone, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range gone {
+		if _, err := t.tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id = ? AND user_id = ?`, teamID, id); err != nil {
+			return err
+		}
 	}
 	now := time.Now().Unix()
 	for user, role := range members {
-		if _, err := t.tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)`, teamID, user, role, now); err != nil {
+		if _, err := t.tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role, `+keepSource, teamID, user, role, now); err != nil {
 			return err
 		}
 	}

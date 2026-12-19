@@ -5,6 +5,8 @@
 import type { Alert, Channel, EnrollmentToken, Host, Job, JobStatus, JobType, Run, RunSource, RunStatus, Settings } from '../lib/types'
 import { WINDOWS_HOSTS, WINDOWS_JOBS } from './windows'
 import { BSD_HOSTS, BSD_JOBS } from './macos'
+import { NOMAD_JOBS } from './v09nomad'
+import { HYGIENE_JOBS } from './v09hygiene'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -98,7 +100,8 @@ export const HOSTS: HostSeed[] = [
     last_seen_ago: 15_000,
   },
   {
-    // Reads the Ofelia labels of its containers.
+    // Reads the Ofelia labels of its containers, and the periodic jobs of
+    // the Nomad cluster it is a client of.
     id: 6,
     hostname: 'docker-1',
     os: 'Debian GNU/Linux 12 (bookworm)',
@@ -169,6 +172,7 @@ export interface JobSeed {
   suspended?: boolean
   container?: string
   image?: string
+  prohibit_overlap?: boolean
 }
 
 export const JOBS: JobSeed[] = [
@@ -211,6 +215,8 @@ export const JOBS: JobSeed[] = [
   { id: 31, host_id: 6, label: 'docker system prune', type: 'cron', source: '/etc/cron.d/docker-prune', line: 2, user: 'root', schedule: '0 3 * * 0', command: 'docker system prune --force --filter until=168h', every: 7 * DAY / MIN, at: { h: 3, m: 0, dow: 0 }, status: 'unknown', runSource: 'cron-log', output: 'none' },
   ...WINDOWS_JOBS,
   ...BSD_JOBS,
+  ...NOMAD_JOBS,
+  ...HYGIENE_JOBS,
   // docker-1: the shop's scheduler, still in the crontab it was copied
   // with when the shop moved off web-1 (the duplicates page finds it).
   { id: 40, host_id: 6, label: 'artisan schedule:run', type: 'cron', source: '/etc/cron.d/shop', line: 1, user: 'www-data', schedule: '*/5 * * * *', command: 'cd /var/www/shop  && php artisan schedule:run >> /dev/null 2>&1', every: 5, offset: 2, status: 'unknown', runSource: 'cron-log', output: 'none' },
@@ -539,6 +545,7 @@ export function toJob(job: JobSeed, runs: RunRecord[], now: Date): Job {
     suspended: job.suspended ?? false,
     container: job.container ?? null,
     image: job.image ?? null,
+    prohibit_overlap: job.prohibit_overlap ?? false,
   }
 }
 
@@ -582,6 +589,8 @@ export function buildAlerts(now: Date, runs: Map<number, RunRecord[]> = buildRun
     schedule_changed: (subject) => `Schedule of ${subject} changed`,
     disk_space: (subject) => `Disk space low on ${subject}`,
     duration_anomaly: (subject) => `${subject} took much longer than usual`,
+    slo: (subject) => `Error budget of ${subject} running low`,
+    freeze: (subject) => `${subject} ran during a freeze period`,
   }
   return list.map(({ run: source, ...alert }, index) => ({
     id: list.length - index,

@@ -69,18 +69,21 @@ minute.
 | GET | `/api/openapi.json` | | the [OpenAPI 3.1 document](./api-reference.md) of the API, `info.version` being the server's; public, `Cache-Control: no-cache` with an `ETag` (`304` to a matching `If-None-Match`) |
 | GET | `/api/setup` | | `{"needed": true}` when no admin exists yet |
 | POST | `/api/setup` | `{"setup_token","email","password"}` | `201` `{"email","csrf_token"}`, opens a session; `403` for a missing or wrong `setup_token`; `409` when done |
-| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?}`: whether password sign-in and single sign-on are on, and the button's label |
+| GET | `/api/auth/methods` | | `{"password","sso","sso_name"?,"ldap","ldap_name"?}`: whether password sign-in, single sign-on and LDAP sign-in are on, and their labels |
 | POST | `/api/login` | `{"email","password"}` | `204`, opens a session; `200` `{"two_factor":{"totp","passkey","recovery"}}` when the account has a second factor (see below); `403` when password sign-in is off; `429` when rate limited |
+| POST | `/api/login/ldap` | `{"username","password"}` | Like `/api/login`, with a directory name and password (see below): `204` or `200` `{"two_factor":…}`; `401` `wrong username or password`, whatever failed; `403` `{"error","code"}` when the password was right but the account cannot sign in; `404` when LDAP is off; `429`; `503` when the directory is unavailable |
 | POST | `/api/login/2fa` | `{"code"}` or `{"recovery_code"}` | `204`, opens the session of the pending sign-in; `401` on a wrong code; `410` when the pending sign-in expired or used up its attempts |
 | POST | `/api/login/2fa/passkey/options` | | `{"challenge","rp_id","allow_credentials","timeout_ms"}` for `navigator.credentials.get()`; `410` as above |
 | POST | `/api/login/2fa/passkey` | `{"id","client_data_json","authenticator_data","signature"}` (base64url) | `204`, opens the session; `401` when the passkey does not verify; `410` as above |
 | POST | `/api/logout` | | `204` |
-| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","two_factor_setup_required"}` or `401` |
+| GET | `/api/session` | | `{"id","email","role","csrf_token","has_password","sso_linked","ldap_linked","two_factor_setup_required"}` or `401` |
 | PUT | `/api/account` | `{"current_password","email"?,"new_password"?}` | `204`; `403` on a wrong current password; `409` when another account has the email |
 | GET | `/api/oidc/login?next=` | | `302` to the provider; back to `/login?sso_error=<code>` when it cannot start |
 | GET | `/api/oidc/callback` | | `302` to `next` with a session, or to `/login?sso_error=<code>` |
 | POST | `/api/account/sso` | `{"current_password"}` | `{"url"}`: where to send the browser to link the caller's account to their identity; `403` on a wrong password; `409` for an account without a password; `503` when the provider is unreachable |
 | DELETE | `/api/account/sso` | | `204`, unlinks the caller's identity; `409` for an account without a password |
+| POST | `/api/account/ldap` | `{"current_password","username","password"}` | `204`, links the caller's account to their directory entry; `403` on a wrong current password; `401` on a wrong directory name or password (with the limits of `/api/login/ldap`); `409` for an account without a password, or an entry linked to another account; `404` when LDAP is off |
+| DELETE | `/api/account/ldap` | | `204`, unlinks the caller's entry; `409` for an account without a password |
 | GET | `/api/account/2fa` | | `{"totp","passkeys":[{"id","name","created_at","last_used_at"}],"recovery_codes_left","required","available"}` |
 | POST | `/api/account/2fa/totp` | `{"current_password"}` | `{"secret","url","qr"}`: a new authenticator secret, its `otpauth://` address and its QR code (rows of `0`/`1`); not used until confirmed |
 | POST | `/api/account/2fa/totp/confirm` | `{"code"}` | `{"recovery_codes"?}`: the app is on; ten recovery codes when the account had none; `400` on a wrong code; `409` without a setup in progress |
@@ -157,6 +160,19 @@ answer `404` when single sign-on is off, and share a limit of 30 requests per
 15 minutes per client address. An account without a password fails
 `POST /api/login` like a wrong password.
 
+**LDAP sign-in** (see [LDAP and Active Directory](./ldap.md)):
+`POST /api/login/ldap` searches the directory for the name with the service
+account (exactly one entry), binds as that entry with the password, finds the
+account (linked by the entry's identifying attribute; else the account of the
+entry's email when an admin allowed its link; else a new one with
+`CRONCROW_LDAP_CREATE_USERS`), applies the role and team memberships of its
+groups, and answers like `POST /api/login`, second factor included. It shares
+the login limits with `POST /api/login` (per address, per address and name,
+and the backoff per name, keyed by the name instead of the email). Every
+failure before the password is checked answers `401` after 750 ms at least;
+after it, `403` with a `code`: `not_allowed` (no allowed group),
+`no_account`, `link_required`, `identity_taken` or `no_email`.
+
 ### Users and roles
 
 Every account has a role:
@@ -182,8 +198,8 @@ handler.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
-| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on: the account then links at its first single sign-on with that verified email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off |
+| POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on or LDAP: the account then links at its first single sign-on or LDAP sign-in with that email |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off) |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
@@ -191,11 +207,12 @@ Admins only. `teams` is a member's memberships, `[{"team_id","role"}]`
 (replaced as a whole; ignored for an admin; at most 100); a member created
 without it is a viewer of the Default team. `User` is
 `{"id","email","role","created_at","last_login_at",
-"has_password","owner","self","sso_linked","sso_link_allowed","two_factor","teams"}`
+"has_password","owner","self","sso_linked","sso_link_allowed","ldap_linked","ldap_dn"?,"ldap_name"?,"ldap_link_allowed","two_factor","teams"}`
 (`teams`: a member's `[{"team_id","team_name","role","since"}]`; `has_password`
 is false for an account that only signs in through single sign-on;
 `sso_linked`: an identity is linked; `sso_link_allowed`: the next single
-sign-on with its email links it). An admin changes their own account in
+sign-on with its email links it; `ldap_linked`, `ldap_link_allowed` the same
+for LDAP, with the entry's DN and display name at its last sign-in). An admin changes their own account in
 `PUT /api/account`, not here (`409`), and the owner cannot be demoted or
 removed (`409`). Passwords need at least 10 characters; a server holds at most
 200 accounts.
@@ -254,6 +271,101 @@ default. `state` is `idle`, `waiting`, `ok`, `missed`, `upstream_failed` or
 `downstream_run` the run of B that followed it (`{"id","status",
 "started_at","ended_at"}` or `null`).
 
+### Reliability objectives
+
+A success-rate and/or punctuality objective for a job, the jobs carrying a
+tag or a team's jobs, over a rolling window; see
+[reliability objectives](./slo.md). Since 0.9.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/slos?team=&job=` | | `[SLO]` of the teams the caller sees, by name; `?team=` keeps one team's (`404` for a team the caller doesn't see), `?job=` those covering a job: on it, on a tag of the job or of its host (in its team), or on its team (`404` for a job the caller doesn't see) |
+| GET | `/api/slos/{id}` | | `SLO` |
+| GET | `/api/slos/{id}/history` | | `{"points":[{"day","success_good","success_total","punctual_good","punctual_total","success_remaining_percent","punctuality_remaining_percent"}]}`: one point per UTC day of the window, oldest first, the budget left counting the events from the start of the window to the end of that day (`null` for an objective not set) |
+| POST | `/api/slos` | `SLOInput` | `201` `SLO`; editors of the job's team (on a job) or of `team_id` (on a tag or a team; it may be left out by an editor of a single team); `404` for a job or team the caller doesn't see; `409` past 500 objectives |
+| PATCH | `/api/slos/{id}` | `SLOInput`, every field optional | `SLO`; editors of its team, and of the new target's when it changes. Fields left out keep their value, `null` turns an objective or an alert off (one objective must stay) |
+| DELETE | `/api/slos/{id}` | | `204`; editors of its team. Its open alerts are resolved |
+
+`SLOInput` is `{"name","description"?,"target":"job"|"tag"|"team","job_id"?,
+"tag"?,"team_id"?,"window_days"?:7|30|90,"success_objective"?,
+"punctuality_objective"?,"alert_budget_percent"?,"alert_burn_rate"?}`: a name
+of 1 to 100 characters, a description of 1000 at most (line breaks allowed),
+a window of 30 days by default, objectives from 50 to 100 percent with three
+decimals at most (one at least), `alert_budget_percent` a whole percentage
+from 0 to 99 (alert when the budget left is at or below it) and
+`alert_burn_rate` from 1 to 1000 (alert when the burn rates over the last
+hour and the last 24 hours both reach it); `null` or left out, no alert.
+
+`SLO` is the input's fields plus `id`, `team_id` (the team it belongs to:
+its job's for an objective on a job), `job` (`{"id","label","hostname",
+"host_id"}` or `null`), `jobs` (how many jobs it covers, removed ones left
+out), `budget_alerting` and `burn_alerting` (its alerts are raised),
+`created_by` (an email, empty once the account is deleted), `created_at`,
+`updated_at`, `status` (`healthy`, `at_risk` or `exhausted`, the worst of its
+objectives') and `success` and `punctuality`, `null` when not set, else
+`{"objective","good","total","bad","sli","allowed_failures",
+"consumed_percent","remaining_percent","burn_rate_1h","burn_rate_24h",
+"status"}`. For the success rate, the events are the scheduled runs that
+succeeded, failed or were missed, and the good ones those that succeeded; for
+punctuality, the runs that started and the missed ones, and the good ones
+those that started. Manual runs, runs still going or with an unknown outcome
+(success rate) and the runs of removed jobs are left out; runs during a
+silence count. `sli` is a percentage (`null` without events),
+`allowed_failures` is `(1 - objective) × total`, `consumed_percent` bad events
+over it (at most 1000), `remaining_percent` from 0 to 100, and each burn rate
+the share of bad events over the period divided by `1 - objective` (0 without
+events, at most 1000). An objective is `at_risk` with less than 25 % of its
+budget left or an alert raised, `exhausted` with none left.
+
+### Holiday calendars
+
+Public holidays and freeze periods of a team, covering the jobs attached to
+a calendar and those carrying one of its tags; see
+[holidays and freeze periods](./holidays.md). Since 0.9.0.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/holiday-calendars?team=&job=` | | `[HolidayCalendar]` of the teams the caller sees, by name; `?team=` keeps one team's (`404` for a team the caller doesn't see), `?job=` those covering a job (`404` for a job the caller doesn't see) |
+| GET | `/api/holiday-calendars/{id}` | | `HolidayCalendar` with its `entries` |
+| POST | `/api/holiday-calendars` | `HolidayCalendarInput` | `201` `HolidayCalendar`; editors of `team_id` (it may be left out by an editor of a single team); `409` past 500 calendars |
+| PATCH | `/api/holiday-calendars/{id}` | `HolidayCalendarInput`, every field optional | `HolidayCalendar`; editors of its team, and of the new one when `team_id` changes (its attached jobs are then detached) |
+| DELETE | `/api/holiday-calendars/{id}` | | `204`; editors of its team |
+| POST | `/api/holiday-calendars/{id}/entries` | `HolidayEntryInput` | `201` `HolidayEntry`; `409` past 2000 entries |
+| PATCH | `/api/holiday-calendars/{id}/entries/{entry}` | `HolidayEntryInput`, every field optional but `kind` (which doesn't change) | `HolidayEntry` |
+| DELETE | `/api/holiday-calendars/{id}/entries/{entry}` | | `204` |
+| POST | `/api/holiday-calendars/{id}/import` | `{"content","dry_run"?,"replace"?}` | `HolidayImport`; `content` is the text of an iCalendar file (1 MB at most, else `413`); `dry_run` saves nothing (and isn't audited); `replace` deletes the holidays imported before first; `400` for a file that isn't iCalendar or is malformed |
+| POST | `/api/holiday-calendars/{id}/jobs` | `{"job_id"}` | `HolidayCalendar`; the job must be of the calendar's team (`400`), `404` for a job the caller doesn't see; `409` past 1000 jobs |
+| DELETE | `/api/holiday-calendars/{id}/jobs/{job}` | | `HolidayCalendar` |
+
+Changes need the editor role in the calendar's team: `404` for a calendar of
+a team the caller doesn't see, `403` for a viewer.
+
+`HolidayCalendarInput` is `{"team_id"?,"name","description"?,"timezone"?,
+"alert_freeze"?,"tags"?}`: `name` up to 100 characters, `description` up to
+1000, `timezone` an IANA zone (`UTC` by default), `alert_freeze` raises a
+`freeze` alert for the runs during its freeze periods (`false` by default),
+`tags` up to 50 tags whose jobs (of the team, or on a host carrying the tag)
+it covers.
+
+`HolidayCalendar` is those fields plus `id`, `jobs` (the attached jobs of its
+team: `[{"id","label","hostname","host_id"}]`), `holidays` and `freezes`
+(how many entries of each kind), `created_by`, `created_at`, `updated_at`,
+and for one calendar `entries`, by start.
+
+`HolidayEntryInput` and `HolidayEntry`: `{"id","calendar_id","kind":"holiday"|"freeze",
+"label","start","end","source":"manual"|"ical","created_at"}`. A holiday's
+`start` and `end` are dates (`2026-12-25`, `end` included and `start` when
+left out); a freeze period's are times to the minute (`2026-12-20T18:00`,
+`end` excluded), both in the calendar's zone. `label` is up to 200
+characters, an entry spans at most 366 days, between 1970 and 2200.
+
+`HolidayImport` is `{"holidays":[{"start","end","label"}],"events","skipped",
+"skipped_reasons":{"recurrence"|"timezone"|"invalid"|"cancelled"|"too_long"|"out_of_range"|"limit": n},
+"added","dry_run"}`: the holidays read from the file (yearly events from
+last year to five years ahead), how many events it holds and how many were
+skipped and why, and how many holidays were added (`0` for a dry run, or
+those already there).
+
 ### Runbooks
 
 Markdown runbooks of a job or of a tag; see [runbooks](./runbooks.md). Since
@@ -306,7 +418,7 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 |---|---|---|
 | GET | `/api/hosts` | `[Host]` (not paginated) |
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
-| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent"}` → `Host` (admins) |
+| PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent", "disk_forecast_days"}` → `Host` (admins) |
 | GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
 | DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
@@ -326,14 +438,15 @@ Since 0.8.0, `health_at` is the time of the agent's latest health report
 (`null`: none, an agent older than 0.8.0), `disk_alert_percent` the host's
 disk alert threshold (`null`: off) and `disk_alerting` whether a file system
 is over it; `GET /api/hosts/{id}` also has the latest report as `health`
-(left out when there is none).
+(left out when there is none). Since 0.9.0, `disk_forecast_days` is the
+host's disk forecast alert, in days (`null`: off).
 
 #### Host health
 
 Agents 0.8.0 and later report their host's disk space, memory and load with
 every heartbeat ([host health](./host-health.md)).
-`GET /api/hosts/{id}/health?range=24h|7d|30d` (24h by default; 400 for
-anything else) answers:
+`GET /api/hosts/{id}/health?range=24h|7d|30d&forecast_window=24h|7d|30d`
+(24h and 7d by default; 400 for anything else) answers:
 
 ```json
 {
@@ -349,7 +462,13 @@ anything else) answers:
   "samples": [{"at": "2026-12-18T10:05:00Z", "disks": {"/": 48.1},
                "memory_percent": 58.2, "swap_percent": 5, "load1": 0.4, "load5": 0.36, "load15": 0.3}],
   "disk_alert_percent": 90,
-  "disk_alerting": false
+  "disk_alerting": false,
+  "forecast_window": "7d",
+  "forecasts": [{"mount": "/", "status": "filling", "used_percent": 48.4,
+                 "growth_percent_per_day": 0.52, "growth_bytes_per_day": 223338299,
+                 "days_left": 99.2, "full_at": "2027-03-28T15:12:00Z",
+                 "r2": 0.97, "points": 2016, "since": "2026-12-12T10:05:00Z", "alerting": false}],
+  "disk_forecast_days": 14
 }
 ```
 
@@ -358,11 +477,29 @@ not report is `null` (`cpus`: 0). `used_percent` is used space over used
 plus available, as `df` shows it. `samples` are oldest first: one every five
 minutes over 24h, averaged over 30 minutes for 7d and two hours for 30d.
 
+`forecasts` (0.9.0) has one entry per file system of `latest`, in its
+order (empty without one): a line fitted by least squares through its used
+percentage over `forecast_window`, from the last cleanup (a fall of 5
+points within an hour) on ([disk forecast](./host-health.md#disk-forecast)).
+`status` is `filling`, `not_filling`, `full` or `unknown` (fewer than 12
+samples, or over less than 6 hours: the growth, `r2` and the date are
+`null`). `days_left` and `full_at` are `null` when it is not filling or is
+more than 365 days away (0 and now when full). `since` is the first sample
+used, `points` how many, and `alerting` whether the host's forecast alert is
+raised for it (that alert always uses 7 days).
+
 `PATCH /api/hosts/{id}` with `{"disk_alert_percent": 90}` (a whole number
 from 1 to 99, or `null` to turn it off; the team's admins) sets the
 threshold of the `disk_space` alert: raised once when a file system is fuller
 than it, recovered when every file system is 5 points under it (at most half
 the threshold). Changing it forgets a raised alert.
+
+`PATCH /api/hosts/{id}` with `{"disk_forecast_days": 7}` (a whole number
+from 1 to 90, or `null` to turn it off; the team's admins, 403 for the
+others, 404 for another team's host) sets the disk forecast alert: a
+`disk_space` alert, once per file system, when it will be full in fewer days
+than that, recovered past one and a half times that. Turning it off
+recovers the raised ones at the next check (every 15 minutes).
 
 #### Agent updates
 
@@ -406,7 +543,7 @@ false; it is for admins only (never an API token) and is audited as
 |---|---|---|---|
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
-| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?}` | `Job`; `grace_minutes: null` goes back to the default, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
+| PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?,"skip_holidays"?}` | `Job`; `grace_minutes: null` goes back to the default, `skip_holidays` (0.9.0) stops expecting runs on the [holidays](#holiday-calendars) of the calendars covering the job, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
 | POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
@@ -420,8 +557,10 @@ false; it is for admins only (never an API token) and is audited as
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
-`push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
-0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0). `status` filter: `ok`,
+`launchd` (a [macOS launchd job](./macos.md), 0.6.0), `nomad` (a
+[Nomad periodic job](./nomad.md), 0.9.0), `push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
+0.7.0), `gitlab` (a [GitLab pipeline schedule](./gitlab-ci.md), 0.8.0), `gitea` (a cron of a
+[Gitea or Forgejo workflow](./gitea-actions.md), 0.9.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -462,7 +601,7 @@ API tokens of a member act with their owner's roles.
   "command": "/usr/local/bin/vacuum.sh", "unit": null, "service": null, "description": null,
   "status": "failing", "last_run": Run | null, "next_run_at": "…" | null,
   "full_tracking": false, "full_tracking_pending": false, "trackable": true,
-  "grace_minutes": 5, "muted": false
+  "grace_minutes": 5, "muted": false, "skip_holidays": false
 }
 ```
 
@@ -499,6 +638,16 @@ unrestricted day, `@every <duration>` (next runs one interval apart from the
 latest run) and a leading `CRON_TZ=<zone>`. A 5-field expression means what it
 means in a crontab.
 
+Nomad periodic jobs (0.9.0) carry `suspended` too (a stopped job, or one whose
+periodic launches are disabled), `image` (the first task's `image`, else
+`null`) and `prohibit_overlap` (`true` when the job does not start while its
+previous run is still going; always `false` for other types). Their `source`
+is `<namespace>/<job ID>`, `label` the job's name, `timezone` the job's
+`time_zone` (`UTC` when unset), and `schedule` the cron spec as Nomad reads
+it: 5 fields, 6 (a year after them) or 7 (seconds first, a year last), or a
+macro. `next_runs` is empty for a spec limited to some years, one with `L`,
+`W` or `#`, or several specs.
+
 `Run`:
 
 ```json
@@ -508,12 +657,16 @@ means in a crontab.
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
   "output_size": 2048, "output_truncated": false,
-  "external_url": "https://github.com/acme/backups/actions/runs/123"
+  "external_url": "https://github.com/acme/backups/actions/runs/123",
+  "in_freeze": false
 }
 ```
 
 `external_url` is only there for the runs of [GitHub workflows](#github-repositories): their page on
 GitHub, where their logs are (they have no output in Croncrow).
+
+`in_freeze` (0.9.0) is `true` for a run that started during a freeze period of a
+[holiday calendar](#holiday-calendars) covering its job.
 
 `scheduled_at` is set on `missed` runs (the slot that was missed). `manual`
 is `true` for a run started with [run now](#run-now) (manual runs count in
@@ -618,6 +771,50 @@ every job of the group the caller sees was marked (marks are kept per job,
 and the latest mark of those jobs is shown: never one of a job the caller
 does not see). Marks are recorded in the audit log as
 `duplicate.intended` and `duplicate.unintended`.
+
+#### Crontab hygiene
+
+The usual mistakes of the crontab lines and anacron entries the caller sees
+(0.9.0, see [Crontab hygiene](./hygiene.md)), worked out from the stored
+inventory and run history when read, and kept 30 seconds per set of teams.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/hygiene?host=&check=&severity=&include_ignored=&team=` | | `HygieneList`: the findings, the most serious first, then by check, host and job; `include_ignored=1` adds those of ignored checks. `400` for an unknown check or severity. Any API token |
+| GET | `/api/jobs/{id}/hygiene` | | `{"checked","items","skipped"}`: the job's findings, ignored ones included; `checked` is `false` for the types that are not checked (only `cron` and `anacron` are), `skipped` lists the checks that could not look at the job (`path` with an agent older than 0.9.0). Viewer of the job's team (or more), any API token |
+| POST | `/api/jobs/{id}/hygiene/{check}/ignore` | `{"note"}` (optional, at most 500 characters) | `200` `HygieneIgnore` `{"note","actor","at"}`: the check's finding of this job leaves the list (again: note and author replaced). Editor (or more) of the job's team, else `403`; a job the caller does not see is `404`, an unknown check `404` |
+| DELETE | `/api/jobs/{id}/hygiene/{check}/ignore` | | `204`: the check is looked at again; `404` when it was not ignored. Editor (or more) of the job's team |
+
+`HygieneList`: `{"items","total","ignored","truncated","by_check","by_severity","by_host","jobs","skipped"}`.
+`total` counts the findings matching the filters (`items` stops at 2000,
+`truncated` is then set, as when more than 20,000 jobs of a type are seen),
+`ignored` how many of them are ignored. `by_check`, `by_severity` (objects of
+counts) and `by_host` (`[{"host_id","hostname","count"}]`, most first) count
+the findings that are not ignored, whatever the filters. `jobs` is the number
+of jobs checked and `skipped` the jobs each check could not look at
+(`{"path": 3}`).
+
+A finding: `{"job_id","job_label","host_id","hostname","team_id","type","source","line","user","schedule","command","full_tracking","check","severity","code","params","fix"?,"fix_kind"?,"ignored"}`.
+`severity` is `info`, `warning` or `error`; `fix` is what could be written
+instead, after `fix_kind`: `line` (the whole crontab line), `command` (the
+command only, for a fully tracked line or an anacron entry), `schedule` (the
+schedule only, for a fully tracked line) or `env` (a line to add at the top
+of the crontab). `ignored` is `null` or a `HygieneIgnore`. Checks, codes and
+parameters (a client should word the codes it knows and fall back on the
+check otherwise):
+
+| `check` | `code` | Parameters |
+|---|---|---|
+| `percent` | `percent` | `runs` (what cron runs), `input` (what it passes as input) |
+| `schedule` | `invalid`, `date_never`, `date_leap_year`, `date_skips_months` | those of the [schedule hints](#schedule-hints); `schedule` for `invalid` |
+| `output_discarded` | `devnull` | `program`, `log` (the suggested log file), `bashism` (`&>` with a shell that is not bash), `trackable` |
+| `path` | `path` | `programs`, `dirs` (where they usually are), `path` (`/usr/bin:/bin`) |
+| `overlap` | `overlap` | `median_seconds`, `interval_seconds`, `lock` |
+| `same_minute` | `same_minute` | `count`, `at` (the first such start), `time` (`HH:MM` in the job's zone), `minute` (the suggested one, when the minute is a single number) |
+| `root_user` | `home`, `www`, `switches_user` | `user`, `system` (`/etc/crontab` or `/etc/cron.d`), `anacron` |
+
+Ignoring and checking again are recorded in the audit log as
+`job.hygiene_ignore` and `job.hygiene_unignore`, with the check and the note.
 
 ### Schedule hints
 
@@ -768,13 +965,19 @@ without tags.
 | GET | `/api/calendar?hours=24\|168&tag=` | `Calendar` (with `tag`, only the jobs carrying it) |
 
 `Calendar`: `{"from","to","truncated","hosts":[{"id","hostname","timezone","offline","push",
-"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time]}],
-"collisions":[{"at","jobs":[id]}]}]}`: the upcoming starts of every job over the
+"jobs":[{"id","label","type","schedule","status","frequent","next_only","count","runs":[time],"skipped"?:[time],"calendars"?:[id]}],
+"collisions":[{"at","jobs":[id]}]}],"holidays":[{"calendar_id","calendar","kind","label","start","end"}]}`: the upcoming starts of every job over the
 next 24 hours (default) or 7 days, by host (push checks in a last group with
 `push: true`). A job starting more often than every 10 minutes is `frequent`:
 its `runs` are left out, `count` says how many. systemd timers have only their
 next start (`next_only`). `collisions` are the minutes where 3 or more jobs of
 a host start together. At most 50000 starts in all (`truncated`).
+
+Since 0.9.0, `holidays` are the holidays and freeze periods over the window
+of the [holiday calendars](#holiday-calendars) covering a listed job, as
+instants; each job's `calendars` are the ids of those covering it, and
+`skipped` the starts left out of `runs` because the job doesn't run on their
+holidays.
 
 ### Push checks
 
@@ -921,12 +1124,15 @@ seconds per check, or past the run limits.
 | POST | `/api/channels/preview` | `{"template","content_type"?,"event"?}` | `{"body","content_type"}`, or `400` `{"error"}` with the template error |
 | POST | `/api/digest/send` | | `{"sent": 2, "failed": [{"id","name","error"}]}` |
 
-`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space","host_id",
+`Alert`: `{"id","kind":"failure"|"missed"|"host_offline"|"recovered"|"duration"|"duration_anomaly"|"chain"|"schedule_changed"|"disk_space"|"slo"|"freeze","host_id",
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `has_runbook` (the job has a [runbook](#runbooks), its
 own or a tag's), `silenced` (true when it was raised during a
 [silence](#silences) and not sent) and `push` (the alert is about a push
-check, whose `host_id` is not a server; `github` likewise for a GitHub workflow). Failure and missed alerts are raised when a job
+check, whose `host_id` is not a server; `github` likewise for a GitHub workflow), `slo_id` (0.9.0: the
+[reliability objective](#reliability-objectives) of an `slo` alert, `null`
+otherwise; an objective on a tag or a team has no job nor host, and its
+`team_id` is the objective's). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -944,8 +1150,8 @@ others. A notification that does not fit is logged, and once there is room
 again its host gets one summary alert ("N notifications suppressed for …"),
 recorded in the alerts list and sent to each channel that missed something.
 
-`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie","name",
-"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","digest"],"enabled",
+`Channel`: `{"id","type":"email"|"webhook"|"discord"|"slack"|"teams"|"mattermost"|"ntfy"|"telegram"|"gotify"|"matrix"|"pushover"|"webpush"|"pagerduty"|"opsgenie"|"apprise"|"github_issues"|"gitlab_issues"|"jira","name",
+"config":{…},"events":["failure","missed","host_offline","recovered","duration","duration_anomaly","chain","schedule_changed","disk_space","slo","freeze","digest"],"enabled",
 "tags":[string],"exclude_tags":[string]}`. `tags` limits the channel to the alerts of
 jobs and hosts carrying one of them (empty: all), `exclude_tags` leaves out
 those carrying one of them; both are validated like [tags](#tags), a tag
@@ -955,7 +1161,8 @@ opt in to (it ignores `tags` and `exclude_tags`); `schedule_changed` (0.8.0)
 the [schedule changes](./schedule-history.md#notifications), opt-in too,
 recorded as resolved alerts of that kind; `duration_anomaly` (0.8.0) the
 [duration anomalies](./alerts.md#duration-anomalies) of the jobs that ask
-for an alert, which channels taking `duration` receive too. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
+for an alert, which channels taking `duration` receive too; `slo` (0.9.0)
+the alerts of [reliability objectives](./slo.md#alerts), opt-in. `config` by type: email `{"to"}` (comma separated; SMTP comes from the server
 configuration); webhook `{"url","secret"?,"template"?,"content_type"?,"headers"?}`
 (see [custom bodies](#custom-webhook-bodies)); discord/slack `{"url"}`; teams
 `{"url","template"?}` (a Workflows webhook, `https` only; Office 365 connector
@@ -970,8 +1177,30 @@ every subscribed device); pagerduty `{"routing_key","region"?,"severity"?}`
 the default, or `eu`; `severity` `critical`, `error`, `warning` or `info`, left
 out: by event); opsgenie `{"api_key","region"?,"priority"?}` (the key of an API
 integration; `region` `us` or `eu`; `priority` `P1` to `P5`, left out: by
-event). Secrets (`secret`, `token`, `user_key`, `routing_key`, `api_key`)
-are returned masked (`"••••"`); sending the mask back keeps the stored value.
+event); apprise (0.9.0) `{"url","config_key"?|"urls"?,"tag"?,"format"?,"token"?|"username"?+"password"?}`
+(`url` the Apprise API server's address, without credentials or query;
+exactly one of `config_key`, a saved configuration's key, 1 to 64 of
+`A-Z a-z 0-9 _ -`, and `urls`, the services' Apprise URLs separated by new
+lines, commas or spaces, 20 at most, 1024 characters each, 8 KB in all;
+`tag` with `config_key` only, tags separated by commas or spaces, 256
+characters at most; `format` `text`, the default, or `markdown`; `token`
+sent as a bearer token, or `username` and `password` for basic
+authentication, not both); github_issues (0.9.0)
+`{"repository","token","url"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`repository` `owner/name`; `url` the API, empty for `https://api.github.com`,
+or a GitHub Enterprise Server's `https://…/api/v3`); gitlab_issues (0.9.0)
+`{"project","token","url"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`project` a path or a numeric id; `url` empty for `https://gitlab.com`); jira
+(0.9.0) `{"url","project","token","deployment"?,"email"?,"issue_type"?,"priority"?,"transition"?,"labels"?,"on_resolve"?,"include_output"?}`
+(`deployment` `cloud`, the default, which needs `email`, or `server` without
+it; `project` a project key; `issue_type` `Task` by default; `priority` a
+name, or `failure=…,missed=…,escalated=…`; `transition` a name or an id). For
+the three: `url` `https` only, without credentials or query; `labels`
+separated by commas, 10 of 50 characters at most (no space for Jira);
+`on_resolve` `close`, the default, or `comment`; `include_output` `true` to
+add the end of the failed run's output (see [Automatic tickets](./tickets.md)).
+Secrets (`secret`, `token`, `user_key`,
+`routing_key`, `api_key`, `config_key`, `urls`, `password`) are returned masked (`"••••"`); sending the mask back keeps the stored value.
 `url` is returned with its secrets masked the same way: the userinfo
 (`https://••••@host`), every query value (`?token=••••`) and the fragment, the
 last path segment of Discord and Slack webhooks (their token), everything but
@@ -979,9 +1208,12 @@ the scheme and host of Teams and Mattermost webhooks
 (`https://host/••••`: the whole URL is the credential), and any path
 segment of 16 characters or more of other URLs. Sending the URL back exactly as
 returned keeps the stored one; any other URL containing `••••` is refused
-(`400`): the full URL must be entered to change it. An ntfy `token` sent as the
-mask, or a Gotify or Matrix one, is dropped when the URL's host changes, and no
-masked value is kept when the channel's type changes.
+(`400`): the full URL must be entered to change it. A secret sent as the mask
+(a token, header values, an Apprise key, URLs or password; not a webhook's
+signing `secret`, which is never sent) is only kept when the URL keeps the
+same scheme, host, port (the default one when left out) and path: otherwise
+the update is refused (`400`) until it is given again. No masked value is
+kept when the channel's type changes.
 Channels also return `created_at`, `last_sent_at` and `last_error`. A config
 value is 2048 characters at most (a `template` 16 KB, `headers` 8 KB), and
 a channel's body 48 KB; longer values are refused (`400`).
@@ -1009,10 +1241,18 @@ signed in `X-Croncrow-Signature: sha256=<hex HMAC>`.
 Discord gets an embed, Slack a `text` message, ntfy a plain text body with
 `Title`, `Tags`, `Priority` and `Click` headers. Telegram, Gotify, Matrix and
 Pushover get a text message through their own APIs (`sendMessage`, `/message`,
-`m.room.message`, `/1/messages.json`); those requests go through the same
-address checks. PagerDuty and Opsgenie channels follow
+`m.room.message`, `/1/messages.json`); Apprise channels post
+`{"title","body","type","format"}` (plus `"tag"`, or `"urls"`) to
+`/notify/<config_key>` or `/notify/` of their server, where only a `200`
+counts as delivered (`424`: some services failed; `204`: nothing to notify);
+those requests go through the same address checks. PagerDuty and Opsgenie channels follow
 [incidents](#incidents) rather than every alert: see
-[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). Web push channels send to the [subscribed browsers](#web-push)
+[PagerDuty and Opsgenie](./alerts.md#pagerduty-and-opsgenie). So do the ticket
+channels (`github_issues`, `gitlab_issues`, `jira`): one issue per incident,
+commented on and closed through the trackers' REST APIs, public `https`
+addresses only unless `CRONCROW_GITHUB_ALLOW_PRIVATE`,
+`CRONCROW_GITLAB_ALLOW_PRIVATE` or `CRONCROW_JIRA_ALLOW_PRIVATE`; see
+[Automatic tickets](./tickets.md). Their test opens an issue and closes it. Web push channels send to the [subscribed browsers](#web-push)
 (see below).
 
 ### Personal notification preferences
@@ -1129,7 +1369,7 @@ when sending is reported like a delivery error:
 `delivery failed (body template: …)` in `last_error` and from the test route.
 `POST /api/channels/preview` renders a template with sample data of `event`
 (`failure` by default, or `missed`, `host_offline`, `recovered`, `duration`,
-`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, `test`).
+`duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `digest`, `test`).
 
 `POST /api/digest/send` sends the digest of the past 7 days at once to every
 enabled channel subscribed to it, and returns how many got it and which
@@ -1210,7 +1450,7 @@ successful run (`recovered` in its timeline) or by an admin.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/incidents?status=&q=&tag=&host=&job=&page=&per_page=` | | paginated `Incident`, newest first |
-| GET | `/api/incidents/{id}` | | `Incident` with `events` |
+| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes` and `tickets` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
 | GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
@@ -1234,7 +1474,13 @@ Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
 `escalated` (text: the channel and the rule), `resolved`, `recovered`
 (`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
-alerts. Alerts carry `incident_id`, and their
+alerts. A single incident (0.9.0) also lists the issues
+[ticket channels](./tickets.md) opened for it in `tickets`, left out when
+there is none: `[{"channel_id", "channel_name", "service": "github_issues" |
+"gitlab_issues" | "jira", "state": "pending" | "open" | "closed" | "failed" |
+"unknown", "key": "acme/ops#12" | "OPS-34", "url", "comments", "created_at",
+"closed_at"}]` (`key` and `url` empty until the issue is created; `url` only
+an `http(s)` URL; `channel_name` empty once the channel is gone). Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
 single-use acknowledgement link.
 
@@ -1460,6 +1706,43 @@ most), newest first. Output is searched in a full-text index of the first
 matching as a prefix. The snippet marks the matched words between the
 characters U+0002 and U+0003. `q` is 200 characters at most; 30 output
 searches then 1 per second per account.
+
+#### Output search
+
+`GET /api/search/output?q=&mode=text|regex&ignore_case=&job=&host=&tag=&status=&period=&from=&to=&team=&cursor=&limit=`
+(signed-in users; not API tokens) searches run output with filters, newest
+runs first:
+
+```json
+{"query": "^ERROR .*timeout", "mode": "regex",
+ "runs": [{"run_id": 812, "job": JobRef, "started_at": "…", "status": "failed",
+           "lines": [{"line": 41, "text": "\u0002ERROR: upstream timeout\u0003 after 30s"}], "match_count": 3}],
+ "next_cursor": 790, "truncated": false, "reason": "", "scanned_runs": 120, "scanned_bytes": 5242880}
+```
+
+- `mode=text` (default): the words of `q` in the full-text index of the first
+  64 KB of each run, as `/api/search` reads them (operators and quotes are
+  plain words). `snippet` stands in for `lines` when no line holds the words
+  as typed (the index also ignores accents).
+- `mode=regex`: `q` is a regular expression in RE2 syntax (200 characters,
+  2000 compiled instructions at most; invalid or too complex: `400`),
+  matched line by line over the **whole stored output**, escape sequences
+  left out, the first 16 KB of each line. `ignore_case=true` ignores case.
+  Each request reads at most 2000 runs, 64 MB of output and 3 seconds: past
+  that, the runs found so far come back with `"truncated": true` and
+  `reason` (`time`, `bytes` or `runs`), and `next_cursor` goes on from where
+  it stopped.
+- Filters: `job`, `host` (ids), `tag`, `status` (a run status), `period`
+  (`24h`, `7d` by default, `30d`, `90d` or `all`) or `from`/`to` (RFC 3339,
+  `to` excluded) instead, `team` (a team of the caller's). The caller's teams
+  and the filters are applied in the query, before any output is read.
+- `lines`: the first 5 matching lines, numbered from 1, the matches between
+  U+0002 and U+0003, about 300 bytes around the first one; `match_count`:
+  how many lines match. `limit`: runs per page (20 by default, 50 at most);
+  `cursor`: the previous page's `next_cursor` (`null` at the end).
+- 30 output searches (both routes together) then 1 per second per account;
+  regular expressions also 10 then 1 every 5 seconds per account, and 4 at
+  once on the server: `429` with `Retry-After`.
 
 ### Storage and retention
 
@@ -1702,6 +1985,62 @@ their runs have `source` `gitlab` and `external_url`, the pipeline's page on
 GitLab. Alerts and incidents about them have `"gitlab":true`, the calendar
 groups them under a host with `"gitlab":true`.
 
+### Gitea and Forgejo repositories
+
+Repositories of a Gitea or a Forgejo whose scheduled workflows are monitored
+(see [Gitea and Forgejo Actions](./gitea-actions.md), 0.9.0). They need
+`CRONCROW_SECRET_KEY`: without it, every route answers `409` with
+`{"error"}` saying so. A repository belongs to a team, and the jobs of its
+workflows with it: reads list the repositories of the teams the caller sees
+(`404` for another team's); changes are for the repository team's admins
+(`404` outside the team, `403` below admin), each one recorded in the audit
+log (`gitea_repo.create`, `gitea_repo.update`, `gitea_repo.delete`,
+`gitea_repo.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/gitea/repos` | | `{"items":[GiteaRepo],"total"}` |
+| POST | `/api/gitea/repos` | `{"base_url","flavour"?,"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GiteaRepo`; `409` if already monitored, or past 100 repositories |
+| GET | `/api/gitea/repos/{id}` | | `GiteaRepo` |
+| PATCH | `/api/gitea/repos/{id}` | any of the fields of `POST` | team admin: `GiteaRepo` |
+| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| POST | `/api/gitea/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GiteaRepo}`; `409` while the repository is being polled |
+
+The body: `base_url` the forge (an `https` URL of at most 200 characters,
+without `/api`, user, query or fragment; a private address is refused with
+`400` unless `CRONCROW_GITEA_ALLOW_PRIVATE`), `flavour` `gitea` (the
+default) or `forgejo`, `owner` and `name` the repository's (letters, digits,
+`_`, `.` or `-`, at most 100 characters, not starting with a dot; a trailing
+`.git` is dropped), `token` an access token with the `read:repository` scope
+(20 to 255 letters, digits, `_`, `.` or `-`), `interval_seconds` 120 to 3600
+(300 by default), `team_id` a team the caller administers (the default team
+by default; changing it moves the workflows' jobs). A `PATCH` that changes
+`base_url`, `owner` or `name` must give a new `token` (`400` otherwise): a
+token is sealed with the forge it was given for and never sent to another.
+Changing the repository, the flavour or the token polls it again soon and
+resets the backoff.
+
+`GiteaRepo`: `{"id","base_url","flavour","owner","name","full_name","label","web_url","token_hint",
+"interval_seconds","default_branch","status","last_poll_at","last_success_at","last_error","last_warning",
+"last_duration_ms","next_poll_at","failures","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its last 4 characters (`…x7Qe`). `full_name` is `owner/name`, `label` the same preceded
+by the forge's host. `status` is `new` (never polled), `error` (`last_error` says why, such as a forge
+too old to list Actions runs) or `ok`; `last_warning` lists what the last poll skipped (a cron it could not
+read, Actions turned off...). `failures` counts the polls that failed in a row (each doubles the wait, 6
+hours at most). `jobs` counts the crons of its scheduled workflows.
+
+`test` reads the repository, its workflow files and its runs with the token,
+within 2 minutes.
+
+The crons' jobs are [jobs](#jobs) of type `gitea`, of the virtual host named
+`Gitea` (not listed in `/api/hosts`): their `team_id` is their repository's,
+so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's detail has
+`"gitea":{"repo_id","repo","repo_url","flavour","path","file_url","workflow"}`;
+their runs have `source` `gitea` and `external_url`, the run's page on the
+forge. Alerts and incidents about them have `"gitea":true`, the calendar
+groups them under a host with `"gitea":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1761,13 +2100,27 @@ older server ignores the field.
 
 `Job` (inventory): `{"key","type","source","line","user","schedule","timezone",
 "command","unit","service","description","next_run_at","last_run_at",
-"full_tracking","trackable","suspended"?,"container"?,"image"?}`. The last
+"full_tracking","trackable","suspended"?,"container"?,"image"?,"prohibit_overlap"?,"cron_env"?}`. The last
 three (0.3.0) are left out when empty: an agent without the Kubernetes or
 Docker sources sends exactly what earlier agents sent. `container` is cut to
-256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob` and `schtask` (a disabled task).
+256 bytes and `image` to 512; `suspended` is only kept for `k8s-cronjob`, `schtask` (a disabled task), `launchd` and `nomad`.
 `type` is one of `cron`, `anacron`, `run-parts`, `timer`, `k8s-cronjob`,
-`ofelia`, `schtask` (0.5.0); jobs of another type are left out of the
-inventory. A `schtask`'s `schedule` is a go-cron expression (as for
+`ofelia`, `schtask` (0.5.0), `launchd` (0.6.0), `nomad` (0.9.0); jobs of another type are left out of the
+inventory. A `nomad` job's `source` is `<namespace>/<job ID>`, its `schedule`
+the cron spec as Nomad reads it (5 fields, 6 with a year last, 7 with
+seconds first and a year last, or a macro; several specs joined by `; `), its
+`timezone` the job's `time_zone` (`UTC` when unset), `suspended` set when the
+job is stopped or its periodic launches are disabled, and `prohibit_overlap`
+(0.9.0, kept for `nomad` jobs only) its `prohibit_overlap`. `cron_env`
+(0.9.0, `cron` jobs only, sent for each line) is the environment the crontab
+sets before the line, for the [crontab hygiene](./hygiene.md) checks:
+`{"path"?,"shell"?,"names"?}`, the values of `PATH` and `SHELL` and the names
+only of the other variables (at most 64, each a valid name of at most 64
+bytes; `PATH` is cut to 1024 bytes, `SHELL` to 256). Without it (an older
+agent) the `PATH` check is skipped; an older server ignores it. Runs are expected
+from a spec whose year is `*`; none from one limited to some years, using
+`L`, `W` or `#`, or from several specs. An older server leaves `nomad` jobs
+out and ignores their runs. A `schtask`'s `schedule` is a go-cron expression (as for
 `k8s-cronjob`, `@every` included) when its triggers follow one exactly, and
 otherwise a description in words, from which no run is expected. A 0.2 server
 leaves `k8s-cronjob` and `ofelia` jobs out that way and ignores their runs
@@ -1777,7 +2130,7 @@ from it are marked removed. `key` is computed by the agent from the job's
 definition (source, user, schedule, command, and the occurrence of identical
 lines); the key written in a full-tracking wrapper is never trusted.
 
-`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler",
+`RunEvent`: `{"run_id","job_key","source":"wrapper"|"journal"|"cron-log"|"kubernetes"|"ofelia"|"task-scheduler"|"launchd"|"nomad",
 "started_at","ended_at"?,"exit_code"?,"output"?,"output_truncated"?,"manual"?,"usage"?}`. Events
 are upserts by `run_id` within one job: a run can be sent when it starts and
 again when it ends; `output` is appended (capped per run, see
@@ -1879,6 +2232,14 @@ A host is offline after three heartbeat intervals without a heartbeat.
 - **Ofelia jobs** (`ofelia`): the start and end lines Ofelia writes to its own
   log, read through the Docker API; the output is what Ofelia logs of the run
   (`StdOut`/`StdErr`, its error). Run ids are `ofelia-<execution id>`.
+- **Nomad periodic jobs** (`nomad`, 0.9.0): each child job the periodic
+  dispatcher launches (`<job>/periodic-<unix time>`), from the Nomad API: its
+  allocations give when its first task started and its last one finished, the
+  first non-zero exit code of a `Terminated` task event (1 when an allocation
+  failed or was lost and no task says how), and the output is the task events
+  that tell how it ended (`Terminated`, `Killed`, events that fail the task);
+  the tasks' logs are not read. Run ids are `nomad-` and a hash of the child
+  job's namespace and ID.
 - **Windows tasks** (`task-scheduler`): the history of the Task Scheduler,
   read with `wevtutil` from the `Microsoft-Windows-TaskScheduler/Operational`
   event log. Events 100 (started), 201 (action completed, with its result
@@ -1964,13 +2325,36 @@ The server is configured with environment variables.
 | `CRONCROW_OIDC_ADMIN_GROUPS` | | Comma-separated groups whose members are admins; with viewer groups, only members of one of them may sign in, and the role follows the groups at every sign-in (not the owner's, nor on the sign-in that links an account). |
 | `CRONCROW_OIDC_VIEWER_GROUPS` | | Comma-separated groups whose members are viewers. |
 | `CRONCROW_OIDC_CREATE_USERS` | `false` | Create an account at the first single sign-on of an allowed user (needs allowed emails, domains or groups, and a verified email). |
-| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
+| `CRONCROW_LDAP_URL` | | Turns [LDAP sign-in](./ldap.md) on: `ldaps://host[:port]`, or `ldap://host[:port]` with StartTLS (always: no cleartext). The other `CRONCROW_LDAP_*` variables need it. |
+| `CRONCROW_LDAP_CA_FILE` | | PEM certificates of the authorities that sign the directory's certificate (instead of the system's). |
+| `CRONCROW_LDAP_SERVER_NAME` | the URL's host | The name the directory's certificate must hold. |
+| `CRONCROW_LDAP_BIND_DN` | | The read-only service account that searches people (and groups). |
+| `CRONCROW_LDAP_BIND_PASSWORD` | | Its password (1024 bytes at most); never logged nor returned. |
+| `CRONCROW_LDAP_BIND_PASSWORD_FILE` | | Or a file holding it; a final newline is dropped. |
+| `CRONCROW_LDAP_USER_BASE` | | Where people are searched (subtree). |
+| `CRONCROW_LDAP_USER_FILTER` | `(&(objectClass=person)(uid={username}))` | RFC 4515 filter; `{username}` is the name typed, escaped. Exactly one entry must match. |
+| `CRONCROW_LDAP_USER_DN` | | Instead of the service account and the search: the person's DN with `{username}` (escaped as RFC 4514 says), bound directly. |
+| `CRONCROW_LDAP_ID_ATTRIBUTE` | `entryUUID` | The attribute that identifies an entry for good (`objectGUID` on Active Directory). |
+| `CRONCROW_LDAP_EMAIL_ATTRIBUTE` | `mail` | The account's email. |
+| `CRONCROW_LDAP_NAME_ATTRIBUTE` | `cn` | The display name shown in Settings → Users. |
+| `CRONCROW_LDAP_GROUP_ATTRIBUTE` | `memberOf` | The person's groups, on their entry. |
+| `CRONCROW_LDAP_GROUP_BASE` | | Search the groups here instead. |
+| `CRONCROW_LDAP_GROUP_FILTER` | `(member={dn})` | The group search's filter: `{dn}` is the person's DN, `{username}` the name typed, both escaped. |
+| `CRONCROW_LDAP_ADMIN_GROUPS` | | Group DNs, separated by `;`, whose members are admins; with member or team groups, only members of a mapped group may sign in, and what the groups give follows them at every sign-in (not the owner's, nor on the sign-in that links an account). |
+| `CRONCROW_LDAP_MEMBER_GROUPS` | | Group DNs, separated by `;`, whose members are members. |
+| `CRONCROW_LDAP_TEAM_GROUPS` | | `<group DN>=<team>:<viewer\|editor\|admin>` entries, separated by `;`: team memberships from groups, removed with them. |
+| `CRONCROW_LDAP_CREATE_USERS` | `false` | Create an account at the first LDAP sign-in. |
+| `CRONCROW_LDAP_NAME` | `LDAP` | The sign-in form's label, 40 characters at most. |
+| `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting to the directory, then for each operation (1s to 1m). |
+| `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine (`127.0.0.1`, `::1`). Private networks are always allowed; link-local and cloud metadata addresses never. |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on or LDAP). Set it back to `true` and restart if the provider or the directory is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and [Gitea and Forgejo repositories](./gitea-actions.md) (AES-256-GCM). All are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository or project its token. |
 | `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
 | `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_GITLAB_ALLOW_PRIVATE` | `false` | Lets the GitLab of a [GitLab project](./gitlab-ci.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
+| `CRONCROW_GITEA_ALLOW_PRIVATE` | `false` | Lets the forge of a [Gitea or Forgejo repository](./gitea-actions.md) be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

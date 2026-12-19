@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { GitHubMark } from '../../components/ui/GitHubMark'
 import { GitLabMark } from '../../components/ui/GitLabMark'
+import { GiteaMark } from '../../components/ui/GiteaMark'
 import { api } from '../../lib/api'
 import { errorMessage, isNotFound } from '../../lib/errors'
 import { keys, useIncident } from '../../lib/queries'
@@ -29,6 +30,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { IncidentRunbook } from './IncidentRunbook'
+import { IncidentTickets } from './IncidentTickets'
 import { NotesSection } from '../../components/notes/NotesSection'
 import { Card, Detail, DetailList, Panel } from '../../components/ui/Card'
 import { Button, ButtonLink } from '../../components/ui/Button'
@@ -172,6 +174,11 @@ function Summary({ incident }: { incident: Incident }) {
               <GitLabMark className="size-3.5 shrink-0" aria-hidden="true" />
               GitLab
             </Link>
+          ) : incident.gitea ? (
+            <Link to="/gitea" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
+              <GiteaMark className="size-3.5 shrink-0" aria-hidden="true" />
+              Gitea
+            </Link>
           ) : (
             <Link to={`/hosts/${incident.host_id}`} className="inline-flex items-center gap-1 font-medium text-fg hover:underline" translate="no">
               <Server className="size-3.5 shrink-0" aria-hidden="true" />
@@ -311,7 +318,10 @@ export function IncidentDetailPage() {
             />
           </div>
         </Panel>
-        <Summary incident={data} />
+        <div className="space-y-5">
+          <Summary incident={data} />
+          {data.tickets?.length ? <IncidentTickets tickets={data.tickets} /> : null}
+        </div>
       </div>
       {resolving ? <ResolveDialog key={resolving} incident={data} open onClose={() => setResolving(0)} /> : null}
     </>

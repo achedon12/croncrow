@@ -20,6 +20,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/gitea"
 	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/gitlab"
 	"github.com/achedon12/croncrow/internal/monitor"
@@ -51,7 +52,9 @@ type Server struct {
 	// ssoLimiter counts single sign-on starts and returns per address.
 	ssoLimiter *auth.Limiter
 	// oidc is the single sign-on client; nil when it is off.
-	oidc       *oidcClient
+	oidc *oidcClient
+	// ldap signs in against the directory; nil when LDAP is off.
+	ldap       *ldapClient
 	loginGuard loginGuard
 	// Public endpoints: per client address, and per push check.
 	pingIPLimiter    *bucketLimiter
@@ -61,8 +64,13 @@ type Server struct {
 	ackLimiter       *bucketLimiter
 	// runNowLimiter: run now requests per admin.
 	runNowLimiter *bucketLimiter
-	// searchLimiter: output searches per account.
+	// searchLimiter: output searches per account; regexLimiter, regular
+	// expression searches on top of it, regexScans the ones running at
+	// once, within outputScan.
 	searchLimiter *bucketLimiter
+	regexLimiter  *bucketLimiter
+	regexScans    chan struct{}
+	outputScan    store.ScanLimits
 	// noteLimiter: notes written per account.
 	noteLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
@@ -75,6 +83,9 @@ type Server struct {
 	// Tests only: reach this machine, and trust their TLS server.
 	importLoopback bool
 	importTLS      *tls.Config
+
+	// hygieneCache: the recent crontab hygiene scans, per scope.
+	hygieneCache hygieneCache
 
 	deviceMu       sync.Mutex
 	deviceKeyCache []byte
@@ -100,6 +111,10 @@ type Server struct {
 	// gl polls the GitLab projects; nil without CRONCROW_SECRET_KEY.
 	glOnce sync.Once
 	gl     *gitlab.Poller
+	// gt polls the Gitea and Forgejo repositories; nil without
+	// CRONCROW_SECRET_KEY.
+	gtOnce sync.Once
+	gt     *gitea.Poller
 }
 
 // New returns a server.
@@ -119,6 +134,7 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		// A sign-in is two requests: 15 sign-ins per window.
 		ssoLimiter: auth.NewLimiter(30, loginWindow),
 		oidc:       newOIDCClient(cfg.OIDC),
+		ldap:       newLDAPClient(cfg.LDAP),
 		// 60 requests at once then 1 per second per address (IPv6: /64),
 		// 20 at once then 1 every 2 seconds per check.
 		pingIPLimiter:    newBucketLimiter(1, 60, 100000),
@@ -133,6 +149,11 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
 		searchLimiter: newBucketLimiter(1, 30, 10000),
+		// Regular expressions: 10 at once then 1 every 5 seconds per
+		// account, 4 running at once on the server.
+		regexLimiter: newBucketLimiter(0.2, 10, 10000),
+		regexScans:   make(chan struct{}, 4),
+		outputScan:   store.DefaultScanLimits,
 		// Notes: 30 at once then 1 every 2 seconds per account.
 		noteLimiter: newBucketLimiter(0.5, 30, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
@@ -186,6 +207,7 @@ func (s *Server) routes() []route {
 		{"GET /api/setup", accessPublic, s.getSetup},
 		{"POST /api/setup", accessPublic, s.postSetup},
 		{"POST /api/login", accessPublic, s.login},
+		{"POST /api/login/ldap", accessPublic, s.loginLDAP},
 		{"POST /api/login/2fa", accessPublic, s.loginTwoFactor},
 		{"POST /api/login/2fa/passkey/options", accessPublic, s.loginPasskeyOptions},
 		{"POST /api/login/2fa/passkey", accessPublic, s.loginPasskey},
@@ -197,6 +219,8 @@ func (s *Server) routes() []route {
 		{"PUT /api/account", accessUser, s.putAccount},
 		{"POST /api/account/sso", accessUser, s.linkOIDC},
 		{"DELETE /api/account/sso", accessUser, s.unlinkOIDC},
+		{"POST /api/account/ldap", accessUser, s.linkLDAP},
+		{"DELETE /api/account/ldap", accessUser, s.unlinkLDAP},
 		{"GET /api/account/notifications", accessUser, s.getNotifyPrefs},
 		{"PUT /api/account/notifications", accessUser, s.putNotifyPrefs},
 		{"POST /api/account/notifications/verify", accessUser, s.sendEmailVerification},
@@ -229,6 +253,23 @@ func (s *Server) routes() []route {
 		{"POST /api/chains", accessTeam, s.createChain},
 		{"PATCH /api/chains/{id}", accessTeam, s.updateChain},
 		{"DELETE /api/chains/{id}", accessTeam, s.deleteChain},
+		{"GET /api/slos", accessRead, s.listSLOs},
+		{"GET /api/slos/{id}", accessRead, s.getSLO},
+		{"GET /api/slos/{id}/history", accessRead, s.sloHistory},
+		{"POST /api/slos", accessTeam, s.createSLO},
+		{"PATCH /api/slos/{id}", accessTeam, s.updateSLO},
+		{"DELETE /api/slos/{id}", accessTeam, s.deleteSLO},
+		{"GET /api/holiday-calendars", accessRead, s.listHolidayCalendars},
+		{"GET /api/holiday-calendars/{id}", accessRead, s.getHolidayCalendar},
+		{"POST /api/holiday-calendars", accessTeam, s.createHolidayCalendar},
+		{"PATCH /api/holiday-calendars/{id}", accessTeam, s.updateHolidayCalendar},
+		{"DELETE /api/holiday-calendars/{id}", accessTeam, s.deleteHolidayCalendar},
+		{"POST /api/holiday-calendars/{id}/entries", accessTeam, s.addHolidayEntry},
+		{"PATCH /api/holiday-calendars/{id}/entries/{entry}", accessTeam, s.updateHolidayEntry},
+		{"DELETE /api/holiday-calendars/{id}/entries/{entry}", accessTeam, s.deleteHolidayEntry},
+		{"POST /api/holiday-calendars/{id}/import", accessTeam, s.importHolidays},
+		{"POST /api/holiday-calendars/{id}/jobs", accessTeam, s.attachHolidayJob},
+		{"DELETE /api/holiday-calendars/{id}/jobs/{job}", accessTeam, s.detachHolidayJob},
 		{"GET /api/tag-runbooks", accessRead, s.listTagRunbooks},
 		{"GET /api/tag-runbooks/{tag}", accessRead, s.getTagRunbook},
 		{"PUT /api/tag-runbooks/{tag}", accessAdmin, s.putTagRunbook},
@@ -256,6 +297,10 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/runbook/versions", accessRead, s.jobRunbookVersions},
 		{"GET /api/jobs/{id}/changes", accessRead, s.jobChanges},
 		{"GET /api/schedule-changes", accessRead, s.listScheduleChanges},
+		{"GET /api/hygiene", accessRead, s.listHygiene},
+		{"GET /api/jobs/{id}/hygiene", accessRead, s.jobHygiene},
+		{"POST /api/jobs/{id}/hygiene/{check}/ignore", accessTeam, s.ignoreHygiene},
+		{"DELETE /api/jobs/{id}/hygiene/{check}/ignore", accessTeam, s.unignoreHygiene},
 		{"GET /api/duplicates", accessRead, s.listDuplicates},
 		{"POST /api/duplicates/{fingerprint}/intended", accessTeam, s.markDuplicateIntended},
 		{"DELETE /api/duplicates/{fingerprint}/intended", accessTeam, s.unmarkDuplicateIntended},
@@ -325,6 +370,7 @@ func (s *Server) routes() []route {
 		{"GET /api/reports.csv", accessRead, s.reportCSV},
 		{"GET /api/audit", accessAdmin, s.listAudit},
 		{"GET /api/search", accessUser, s.search},
+		{"GET /api/search/output", accessUser, s.searchOutput},
 		{"GET /api/storage", accessAdmin, s.storage},
 		{"POST /api/storage/clean", accessAdmin, s.cleanStorage},
 		{"POST /api/retention-rules", accessAdmin, s.createRetentionRule},
@@ -361,6 +407,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/gitlab/projects/{id}", accessTeam, s.patchGitLabProject},
 		{"DELETE /api/gitlab/projects/{id}", accessTeam, s.deleteGitLabProject},
 		{"POST /api/gitlab/projects/{id}/test", accessTeam, s.testGitLabProject},
+		{"GET /api/gitea/repos", accessRead, s.listGiteaRepos},
+		{"POST /api/gitea/repos", accessTeam, s.createGiteaRepo},
+		{"GET /api/gitea/repos/{id}", accessRead, s.getGiteaRepo},
+		{"PATCH /api/gitea/repos/{id}", accessTeam, s.patchGiteaRepo},
+		{"DELETE /api/gitea/repos/{id}", accessTeam, s.deleteGiteaRepo},
+		{"POST /api/gitea/repos/{id}/test", accessTeam, s.testGiteaRepo},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},

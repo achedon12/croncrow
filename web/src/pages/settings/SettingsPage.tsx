@@ -22,6 +22,7 @@ import { AUDIT_RETENTION, GRACE, MIN_PASSWORD, RETENTION } from '../../lib/limit
 import { isHttpUrl } from '../../lib/channels'
 import { ApiTokensPanel } from './ApiTokensPanel'
 import { SsoPanel } from './SsoPanel'
+import { LdapPanel } from './LdapPanel'
 import { NotificationsPanel } from './NotificationsPanel'
 import { DigestPanel } from './DigestPanel'
 import { StatsPanel } from './StatsPanel'
@@ -382,6 +383,7 @@ export function SettingsPage() {
               <AccountForm />
               <TwoFactorPanel />
               <SsoPanel />
+              <LdapPanel />
             </div>
           )}
         </div>

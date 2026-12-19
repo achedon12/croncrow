@@ -7,6 +7,7 @@ import type { Incident, Note, NoteTarget } from '../lib/types'
 import { NOTE_MAX } from '../lib/limits'
 import type { MockDb } from './db'
 import { withRunbookFlags } from './v07runbooks'
+import { incidentTickets } from './v09tickets'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
@@ -66,6 +67,7 @@ export function v08NoteHandlers(db: MockDb, authed: Wrap) {
     ...withRunbookFlags(db, [incident])[0],
     events: (incident.events ?? []).filter((e) => e.kind !== 'note').slice(-200),
     notes: list('incident', incident.id),
+    tickets: incidentTickets(db, incident),
   })
   const runExists = (id: number) => db.jobs().some((j) => db.runsOf(j.id).some((r) => r.id === id))
 

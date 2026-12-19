@@ -247,9 +247,10 @@ func (s *Store) SetHostDiskAlerting(ctx context.Context, hostID int64, alerting 
 	return err
 }
 
-// ResolveDiskAlerts marks a host's disk alerts resolved.
+// ResolveDiskAlerts marks a host's disk alerts resolved (those of the
+// threshold: a forecast's are resolved with SetDiskForecastAlerting).
 func (s *Store) ResolveDiskAlerts(ctx context.Context, hostID int64) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE host_id = ? AND job_id IS NULL AND resolved_at IS NULL AND type = ?`,
+	_, err := s.DB.ExecContext(ctx, `UPDATE alerts SET resolved_at = ? WHERE host_id = ? AND job_id IS NULL AND resolved_at IS NULL AND type = ? AND disk_mount IS NULL`,
 		time.Now().Unix(), hostID, AlertDiskSpace)
 	return err
 }

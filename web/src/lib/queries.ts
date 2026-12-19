@@ -1,8 +1,8 @@
-import { keepPreviousData, useQueries, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -52,7 +52,16 @@ export const keys = {
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
   duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
+  hygiene: (filters: object) => ['hygiene', filters] as const,
+  jobHygiene: (id: number) => ['hygiene', 'job', id] as const,
   jobChains: (id: number) => ['chains', id] as const,
+  slos: ['slos'] as const,
+  jobSLOs: (id: number) => ['slos', 'job', id] as const,
+  slo: (id: number) => ['slos', id] as const,
+  sloHistory: (id: number) => ['slos', id, 'history'] as const,
+  holidayCalendars: ['holiday-calendars'] as const,
+  jobHolidayCalendars: (id: number) => ['holiday-calendars', 'job', id] as const,
+  holidayCalendar: (id: number) => ['holiday-calendars', id] as const,
   jobRunbooks: (id: number) => ['runbooks', 'job', id] as const,
   tagRunbooks: ['runbooks', 'tags'] as const,
   runbookVersions: (of: { job?: number; tag?: string }) => ['runbooks', 'versions', of.job ?? 0, of.tag ?? ''] as const,
@@ -180,8 +189,21 @@ export const useDuplicates = (intended = false, job = 0, enabled = true) =>
     refetchInterval: 5 * 60_000,
     enabled,
   })
+/** The crontab hygiene findings the caller sees, filtered. */
+export const useHygiene = (filters: Parameters<typeof api.hygiene>[0] = {}) =>
+  useQuery({ queryKey: keys.hygiene(filters), queryFn: () => api.hygiene(filters), refetchInterval: 5 * 60_000 })
+/** The findings of one job (crontab lines and anacron entries). */
+export const useJobHygiene = (id: number, enabled = true) =>
+  useQuery({ queryKey: keys.jobHygiene(id), queryFn: () => api.jobHygiene(id), enabled })
 export const useChainGraph = () => useQuery({ queryKey: ['chains', 'graph'], queryFn: () => api.chainGraph(), refetchInterval: 60_000 })
 
+export const useSLOs = (job?: number) =>
+  useQuery({ queryKey: job ? keys.jobSLOs(job) : keys.slos, queryFn: () => api.slos(job), refetchInterval: 60_000 })
+export const useSLO = (id: number) => useQuery({ queryKey: keys.slo(id), queryFn: () => api.slo(id), refetchInterval: 60_000 })
+export const useHolidayCalendars = (job?: number) =>
+  useQuery({ queryKey: job ? keys.jobHolidayCalendars(job) : keys.holidayCalendars, queryFn: () => api.holidayCalendars(job) })
+export const useHolidayCalendar = (id: number) => useQuery({ queryKey: keys.holidayCalendar(id), queryFn: () => api.holidayCalendar(id) })
+export const useSLOHistory = (id: number) => useQuery({ queryKey: keys.sloHistory(id), queryFn: () => api.sloHistory(id), refetchInterval: 5 * 60_000 })
 export const useChains = (job?: number) =>
   useQuery({ queryKey: job ? keys.jobChains(job) : keys.chains, queryFn: () => api.chains(job), refetchInterval: 60_000 })
 /** The hints about a cron schedule being typed (`schedule` empty: none). */
@@ -215,6 +237,18 @@ export const useSearch = (q: string, scope: SearchScope) =>
     queryKey: keys.search(q, scope),
     queryFn: () => api.search(q, scope, scope === 'output' || scope === 'all' ? 50 : undefined),
     enabled: q !== '',
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false,
+  })
+/** An output search, page after page (next_cursor); nothing is asked while enabled is false. */
+export const useOutputSearch = (filters: OutputSearchFilters, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: ['search', 'output', filters],
+    queryFn: ({ pageParam }) => api.searchOutput(filters, pageParam),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled,
     placeholderData: keepPreviousData,
     staleTime: 30_000,
     retry: false,

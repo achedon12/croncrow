@@ -23,10 +23,13 @@ import { LogViewer } from '../../components/LogViewer'
 import { useFailureReason } from '../../lib/useFailureReason'
 import { RunDiff } from './RunDiff'
 import { DurationAnomalyBadge } from '../../components/runs/DurationAnomalyBadge'
+import { FreezeBadge } from '../../components/runs/FreezeBadge'
 import { HistoryViewSwitch, ScheduleHistory } from './ScheduleHistory'
 import { useHistoryView } from './historyView'
 import { GitHubMark } from '../../components/ui/GitHubMark'
 import { GitLabMark } from '../../components/ui/GitLabMark'
+import { ForgejoMark, GiteaMark } from '../../components/ui/GiteaMark'
+import { forgeName } from '../../lib/gitea'
 
 const runTime = (run: Run) => (run.status === 'missed' ? (run.scheduled_at ?? run.started_at) : run.started_at)
 
@@ -75,6 +78,7 @@ function RunRow({ run, selected, onSelect, compare }: { run: Run; selected: bool
           <span className="font-medium text-fg">{t(`run.${run.status}`)}</span>
           {run.manual ? <ManualBadge /> : null}
           <DurationAnomalyBadge run={run} />
+          <FreezeBadge run={run} />
           {run.note_count ? (
             <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-fg-3 tabular-nums" title={tn('notes.onRun', run.note_count)}>
               <MessageSquare className="size-3.5" aria-hidden="true" />
@@ -136,6 +140,7 @@ function RunMeta({ run, timezone }: { run: RunWithOutput; timezone: string }) {
             <span key="duration" className="flex flex-wrap items-center gap-1.5">
               {f.duration(run.duration_ms)}
               <DurationAnomalyBadge run={run} />
+              <FreezeBadge run={run} />
             </span>,
           ],
           [
@@ -184,7 +189,7 @@ function RunUsage({ run }: { run: RunWithOutput }) {
   )
 }
 
-function Output({ runId, job }: { runId: number; job: JobDetail }) {
+function Output({ runId, job, line }: { runId: number; job: JobDetail; line?: number }) {
   const { t } = useI18n()
   const f = useFormat()
   const run = useRun(runId)
@@ -210,6 +215,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
   else if (data.source === 'cron-log') message = t('log.noOutputCronLog')
   else if (data.source === 'github') message = t('github.noOutput')
   else if (data.source === 'gitlab') message = t('gitlab.noOutput')
+  else if (data.source === 'gitea') message = t('gitea.noOutput', { forge: forgeName(job.gitea?.flavour) })
   else if (!data.output) message = t('log.empty')
 
   return (
@@ -227,10 +233,21 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           rel="noopener noreferrer"
           className="inline-flex items-center gap-1.5 text-sm font-medium text-accent-text hover:underline"
         >
-          {data.source === 'gitlab' ? <GitLabMark className="size-4" aria-hidden="true" /> : <GitHubMark className="size-4" aria-hidden="true" />}
-          {t(data.source === 'gitlab' ? 'gitlab.openRun' : 'github.openRun')}
-          <ExternalLink className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">{t(data.source === 'gitlab' ? 'gitlab.opensNewTab' : 'github.opensNewTab')}</span>
+          {data.source === 'gitea' ? (
+            <>
+              {job.gitea?.flavour === 'forgejo' ? <ForgejoMark className="size-4" aria-hidden="true" /> : <GiteaMark className="size-4" aria-hidden="true" />}
+              {t('gitea.openRun', { forge: forgeName(job.gitea?.flavour) })}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t('gitea.opensNewTab', { forge: forgeName(job.gitea?.flavour) })}</span>
+            </>
+          ) : (
+            <>
+              {data.source === 'gitlab' ? <GitLabMark className="size-4" aria-hidden="true" /> : <GitHubMark className="size-4" aria-hidden="true" />}
+              {t(data.source === 'gitlab' ? 'gitlab.openRun' : 'github.openRun')}
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span className="sr-only">{t(data.source === 'gitlab' ? 'gitlab.opensNewTab' : 'github.opensNewTab')}</span>
+            </>
+          )}
         </a>
       ) : null}
       {data.source === 'wrapper' && data.status !== 'running' && data.status !== 'missed' ? <RunUsage run={data} /> : null}
@@ -248,6 +265,7 @@ function Output({ runId, job }: { runId: number; job: JobDetail }) {
           size={data.output_size}
           title={`${job.label} · #${data.id}`}
           fileName={`${job.label}-run-${data.id}`}
+          line={line}
         />
       )}
       <NotesSection
@@ -293,6 +311,8 @@ function RunsHistory({ job }: { job: JobDetail }) {
   const selectedParam = Number(params.get('run')) || null
   const firstRun = runs.data?.items[0]?.id ?? null
   const selected = selectedParam ?? (page === 1 ? firstRun : null)
+  // A line of the run's output to show (?line=, from the output search).
+  const line = selectedParam ? Number(params.get('line')) || undefined : undefined
   const comparing = params.has('compare')
   const picked = parseCompare(params.get('compare'))
 
@@ -368,7 +388,7 @@ function RunsHistory({ job }: { job: JobDetail }) {
                   comparing ? (
                     <RunRow key={run.id} run={run} compare selected={picked.includes(run.id)} onSelect={() => togglePick(run.id)} />
                   ) : (
-                    <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id) })} />
+                    <RunRow key={run.id} run={run} selected={run.id === selected} onSelect={() => update({ run: String(run.id), line: null })} />
                   ),
                 )}
               </ul>
@@ -396,7 +416,7 @@ function RunsHistory({ job }: { job: JobDetail }) {
             </div>
           )
         ) : selected ? (
-          <Output key={selected} runId={selected} job={job} />
+          <Output key={selected} runId={selected} job={job} line={line} />
         ) : (
           <div className="grid min-h-48 place-items-center rounded-xl border border-dashed border-border-strong text-sm text-fg-3">
             {runs.isPending ? ' ' : t('job.selectRun')}

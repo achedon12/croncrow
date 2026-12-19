@@ -1,5 +1,5 @@
 ---
-description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, web push to the installed app, and a weekly digest.
+description: Croncrow alerts for failed jobs, missed runs and hosts that stop reporting, by email (SMTP), webhooks in generic JSON or a body template of your own, Discord, Slack and ntfy formats, Telegram, Gotify, Matrix, Pushover, PagerDuty, Opsgenie, Apprise, tickets in GitHub Issues, GitLab Issues and Jira, web push to the installed app, and a weekly digest.
 ---
 
 # Alerts
@@ -15,7 +15,9 @@ Croncrow alerts you when something needs a look:
 | **Duration anomaly** | (0.8.0) For the jobs that ask for it: a run took far longer, or far shorter, than the job's usual (see [Duration anomalies](#duration-anomalies)). Sent to the channels that receive duration alerts, and to those that ask for anomalies only. |
 | **Chain** | (0.7.0) A job didn't run after the job it must follow, or ran although that job failed (see [job chains](./chains.md)). Sent to the channels that receive failures. |
 | **Schedule changes** | (0.8.0) Off by default, for the channels that ask for it: jobs whose schedule, command, user or unit changed, that appeared or disappeared, one message per host and inventory (see [schedule history](./schedule-history.md#notifications)). |
-| **Disk space** | (0.8.0) For the channels that ask for it: a file system of a host is fuller than the host's disk alert threshold, and again when the disks are back under it (see [host health](./host-health.md#disk-alert)). |
+| **Disk space** | (0.8.0) For the channels that ask for it: a file system of a host is fuller than the host's disk alert threshold, and again when the disks are back under it (see [host health](./host-health.md#disk-alert)); (0.9.0) a file system will be full in fewer days than the host's [disk forecast alert](./host-health.md#forecast-alert), and again when it no longer is. |
+| **Reliability objectives** | (0.9.0) For the channels that ask for it: a [reliability objective](./slo.md#alerts) has little error budget left, or burns it too fast, and again when it recovers. |
+| **Runs during a freeze period** | (0.9.0) For the channels that ask for it: a job started during a freeze period of a [holiday calendar](./holidays.md#freeze-periods) whose freeze alerts are on. |
 | **Weekly digest** | Once a week, for the channels that ask for it: a summary of the past 7 days (see [Weekly digest](#weekly-digest)). |
 
 Alerts are set up in the interface, under **Alerts** and
@@ -93,8 +95,15 @@ How they work:
   the host reports again, for channels that receive *host offline*.
 - **Disk space** alerts (0.8.0) open an alert keyed `croncrow-disk-<id>`
   (severity `warning`, priority P3), resolved when the host's disks recover,
-  for channels that receive *disk space*.
-- **Other events** (durations, chains, the weekly digest, recoveries) are
+  for channels that receive *disk space*. A [disk forecast](./host-health.md#forecast-alert)
+  alert (0.9.0) opens one per file system, keyed
+  `croncrow-disk-forecast-<id>-<hash of the mount point>`, resolved when its
+  forecast recovers.
+- **Reliability objectives** (0.9.0) open an alert keyed
+  `croncrow-slo-<id>-budget` or `croncrow-slo-<id>-burn_rate` (severity
+  `warning`, priority P3), resolved when the objective recovers, for
+  channels that receive *reliability objectives*.
+- **Other events** (durations, chains, runs during a freeze, the weekly digest, recoveries) are
   not sent: they don't page anyone. Use another channel for them.
 - **The test button** opens an alert and resolves it at once, with a key of
   its own (`croncrow-test-…`).
@@ -106,6 +115,73 @@ is never shown again once saved, never logged, never exported, and is kept
 when you edit the channel without retyping it. Requests only go to the
 services' public addresses (`events.pagerduty.com`, `events.eu.pagerduty.com`,
 `api.opsgenie.com`, `api.eu.opsgenie.com`).
+
+### GitHub Issues, GitLab Issues and Jira
+
+Since 0.9.0, a channel can open an issue in GitHub Issues, GitLab Issues or
+Jira (Cloud, Server and Data Center) for each incident of a job, comment on
+it while the incident lasts (20 comments at most, 10 minutes apart) and
+close it, or only comment, when the incident is resolved: one issue per
+incident and channel, whatever the retries. Offline hosts and the other
+events are not sent. Their tokens are masked, only ever sent to the address
+they were saved with, and the trackers must be on public addresses unless
+the server allows a private one. See [Automatic tickets](./tickets.md).
+
+### Apprise
+
+Since 0.9.0, a channel can send through an [Apprise API](https://github.com/caronc/apprise-api)
+server, which relays to the dozens of services [Apprise](https://github.com/caronc/apprise/wiki)
+knows (email, SMS gateways, Signal, Rocket.Chat, Zulip, Home Assistant,
+Bark…). Run one next to Croncrow:
+
+```sh
+docker run -d --name apprise -p 8000:8000 \
+  -e APPRISE_STATEFUL_MODE=simple \
+  -v apprise-config:/config \
+  caronc/apprise:latest
+```
+
+Then add an **Apprise** channel with the server's address
+(`http://apprise:8000` from the same Docker network, or the `https` address
+of your proxy in front of it) and pick where the services are set:
+
+- **Saved on the server**: the services' URLs are saved on the Apprise
+  server under a **configuration key** (in its web interface at `/cfg/<key>`,
+  or with `POST /add/<key>`), and Croncrow only sends the key, to
+  `POST /notify/<key>`. The key is 1 to 64 letters, digits, `-` or `_`.
+  An optional **tag** only notifies the services of the configuration with
+  that tag (`devops, admins`: either of them; `devops critical`: both).
+- **URLs in Croncrow**: the services' [Apprise URLs](https://github.com/caronc/apprise/wiki#notification-services),
+  one per line (20 at most, 1024 characters each), sent with each
+  notification to `POST /notify/`. Nothing is saved on the Apprise server.
+
+If the server is behind authentication, give a **token** (sent as
+`Authorization: Bearer …`) or a **username and password** (HTTP basic
+authentication). The **format** is plain text, or Markdown for the services
+that render it.
+
+Each notification carries the title, the text and the link to the job, with
+the Apprise type that sets its icon and color: `failure` for failed runs,
+missed runs, offline hosts and chains, `success` for recoveries (and a disk
+or an objective that recovers), `warning` for durations, duration anomalies,
+disk space, reliability objectives and runs during a freeze, `info` for the
+rest (schedule changes, the weekly digest, the test button).
+
+Apprise answers `200` when every service got the notification. When some of
+them failed it answers `424`, and when it had no service to notify (an
+unknown key, a tag that matches nothing) `204`: Croncrow counts both as
+failed deliveries, shown on the channel and by the test button, and the
+Apprise API server's log says which service failed. Its answer is never
+shown nor logged: it can name the services.
+
+The configuration key, the URLs, the token and the password are secrets:
+never shown again once saved, never logged, exported as references in
+[configuration as code](./config-as-code.md), and kept when you edit the
+channel without retyping them, as long as the server's address keeps the
+same scheme, host, port and path; otherwise they must be entered again. Like
+ntfy and Gotify, the server may be on your local network, unless
+`CRONCROW_NOTIFY_BLOCK_PRIVATE=true`; loopback addresses need
+`CRONCROW_NOTIFY_ALLOW_LOOPBACK=true`.
 
 ### Web push
 
@@ -182,8 +258,8 @@ from a template instead of Croncrow's JSON, with extra headers. Open
 - **Headers**: one `Name: value` per line, an `Authorization` or API key
   header for example (20 at most). Their values are treated as secrets: once
   saved, they are shown as `••••` and never returned by the API. Leaving a
-  `••••` as it is keeps the saved value; when the URL moves to another host,
-  the values must be typed again. `Host`, `Content-Length`, `Content-Type`
+  `••••` as it is keeps the saved value; when the URL changes (another
+  scheme, host, port or path), the values must be typed again. `Host`, `Content-Length`, `Content-Type`
   (use the field above), hop-by-hop headers (`Connection`, `Transfer-Encoding`,
   `Proxy-*`…) and `X-Croncrow-Signature` cannot be set.
 
@@ -208,7 +284,7 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 
 | Field | Value |
 |---|---|
-| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `digest`, or `test` for the test button |
+| `.event` | `failure`, `missed`, `host_offline`, `recovered`, `duration`, `duration_anomaly`, `chain`, `schedule_changed`, `disk_space`, `slo`, `freeze`, `digest`, or `test` for the test button |
 | `.title` | One line, like `backup failed on db-1` |
 | `.message` | The text of the alert, several lines |
 | `.host` | The host's name (empty for a push check or the digest) |
@@ -230,6 +306,8 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
 | `.runbook_url` | The job's [runbook](./runbooks.md), `<public url>/jobs/<id>#runbook` (empty when the job and its tags have none, or no public URL is set) |
 | `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
+| `.slo` | (0.9.0) The [objective](./slo.md) of an `slo` message, null for other events: `id`, `name`, `target` (`job`, `tag`, `team`), `tag`, `team_id`, `window_days`, `reason` (`budget` or `burn_rate`), `threshold` (the percentage or factor crossed), `objective` (`success` or `punctuality`, the one that alerts), `objective_percent`, `sli` (null without runs), `remaining_percent`, `burn_rate_1h`, `burn_rate_24h`, `resolved` |
+| `.disk_forecast` | (0.9.0) The file system of a [disk forecast](./host-health.md#forecast-alert) alert, null for other events (the disk alert threshold's included): `mount`, `used_percent`, `days_left` and `full_at` (null and empty when it has no date any more), `growth_bytes_per_day` (null when unknown), `threshold_days` (the host's setting, 0 once turned off), `resolved` |
 | `.changes` | (0.8.0) The jobs of a `schedule_changed` message, null for other events: each with `job_id`, `job_label`, `url`, `kind` (`changed`, `appeared`, `removed`, `restored`), `fields` (the changed fields' names, comma separated), `summary` (what changed, in words, never a command's values), `old_schedule` and `new_schedule` (empty when the schedule did not change) |
 
 `.digest` holds `from` and `to` (RFC 3339), `runs`, `failures`, `missed`,

@@ -1,4 +1,9 @@
 import type {
+  HygieneCheck,
+  HygieneIgnore,
+  HygieneList,
+  HygieneSeverity,
+  JobHygiene,
   HealthRange,
   HostHealthHistory,
   DuplicateIntent,
@@ -26,6 +31,8 @@ import type {
   RunNowState,
   SearchResult,
   SearchScope,
+  OutputSearchFilters,
+  OutputSearchResult,
   StatusPage,
   StatusPageInput,
   Storage,
@@ -83,6 +90,14 @@ import type {
   Runbook,
   RunbookVersion,
   ChainInput,
+  SLO,
+  SLOHistory,
+  SLOInput,
+  HolidayCalendar,
+  HolidayCalendarInput,
+  HolidayEntry,
+  HolidayEntryInput,
+  HolidayImportResult,
   Team,
   TeamMember,
   TeamRole,
@@ -104,12 +119,15 @@ export class ApiError extends Error {
   readonly status: number
   /** Seconds to wait before trying again, from Retry-After (429 answers). */
   readonly retryAfter: number | null
+  /** The answer's machine-readable reason, when it gives one (LDAP sign-in refusals). */
+  readonly code: string | null
 
-  constructor(status: number, message: string, retryAfter: number | null = null) {
+  constructor(status: number, message: string, retryAfter: number | null = null, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.retryAfter = retryAfter
+    this.code = code
   }
 }
 
@@ -137,14 +155,16 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const AUTH_PATHS = new Set([
   '/api/session',
   '/api/login',
+  '/api/login/ldap',
   '/api/login/2fa',
   '/api/login/2fa/passkey',
   '/api/login/2fa/passkey/options',
   '/api/setup',
   '/api/account',
+  '/api/account/ldap',
 ])
 // No session exists yet when these are called, so there is no CSRF token to send.
-const CSRF_EXEMPT = new Set(['/api/login', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
+const CSRF_EXEMPT = new Set(['/api/login', '/api/login/ldap', '/api/login/2fa', '/api/login/2fa/passkey', '/api/login/2fa/passkey/options', '/api/setup'])
 
 let csrfToken: string | null = null
 let unauthorizedHandler: (() => void) | null = null
@@ -207,9 +227,11 @@ export async function request<T>(method: string, path: string, body?: unknown, q
 
   if (!response.ok) {
     let message = response.statusText || `HTTP ${response.status}`
+    let code: string | null = null
     try {
-      const data = (await response.json()) as { error?: unknown }
+      const data = (await response.json()) as { error?: unknown; code?: unknown }
       if (typeof data.error === 'string' && data.error) message = data.error
+      if (typeof data.code === 'string' && data.code) code = data.code
     } catch {
       // Not JSON: keep the status text.
     }
@@ -218,7 +240,7 @@ export async function request<T>(method: string, path: string, body?: unknown, q
       unauthorizedHandler?.()
     }
     const retry = Number(response.headers.get('Retry-After'))
-    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null)
+    throw new ApiError(response.status, message, Number.isFinite(retry) && retry > 0 ? retry : null, code)
   }
 
   if (response.status === 204 || response.headers.get('Content-Length') === '0') return undefined as T
@@ -235,6 +257,8 @@ export const api = {
   /** Signs in; a second factor set up on the account answers with the methods that finish it. */
   login: (email: string, password: string) =>
     request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login', { email, password }),
+  loginLdap: (username: string, password: string) =>
+    request<{ two_factor: TwoFactorMethods } | undefined>('POST', '/api/login/ldap', { username, password }),
   loginTwoFactor: (body: { code?: string; recovery_code?: string }) => request<undefined>('POST', '/api/login/2fa', body),
   loginPasskeyOptions: () => request<PasskeyRequestOptions>('POST', '/api/login/2fa/passkey/options'),
   loginPasskey: (assertion: PasskeyAssertion) => request<undefined>('POST', '/api/login/2fa/passkey', assertion),
@@ -265,7 +289,9 @@ export const api = {
   createUser: (body: UserInput) => request<User>('POST', '/api/users', body),
   linkSso: (currentPassword: string) => request<{ url: string }>('POST', '/api/account/sso', { current_password: currentPassword }),
   unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
-  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
+  linkLdap: (body: { current_password: string; username: string; password: string }) => request<undefined>('POST', '/api/account/ldap', body),
+  unlinkLdap: () => request<undefined>('DELETE', '/api/account/ldap'),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   teams: () => request<Team[]>('GET', '/api/teams'),
@@ -284,6 +310,25 @@ export const api = {
   createChain: (body: ChainInput) => request<Chain>('POST', '/api/chains', body),
   updateChain: (id: number, body: ChainInput) => request<Chain>('PATCH', `/api/chains/${id}`, body),
   deleteChain: (id: number) => request<undefined>('DELETE', `/api/chains/${id}`),
+  slos: (job?: number) => request<SLO[]>('GET', '/api/slos', undefined, job ? { job: String(job) } : undefined),
+  slo: (id: number) => request<SLO>('GET', `/api/slos/${id}`),
+  sloHistory: (id: number) => request<SLOHistory>('GET', `/api/slos/${id}/history`),
+  createSLO: (body: SLOInput) => request<SLO>('POST', '/api/slos', body),
+  updateSLO: (id: number, body: SLOInput) => request<SLO>('PATCH', `/api/slos/${id}`, body),
+  deleteSLO: (id: number) => request<undefined>('DELETE', `/api/slos/${id}`),
+  holidayCalendars: (job?: number) => request<HolidayCalendar[]>('GET', '/api/holiday-calendars', undefined, job ? { job: String(job) } : undefined),
+  holidayCalendar: (id: number) => request<HolidayCalendar>('GET', `/api/holiday-calendars/${id}`),
+  createHolidayCalendar: (body: HolidayCalendarInput) => request<HolidayCalendar>('POST', '/api/holiday-calendars', body),
+  updateHolidayCalendar: (id: number, body: HolidayCalendarInput) => request<HolidayCalendar>('PATCH', `/api/holiday-calendars/${id}`, body),
+  deleteHolidayCalendar: (id: number) => request<undefined>('DELETE', `/api/holiday-calendars/${id}`),
+  addHolidayEntry: (id: number, body: HolidayEntryInput) => request<HolidayEntry>('POST', `/api/holiday-calendars/${id}/entries`, body),
+  updateHolidayEntry: (id: number, entry: number, body: HolidayEntryInput) =>
+    request<HolidayEntry>('PATCH', `/api/holiday-calendars/${id}/entries/${entry}`, body),
+  deleteHolidayEntry: (id: number, entry: number) => request<undefined>('DELETE', `/api/holiday-calendars/${id}/entries/${entry}`),
+  importHolidays: (id: number, body: { content: string; dry_run?: boolean; replace?: boolean }) =>
+    request<HolidayImportResult>('POST', `/api/holiday-calendars/${id}/import`, body),
+  attachHolidayJob: (id: number, job: number) => request<HolidayCalendar>('POST', `/api/holiday-calendars/${id}/jobs`, { job_id: job }),
+  detachHolidayJob: (id: number, job: number) => request<HolidayCalendar>('DELETE', `/api/holiday-calendars/${id}/jobs/${job}`),
 
   jobRunbooks: (id: number) => request<JobRunbooks>('GET', `/api/jobs/${id}/runbook`),
   /** Saves a new version; an empty body deletes the runbook (undefined then). */
@@ -298,7 +343,7 @@ export const api = {
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
   deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
-  updateHost: (id: number, body: { tags?: string[]; team_id?: number; disk_alert_percent?: number | null }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
+  updateHost: (id: number, body: { tags?: string[]; team_id?: number; disk_alert_percent?: number | null; disk_forecast_days?: number | null }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
   hostHealth: (id: number, range: HealthRange) => request<HostHealthHistory>('GET', `/api/hosts/${id}/health`, undefined, { range }),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
   requestAgentUpdate: (id: number) => request<AgentUpdateInfo>('POST', `/api/hosts/${id}/agent-update`),
@@ -345,6 +390,11 @@ export const api = {
     request<Paginated<JobChange>>('GET', `/api/jobs/${id}/changes`, undefined, { page, per_page: perPage }),
   scheduleChanges: (params: { page?: number; per_page?: number; host?: number; job?: number; kind?: JobChangeKind; since?: string; team?: number }) =>
     request<Paginated<JobChange>>('GET', '/api/schedule-changes', undefined, params),
+  hygiene: (params: { host?: number; check?: HygieneCheck; severity?: HygieneSeverity; include_ignored?: 1 } = {}) =>
+    request<HygieneList>('GET', '/api/hygiene', undefined, params),
+  jobHygiene: (id: number) => request<JobHygiene>('GET', `/api/jobs/${id}/hygiene`),
+  ignoreHygiene: (job: number, check: HygieneCheck, note: string) => request<HygieneIgnore>('POST', `/api/jobs/${job}/hygiene/${check}/ignore`, { note }),
+  unignoreHygiene: (job: number, check: HygieneCheck) => request<undefined>('DELETE', `/api/jobs/${job}/hygiene/${check}/ignore`),
   duplicates: (params: { include_intended?: 1; job?: number } = {}) => request<DuplicateList>('GET', '/api/duplicates', undefined, params),
   markDuplicateIntended: (fingerprint: string, note: string) =>
     request<DuplicateIntent>('POST', `/api/duplicates/${fingerprint}/intended`, { note }),
@@ -441,6 +491,18 @@ export const api = {
     }),
 
   search: (q: string, scope: SearchScope = 'all', limit?: number) => request<SearchResult>('GET', '/api/search', undefined, { q, scope, limit }),
+  searchOutput: (f: OutputSearchFilters, cursor?: number) =>
+    request<OutputSearchResult>('GET', '/api/search/output', undefined, {
+      q: f.q,
+      mode: f.mode,
+      ignore_case: f.mode === 'regex' && f.ignore_case ? 'true' : undefined,
+      job: f.job,
+      host: f.host,
+      tag: f.tag,
+      status: f.status,
+      period: f.period,
+      cursor,
+    }),
 
   storage: () => request<Storage>('GET', '/api/storage'),
   cleanStorage: (vacuum: boolean) => request<CleanResult>('POST', '/api/storage/clean', { vacuum }),

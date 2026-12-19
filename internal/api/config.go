@@ -63,8 +63,12 @@ type Config struct {
 	// OIDC is the single sign-on configuration (CRONCROW_OIDC_*); off
 	// without an issuer.
 	OIDC OIDCConfig
+	// LDAP is the LDAP sign-in configuration (CRONCROW_LDAP_*); off
+	// without a URL.
+	LDAP LDAPConfig
 	// PasswordLogin: whether accounts may sign in with a password
-	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on.
+	// (CRONCROW_PASSWORD_LOGIN); only turned off with single sign-on or
+	// LDAP.
 	PasswordLogin bool
 	// WebPushSubject is the contact given to push services with web push
 	// messages, a mailto: or https: URL (CRONCROW_WEBPUSH_SUBJECT); empty:
@@ -93,6 +97,20 @@ type Config struct {
 	// their fake GitLab's certificate.
 	gitlabLoopback bool
 	gitlabTLS      *tls.Config
+	// GiteaAllowPrivate lets the Gitea and Forgejo client reach private
+	// addresses (CRONCROW_GITEA_ALLOW_PRIVATE): a self-hosted forge on a
+	// private network. Without it, their repositories are read from
+	// public addresses only, whatever address a team admin gives.
+	GiteaAllowPrivate bool
+	// JiraAllowPrivate lets Jira ticket channels reach private addresses
+	// (CRONCROW_JIRA_ALLOW_PRIVATE): a Jira Server or Data Center on a
+	// private network. GitHub and GitLab ticket channels follow
+	// GitHubAllowPrivate and GitLabAllowPrivate.
+	JiraAllowPrivate bool
+	// Tests only: the Gitea client reaches this machine, and trusts their
+	// fake forge's certificate.
+	giteaLoopback bool
+	giteaTLS      *tls.Config
 }
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
@@ -153,6 +171,8 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_IMPORT_ALLOW_PRIVATE", &c.ImportAllowPrivate},
 		{"CRONCROW_GITHUB_ALLOW_PRIVATE", &c.GitHubAllowPrivate},
 		{"CRONCROW_GITLAB_ALLOW_PRIVATE", &c.GitLabAllowPrivate},
+		{"CRONCROW_GITEA_ALLOW_PRIVATE", &c.GiteaAllowPrivate},
+		{"CRONCROW_JIRA_ALLOW_PRIVATE", &c.JiraAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {
@@ -200,8 +220,11 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN: %q is not a boolean", v)
 		}
 	}
-	if !c.PasswordLogin && !c.OIDC.Enabled() {
-		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER): nobody could sign in")
+	if c.LDAP, err = ldapConfigFromEnv(getenv); err != nil {
+		return nil, err
+	}
+	if !c.PasswordLogin && !c.OIDC.Enabled() && !c.LDAP.Enabled() {
+		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER) or LDAP (CRONCROW_LDAP_URL): nobody could sign in")
 	}
 	if c.WebPushSubject != "" && !validVAPIDSubject(c.WebPushSubject) {
 		return nil, fmt.Errorf("CRONCROW_WEBPUSH_SUBJECT must be a mailto: address (mailto:ops@example.com) or an https URL")
@@ -219,6 +242,12 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("CRONCROW_AGENT_DOWNLOAD_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
 	}
 	return c, nil
+}
+
+// TicketAllowPrivate says which ticket channel types may reach private
+// addresses.
+func (c *Config) TicketAllowPrivate() map[string]bool {
+	return map[string]bool{notify.TypeGitHubIssues: c.GitHubAllowPrivate, notify.TypeGitLabIssues: c.GitLabAllowPrivate, notify.TypeJira: c.JiraAllowPrivate}
 }
 
 func str(getenv func(string) string, key, def string) string {

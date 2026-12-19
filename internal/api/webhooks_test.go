@@ -83,10 +83,10 @@ func TestWebhookTemplatesAndHeaders(t *testing.T) {
 	if stored.Config["headers"] != "Authorization: Bearer s3cret-token\nX-Team: ops\nX-New: 1" {
 		t.Fatalf("stored = %q", stored.Config["headers"])
 	}
-	// Kept values never follow the channel to another host.
+	// Kept values never follow the channel to another URL.
 	other := body(map[string]string{"headers": "Authorization: " + secretMask}, "failure")
 	other["config"].(map[string]string)["url"] = "https://elsewhere.example.com/hook"
-	if r := e.do("PUT", path, other); r.status != 400 || !strings.Contains(string(r.body), "another host") {
+	if r := e.do("PUT", path, other); r.status != 400 || !strings.Contains(string(r.body), "the URL changed") {
 		t.Fatalf("other host: %d %s", r.status, r.body)
 	}
 

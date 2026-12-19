@@ -12,6 +12,7 @@ import {
   FolderCog,
   Gauge,
   HardDrive,
+  Hexagon,
   Hourglass,
   Link2,
   LoaderCircle,
@@ -20,11 +21,14 @@ import {
   RotateCcw,
   ServerOff,
   ShipWheel,
+  Snowflake,
+  Target,
   Timer,
   type LucideIcon,
 } from 'lucide-react'
 import { GitHubMark } from './GitHubMark'
 import { GitLabMark } from './GitLabMark'
+import { GiteaMark } from './GiteaMark'
 import type { AlertKind, IncidentStatus, JobStatus, JobType, RunStatus } from '../../lib/types'
 
 export type Tone = 'success' | 'danger' | 'warning' | 'info' | 'neutral' | 'accent'
@@ -83,9 +87,11 @@ export const TYPE_ICON: Record<JobType, LucideIcon> = {
   ofelia: Container,
   schtask: CalendarClock,
   launchd: Rocket,
+  nomad: Hexagon,
   push: RadioTower,
   github: GitHubMark,
   gitlab: GitLabMark,
+  gitea: GiteaMark,
 }
 
 export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
@@ -98,6 +104,8 @@ export const ALERT_KIND: Record<AlertKind, { tone: Tone; icon: LucideIcon }> = {
   schedule_changed: { tone: 'info', icon: FilePenLine },
   disk_space: { tone: 'warning', icon: HardDrive },
   duration_anomaly: { tone: 'warning', icon: ChartSpline },
+  slo: { tone: 'warning', icon: Target },
+  freeze: { tone: 'info', icon: Snowflake },
 }
 
 export const INCIDENT_STATUS: Record<IncidentStatus, { tone: Tone; icon: LucideIcon }> = {

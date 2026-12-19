@@ -12,8 +12,10 @@ runs were missed, and their logs. It does not schedule anything itself.
   user crontabs, `/etc/cron.d`, anacron and `cron.{hourly,daily,weekly,monthly}`,
   and systemd timers. Nothing is modified on the server by default. Opt-in:
   the jobs of Ofelia labels on Docker containers (read-only access to the
-  Docker socket) and, with the agent running in a cluster, Kubernetes
-  CronJobs and the Jobs they start (read-only ServiceAccount).
+  Docker socket), with the agent running in a cluster, Kubernetes
+  CronJobs and the Jobs they start (read-only ServiceAccount), and the
+  periodic jobs of a Nomad cluster and their child jobs (read-only ACL
+  token, 0.9).
 - **One screen for the whole fleet.** Every host, every job, its schedule in plain
   words, last run, next run, status.
 - **Run history and logs.** Systemd timers: output, exit status and duration from
@@ -27,7 +29,9 @@ runs were missed, and their logs. It does not schedule anything itself.
 - **Alerts.** Failure, missed run, host offline: email (SMTP) and webhooks
   (generic JSON, Discord, Slack, ntfy formats) and push services (Telegram,
   Gotify, Matrix, Pushover) and, since 0.8, PagerDuty and Opsgenie, which
-  follow incidents.
+  follow incidents, and since 0.9 an Apprise API server, which relays to
+  dozens of services, and issue trackers (GitHub Issues, GitLab Issues,
+  Jira), which open a ticket per incident and close it.
 - **Light.** Server under ~50 MB RAM, agent under ~20 MB, one static binary each.
 
 ## Non-goals (v1)
@@ -105,7 +109,10 @@ runs were missed, and their logs. It does not schedule anything itself.
   cluster mode (`croncrow-agent kubernetes`, in a pod): CronJobs, Jobs, pods
   and logs through the Kubernetes API with plain GET requests and the
   ServiceAccount token, no client library. In cluster mode the host is the
-  cluster and host discovery is off.
+  cluster and host discovery is off. The `nomad:` section adds the periodic
+  jobs of a Nomad cluster, as jobs of the agent's own host, and their child
+  jobs' allocations as runs, through Nomad's HTTP API with plain GET requests
+  and an ACL token read from a file, no client library.
 - `croncrow-agent run --job <id> -- <cmd>`: full tracking wrapper; passes the exit
   code through, tees output, spools the result locally if the server is down.
   While the command runs it sends new output in small chunks for the live view

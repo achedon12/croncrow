@@ -12,7 +12,7 @@ import (
 // Alert severities, for personal notification preferences.
 const (
 	SeverityCritical = "critical" // failures, missed runs, hosts offline
-	SeverityWarning  = "warning"  // runs too long, unusually slow or short, disks filling up
+	SeverityWarning  = "warning"  // runs too long, unusually slow or short, disks filling up, objectives at risk, runs during a freeze
 	SeverityInfo     = "info"     // recoveries
 )
 
@@ -25,7 +25,7 @@ func SeverityOf(alertType string) string {
 	switch alertType {
 	case AlertFailure, AlertMissed, AlertOffline, AlertChain:
 		return SeverityCritical
-	case AlertDuration, AlertDiskSpace, AlertDurationAnomaly:
+	case AlertDuration, AlertDiskSpace, AlertDurationAnomaly, AlertSLO, AlertFreeze:
 		return SeverityWarning
 	case AlertRecovered:
 		return SeverityInfo

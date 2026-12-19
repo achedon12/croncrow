@@ -238,6 +238,8 @@ func (s *Server) bulkJobs(w http.ResponseWriter, r *http.Request) {
 				return "a GitHub workflow belongs to its repository's team: move the repository", nil
 			case j.IsGitLab():
 				return "a GitLab pipeline schedule belongs to its project's team: move the project", nil
+			case j.IsGitea():
+				return "a Gitea or Forgejo workflow belongs to its repository's team: move the repository", nil
 			case target == nil && j.IsPush():
 				return "a push check always has a team of its own", nil
 			}

@@ -1,0 +1,33 @@
+[
+  {
+    "ID": "9a1c3e5f-7b2d-4f60-8e1a-3c5b7d9f1e2a",
+    "Name": "nightly-report/periodic-1797557400.report[0]",
+    "Namespace": "batch",
+    "NodeName": "worker-1",
+    "JobID": "nightly-report/periodic-1797557400",
+    "TaskGroup": "report",
+    "DesiredStatus": "run",
+    "ClientStatus": "failed",
+    "ClientDescription": "Failed tasks",
+    "TaskStates": {
+      "report": {
+        "State": "dead",
+        "Failed": true,
+        "Restarts": 1,
+        "StartedAt": "2026-12-18T01:30:02Z",
+        "FinishedAt": "2026-12-18T01:31:12Z",
+        "Events": [
+          {"Type": "Received", "Time": 1797557400100000000, "DisplayMessage": "Task received by client", "Details": {}},
+          {"Type": "Started", "Time": 1797557402000000000, "DisplayMessage": "Task started by client", "Details": {}},
+          {"Type": "Terminated", "Time": 1797557430000000000, "DisplayMessage": "Exit Code: 3, Exit Message: \"Docker container exited with non-zero exit code: 3\"", "Details": {"exit_code": "3", "exit_message": "Docker container exited with non-zero exit code: 3", "signal": "0"}, "ExitCode": 3},
+          {"Type": "Restarting", "Time": 1797557430100000000, "DisplayMessage": "Task restarting in 15s", "Details": {"restart_reason": "Restart within policy"}},
+          {"Type": "Started", "Time": 1797557445000000000, "DisplayMessage": "Task started by client", "Details": {}},
+          {"Type": "Terminated", "Time": 1797557472000000000, "DisplayMessage": "Exit Code: 3, Exit Message: \"Docker container exited with non-zero exit code: 3\"", "Details": {"exit_code": "3", "signal": "0"}, "ExitCode": 3},
+          {"Type": "Not Restarting", "Time": 1797557472100000000, "DisplayMessage": "Exceeded allowed attempts 1 in interval 24h0m0s and mode is \"fail\"", "Details": {"fails_task": "true"}, "FailsTask": true}
+        ]
+      }
+    },
+    "CreateTime": 1797557400090000000,
+    "ModifyTime": 1797557472300000000
+  }
+]

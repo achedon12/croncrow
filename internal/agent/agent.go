@@ -22,7 +22,7 @@ import (
 
 // JobSource is a source of jobs and runs beside the host's crontabs and
 // timers: the Kubernetes API in cluster mode, Ofelia's labels and logs
-// through the Docker API.
+// through the Docker API, the periodic jobs of a Nomad cluster.
 type JobSource interface {
 	Name() string
 	// Jobs lists the source's jobs.

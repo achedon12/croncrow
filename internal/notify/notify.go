@@ -1,7 +1,8 @@
 // Package notify delivers alerts by email (SMTP), webhooks (generic JSON,
 // Discord, Slack, ntfy, Microsoft Teams, Mattermost), push services
 // (Telegram, Gotify, Matrix, Pushover), incident management services
-// (PagerDuty, Opsgenie) and web push to browsers.
+// (PagerDuty, Opsgenie), issue trackers (GitHub Issues, GitLab Issues,
+// Jira), Apprise API servers and web push to browsers.
 package notify
 
 import (
@@ -18,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -25,8 +27,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/netguard"
@@ -48,11 +52,13 @@ type Message struct {
 	// it in the app.
 	Link string `json:"-"`
 	// The job and the run the alert is about, when there is one.
-	JobID      int64      `json:"job_id,omitempty"`
-	JobType    string     `json:"job_type,omitempty"`
-	Schedule   string     `json:"schedule,omitempty"`
-	Status     string     `json:"status,omitempty"` // of the run
-	ExitCode   *int       `json:"exit_code,omitempty"`
+	JobID    int64  `json:"job_id,omitempty"`
+	JobType  string `json:"job_type,omitempty"`
+	Schedule string `json:"schedule,omitempty"`
+	Status   string `json:"status,omitempty"` // of the run
+	ExitCode *int   `json:"exit_code,omitempty"`
+	// RunID: the run, for the output excerpt of a ticket.
+	RunID      int64      `json:"-"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
@@ -82,8 +88,52 @@ type Message struct {
 	Changes []ScheduleChange `json:"changes,omitempty"`
 	// Digest is set on the weekly digest only.
 	Digest *store.Digest `json:"digest,omitempty"`
+	// SLO is set on a reliability objective's alert only.
+	SLO *SLOInfo `json:"slo,omitempty"`
+	// DiskForecast is set on a disk forecast's "disk_space" alert only.
+	DiskForecast *DiskForecastInfo `json:"disk_forecast,omitempty"`
 	// ServerURL is the server's public URL, for body templates.
 	ServerURL string `json:"-"`
+}
+
+// SLOInfo is the reliability objective an "slo" message is about, and
+// where its objective that alerts stands.
+type SLOInfo struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Target     string `json:"target"` // job, tag or team
+	Tag        string `json:"tag,omitempty"`
+	TeamID     int64  `json:"team_id"`
+	WindowDays int    `json:"window_days"`
+	// Reason: "budget" (little error budget left) or "burn_rate" (spent
+	// too fast); Threshold is the percentage or the factor it crossed.
+	Reason    string  `json:"reason"`
+	Threshold float64 `json:"threshold"`
+	// Objective: "success" or "punctuality", the one that alerts.
+	Objective        string   `json:"objective"`
+	ObjectivePercent float64  `json:"objective_percent"`
+	SLI              *float64 `json:"sli"`
+	RemainingPercent float64  `json:"remaining_percent"`
+	BurnRate1h       float64  `json:"burn_rate_1h"`
+	BurnRate24h      float64  `json:"burn_rate_24h"`
+	// Resolved: the objective is back above the threshold.
+	Resolved bool `json:"resolved"`
+}
+
+// DiskForecastInfo is the file system a disk forecast's alert is about,
+// and its forecast.
+type DiskForecastInfo struct {
+	Mount       string  `json:"mount"`
+	UsedPercent float64 `json:"used_percent"`
+	// DaysLeft and FullAt: when it will be full (nil: not filling, or
+	// not known any more).
+	DaysLeft          *float64   `json:"days_left"`
+	FullAt            *time.Time `json:"full_at"`
+	GrowthBytesPerDay *int64     `json:"growth_bytes_per_day"`
+	// ThresholdDays: the host's setting, in days.
+	ThresholdDays int `json:"threshold_days"`
+	// Resolved: the file system is no longer expected full that soon.
+	Resolved bool `json:"resolved"`
 }
 
 // ScheduleChange is a change of a job's definition, in a
@@ -125,7 +175,7 @@ const (
 
 // Types lists every channel type.
 var Types = []string{TypeEmail, TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeTelegram, TypeGotify, TypeMatrix, TypePushover, TypeWebPush,
-	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie}
+	TypeTeams, TypeMattermost, TypePagerDuty, TypeOpsgenie, TypeApprise, TypeGitHubIssues, TypeGitLabIssues, TypeJira}
 
 // SecretURL reports whether a channel type's whole URL is a secret (its
 // webhook URL lets anyone post): the API never shows it and keeps it when
@@ -134,7 +184,7 @@ func SecretURL(typ string) bool { return typ == TypeTeams || typ == TypeMattermo
 
 // SecretKeys are config keys returned masked by the API (the values of
 // a webhook's headers are masked too, see MaskHeaders).
-var SecretKeys = []string{"secret", "token", "user_key", KeyRoutingKey, KeyAPIKey}
+var SecretKeys = []string{"secret", "token", "user_key", KeyRoutingKey, KeyAPIKey, KeyConfigKey, KeyAppriseURLs, KeyPassword}
 
 // Default API addresses of the hosted services.
 const (
@@ -176,6 +226,17 @@ type Sender struct {
 	IncidentHTTP *http.Client
 	PagerDutyAPI string
 	OpsgenieAPI  string
+	// Store keeps the issues the ticket channels opened (nil: no tickets
+	// but the test).
+	Store *store.Store
+	// TicketAllowPrivate lets the ticket channels of a type reach private
+	// addresses (CRONCROW_GITHUB_ALLOW_PRIVATE, CRONCROW_GITLAB_ALLOW_PRIVATE,
+	// CRONCROW_JIRA_ALLOW_PRIVATE); public addresses only otherwise.
+	// TicketHTTP replaces their client (tests).
+	TicketAllowPrivate map[string]bool
+	TicketHTTP         *http.Client
+	ticketMu           sync.Mutex
+	ticketClients      map[bool]*http.Client
 }
 
 // ErrBlockedAddress is returned when a webhook resolves to a refused IP.
@@ -316,13 +377,18 @@ func Validate(c *store.Channel) error {
 				return fmt.Errorf("invalid address %q", addr)
 			}
 		}
-	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix, TypeTeams, TypeMattermost:
+	case TypeWebhook, TypeDiscord, TypeSlack, TypeNtfy, TypeGotify, TypeMatrix, TypeTeams, TypeMattermost, TypeApprise:
 		u, err := url.Parse(c.Config["url"])
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("url must be an http(s) URL")
 		}
 		if c.Type == TypeTeams || c.Type == TypeMattermost {
 			if err := validateChat(c, u); err != nil {
+				return err
+			}
+		}
+		if c.Type == TypeApprise {
+			if err := validateApprise(c, u); err != nil {
 				return err
 			}
 		}
@@ -365,8 +431,10 @@ func Validate(c *store.Channel) error {
 		}
 	case TypePagerDuty, TypeOpsgenie:
 		return validateIncidentService(c)
+	case TypeGitHubIssues, TypeGitLabIssues, TypeJira:
+		return validateTicket(c)
 	default:
-		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie")
+		return errors.New("type must be one of email, webhook, discord, slack, ntfy, telegram, gotify, matrix, pushover, webpush, teams, mattermost, pagerduty, opsgenie, apprise, github_issues, gitlab_issues, jira")
 	}
 	return nil
 }
@@ -409,6 +477,10 @@ func (s *Sender) Send(ctx context.Context, c *store.Channel, m Message) error {
 		return s.sendChat(ctx, c, m)
 	case TypePagerDuty, TypeOpsgenie:
 		return s.sendIncident(ctx, c, m)
+	case TypeApprise:
+		return s.sendApprise(ctx, c, m)
+	case TypeGitHubIssues, TypeGitLabIssues, TypeJira:
+		return s.sendTicket(ctx, c, m)
 	}
 	return fmt.Errorf("unknown channel type %q", c.Type)
 }
@@ -433,6 +505,10 @@ func emoji(t string) string {
 		return "💾"
 	case store.AlertDurationAnomaly:
 		return "📈"
+	case store.AlertSLO:
+		return "🎯"
+	case store.AlertFreeze:
+		return "🧊"
 	case EventDigest:
 		return "📊"
 	}
@@ -448,7 +524,7 @@ func WebhookBody(format string, m Message) ([]byte, string, error) {
 	}
 	switch format {
 	case TypeDiscord:
-		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, store.AlertDiskSpace: 0xd97706, store.AlertDurationAnomaly: 0xd97706, EventDigest: 0x2563eb}[m.Type]
+		color := map[string]int{store.AlertFailure: 0xdc2626, store.AlertMissed: 0xd97706, store.AlertOffline: 0x6b7280, store.AlertRecovered: 0x16a34a, store.AlertDuration: 0xd97706, store.AlertChain: 0xdc2626, store.AlertScheduleChanged: 0x2563eb, store.AlertDiskSpace: 0xd97706, store.AlertDurationAnomaly: 0xd97706, store.AlertSLO: 0xd97706, store.AlertFreeze: 0x0891b2, EventDigest: 0x2563eb}[m.Type]
 		description := m.Text
 		if m.Digest != nil {
 			description = DigestText(m.Digest, markdownText)
@@ -525,7 +601,7 @@ func (s *Sender) sendWebhook(ctx context.Context, format string, cfg map[string]
 	req.Header.Set("User-Agent", "Croncrow")
 	if format == TypeNtfy {
 		req.Header.Set("Title", m.Title)
-		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", store.AlertDiskSpace: "floppy_disk", store.AlertDurationAnomaly: "chart_with_upwards_trend", EventDigest: "bar_chart"}[m.Type])
+		req.Header.Set("Tags", map[string]string{store.AlertFailure: "x", store.AlertMissed: "alarm_clock", store.AlertOffline: "electric_plug", store.AlertRecovered: "white_check_mark", store.AlertDuration: "stopwatch", store.AlertChain: "link", store.AlertScheduleChanged: "memo", store.AlertDiskSpace: "floppy_disk", store.AlertDurationAnomaly: "chart_with_upwards_trend", store.AlertSLO: "dart", store.AlertFreeze: "ice_cube", EventDigest: "bar_chart"}[m.Type])
 		if m.Type == store.AlertFailure || m.Type == store.AlertOffline {
 			req.Header.Set("Priority", "high")
 		}
@@ -574,22 +650,45 @@ func (s *Sender) doWith(client *http.Client, req *http.Request, format string) e
 	return nil
 }
 
-// EmailBody renders the message as an RFC 5322 email.
+// EmailBody renders the message as an RFC 5322 email. Header values lose
+// their line breaks and other control characters, so nothing in a title or
+// an address can add a header, and the body is quoted-printable: its lines
+// stay short and a line break in the text never ends the headers.
 func EmailBody(from string, to []string, m Message) []byte {
-	var b strings.Builder
-	subject := "[Croncrow] " + m.Title
-	fmt.Fprintf(&b, "From: %s\r\n", from)
-	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(to, ", "))
+	var b bytes.Buffer
+	rcpt := make([]string, len(to))
+	for i, t := range to {
+		rcpt[i] = headerValue(t)
+	}
+	subject := "[Croncrow] " + headerValue(m.Title)
+	fmt.Fprintf(&b, "From: %s\r\n", headerValue(from))
+	fmt.Fprintf(&b, "To: %s\r\n", strings.Join(rcpt, ", "))
 	fmt.Fprintf(&b, "Subject: %s\r\n", mime.QEncoding.Encode("utf-8", subject))
 	fmt.Fprintf(&b, "Date: %s\r\n", m.Time.UTC().Format(time.RFC1123Z))
-	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
+	b.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 	body := m.Text
 	if m.URL != "" {
 		body += "\n\n" + m.URL
 	}
 	body += "\n\n-- \nCroncrow\n"
-	b.WriteString(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\n", "\r\n"))
-	return []byte(b.String())
+	qp := quotedprintable.NewWriter(&b)
+	_, _ = qp.Write([]byte(strings.ReplaceAll(body, "\r\n", "\n")))
+	_ = qp.Close()
+	return b.Bytes()
+}
+
+// headerValue makes s safe in an email header: valid UTF-8, without line
+// breaks (which would start a new header) or other control characters.
+func headerValue(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.ReplaceAll(s, "\r", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // ErrSMTPNotConfigured is returned when email is used without SMTP settings.

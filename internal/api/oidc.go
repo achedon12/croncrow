@@ -239,9 +239,14 @@ func (s *Server) authMethods(w http.ResponseWriter, r *http.Request) {
 		Password bool   `json:"password"`
 		SSO      bool   `json:"sso"`
 		SSOName  string `json:"sso_name,omitempty"`
-	}{Password: s.Config.PasswordLogin, SSO: s.oidc != nil}
+		LDAP     bool   `json:"ldap"`
+		LDAPName string `json:"ldap_name,omitempty"`
+	}{Password: s.Config.PasswordLogin, SSO: s.oidc != nil, LDAP: s.ldap != nil}
 	if s.oidc != nil {
 		out.SSOName = s.oidc.cfg.Name
+	}
+	if s.ldap != nil {
+		out.LDAPName = s.ldap.cfg.Name
 	}
 	writeJSON(w, http.StatusOK, out)
 }

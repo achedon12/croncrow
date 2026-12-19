@@ -19,6 +19,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/agent"
 	"github.com/achedon12/croncrow/internal/kube"
+	"github.com/achedon12/croncrow/internal/nomad"
 	"github.com/achedon12/croncrow/internal/ofelia"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/selfupdate"
@@ -147,6 +148,14 @@ func runDaemon(ctx context.Context, cfg *agent.Config, cfgPath string, log *slog
 	if cfg.Docker.Enabled {
 		a.Sources = append(a.Sources, &ofelia.Source{Docker: ofelia.NewDocker(cfg.Docker.Socket), StateDir: cfg.StateDir})
 	}
+	if n := cfg.Nomad; n.Enabled {
+		nc, err := nomad.New(n.Address, n.TokenFile, n.Region, nomad.TLS{CAFile: n.CAFile, CertFile: n.CertFile, KeyFile: n.KeyFile, ServerName: n.ServerName})
+		if err != nil {
+			log.Error("nomad", "err", err)
+			return 1
+		}
+		a.Sources = append(a.Sources, &nomad.Source{Client: nc, Namespace: n.Namespace, StateDir: cfg.StateDir})
+	}
 	if cfg.SelfUpdate {
 		a.Updater = newUpdater(a, cfg, bin, log)
 	}
@@ -159,7 +168,7 @@ func runDaemon(ctx context.Context, cfg *agent.Config, cfgPath string, log *slog
 	}
 	log.Info("croncrow-agent started", "version", version.Version, "server", cfg.ServerURL, "logs", logs,
 		"crontab_edits", cfg.AllowCrontabEdits, "run_now", a.RunNow != nil, "kubernetes", cfg.Kubernetes.Enabled,
-		"docker", cfg.Docker.Enabled, "self_update", cfg.SelfUpdate)
+		"docker", cfg.Docker.Enabled, "nomad", cfg.Nomad.Enabled, "self_update", cfg.SelfUpdate)
 
 	err = a.Run(ctx)
 	switch {

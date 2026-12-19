@@ -242,7 +242,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
 		(SELECT COUNT(*) FROM status_pages WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM channels WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM github_repos WHERE team_id = ?) +
-		(SELECT COUNT(*) FROM gitlab_projects WHERE team_id = ?)`, id, id, id, id, id, id, id).Scan(&used)
+		(SELECT COUNT(*) FROM gitlab_projects WHERE team_id = ?) +
+		(SELECT COUNT(*) FROM gitea_repos WHERE team_id = ?)`, id, id, id, id, id, id, id, id).Scan(&used)
 	if err != nil {
 		return err
 	}
@@ -335,7 +336,7 @@ func (s *Store) SetTeamMember(ctx context.Context, teamID, userID int64, role st
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, teamID, userID, role, time.Now().Unix()); err != nil {
+		ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role, `+keepSource, teamID, userID, role, time.Now().Unix()); err != nil {
 		return err
 	}
 	if err := unshareLostViews(ctx, tx); err != nil {
@@ -433,9 +434,10 @@ func (s *Store) SetHostTeam(ctx context.Context, hostID, teamID int64) error {
 // SetJobTeam gives a job a team of its own (nil: its host's team again).
 // Push checks always keep a team of their own; GitHub workflows have
 // their repository's (see UpdateGitHubRepo), GitLab schedules their
-// project's (see UpdateGitLabProject).
+// project's (see UpdateGitLabProject), Gitea and Forgejo workflows their
+// repository's (see UpdateGiteaRepo).
 func (s *Store) SetJobTeam(ctx context.Context, jobID int64, teamID *int64) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type NOT IN ('github', 'gitlab')`, nullInt64(teamID), jobID, nullInt64(teamID))
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type NOT IN ('github', 'gitlab', 'gitea')`, nullInt64(teamID), jobID, nullInt64(teamID))
 	if err != nil {
 		return err
 	}
@@ -451,6 +453,11 @@ type TeamRole struct {
 	Role   string `json:"role"`
 }
 
+// keepSource ends an upsert of team_members: a membership the directory
+// gave stays the directory's while its role is the same; an admin giving
+// it another role makes it theirs.
+const keepSource = `source = CASE WHEN team_members.role = excluded.role THEN team_members.source ELSE '' END`
+
 // SetMemberships replaces an account's memberships, all at once.
 func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRole) error {
 	if len(list) > MaxTeamsPerMember {
@@ -461,8 +468,20 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE user_id = ?`, userID); err != nil {
+	keep := map[int64]bool{}
+	for _, m := range list {
+		keep[m.TeamID] = true
+	}
+	current, err := teamRolesTx(ctx, tx, userID)
+	if err != nil {
 		return err
+	}
+	for id := range current {
+		if !keep[id] {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM team_members WHERE user_id = ? AND team_id = ?`, userID, id); err != nil {
+				return err
+			}
+		}
 	}
 	now := time.Now().Unix()
 	for _, m := range list {
@@ -470,7 +489,7 @@ func (s *Store) SetMemberships(ctx context.Context, userID int64, list []TeamRol
 			return errors.New("unknown team role")
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) SELECT id, ?, ?, ? FROM teams WHERE id = ?
-			ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role`, userID, m.Role, now, m.TeamID)
+			ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role, `+keepSource, userID, m.Role, now, m.TeamID)
 		if err != nil {
 			return err
 		}

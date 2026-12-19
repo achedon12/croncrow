@@ -64,8 +64,9 @@ reports to this server, outbound only. You get:
   times for cron jobs, everything for cron jobs with opt-in full tracking;
 - missed runs, flagged when a run that was due didn't start;
 - alerts by email, webhooks (JSON, Discord, Slack, ntfy), Telegram, Gotify,
-  Matrix, Pushover, PagerDuty and Opsgenie on failures,
-  missed runs and hosts offline.
+  Matrix, Pushover, PagerDuty, Opsgenie and Apprise on failures,
+  missed runs and hosts offline, and tickets in GitHub Issues, GitLab Issues
+  or Jira that follow incidents.
 
 Croncrow changes nothing on your servers unless you turn on full tracking for a
 given cron job, which is backed up and reversible in one click.

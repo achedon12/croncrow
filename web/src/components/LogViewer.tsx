@@ -35,6 +35,8 @@ interface LogViewerProps {
    */
   follow?: boolean
   onFollowChange?: (follow: boolean) => void
+  /** A line to show and highlight (from 1), e.g. a match of the output search. */
+  line?: number
 }
 
 const toolButton = 'text-code-muted hover:bg-white/10 hover:text-code-fg focus-visible:outline-code-mark disabled:opacity-40'
@@ -43,7 +45,7 @@ const toolButton = 'text-code-muted hover:bg-white/10 hover:text-code-fg focus-v
  * Terminal output with ANSI colours, line numbers, search with highlights,
  * wrapping, copy, download and full screen. Dark in every theme, like a terminal.
  */
-export function LogViewer({ output, truncated, size, title, fileName = 'output', follow, onFollowChange }: LogViewerProps) {
+export function LogViewer({ output, truncated, size, title, fileName = 'output', follow, onFollowChange, line }: LogViewerProps) {
   const { t, tn } = useI18n()
   const f = useFormat()
   const searchId = useId()
@@ -67,6 +69,14 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output',
     const left = mark.offsetLeft - box.clientWidth / 3
     box.scrollTo({ top: Math.max(0, top), left: Math.max(0, left) })
   }, [active, count, query])
+
+  // The line asked for is brought into view once the output is there.
+  useEffect(() => {
+    const box = scroller.current
+    const row = line ? box?.querySelector<HTMLElement>(`[data-line="${line}"]`) : null
+    if (!box || !row) return
+    box.scrollTo({ top: Math.max(0, row.offsetTop - box.clientHeight / 3) })
+  }, [line, lines.length])
 
   // Following: the newest lines stay in view.
   useEffect(() => {
@@ -220,8 +230,13 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output',
         )}
       >
         <div className={cn(wrap ? 'min-w-0' : 'w-max min-w-full')}>
-          {lines.map((line, index) => (
-            <div key={index} className="flex hover:bg-white/[0.035]">
+          {lines.map((lineParts, index) => (
+            <div
+              key={index}
+              data-line={index + 1}
+              aria-current={line === index + 1 ? 'location' : undefined}
+              className={cn('flex', line === index + 1 ? 'bg-code-mark/20 shadow-[inset_2px_0_0] shadow-code-mark' : 'hover:bg-white/[0.035]')}
+            >
               <span
                 aria-hidden="true"
                 className="tabular sticky left-0 shrink-0 select-none bg-code pr-4 pl-3 text-right text-code-gutter"
@@ -230,9 +245,9 @@ export function LogViewer({ output, truncated, size, title, fileName = 'output',
                 {index + 1}
               </span>
               <span className={cn('min-w-0 flex-1 pr-4', wrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
-                {line.length === 0
+                {lineParts.length === 0
                   ? '\n'
-                  : line.map((piece, i) =>
+                  : lineParts.map((piece, i) =>
                       piece.match !== undefined ? (
                         <mark
                           key={i}

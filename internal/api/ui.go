@@ -15,6 +15,7 @@ import (
 	"github.com/achedon12/croncrow/internal/backup"
 	"github.com/achedon12/croncrow/internal/cronexpr"
 	"github.com/achedon12/croncrow/internal/monitor"
+	"github.com/achedon12/croncrow/internal/netguard"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -63,6 +64,8 @@ type hostDTO struct {
 	// DiskAlerting: a file system is over it.
 	DiskAlertPercent *int `json:"disk_alert_percent"`
 	DiskAlerting     bool `json:"disk_alerting"`
+	// DiskForecastDays: the disk forecast alert, in days (nil: off).
+	DiskForecastDays *int `json:"disk_forecast_days"`
 }
 
 // semver reads major.minor.patch, ignoring a leading v and a pre-release
@@ -142,7 +145,7 @@ func toHost(h *store.Host) hostDTO {
 		AgentVersion: h.AgentVersion, LogSource: h.LogSource, AllowCrontabEdits: h.AllowCrontabEdits, AllowRunNow: h.AllowRunNow, Status: status,
 		LastSeenAt: h.LastSeenAt, CreatedAt: h.CreatedAt, JobCount: h.JobCount, FailingCount: h.FailingCount,
 		MissedCount: h.MissedCount, SpoolSize: h.SpoolSize, HeartbeatInterval: h.HeartbeatInterval, Tags: h.Tags, SSH: h.SSH, TeamID: h.TeamID,
-		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting,
+		HealthAt: h.HealthAt, DiskAlertPercent: h.DiskAlertPercent, DiskAlerting: h.DiskAlerting, DiskForecastDays: h.DiskForecastDays,
 	}
 }
 
@@ -181,6 +184,9 @@ type runDTO struct {
 	ExpectedDurationMs *int64  `json:"expected_duration_ms"`
 	// NoteCount: how many notes the run has.
 	NoteCount int `json:"note_count"`
+	// InFreeze: the run started during a freeze period of a holiday
+	// calendar covering its job.
+	InFreeze bool `json:"in_freeze"`
 }
 
 // failureReason is an output assertion that failed a run: the output did
@@ -198,7 +204,7 @@ func toRun(r *store.Run) runDTO {
 		OutputTruncated: r.OutputTruncated, Output: r.Output, Manual: r.Manual,
 		CPUUserMs: r.CPUUserMs, CPUSystemMs: r.CPUSystemMs, MaxRSSBytes: r.MaxRSSBytes, IOReadBytes: r.IOReadBytes, IOWriteBytes: r.IOWriteBytes,
 		ExternalURL: r.ExternalURL, DurationAnomaly: r.DurationAnomaly, ExpectedDurationMs: r.ExpectedDurationMs,
-		NoteCount: r.NoteCount,
+		NoteCount: r.NoteCount, InFreeze: r.InFreeze,
 	}
 	if rule, pattern, ok := store.SplitReason(r.FailureReason); ok {
 		d.FailureReason = &failureReason{Rule: rule, Pattern: pattern}
@@ -250,6 +256,9 @@ type jobDTO struct {
 	// GitLab: the project and pipeline schedule of a GitLab job (job
 	// detail).
 	GitLab *gitlabInfo `json:"gitlab,omitempty"`
+	// Gitea: the repository and workflow of a Gitea or Forgejo job (job
+	// detail).
+	Gitea *giteaInfo `json:"gitea,omitempty"`
 	// BadgeURL: the public status badge, when it is on (sessions only).
 	BadgeURL            string  `json:"badge_url,omitempty"`
 	MaxRuntimeMinutes   *int    `json:"max_runtime_minutes"`
@@ -262,6 +271,9 @@ type jobDTO struct {
 	// AnomalyAlert: which duration anomalies are alerted: "" (off),
 	// "long" or "both".
 	AnomalyAlert string `json:"anomaly_alert"`
+	// SkipHolidays: the job is not expected on the holidays of the
+	// calendars covering it.
+	SkipHolidays bool `json:"skip_holidays"`
 	// Overrunning: the latest run is still going past the maximum runtime.
 	Overrunning bool `json:"overrunning"`
 	// MedianDurationMs: of the last 20 finished runs (job detail only).
@@ -275,6 +287,9 @@ type jobDTO struct {
 	Suspended bool    `json:"suspended"`
 	Container *string `json:"container"`
 	Image     *string `json:"image"`
+	// ProhibitOverlap (0.9.0): a Nomad periodic job that does not start
+	// while its previous run is still going.
+	ProhibitOverlap bool `json:"prohibit_overlap"`
 	// Run now: whether it applies, and the latest request (job detail).
 	Runnable bool          `json:"runnable"`
 	RunNow   *store.RunNow `json:"run_now,omitempty"`
@@ -365,7 +380,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 		GraceMinutes:   int(s.Monitor.Grace(ctx, j) / time.Minute),
 		GraceIsDefault: j.GraceSeconds == nil,
 		Tags:           j.Tags, EffectiveTags: j.EffectiveTags(),
-		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image),
+		Suspended: j.Suspended, Container: strPtr(j.Container), Image: strPtr(j.Image), ProhibitOverlap: j.ProhibitOverlap,
 		Runnable: j.Runnable(), OutputSuccessPattern: j.OutputSuccessPattern, OutputFailurePattern: j.OutputFailurePattern,
 		TeamID: j.TeamID, OwnTeam: j.OwnTeam,
 	}
@@ -382,6 +397,7 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	}
 	d.SlowFactor, d.SlowFactorIsDefault = s.Monitor.SlowFactorOf(ctx, j), j.SlowFactor == nil
 	d.MaxMemoryMB, d.MaxCPUSeconds, d.AnomalyAlert = j.MaxMemoryMB, j.MaxCPUSeconds, j.AnomalyAlert
+	d.SkipHolidays = j.SkipHolidays
 	n := 1
 	if withNext {
 		n = 5
@@ -419,6 +435,9 @@ func (s *Server) toJob(r *http.Request, j *store.Job, withNext bool) jobDTO {
 	}
 	if j.IsGitLab() && withNext {
 		d.GitLab = s.gitlabJobInfo(ctx, j)
+	}
+	if j.IsGitea() && withNext {
+		d.Gitea = s.giteaJobInfo(ctx, j)
 	}
 	if sessionFrom(ctx) != nil {
 		d.BadgeURL = s.badgeURL(r, j)
@@ -460,9 +479,13 @@ type alertDTO struct {
 	GitHub bool `json:"github,omitempty"`
 	// GitLab: the alert is about a GitLab pipeline schedule.
 	GitLab bool `json:"gitlab,omitempty"`
+	// Gitea: the alert is about a Gitea or Forgejo workflow.
+	Gitea bool `json:"gitea,omitempty"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
 	TeamID     *int64 `json:"team_id"`
+	// SLOID: the reliability objective an "slo" alert is about.
+	SLOID *int64 `json:"slo_id"`
 	// HasRunbook: the alert's job has a runbook (its own or a tag's).
 	HasRunbook bool `json:"has_runbook"`
 }
@@ -687,6 +710,22 @@ func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
 			auditDetail(r, "disk alert: %d%%", *p)
 		}
 	}
+	if raw, ok := body["disk_forecast_days"]; ok {
+		d, valid := readForecastDays(raw)
+		if !valid {
+			writeError(w, http.StatusBadRequest, "disk_forecast_days must be a whole number of days from 1 to 90, or null")
+			return
+		}
+		if err := s.Store.SetHostDiskForecastAlert(r.Context(), id, d); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		if d == nil {
+			auditDetail(r, "disk forecast alert: off")
+		} else {
+			auditDetail(r, "disk forecast alert: %d days", *d)
+		}
+	}
 	if newTeam != nil && *newTeam != cur.TeamID {
 		if err := s.Store.SetHostTeam(r.Context(), id, *newTeam); err != nil {
 			s.notFoundOr(w, r, err, "team not found")
@@ -741,7 +780,7 @@ func (s *Server) listTags(w http.ResponseWriter, r *http.Request) {
 
 var jobStatuses = map[string]bool{store.JobOK: true, store.JobFailing: true, store.JobMissed: true, store.JobRunning: true, store.JobUnknown: true}
 var jobTypes = map[string]bool{protocol.JobCron: true, protocol.JobAnacron: true, protocol.JobRunParts: true, protocol.JobTimer: true,
-	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true}
+	protocol.JobK8sCronJob: true, protocol.JobOfelia: true, protocol.JobSchTask: true, protocol.JobLaunchd: true, protocol.JobNomad: true, store.JobPush: true, store.JobGitHub: true, store.JobGitLab: true, store.JobGitea: true}
 
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -865,7 +904,7 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "success must contain: %s", orNone(success))
 		auditDetail(r, "failure if contains: %s", orNone(failure))
 	}
-	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "muted"} {
+	for _, k := range []string{"grace_minutes", "max_runtime_minutes", "slow_factor", "max_memory_mb", "max_cpu_seconds", "anomaly_alert", "skip_holidays", "muted"} {
 		if raw, ok := body[k]; ok && len(raw) <= 32 {
 			auditDetail(r, "%s: %s", k, raw)
 		}
@@ -935,6 +974,17 @@ func (s *Server) patchJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.Store.SetJobAnomalyAlert(r.Context(), j.ID, v); err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+	}
+	if raw, ok := body["skip_holidays"]; ok {
+		var v bool
+		if err := json.Unmarshal(raw, &v); err != nil {
+			writeError(w, http.StatusBadRequest, "skip_holidays must be a boolean")
+			return
+		}
+		if err := s.Store.SetJobSkipHolidays(r.Context(), j.ID, v); err != nil {
 			s.internalError(w, r, err)
 			return
 		}
@@ -1106,8 +1156,8 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	items := make([]alertDTO, 0, len(alerts))
 	for _, a := range alerts {
 		d := alertDTO{ID: a.ID, Kind: a.Type, HostID: a.HostID, Hostname: a.Hostname, JobID: a.JobID, RunID: a.RunID,
-			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, IncidentID: a.IncidentID,
-			TeamID: a.TeamID}
+			Title: a.Title, Message: a.Message, CreatedAt: a.CreatedAt, ResolvedAt: a.ResolvedAt, Silenced: a.Silenced, Push: a.JobType == store.JobPush, GitHub: a.JobType == store.JobGitHub, GitLab: a.JobType == store.JobGitLab, Gitea: a.JobType == store.JobGitea, IncidentID: a.IncidentID,
+			TeamID: a.TeamID, SLOID: a.SLOID}
 		if a.JobID != nil && a.JobType != "" {
 			l := store.LabelFor(a.JobType, a.JobCommand, a.JobUnit, a.JobDesc)
 			d.JobLabel = &l
@@ -1174,10 +1224,10 @@ type channelBody struct {
 // apply copies the body into c. Values sent back masked, as the API
 // returned them, keep the stored ones: a secret field sent as the mask, a
 // webhook header whose value is the mask, or the URL sent exactly as
-// masked (or left out, for the types whose URL is a secret). A kept ntfy token is dropped when the URL now points to another
-// host, so it is never sent where it was not meant to go, kept header
-// values are refused then, and nothing kept is carried over when the type
-// changes.
+// masked (or left out, for the types whose URL is a secret). A kept secret
+// is only ever sent where it was meant to go: it is refused when the URL
+// changed (netguard.SameTarget), and nothing kept is carried over when the
+// type changes.
 func (b *channelBody) apply(c *store.Channel) error {
 	old, oldType := c.Config, c.Type
 	if old != nil && b.Type != oldType {
@@ -1188,7 +1238,9 @@ func (b *channelBody) apply(c *store.Channel) error {
 	c.Type = b.Type
 	c.TeamID = b.TeamID
 	c.Config = map[string]string{}
-	keptToken, keptHeaders := false, false
+	// kept: a secret sent to the URL's server (a token, header values,
+	// an Apprise key or URLs) kept from the stored config.
+	kept := false
 	for k, v := range b.Config {
 		v = strings.TrimSpace(v)
 		if len(k) > 64 {
@@ -1199,9 +1251,11 @@ func (b *channelBody) apply(c *store.Channel) error {
 		}
 		if k == notify.KeyHeaders {
 			var err error
+			var keptHeaders bool
 			if v, keptHeaders, err = notify.RestoreHeaders(v, old[k], secretMask); err != nil {
 				return err
 			}
+			kept = kept || keptHeaders
 			c.Config[k] = v
 			continue
 		}
@@ -1209,7 +1263,8 @@ func (b *channelBody) apply(c *store.Channel) error {
 			switch {
 			case v == secretMask:
 				v = old[k]
-				keptToken = keptToken || k == "token"
+				// A webhook's signing secret is never sent: it may stay.
+				kept = kept || v != "" && k != "secret"
 			case k == "url" && old["url"] != "" && v == maskURL(old["url"], oldType):
 				v = old["url"]
 			}
@@ -1224,11 +1279,8 @@ func (b *channelBody) apply(c *store.Channel) error {
 	if old != nil && notify.SecretURL(c.Type) && c.Config["url"] == "" && old["url"] != "" {
 		c.Config["url"] = old["url"]
 	}
-	if keptToken && old != nil && urlHost(c.Config["url"]) != urlHost(old["url"]) {
-		delete(c.Config, "token")
-	}
-	if keptHeaders && urlHost(c.Config["url"]) != urlHost(old["url"]) {
-		return errors.New("the URL points to another host: enter the header values again")
+	if kept && !netguard.SameTarget(c.Config["url"], old["url"]) {
+		return errors.New("the URL changed (scheme, host, port or path): enter the token, header values, key or URLs again")
 	}
 	c.Events = b.Events
 	if c.Events == nil {

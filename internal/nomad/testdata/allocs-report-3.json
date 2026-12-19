@@ -1,0 +1,27 @@
+[
+  {
+    "ID": "c3d4e5f6-0718-4293-a4b5-c6d7e8f90a1b",
+    "Name": "nightly-report/periodic-1797595200.report[0]",
+    "Namespace": "batch",
+    "NodeName": "worker-3",
+    "JobID": "nightly-report/periodic-1797595200",
+    "TaskGroup": "report",
+    "DesiredStatus": "run",
+    "ClientStatus": "running",
+    "TaskStates": {
+      "report": {
+        "State": "running",
+        "Failed": false,
+        "Restarts": 0,
+        "StartedAt": "2026-12-18T12:00:04Z",
+        "FinishedAt": "0001-01-01T00:00:00Z",
+        "Events": [
+          {"Type": "Received", "Time": 1797595200100000000, "DisplayMessage": "Task received by client", "Details": {}},
+          {"Type": "Started", "Time": 1797595204000000000, "DisplayMessage": "Task started by client", "Details": {}}
+        ]
+      }
+    },
+    "CreateTime": 1797595200090000000,
+    "ModifyTime": 1797595204100000000
+  }
+]

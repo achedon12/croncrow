@@ -1,0 +1,35 @@
+{
+  "Region": "global",
+  "Namespace": "default",
+  "ID": "backups",
+  "Name": "Database backups",
+  "Type": "batch",
+  "Datacenters": ["dc1", "dc2"],
+  "TaskGroups": [
+    {
+      "Name": "dump",
+      "Count": 1,
+      "Tasks": [
+        {
+          "Name": "dump",
+          "Driver": "exec",
+          "Config": {}
+        }
+      ]
+    }
+  ],
+  "Periodic": {
+    "Enabled": false,
+    "Spec": "",
+    "Specs": ["0 1 * * 1-5", "0 3 * * 0,6"],
+    "SpecType": "cron",
+    "ProhibitOverlap": false,
+    "TimeZone": "America/New_York"
+  },
+  "Stop": false,
+  "Status": "running",
+  "Version": 7,
+  "CreateIndex": 400,
+  "ModifyIndex": 900,
+  "JobModifyIndex": 900
+}

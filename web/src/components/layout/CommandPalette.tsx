@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Bookmark, CornerDownLeft, FileSearch, Keyboard, Palette, Search, Server, Tag, Users } from 'lucide-react'
+import { Bookmark, CornerDownLeft, FileSearch, Keyboard, Palette, Regex, Search, Server, Tag, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { useHosts, useSavedViews } from '../../lib/queries'
@@ -145,6 +145,13 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
         label: t('palette.searchOutput', { query: q }),
         icon: <FileSearch className="size-4 text-fg-3" aria-hidden="true" />,
         run: go(`/search?${new URLSearchParams({ q, scope: 'output' }).toString()}`),
+      })
+      list.push({
+        id: 'search-output-regex',
+        group: t('palette.search'),
+        label: t('palette.searchOutputRegex', { query: q }),
+        icon: <Regex className="size-4 text-fg-3" aria-hidden="true" />,
+        run: go(`/search/output?${new URLSearchParams({ q, mode: 'regex' }).toString()}`),
       })
       list.push({
         id: 'search-all',

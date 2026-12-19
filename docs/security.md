@@ -48,9 +48,12 @@ What Croncrow defends against, and how:
 | A signed-in user, viewers included | make the server send requests to internal services through a push subscription, or read others' devices | push endpoints must be `https://` and are refused on loopback, private, CGNAT and link-local addresses at registration and again at connect time, whatever `CRONCROW_NOTIFY_*` say; keys checked; 20 devices per account and 1000 per server; each user sees and removes their own devices only, admins everyone's without the endpoints |
 | A push service, or whoever reads a notification on a locked phone | learn secrets from alerts, or forge the VAPID key | the payload is encrypted for one device (RFC 8291) and carries only the alert's title and first line, a page path and a tag: no output, no command line; the VAPID private key is made on the server, kept in its database and never sent nor logged; a tap only opens pages of the interface |
 | A monitored host polled over SSH, or someone in the middle | run commands of its choice through the server, impersonate the host, or reach internal addresses | only fixed, read-only commands, never built from data; host keys pinned and confirmed by an admin before anything runs, a changed key stops polling and raises an alert; time and output limits; the outbound address policy of notification channels, metadata addresses always refused ([agentless SSH hosts](./ssh.md)) |
-| Someone who gets a copy of the database or a backup | use the SSH keys or GitHub tokens it holds | private keys and tokens are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM, each kind under its own key), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
+| Someone who gets a copy of the database or a backup | use the SSH keys or GitHub, GitLab, Gitea and Forgejo tokens it holds | private keys and tokens are encrypted with `CRONCROW_SECRET_KEY` (AES-256-GCM, each kind under its own key), which is not in the data folder; they are never returned by the API, logged, written in the audit log nor exported |
 | A team admin, or whoever takes over that account | use a GitHub token given for one repository to read another, or make the server request internal addresses | a token only ever reads the repository it was given for (changing the repository takes a new token), with `GET` requests sent only to the configured API host; the API URL is set by whoever runs the server (`CRONCROW_GITHUB_API_URL`), `https` only, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITHUB_ALLOW_PRIVATE` ([GitHub Actions](./github-actions.md)) |
 | A team admin, or whoever takes over that account | use a GitLab token given for one GitLab to send it to another, or make the server request internal addresses | the token is sealed together with the GitLab's address and only sent there, with `GET` requests (changing the GitLab or the project takes a new token); `https` only, the name resolved at each connection, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITLAB_ALLOW_PRIVATE` ([GitLab CI](./gitlab-ci.md)) |
+| A team admin, or whoever takes over that account | use a Gitea or Forgejo token given for one forge to send it to another, or make the server request internal addresses | the token is sealed together with the forge's address and only sent there, with `GET` requests (changing the forge, the owner or the name takes a new token); `https` only, the name resolved at each connection, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITEA_ALLOW_PRIVATE` ([Gitea and Forgejo Actions](./gitea-actions.md)) |
+| A server admin, or whoever takes over that account | send a ticket channel's token (GitHub, GitLab, Jira) to another server, or make the server request internal addresses | the token is masked in every answer and export and only kept for the address it was saved with (scheme, host, port and path: changing any takes the token again); `https` only, the name resolved at each connection, redirects not followed, public addresses only unless `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or `CRONCROW_JIRA_ALLOW_PRIVATE`, loopback, link-local and metadata addresses always refused; an issue is only commented on or closed through a channel still pointing to its repository or project ([Automatic tickets](./tickets.md)) |
+| Whoever reads the issues of a repository or project that tickets go to | learn secrets or act on incidents | issues carry no command line and no acknowledgement link; the run's output only when the channel asks for it, its last 30 lines with secret-looking values masked |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -234,6 +237,39 @@ password sign-in like a wrong password, in the same time.
 `CRONCROW_PASSWORD_LOGIN=false` turns passwords off; setting it back to
 `true` is the way back in when the provider is down.
 
+### LDAP and Active Directory
+
+With [LDAP sign-in](./ldap.md) on, Croncrow checks a username and password
+against the directory:
+
+- Over **TLS only**: `ldaps://`, or `ldap://` with StartTLS before anything
+  else; there is no setting to send a password in clear. The certificate is
+  checked against the system's authorities or `CRONCROW_LDAP_CA_FILE`.
+- Every address the directory's name resolves to is **checked before
+  connecting**: private networks are allowed (a directory usually is on
+  one), loopback only with `CRONCROW_LDAP_ALLOW_LOOPBACK=true`, link-local
+  and cloud metadata addresses never.
+- The username is **escaped** wherever it goes (RFC 4515 in filters, RFC 4514
+  in a DN template), so it can only be compared, never change what a filter
+  tests (`*)(uid=*` is searched as that name). The user search must find
+  **exactly one** entry, aliases are never dereferenced, and an **empty
+  password never reaches the directory** (an unauthenticated bind that many
+  servers accept).
+- The limits of password sign-ins apply, shared with them: per address, per
+  address and username, and the per-username backoff. Every failure gets the
+  same answer, not sooner than 750 ms, whether the name exists or not.
+- An account is reached through the entry's identifying attribute
+  (`entryUUID`, `objectGUID`), never through an email alone: an existing
+  account links only when its owner links it from **Settings → Account**
+  (current password, then directory password) or an admin allows it, as with
+  single sign-on.
+- Roles and team memberships from groups never change the owner, and only
+  the memberships the directory gave are changed or removed with the groups.
+- An account with a second factor needs it after an LDAP sign-in too.
+- The service account's password is never logged nor returned; the person's
+  password is only sent in the bind. Answers from the directory are read with
+  bounded sizes by Croncrow's own LDAP client, fuzz-tested.
+
 ## TLS
 
 The server speaks plain HTTP on port 8080 and expects a reverse proxy in front
@@ -281,6 +317,17 @@ user with a read-only root filesystem and a ServiceAccount that can only
 `GET` requests, never follows redirects, and reads the token again before
 each request. Pod logs can hold secrets: they reach Croncrow like any job
 output, capped and kept for the retention period.
+
+The `nomad:` section (0.9.0, off by default) lets the agent read a Nomad
+cluster's periodic jobs with an ACL token that only needs `list-jobs` and
+`read-job` (see [Nomad periodic jobs](./nomad.md#a-read-only-token)). Its
+client only sends `GET` requests, never follows redirects (the token goes to
+the configured address only), refuses a plain `http://` address on another
+machine unless `nomad.insecure` is set, and has a 30-second timeout and a
+16 MB cap per response. The token is read from its file before each request,
+is never logged, and is masked if Nomad, or a proxy in front of it, echoes it
+in an error. The agent does not read the tasks' logs: a run's output is the
+task events Nomad records.
 
 ### Windows
 
@@ -441,6 +488,9 @@ hashed keys, every job definition (including its full command line), the run
 history and, for systemd timers and fully tracked jobs, the output of each run
 (capped at 256 KB per run, kept 30 days by default). Protect and back up that
 folder accordingly: a command line can contain a secret, if a crontab has one.
+Of the variables a crontab sets (`MAILTO`, `PATH`, a token…), agents 0.9 send
+only the values of `PATH` and `SHELL`, for the [crontab hygiene](./hygiene.md)
+checks, and the names of the others, never their values.
 With web push, it also holds the VAPID private key (in the settings table) and
 each subscribed browser's endpoint and encryption keys: together, they let
 whoever has them send notifications to those browsers.
@@ -537,10 +587,14 @@ Every limit that protects the server and the agents, and how to change it:
 | Bulk actions on jobs | 500 jobs per request, request 32 KB; a silence per job within the 200 silences | fixed |
 | Saved views | 100 per account; a name of 80 characters, 20 filters of 200 characters, request 16 KB | fixed |
 | Notes on runs and incidents | 10,000 characters of Markdown each, request 128 KB, 200 per run or incident; 30 at once then 1 every 2 seconds per account; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
+| Holiday calendars (0.9.0) | 500 per server, 2000 entries, 1000 attached jobs and 50 tags each; a name of 100 characters, a label of 200, an entry of 366 days at most; an iCalendar import of 1 MB (request 3 MB), lines of 8 KB, 5000 events and 2000 holidays, yearly events expanded over 7 years, 8 nested components; upload only, never fetched from a URL | fixed |
+| Output search (0.9.0) | words: 200 characters, 10 words, the first 64 KB of each run (the full-text index); regular expressions: 200 characters, RE2 (linear time, no backreferences), 2000 compiled instructions, matched line by line on the first 16 KB of each line; per request at most 2000 runs, 64 MB of output read and 3 seconds, then partial results; 50 runs per page, 5 lines shown per run; 30 searches at once then 1 per second per account, regular expressions also 10 at once then 1 every 5 seconds per account and 4 at once on the server; only the caller's teams, filtered before any output is read; not with API tokens | fixed |
+| Ticket channels (0.9.0) | one issue per incident and channel; title 200 characters, body 30000 (alert text 4000, output 30 lines and 3000 characters); 20 comments per issue, 10 minutes apart; 10 labels of 50 characters; 15 seconds and 1 MB of answer per request; a creation in progress taken over after 2 minutes | private networks: `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
 | Single sign-on | 30 starts and returns per 15 minutes per address; a sign-in is valid 10 minutes, once; 10000 in progress at most | fixed |
+| LDAP sign-in (0.9.0) | the login attempts above, shared with password sign-ins (per username instead of email); a failure answered after 750 ms at least; 8 sign-ins talking to the directory at once; a username of 256 bytes, a password of 1024; a message from the directory 1 MB, 32 levels of nesting; 1 user entry, 1000 groups; each operation within `CRONCROW_LDAP_TIMEOUT`; private addresses, not loopback, link-local nor metadata | `CRONCROW_LDAP_TIMEOUT` (1s to 1m), `CRONCROW_LDAP_ALLOW_LOOPBACK` |
 | Pings | 60 at once then 1 per second per address (IPv6: per /64), 20 at once then 1 every 2 seconds per check; body read up to the output limit, 1 MB at most | fixed |
 | Push checks | 1000 per server; their runs share one daily run and output budget | fixed |
 | Push check imports | 500 checks per import; a Cronitor file of 1 MB; from Healthchecks.io 5 at once then 1 every 12 seconds per account, 10 seconds and 2 MB of answer, no redirect, public addresses only | private networks: `CRONCROW_IMPORT_ALLOW_PRIVATE` |
@@ -561,6 +615,8 @@ Every limit that protects the server and the agents, and how to change it:
 | SSH hosts | 200 per server, polled 4 at a time and never one twice at once, every 60 to 3600 seconds; 10 s to connect and sign in, 30 s and 4 MiB of output per command, 2 minutes per poll; a pasted key 16 KiB | per host: `interval_seconds` |
 | GitHub repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when fewer than 10 API requests are left or GitHub asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; 300 workflows and 100 jobs per repository, 20 crons and 512 KiB per workflow file, 4 MiB per API answer, 5 pages of 100 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
 | GitLab projects | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when 10 API requests or fewer are left or GitLab asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, project path 255 characters and 21 segments, token 20 to 255 characters; 100 schedules per project, 4 MiB per API answer (1 MiB for the project), 5 pages of 100 pipelines; 4 MiB of cached answers per project | per project: `interval_seconds`; the rest fixed |
+| Reliability objectives (0.9.0) | 500 per server, name 100 characters, description 1000; checked every 5 minutes, one query per objective over its window (7, 30 or 90 days); history of one point per day | fixed |
+| Gitea and Forgejo repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and as long as the forge asks with a `429` (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, owner and name 100 characters each, token 20 to 255 characters; 100 workflow files and 100 crons per repository, 512 KiB per workflow file, 4 MiB per API answer (1 MiB for the repository), 5 pages of 50 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -571,8 +627,10 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_IMPORT_ALLOW_PRIVATE` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
 (which encrypts the private keys of [SSH hosts](./ssh.md) and the tokens of
-[GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md)), `CRONCROW_GITHUB_API_URL`,
-`CRONCROW_GITHUB_ALLOW_PRIVATE` and `CRONCROW_GITLAB_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
+[GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and
+[Gitea and Forgejo repositories](./gitea-actions.md)), `CRONCROW_GITHUB_API_URL`,
+`CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`,
+`CRONCROW_GITEA_ALLOW_PRIVATE` and `CRONCROW_JIRA_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to
 (the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the

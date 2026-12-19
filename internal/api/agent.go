@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/hygiene"
 	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -125,8 +126,25 @@ func cleanJob(j *protocol.Job) {
 	j.Description = cleanText(j.Description, 512)
 	j.Container = cleanText(j.Container, 256)
 	j.Image = cleanText(j.Image, 512)
-	if j.Type != protocol.JobK8sCronJob && j.Type != protocol.JobSchTask && j.Type != protocol.JobLaunchd {
+	if j.Type != protocol.JobK8sCronJob && j.Type != protocol.JobSchTask && j.Type != protocol.JobLaunchd && j.Type != protocol.JobNomad {
 		j.Suspended = false
+	}
+	if j.Type != protocol.JobNomad {
+		j.ProhibitOverlap = false
+	}
+	if j.Type != protocol.JobCron {
+		j.CronEnv = nil
+	}
+	if e := j.CronEnv; e != nil {
+		e.Path = cleanText(e.Path, 1024)
+		e.Shell = cleanText(e.Shell, 256)
+		names := e.Names[:0]
+		for _, n := range e.Names {
+			if len(names) < protocol.MaxCronEnvNames && len(n) <= 64 && hygiene.IsEnvName(n) {
+				names = append(names, n)
+			}
+		}
+		e.Names = names
 	}
 }
 
@@ -221,7 +239,7 @@ func (s *Server) syncJobs(ctx context.Context, hostID int64, all []protocol.Job)
 	for _, j := range all {
 		switch j.Type {
 		case protocol.JobCron, protocol.JobAnacron, protocol.JobRunParts, protocol.JobTimer,
-			protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd:
+			protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd, protocol.JobNomad:
 		default:
 			continue
 		}
@@ -274,7 +292,7 @@ func (s *Server) storeRuns(ctx context.Context, id int64, inboxUser string, runs
 		}
 		switch ev.Source {
 		case protocol.SourceWrapper, protocol.SourceJournal, protocol.SourceCronLog,
-			protocol.SourceKubernetes, protocol.SourceOfelia, protocol.SourceTaskScheduler, protocol.SourceLaunchd:
+			protocol.SourceKubernetes, protocol.SourceOfelia, protocol.SourceTaskScheduler, protocol.SourceLaunchd, protocol.SourceNomad:
 		default:
 			resp.Ignored++
 			continue

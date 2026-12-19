@@ -10,6 +10,207 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Nomad periodic jobs**: an agent with the new `nomad:` section reads the
+  periodic jobs of a Nomad cluster through its HTTP API and reports them as
+  jobs of its host (type **Nomad periodic job**), with their namespace, job
+  ID, cron spec in plain words, time zone and whether they prohibit
+  overlapping runs. Each child job the periodic dispatcher launches becomes
+  a run, from its allocations: start and end of its tasks, the first
+  non-zero exit code, and the task events that tell how it ended. Failed
+  runs alert, missed runs are flagged in the job's time zone (5, 6 and
+  7-field specs and the macros; nothing is expected of a spec limited to
+  some years or with several specs), and a stopped job expects nothing. The
+  agent only sends GET requests, with an ACL token read from a file before
+  each request and never logged; https with your CA and an optional client
+  certificate, plain http to the same machine only unless allowed.
+- **Gitea and Forgejo Actions**: watch the scheduled workflows of your
+  repositories on a Gitea or a Forgejo, such as Codeberg or your own, from
+  the new **Gitea · Forgejo** page. Each cron of a workflow's `on: schedule`
+  (in `.forgejo/workflows`, `.gitea/workflows` or `.github/workflows`, as
+  the forge reads them) becomes a job of the Gitea host, in UTC unless the
+  cron names a zone, with its scheduled runs as runs linked to the forge: a
+  run that fails or never starts raises an alert like any job (30 minutes
+  of grace by default), Actions turned off expect nothing, a deleted
+  workflow is marked removed. It needs `CRONCROW_SECRET_KEY`, Gitea 1.24 or
+  Forgejo 9.0 or later for the run history, and a read-only token
+  (`read:repository`) per repository, encrypted, never shown again and only
+  ever sent to the forge it was given for: changing the address or the
+  repository asks for a new one. A forge on a private address needs
+  `CRONCROW_GITEA_ALLOW_PRIVATE=true`.
+- **Reliability objectives**: write down how reliable a job, the jobs of a
+  tag or a team's jobs must be, from the new **Reliability** page: a success
+  rate (99.5 % of the scheduled runs succeed, missed ones counting as
+  failures) and/or a punctuality objective (99 % start on time), over a
+  rolling 7, 30 or 90 days. Croncrow shows each objective's current level,
+  its error budget (the failures it still allows) and how much is left, how
+  fast it burns over the last hour and the last 24 hours, a status (healthy,
+  at risk, exhausted), and a chart of the budget day by day; each job's page
+  lists the objectives that cover it. An objective can alert when its
+  budget left falls to a percentage, or when it burns too fast over both
+  the last hour and the last 24 hours: once per crossing and once when it
+  recovers, for the channels that take the new **Reliability objectives**
+  event (off by default), routed like the job's alerts or to the team's
+  channels; PagerDuty and Opsgenie open and resolve an alert of their own.
+  Editors of the team manage them, changes are in the audit log, and
+  scripts can use `/api/slos`. See [Reliability objectives](https://achedon12.github.io/croncrow/slo).
+- **Holidays and freeze periods**: holiday calendars of a team, with a time
+  zone, from the new **Holidays** page. A calendar holds holidays (a day or
+  several in a row, typed in or imported from an uploaded iCalendar `.ics`
+  file, with a preview of what will be imported: all-day and timed events,
+  `TZID`, folded lines, yearly recurrences expanded over the coming years,
+  the rest skipped and counted) and freeze periods (a start and an end to
+  the minute). It covers the jobs of its team attached to it from their page
+  and those carrying one of its tags. A job set to **Does not run on public
+  holidays** is not expected on the holidays of its calendars, in their time
+  zone: no missed run, no alert, nothing counted in reliability objectives or
+  reports. A run that starts during a freeze period is flagged in the run
+  history and the runs list, and can raise a **Freeze** alert, for the
+  calendars that ask for it and the channels that take the new **Runs
+  during a freeze period** event (both off by default). The calendar of the
+  next days shows holidays and freeze periods as bands and the skipped
+  starts. Editors of the team manage them, changes are in the audit log, and
+  scripts can use `/api/holiday-calendars`. See [Holidays and freeze periods](https://achedon12.github.io/croncrow/holidays).
+
+- **Output search**: search what runs printed from the new **Output search**
+  page (and the command palette), by job, host, tag, status and period, with
+  results grouped by run, the matching lines highlighted with their line
+  numbers, and a link that opens the run scrolled to the line. Search by
+  words, in the full-text index of the first 64 KB of each run as before, or
+  with a regular expression (RE2, linear time, optionally ignoring case),
+  matched line by line over the whole stored output. A regular expression
+  search reads at most 2000 runs, 64 MB of output and 3 seconds per request,
+  then shows partial results and can go on from there; patterns are 200
+  characters at most. Only the caller's teams are searched, and other teams'
+  output is never read. Scripts can use `GET /api/search/output` (signed-in
+  users, not API tokens), and `/api/search` is unchanged. See
+  [Search](https://achedon12.github.io/croncrow/search#output-search).
+
+- **Disk fill forecast**: under each file system of a host's **Health**
+  panel, when it will be full at the rate it fills up ("Full in about 18
+  days", the date and the growth a day), "Not filling up", or not enough
+  history yet, and its trend drawn on the disk chart. A straight line is
+  fitted by least squares through the used space of the last 7 days (at
+  least 12 samples over 6 hours), from the last cleanup on (a fall of 5
+  points within an hour), with its R² to tell how well it fits. A team admin
+  can turn on a forecast alert per host (1 to 90 days, off by default): a
+  **Disk space** alert, once per file system, when it will be full sooner
+  than that with a line that fits (R² of at least 0.5), and its recovery past
+  one and a half times that, or when it stops filling up; checked every 15
+  minutes. Channels that take disk space alerts get it with nothing to change,
+  and PagerDuty and Opsgenie open and resolve an alert per file system.
+  Scripts read the forecasts in `GET /api/hosts/{id}/health` and set the
+  alert with `disk_forecast_days`. See [Host health](https://achedon12.github.io/croncrow/host-health#disk-forecast).
+- **Crontab hygiene**: the new **Crontab hygiene** page (under Tools, and
+  in the command palette) lists the usual mistakes of the crontab lines you
+  see, grouped by check and by host, with filters by host, check and
+  severity: a `%` that cron turns into a new line (`date +%F`), errors sent
+  to `/dev/null` on a line that is not fully tracked, programs out of cron's
+  default `PATH` in a crontab that sets none (`logrotate`, `node`…), runs
+  that last longer than their interval without a lock, schedules that never
+  run (30 February, the 31st of short months), five jobs or more of a host
+  starting in the same minute, and root jobs that only work in a user's
+  files (a cautious guess). Each finding says what is wrong and what to do,
+  with the corrected line to copy when there is one; anacron entries get the
+  checks that apply to them, systemd timers none. Each job's page shows its
+  own findings. An editor of the job's team can ignore a check for a job,
+  with a note, and take it back; both go to the audit log. Computed when
+  read from what the agents reported, nothing changes on the hosts. Scripts
+  can use `GET /api/hygiene`. See [Crontab hygiene](https://achedon12.github.io/croncrow/hygiene).
+- **Apprise channel**: send alerts through an [Apprise API](https://github.com/caronc/apprise-api)
+  server to the dozens of services it knows. Either the server keeps the
+  services' URLs under a configuration key (optionally filtered by tag), or
+  Croncrow keeps the Apprise URLs and sends them along. Events map to
+  Apprise's types (failures, missed runs and offline hosts as `failure`,
+  recoveries as `success`, durations and the like as `warning`), in text or
+  Markdown, with an optional token or basic authentication. A partial
+  failure (`424`) or nothing to notify (`204`) counts as a failed
+  delivery. The key, URLs, token and password are masked, exported as
+  references, and only kept for the same server address. See
+  [Apprise](https://achedon12.github.io/croncrow/alerts#apprise).
+- **Automatic tickets**: new **GitHub Issues**, **GitLab Issues** and
+  **Jira** (Cloud, Server and Data Center) channels open an issue when a
+  job's incident opens, comment on it when the job fails again (20 comments
+  at most, 10 minutes apart) and close it, or only comment, when the
+  incident is resolved; the next incident opens a new one. Like any channel
+  they take events, a team and tag filters, and an escalation rule can
+  target one to open issues only for the incidents nobody acknowledged. One
+  issue per incident and channel whatever happens: concurrent deliveries,
+  retries and restarts never open a second one, and a creation whose answer
+  was lost is looked up before it is tried again. Issues carry the job, the
+  host, the schedule, the run's status and links to the incident, never the
+  command line nor an acknowledgement link, and the end of the run's output
+  only when asked (secret-looking values masked). Labels, Jira issue type,
+  priority (fixed or by event) and closing transition are configurable, and
+  the test button opens a test issue and closes it. The incident's page and
+  `GET /api/incidents/{id}` list its tickets. Tokens are masked, exported as
+  references, and only ever sent to the address they were saved with; the
+  trackers must be on public `https` addresses unless
+  `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or the new
+  `CRONCROW_JIRA_ALLOW_PRIVATE` is set. See [Automatic tickets](https://achedon12.github.io/croncrow/tickets).
+- **LDAP and Active Directory sign-in**: people sign in with their
+  directory username and password (OpenLDAP, Active Directory, FreeIPA,
+  LLDAP…) from a **Sign in with LDAP** form next to the password form or
+  instead of it, set up with the new `CRONCROW_LDAP_*` variables. Croncrow
+  searches the person's entry with a read-only service account (exactly one
+  must match) or builds its DN from a template, then binds as it, over TLS
+  only (`ldaps://`, or `ldap://` with StartTLS: there is no cleartext mode),
+  to private or public addresses (loopback only with
+  `CRONCROW_LDAP_ALLOW_LOOPBACK`, link-local and metadata addresses never).
+  Accounts are linked by the entry's `entryUUID` or `objectGUID`; an existing
+  account is only linked when its owner links it from **Settings → Account**
+  or an admin allows it, as with single sign-on, and accounts can be created
+  at first sign-in. Admin and member groups give the role, and
+  `CRONCROW_LDAP_TEAM_GROUPS` gives team memberships, kept in step with the
+  groups at every sign-in: a membership the directory gave goes when the
+  group does, one set by an admin stays. Sign-ins share the limits of
+  password sign-ins, answer the same way whether the name exists or not, and
+  still ask for the second factor of accounts that have one. The name typed
+  is escaped in filters and DNs, so it can never change what a filter tests.
+  **Settings → Users** shows linked accounts. See
+  [LDAP and Active Directory](https://achedon12.github.io/croncrow/ldap).
+
+### Upgrading
+
+- Upgrade the server before turning on `nomad:` in an agent: an older server
+  leaves Nomad jobs out and ignores their runs. Turn it on in one agent per
+  cluster, or the jobs show up once per agent.
+- Migration 043 adds the tables of Gitea and Forgejo repositories and the
+  virtual **Gitea** host their jobs belong to (not listed with the hosts).
+  Nothing changes until a repository is added.
+- Migration 044 adds the table of reliability objectives, and to alerts the
+  objective and the team they are about. Existing channels don't receive
+  the new **Reliability objectives** event: tick it on those that should.
+- Migration 045 adds the holiday calendars, their entries and attachments,
+  `skip_holidays` on jobs (off) and `in_freeze` on runs (earlier runs are
+  never flagged). Nothing changes until a calendar covers a job set to skip
+  holidays. Existing channels don't receive the new **Runs during a freeze
+  period** event: tick it on those that should.
+- Migration 046 adds the disk forecast alert of hosts (off) and its state,
+  and to alerts the file system a forecast's alert is about. Forecasts are
+  computed from the samples already kept: hosts with agents 0.8 show them
+  right away. Channels taking the **Disk space** event also get forecast
+  alerts once a host's forecast alert is turned on.
+- Migration 047 adds the crontab environment of jobs (unknown until their
+  agent reports it) and the table of ignored hygiene checks. The `PATH`
+  check needs agents 0.9: lines of older agents are skipped, and the page
+  says how many. Agents 0.9 send the values of `PATH` and `SHELL` and only
+  the names of the other crontab variables; an older server ignores them.
+- A saved token or header value of a channel (ntfy, Gotify, Matrix, webhook
+  headers) is now only kept when the channel's URL keeps the same scheme,
+  host, port and path: changing any of them (`https` to `http` included)
+  asks for the secret again, where an ntfy token used to be dropped quietly
+  on another host. The token of a Gitea, Forgejo or GitLab source follows
+  the same rule, its path now compared case for case.
+- Migration 048 adds the table of the issues ticket channels open for
+  incidents. Nothing changes until a GitHub Issues, GitLab Issues or Jira
+  channel is added.
+- Migration 049 adds the LDAP link of accounts and, to team memberships,
+  whether the directory gave them (none did before). Nothing changes until
+  `CRONCROW_LDAP_URL` is set. `CRONCROW_PASSWORD_LOGIN=false` is now also
+  accepted with LDAP alone.
+
 ## [0.8.0] - 2026-12-19
 
 ### Added

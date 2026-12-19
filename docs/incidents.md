@@ -116,3 +116,9 @@ on-call phone after 45.
 
 Rules are checked every minute. Disabled channels, muted jobs and jobs under a
 [silence](./alerts.md) are not escalated.
+
+A rule can target a [ticket channel](./tickets.md) (GitHub Issues, GitLab
+Issues, Jira) to open an issue only for the incidents nobody acknowledged in
+time: the escalation opens it, or comments on the one the channel opened
+already, and the incident's resolution closes it. The incident's page lists
+its tickets.

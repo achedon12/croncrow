@@ -81,16 +81,40 @@ them:
 | `CRONCROW_OIDC_ISSUER` | | The provider's issuer URL: turns single sign-on on. |
 | `CRONCROW_OIDC_CLIENT_ID`, `CRONCROW_OIDC_CLIENT_SECRET` | | The client registered on the provider, with `<public URL>/api/oidc/callback` as its redirect URI. |
 | `CRONCROW_OIDC_NAME` | `SSO` | The sign-in button's label. |
-| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off. |
+| `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on or LDAP). |
 
 Allowed emails, domains and groups, roles from groups, account creation and
 copy-paste examples are in [Single sign-on](./sso.md).
+
+## LDAP and Active Directory
+
+People can sign in with their directory username and password (OpenLDAP,
+Active Directory, FreeIPA, LLDAP…), over TLS only, next to passwords and single
+sign-on or instead of passwords. Roles and team memberships can follow
+directory groups. Every variable, with OpenLDAP and Active Directory examples,
+is in [LDAP and Active Directory](./ldap.md#all-the-variables):
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_LDAP_URL` | | `ldaps://host[:port]`, or `ldap://host[:port]` with StartTLS, always: turns LDAP sign-in on. |
+| `CRONCROW_LDAP_CA_FILE`, `CRONCROW_LDAP_SERVER_NAME` | | The authorities to trust for the directory's certificate (PEM), and the name it must hold. |
+| `CRONCROW_LDAP_BIND_DN`, `CRONCROW_LDAP_BIND_PASSWORD` (or `_FILE`) | | The service account that searches the directory. |
+| `CRONCROW_LDAP_USER_BASE`, `CRONCROW_LDAP_USER_FILTER` | `(&(objectClass=person)(uid={username}))` | Where and how a person is searched; exactly one entry must match. |
+| `CRONCROW_LDAP_USER_DN` | | Instead of a search: the person's DN with `{username}`, bound directly. |
+| `CRONCROW_LDAP_ID_ATTRIBUTE`, `CRONCROW_LDAP_EMAIL_ATTRIBUTE`, `CRONCROW_LDAP_NAME_ATTRIBUTE` | `entryUUID`, `mail`, `cn` | The entry's lasting identifier (`objectGUID` on Active Directory), email and display name. |
+| `CRONCROW_LDAP_GROUP_ATTRIBUTE` | `memberOf` | The person's groups, or with `CRONCROW_LDAP_GROUP_BASE` and `CRONCROW_LDAP_GROUP_FILTER` (`(member={dn})`) a group search. |
+| `CRONCROW_LDAP_ADMIN_GROUPS`, `CRONCROW_LDAP_MEMBER_GROUPS` | | Group DNs, separated by `;`, giving the role. |
+| `CRONCROW_LDAP_TEAM_GROUPS` | | `<group DN>=<team>:<viewer\|editor\|admin>` entries, separated by `;`. |
+| `CRONCROW_LDAP_CREATE_USERS` | `false` | Create accounts at first sign-in. |
+| `CRONCROW_LDAP_NAME` | `LDAP` | The form's label. |
+| `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then each operation. |
+| `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine. Private networks are always allowed; link-local and metadata addresses never. |
 
 ## SSH hosts
 
 | Variable | Default | |
 |---|---|---|
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md) and the access tokens of [GitHub repositories](./github-actions.md) and [GitLab projects](./gitlab-ci.md). All are off without it. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal, that encrypt the private keys of [SSH hosts](./ssh.md) and the access tokens of [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and [Gitea and Forgejo repositories](./gitea-actions.md). All are off without it. |
 
 Generate it with `openssl rand -base64 32`, and keep a copy with your other
 secrets, outside the data folder. Changing it makes the private keys already
@@ -108,6 +132,10 @@ The access tokens are encrypted with `CRONCROW_SECRET_KEY` (above). Changing
 the key makes them unreadable: each repository then shows an error until its
 token is entered again.
 
+`CRONCROW_GITHUB_ALLOW_PRIVATE` also lets [GitHub Issues channels](./tickets.md)
+reach a GitHub Enterprise Server on a private address; their API address is
+set per channel, not by `CRONCROW_GITHUB_API_URL`.
+
 
 ## GitLab CI
 
@@ -120,6 +148,32 @@ here. Its access token is encrypted with `CRONCROW_SECRET_KEY` together
 with that GitLab's address, and only ever sent there. Changing the key makes
 the tokens unreadable: each project then shows an error until its token is
 entered again.
+
+`CRONCROW_GITLAB_ALLOW_PRIVATE` also lets [GitLab Issues channels](./tickets.md)
+reach a GitLab on a private address.
+
+## Gitea and Forgejo Actions
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_GITEA_ALLOW_PRIVATE` | `false` | `true` lets [Gitea and Forgejo repositories](./gitea-actions.md) be on a forge at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`). Loopback, link-local and cloud metadata addresses are always refused. |
+
+The forge of each repository is given with the repository (`https` only),
+not here. Its access token is encrypted with `CRONCROW_SECRET_KEY` together
+with that forge's address, and only ever sent there. Changing the key makes
+the tokens unreadable: each repository then shows an error until its token
+is entered again.
+
+## Automatic tickets
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_JIRA_ALLOW_PRIVATE` | `false` | `true` lets [Jira channels](./tickets.md) reach a Jira Server or Data Center at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`). Loopback, link-local and cloud metadata addresses are always refused. |
+
+Ticket channels only reach public `https` addresses otherwise, whatever
+`CRONCROW_NOTIFY_*` say; GitHub Issues and GitLab Issues channels follow
+`CRONCROW_GITHUB_ALLOW_PRIVATE` and `CRONCROW_GITLAB_ALLOW_PRIVATE`.
+
 ## Limits
 
 Agents cannot store unbounded data: by default a job may start 240 runs per

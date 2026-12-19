@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, UserRound, Users } from 'lucide-react'
+import { BookUser, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, UserRound, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useTeams, useUsers } from '../../lib/queries'
@@ -47,8 +47,9 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const teams = useTeams()
   const [memberships, setMemberships] = useState<TeamRoleInput[]>([{ team_id: 1, role: 'viewer' }])
   const [errors, setErrors] = useState<Record<string, string>>({})
-  // With single sign-on, an account may have no password.
-  const passwordOptional = useAuthMethods().data?.sso ?? false
+  // With single sign-on or LDAP, an account may have no password.
+  const authMethods = useAuthMethods().data
+  const passwordOptional = (authMethods?.sso || authMethods?.ldap) ?? false
   const create = useMutation({
     mutationFn: api.createUser,
     onSuccess: (user) => {
@@ -103,7 +104,7 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
         </Field>
         {role === 'member' && teams.data ? <TeamRolesEditor teams={teams.data} value={memberships} onChange={setMemberships} /> : null}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={t('users.password')} help={passwordOptional ? t('users.passwordOptionalHelp') : t('users.passwordHelp')} error={errors.password}>
+          <Field label={t('users.password')} help={passwordOptional ? (authMethods?.sso ? t('users.passwordOptionalHelp') : t('ldap.passwordOptionalHelp', { name: authMethods?.ldap_name || 'LDAP' })) : t('users.passwordHelp')} error={errors.password}>
             <Input name="password" type="password" autoComplete="new-password" required={!passwordOptional} />
           </Field>
           <Field label={t('users.confirmPassword')} error={errors.confirm}>
@@ -220,7 +221,18 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
-  const sso = useAuthMethods().data?.sso ?? false
+  const methods = useAuthMethods().data
+  const sso = methods?.sso ?? false
+  const ldap = methods?.ldap ?? false
+  const ldapName = methods?.ldap_name || 'LDAP'
+  const setLdapLink = useMutation({
+    mutationFn: (allow: boolean) => api.updateUser(user.id, { ldap_link: allow }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t(updated.ldap_link_allowed ? 'ldap.linkAllowedDone' : 'ldap.adminUnlinked', { email: updated.email, name: ldapName }), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
   const setLink = useMutation({
     mutationFn: (allow: boolean) => api.updateUser(user.id, { sso_link: allow }),
     onSuccess: (updated) => {
@@ -258,10 +270,25 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           ) : (
             t('users.neverLoggedIn')
           )}
-          {!user.has_password ? <> · {t('users.ssoOnly')}</> : null}
+          {!user.has_password ? <> · {user.ldap_linked && !user.sso_linked ? t('ldap.usersOnly', { name: ldapName }) : t('users.ssoOnly')}</> : null}
           {sso && user.sso_linked ? <> · {t('users.ssoLinked')}</> : null}
           {sso && !user.sso_linked && user.sso_link_allowed ? <> · {t('users.ssoLinkPending')}</> : null}
+          {ldap && !user.ldap_linked && user.ldap_link_allowed ? <> · {t('ldap.usersLinkPending', { name: ldapName })}</> : null}
         </p>
+        {user.ldap_linked ? (
+          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-13 text-fg-3" title={user.ldap_dn}>
+            <BookUser className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              {t('ldap.usersLinked', { name: ldapName })}
+              {user.ldap_name ? (
+                <>
+                  {' · '}
+                  <span translate="no">{user.ldap_name}</span>
+                </>
+              ) : null}
+            </span>
+          </p>
+        ) : null}
         {user.role !== 'admin' && user.teams?.length ? (
           <p className="mt-1 flex flex-wrap gap-1.5">
             {user.teams.map((m) => (
@@ -320,6 +347,16 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
             {sso && (user.sso_linked || user.sso_link_allowed) && user.has_password ? (
               <MenuItem onSelect={() => setLink.mutate(false)} icon={<Link2Off className="size-4 text-fg-3" aria-hidden="true" />}>
                 {t('users.ssoUnlink')}
+              </MenuItem>
+            ) : null}
+            {ldap && !user.ldap_linked && !user.ldap_link_allowed ? (
+              <MenuItem onSelect={() => setLdapLink.mutate(true)} icon={<Link2 className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('ldap.allowLink', { name: ldapName })}
+              </MenuItem>
+            ) : null}
+            {ldap && (user.ldap_linked || user.ldap_link_allowed) && user.has_password ? (
+              <MenuItem onSelect={() => setLdapLink.mutate(false)} icon={<Link2Off className="size-4 text-fg-3" aria-hidden="true" />}>
+                {t('ldap.adminUnlink', { name: ldapName })}
               </MenuItem>
             ) : null}
             <MenuSeparator />

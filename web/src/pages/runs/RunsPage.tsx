@@ -20,6 +20,7 @@ import { RelativeTime } from '../../components/ui/RelativeTime'
 import { SearchField } from '../../components/ui/SearchField'
 import { TagFilter } from '../../components/tags/TagFilter'
 import { DurationAnomalyBadge } from '../../components/runs/DurationAnomalyBadge'
+import { FreezeBadge } from '../../components/runs/FreezeBadge'
 import { ViewsMenu } from '../../components/views/ViewsMenu'
 
 /** Every run of the jobs the caller sees, across hosts, with filters that saved views keep. */
@@ -164,8 +165,9 @@ export function RunsPage() {
                       <TypeTag type={run.job.type} className="hidden sm:inline-flex" />
                     </p>
                   </div>
-                  <div className="relative hidden sm:block">
+                  <div className="relative hidden gap-1 sm:flex">
                     <DurationAnomalyBadge run={run} />
+                    <FreezeBadge run={run} />
                   </div>
                   <span className="tabular hidden w-20 shrink-0 text-right text-13 text-fg-2 md:block">
                     {run.duration_ms !== null ? f.duration(run.duration_ms) : '–'}

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
@@ -12,19 +12,27 @@ import { Callout, InlineError } from '../../components/ui/States'
 import { useToast } from '../../components/ui/toast-context'
 import { TagInput } from '../../components/tags/TagInput'
 import {
+  APPRISE_KEY,
+  APPRISE_MODE_KEYS,
+  APPRISE_URLS_MAX,
   CHANNEL_EVENTS,
   CHANNEL_TYPES,
   CHAT_TEMPLATE_TYPES,
   CONFIG_FIELDS,
   INCIDENT_SERVICE_TYPES,
   SECRET_MASK,
+  TICKET_TYPES,
   WEBHOOK_BODY_KEYS,
+  appriseUrlsProblem,
   isHttpUrl,
+  isHttpsUrl,
   parseUserIds,
+  type AppriseMode,
 } from '../../lib/channels'
 import { WebPushRecipients } from './WebPushRecipients'
 import { WebhookBodyFields } from './WebhookBodyFields'
 import { ChatTemplateField } from './ChatTemplateField'
+import { AppriseFields } from './AppriseFields'
 import { TeamPicker } from '../../components/teams/TeamPicker'
 import { EVERY_TEAM } from '../../lib/teams'
 
@@ -54,6 +62,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
   const [pushUsers, setPushUsers] = useState(() => parseUserIds(channel?.config.users))
   const [pushChosen, setPushChosen] = useState(() => pushUsers.length > 0)
   const settings = useSettings()
+  const [appriseMode, setAppriseMode] = useState<AppriseMode>(channel?.config.urls ? 'urls' : 'key')
 
   const save = useMutation({
     mutationFn: (body: ChannelInput) => (channel ? api.updateChannel({ ...body, id: channel.id }) : api.createChannel(body)),
@@ -77,8 +86,23 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (field.required && !value) next[field.key] = t('channels.required')
       else if (field.type === 'url' && value && !isHttpUrl(value)) next[field.key] = t('channels.invalidUrl')
+      else if (field.type === 'url' && value && TICKET_TYPES.includes(type) && !isHttpsUrl(value)) next[field.key] = t('tickets.httpsOnly')
     }
+    if (type === 'jira' && config.deployment !== 'server' && !(config.email ?? '').trim()) next.email = t('tickets.jiraEmailRequired')
     if (type === 'webpush' && pushChosen && !pushUsers.length) next.users = t('channels.webpushNoUser')
+    if (type === 'apprise') {
+      const key = (config.config_key ?? '').trim()
+      const urls = (config.urls ?? '').trim()
+      if (appriseMode === 'key' && !key) next.config_key = t('channels.required')
+      else if (appriseMode === 'key' && key !== SECRET_MASK && !APPRISE_KEY.test(key)) next.config_key = t('apprise.invalidKey')
+      if (appriseMode === 'urls' && !urls) next.urls = t('channels.required')
+      else if (appriseMode === 'urls' && urls !== SECRET_MASK) {
+        const problem = appriseUrlsProblem(urls)
+        if (problem && 'tooMany' in problem) next.urls = t('apprise.tooManyUrls', { max: APPRISE_URLS_MAX })
+        else if (problem) next.urls = t('apprise.invalidUrl', { line: problem.invalid })
+      }
+      if (Boolean(config.username?.trim()) !== Boolean(config.password?.trim())) next.password = t('apprise.basicBoth')
+    }
     if (!events.length) next.events = t('channels.noEvents')
     if (tags.some((tag) => excludeTags.includes(tag))) next.exclude_tags = t('channels.tagsOverlap')
     setErrors(next)
@@ -94,8 +118,17 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
       if (unchangedMaskedUrl(field.key)) continue
       if (value) cleanConfig[field.key] = value
     }
+    // The email only goes with Jira Cloud's tokens.
+    if (type === 'jira' && cleanConfig.deployment === 'server') delete cleanConfig.email
     if (type === 'webpush' && pushChosen) cleanConfig.users = pushUsers.join(',')
     if (CHAT_TEMPLATE_TYPES.includes(type) && config.template?.trim()) cleanConfig.template = config.template.trim()
+    if (type === 'apprise') {
+      // Only the chosen mode's settings: the server refuses both at once.
+      for (const key of APPRISE_MODE_KEYS[appriseMode]) {
+        const value = (config[key] ?? '').trim()
+        if (value) cleanConfig[key] = value
+      }
+    }
     if (type === 'webhook') {
       for (const key of WEBHOOK_BODY_KEYS) {
         const value = (config[key] ?? '').trim()
@@ -143,6 +176,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
               onChange={(event) => {
                 setType(event.target.value as ChannelType)
                 setConfig({})
+                setAppriseMode('key')
                 setErrors({})
               }}
             >
@@ -159,6 +193,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
           <Callout tone="warning">{t('channels.smtpMissing')}</Callout>
         ) : null}
         {INCIDENT_SERVICE_TYPES.includes(type) ? <Callout>{t('channels.incidentServiceHelp')}</Callout> : null}
+        {TICKET_TYPES.includes(type) ? <Callout>{t('tickets.help')}</Callout> : null}
 
         {fields.map((field) => {
           const kept = field.secret && channel && config[field.key] === SECRET_MASK
@@ -180,7 +215,7 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
               </Field>
             )
           }
-          return (
+          const input = (
             <Field
               key={`${type}-${field.key}`}
               label={t(field.label)}
@@ -205,6 +240,23 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
                 required={field.required}
               />
             </Field>
+          )
+          if (type !== 'apprise' || field.key !== 'url') return input
+          return (
+            <Fragment key={`${type}-${field.key}`}>
+              {input}
+              <AppriseFields
+                mode={appriseMode}
+                onMode={(mode) => {
+                  setAppriseMode(mode)
+                  setErrors({})
+                }}
+                config={config}
+                onChange={(key, value) => setConfig((c) => ({ ...c, [key]: value }))}
+                saved={channel?.config}
+                errors={errors}
+              />
+            </Fragment>
           )
         })}
 
@@ -246,6 +298,8 @@ export function ChannelFormDialog({ open, channel, onClose }: ChannelFormProps) 
           {events.includes('digest') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.digestHelp')}</p> : null}
           {events.includes('schedule_changed') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.scheduleChangedHelp')}</p> : null}
           {events.includes('disk_space') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.diskSpaceHelp')}</p> : null}
+          {events.includes('slo') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.sloHelp')}</p> : null}
+          {events.includes('freeze') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.freezeHelp')}</p> : null}
           {events.includes('duration_anomaly') ? <p className="mt-1.5 text-xs text-fg-3">{t('channels.durationAnomalyHelp')}</p> : null}
           {errors.events ? <p className="mt-1.5 text-[0.8125rem] font-medium text-danger">{errors.events}</p> : null}
         </fieldset>

@@ -24,17 +24,26 @@ const (
 	// to it get it: none by default.
 	AlertScheduleChanged = "schedule_changed"
 	// AlertDiskSpace: a file system of a host is fuller than the host's
-	// disk alert threshold, or went back below it (0.8.0). Only channels
-	// subscribed to it get it.
+	// disk alert threshold, or went back below it (0.8.0), or will be
+	// full soon by its forecast (0.9.0). Only channels subscribed to it
+	// get it.
 	AlertDiskSpace = "disk_space"
 	// AlertDurationAnomaly: a run took far longer, or far shorter, than
 	// its job's usual (0.8.0), for the jobs whose anomaly alert is on.
 	// Only channels subscribed to it get it.
 	AlertDurationAnomaly = "duration_anomaly"
+	// AlertSLO: a reliability objective ran low on error budget, or burnt
+	// it too fast, or recovered (0.9.0). Only channels subscribed to it
+	// get it.
+	AlertSLO = "slo"
+	// AlertFreeze: a run started during a freeze period of a holiday
+	// calendar covering its job, whose freeze alert is on (0.9.0). Only
+	// channels subscribed to it get it.
+	AlertFreeze = "freeze"
 )
 
 // AlertTypes lists every alert type.
-var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace, AlertDurationAnomaly}
+var AlertTypes = []string{AlertFailure, AlertMissed, AlertOffline, AlertRecovered, AlertDuration, AlertChain, AlertScheduleChanged, AlertDiskSpace, AlertDurationAnomaly, AlertSLO, AlertFreeze}
 
 // Alert is an event worth notifying.
 type Alert struct {
@@ -52,13 +61,29 @@ type Alert struct {
 	Silenced bool `json:"silenced"`
 	// IncidentID: the incident the alert belongs to.
 	IncidentID *int64 `json:"incident_id"`
-	// TeamID: the team of the alert's job, or of its host (nil: neither).
+	// TeamID: the team of the alert's job, or of its host, or of its
+	// objective (nil: none).
 	TeamID *int64 `json:"team_id"`
+	// SLOID: the reliability objective the alert is about.
+	SLOID *int64 `json:"slo_id"`
+	// DiskMount: the file system of a disk forecast's alert (empty for
+	// the others).
+	DiskMount string `json:"-"`
+	// RouteTags, when set, are the tags channel filters see instead of
+	// the job's or the host's (an objective on a tag).
+	RouteTags []string `json:"-"`
 	// Job fields used to build the job label.
 	JobType    string `json:"-"`
 	JobCommand string `json:"-"`
 	JobUnit    string `json:"-"`
 	JobDesc    string `json:"-"`
+}
+
+func nullText(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
 }
 
 func nullID(id int64) any {
@@ -83,13 +108,21 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now().UTC()
 	}
-	var inc int64
+	var inc, slo, team int64
 	if a.IncidentID != nil {
 		inc = *a.IncidentID
 	}
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at, silenced, incident_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt), b2i(a.Silenced), nullID(inc))
+	if a.SLOID != nil {
+		slo = *a.SLOID
+	}
+	// The team is only kept for an alert about neither a job nor a host:
+	// the others follow their job's or host's.
+	if a.TeamID != nil && host == 0 && job == 0 {
+		team = *a.TeamID
+	}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO alerts (type, host_id, job_id, run_id, title, message, created_at, resolved_at, silenced, incident_id, slo_id, team_id, disk_mount)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Type, nullID(host), nullID(job), nullID(run), a.Title, a.Message, a.CreatedAt.Unix(), nullTime(a.ResolvedAt), b2i(a.Silenced), nullID(inc), nullID(slo), nullID(team), nullText(a.DiskMount))
 	if err != nil {
 		return err
 	}
@@ -101,6 +134,10 @@ func (s *Store) CreateAlert(ctx context.Context, a *Alert) error {
 // has none of its own).
 const alertFrom = ` FROM alerts a LEFT JOIN jobs j ON j.id = a.job_id LEFT JOIN hosts h ON h.id = COALESCE(a.host_id, j.host_id)`
 
+// alertTeam is the SQL expression of an alert's team (alertFrom): its
+// job's, else its host's, else its own (an objective's).
+const alertTeam = `COALESCE(j.team_id, h.team_id, a.team_id)`
+
 // Alerts lists alerts, newest first, and their total.
 func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, error) {
 	return s.AlertsIn(ctx, AllTeams(), limit, offset)
@@ -110,13 +147,13 @@ func (s *Store) Alerts(ctx context.Context, limit, offset int) ([]Alert, int, er
 // their total. Alerts about neither a job nor a host are left out of a
 // limited scope.
 func (s *Store) AlertsIn(ctx context.Context, sc Scope, limit, offset int) ([]Alert, int, error) {
-	cond, args := sc.where(jobTeam)
+	cond, args := sc.where(alertTeam)
 	var total int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*)`+alertFrom+` WHERE 1 = 1`+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at, a.silenced, a.incident_id,
-		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, ''), `+jobTeam+
+	rows, err := s.DB.QueryContext(ctx, `SELECT a.id, a.type, a.host_id, a.job_id, a.run_id, a.title, a.message, a.created_at, a.resolved_at, a.silenced, a.incident_id, a.slo_id,
+		COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''), COALESCE(j.unit, ''), COALESCE(j.description, ''), `+alertTeam+
 		alertFrom+` WHERE 1 = 1`+cond+` ORDER BY a.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -125,14 +162,14 @@ func (s *Store) AlertsIn(ctx context.Context, sc Scope, limit, offset int) ([]Al
 	out := []Alert{}
 	for rows.Next() {
 		var a Alert
-		var host, job, run, resolved, inc, team sql.NullInt64
+		var host, job, run, resolved, inc, slo, team sql.NullInt64
 		var created int64
 		var silenced int
-		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved, &silenced, &inc,
+		if err := rows.Scan(&a.ID, &a.Type, &host, &job, &run, &a.Title, &a.Message, &created, &resolved, &silenced, &inc, &slo,
 			&a.Hostname, &a.JobType, &a.JobCommand, &a.JobUnit, &a.JobDesc, &team); err != nil {
 			return nil, 0, err
 		}
-		a.HostID, a.JobID, a.RunID, a.IncidentID, a.TeamID = int64Ptr(host), int64Ptr(job), int64Ptr(run), int64Ptr(inc), int64Ptr(team)
+		a.HostID, a.JobID, a.RunID, a.IncidentID, a.TeamID, a.SLOID = int64Ptr(host), int64Ptr(job), int64Ptr(run), int64Ptr(inc), int64Ptr(team), int64Ptr(slo)
 		a.CreatedAt = time.Unix(created, 0).UTC()
 		a.ResolvedAt = timePtr(resolved)
 		a.Silenced = silenced != 0

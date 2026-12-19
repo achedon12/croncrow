@@ -57,6 +57,7 @@ func newEnvWith(t *testing.T, edit func(*Config)) *testEnv {
 		Defaults: monitor.Defaults{RetentionDays: 30, GraceMinutes: 5}}
 	cfg.SetupToken = testSetupToken
 	mon.Sender.WebPush = notify.NewWebPush(st, func(ctx context.Context) string { return VAPIDSubject(cfg.WebPushSubject, mon.Settings(ctx).PublicURL) })
+	mon.Sender.Store, mon.Sender.TicketAllowPrivate = st, cfg.TicketAllowPrivate()
 	s := New(cfg, st, mon, nil)
 	if _, _, err := s.PrepareSetup(t.Context()); err != nil {
 		t.Fatal(err)
@@ -1038,19 +1039,28 @@ func TestChannelURLsAreMasked(t *testing.T) {
 	}
 	expect(t, e.do("PUT", path, map[string]any{"name": "d", "type": "discord", "config": map[string]string{"url": "https://discord.com/api/webhooks/9999/" + secretMask}, "events": []string{"failure"}}), 400)
 
-	// A kept ntfy token stays with its host only.
+	// A kept ntfy token stays with its URL only.
 	r = e.do("POST", "/api/channels", map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://ntfy.example.com", "topic": "t", "token": "tk_secret"}, "events": []string{"failure"}})
 	expect(t, r, 201)
 	r.json(t, &got)
 	path = "/api/channels/" + itoa(got.ID)
 	expect(t, e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://ntfy.example.com", "topic": "t2", "token": secretMask}, "events": []string{"failure"}}), 200)
 	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["token"] != "tk_secret" {
-		t.Fatal("token not kept for the same host")
+		t.Fatal("token not kept for the same URL")
 	}
-	expect(t, e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "https://evil.example.net", "topic": "t2", "token": secretMask}, "events": []string{"failure"}}), 200)
-	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["token"] != "" {
-		t.Fatal("token kept for another host")
+	// Another host, scheme or port: the token must be given again.
+	for _, u := range []string{"https://evil.example.net", "http://ntfy.example.com", "https://ntfy.example.com:8443", "https://ntfy.example.com/other"} {
+		r = e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": u, "topic": "t2", "token": secretMask}, "events": []string{"failure"}})
+		expect(t, r, 400)
+		if !strings.Contains(string(r.body), "enter the token") {
+			t.Fatalf("%s: %s", u, r.body)
+		}
 	}
+	if ch, _ := e.server.Store.ChannelByID(t.Context(), got.ID); ch.Config["token"] != "tk_secret" || ch.Config["url"] != "https://ntfy.example.com" {
+		t.Fatalf("stored = %+v", ch.Config)
+	}
+	// With a new token, the URL may change.
+	expect(t, e.do("PUT", path, map[string]any{"name": "n", "type": "ntfy", "config": map[string]string{"url": "http://ntfy.example.com", "topic": "t2", "token": "tk_new"}, "events": []string{"failure"}}), 200)
 }
 
 func TestChannelsAndSettings(t *testing.T) {

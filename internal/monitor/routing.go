@@ -24,11 +24,16 @@ func sameTeam(a, b *int64) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// audienceOf works out the audience of an alert about a job or a host.
+// audienceOf works out the audience of an alert about a job, a host or
+// a team.
 func (m *Monitor) audienceOf(ctx context.Context, a *store.Alert) audience {
 	team, err := m.Store.TeamOf(ctx, a.HostID, a.JobID)
 	if err != nil {
 		m.log().Error("team of an alert", "err", err)
+	}
+	if team == nil && a.HostID == nil && a.JobID == nil {
+		// An alert about a team's objective.
+		team = a.TeamID
 	}
 	if team == nil {
 		return audience{}

@@ -216,6 +216,19 @@ func TestDiscoverFixtureRoot(t *testing.T) {
 		}
 	}
 
+	// The crontab's environment: PATH and SHELL by value, the others by
+	// name only.
+	for _, j := range kinds[protocol.JobCron] {
+		switch {
+		case j.CronEnv == nil:
+			t.Errorf("no environment: %+v", j)
+		case j.Source == "/etc/crontab" && (j.CronEnv.Shell != "/bin/sh" || j.CronEnv.Path != "" || len(j.CronEnv.Names) != 1):
+			t.Errorf("/etc/crontab environment = %+v", j.CronEnv)
+		case j.Source == "/var/spool/cron/bob" && (j.CronEnv.Shell != "" || len(j.CronEnv.Names) != 1 || j.CronEnv.Names[0] != "MAILTO"):
+			t.Errorf("bob's environment = %+v", j.CronEnv)
+		}
+	}
+
 	anacron := kinds[protocol.JobAnacron]
 	if len(anacron) != 1 || anacron[0].Description != "backup.check" || anacron[0].Schedule != "every 3 days" {
 		t.Fatalf("anacron = %+v", anacron)
@@ -472,6 +485,9 @@ func TestFreeBSD(t *testing.T) {
 			t.Errorf("job %+v", j)
 		}
 		got = append(got, row{j.Source, j.User, j.Schedule, j.Command})
+		if j.Source == "/etc/crontab" && (j.CronEnv == nil || j.CronEnv.Path != "/etc:/bin:/sbin:/usr/bin:/usr/sbin") {
+			t.Errorf("PATH of %+v", j)
+		}
 	}
 	want := []row{
 		{"/etc/crontab", "operator", "*/11 * * * *", "/usr/libexec/save-entropy"},

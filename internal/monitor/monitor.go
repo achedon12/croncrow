@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
@@ -187,11 +188,12 @@ func (m *Monitor) Grace(ctx context.Context, j *store.Job) time.Duration {
 }
 
 // Run loops until ctx is done: offline and missed checks every 30 s,
-// retention every hour.
+// reliability objectives every SLOInterval, disk forecasts every
+// ForecastInterval, retention every hour.
 func (m *Monitor) Run(ctx context.Context) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
-	lastPrune := time.Time{}
+	lastPrune, lastSLO, lastForecast := time.Time{}, time.Time{}, time.Time{}
 	for {
 		m.CheckOffline(ctx)
 		m.CheckMissed(ctx)
@@ -200,6 +202,14 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
+		if time.Since(lastSLO) >= SLOInterval {
+			m.CheckSLOs(ctx)
+			lastSLO = time.Now()
+		}
+		if time.Since(lastForecast) >= ForecastInterval {
+			m.CheckDiskForecasts(ctx)
+			lastForecast = time.Now()
+		}
 		if m.Backups != nil {
 			st := m.Settings(ctx)
 			m.Backups.Tick(ctx, time.Duration(st.BackupIntervalHours)*time.Hour, st.BackupKeep)
@@ -268,6 +278,12 @@ func ptr(v int64) *int64 { return &v }
 // filter takes it, unless a silence covers it: then it is only recorded,
 // marked silenced.
 func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool, link string) {
+	m.raiseWith(ctx, a, notifyChannels, link, nil)
+}
+
+// raiseWith is raise, with more said in the message by with (nil:
+// nothing).
+func (m *Monitor) raiseWith(ctx context.Context, a *store.Alert, notifyChannels bool, link string, with func(*notify.Message)) {
 	if notifyChannels {
 		silenced, err := m.Store.Silenced(ctx, a.HostID, a.JobID, m.now())
 		if err != nil {
@@ -287,14 +303,15 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 		m.log().Error("alert not recorded", "err", err)
 		return
 	}
-	m.log().Info("alert", "kind", a.Type, "title", a.Title, "silenced", a.Silenced)
+	m.log().Info("alert", "kind", a.Type, "title", logsafe.String(a.Title), "silenced", a.Silenced)
 	if !notifyChannels {
 		return
 	}
 	base := m.Settings(ctx).PublicURL
 	msg := notify.Message{Type: a.Type, Title: a.Title, Text: a.Message, Hostname: a.Hostname, Time: a.CreatedAt, ServerURL: base, Link: link}
-	// A disk alert recorded resolved is the recovery of the host's disks.
-	msg.Resolve = a.Type == store.AlertDiskSpace && a.ResolvedAt != nil
+	// A disk or an objective's alert recorded resolved is the recovery of
+	// the host's disks, or of the objective.
+	msg.Resolve = (a.Type == store.AlertDiskSpace || a.Type == store.AlertSLO) && a.ResolvedAt != nil
 	if base != "" && link != "" {
 		msg.URL = base + link
 	}
@@ -309,10 +326,16 @@ func (m *Monitor) raise(ctx context.Context, a *store.Alert, notifyChannels bool
 	if a.JobID != nil {
 		m.withRunbook(ctx, &msg, *a.JobID)
 	}
+	if with != nil {
+		with(&msg)
+	}
 	// The tags of the job (its own and its host's), or of the host.
-	tags, err := m.Store.TagsFor(ctx, a.HostID, a.JobID)
-	if err != nil {
-		m.log().Error("tags", "err", err)
+	tags := a.RouteTags
+	if tags == nil {
+		var err error
+		if tags, err = m.Store.TagsFor(ctx, a.HostID, a.JobID); err != nil {
+			m.log().Error("tags", "err", err)
+		}
 	}
 	m.dispatchTo(ctx, msg, a.HostID, tags, m.audienceOf(ctx, a))
 }
@@ -343,6 +366,7 @@ func (m *Monitor) describe(ctx context.Context, msg *notify.Message, a *store.Al
 		}
 	}
 	if a.RunID != nil {
+		msg.RunID = *a.RunID
 		if r, err := m.Store.RunByID(ctx, *a.RunID, false); err == nil {
 			started := r.StartedAt
 			msg.Status, msg.ExitCode, msg.StartedAt, msg.EndedAt, msg.DurationMs = r.Status, r.ExitCode, &started, r.EndedAt, r.DurationMs
@@ -406,7 +430,7 @@ func (m *Monitor) dispatchTo(ctx context.Context, msg notify.Message, hostID *in
 		m.wg.Add(1)
 		if !m.queue.push(d) {
 			m.wg.Done()
-			m.log().Warn("notification queue full for this host: notification replaced by a summary", "channel", c.Name, "host", msg.Hostname, "title", msg.Title)
+			m.log().Warn("notification queue full for this host: notification replaced by a summary", "channel", logsafe.String(c.Name), "host", logsafe.String(msg.Hostname), "title", logsafe.String(msg.Title))
 		}
 	}
 }
@@ -442,7 +466,7 @@ func (m *Monitor) deliver(d delivery) {
 	defer cancel()
 	err := m.Sender.Send(sctx, &d.channel, d.msg)
 	if err != nil {
-		m.log().Warn("notification failed", "channel", d.channel.Name, "err", err)
+		m.log().Warn("notification failed", "channel", logsafe.String(d.channel.Name), "err", logsafe.Err(err))
 	}
 	// Personal email routes are not channels.
 	if d.channel.ID != 0 {
@@ -557,6 +581,9 @@ func jobContext(j *store.Job) string {
 	if j.IsGitLab() {
 		return "GitLab pipeline schedule on " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
 	}
+	if j.IsGitea() {
+		return "Gitea or Forgejo Actions workflow: " + j.Source + "\nSchedule: " + j.Schedule + " (" + j.Zone().String() + ")"
+	}
 	parts := []string{"Host: " + j.Hostname}
 	if j.Schedule != "" {
 		parts = append(parts, "Schedule: "+j.Schedule)
@@ -589,6 +616,9 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 			m.Telemetry.ObserveRun(job, run)
 		}
 	}
+	if up.Created && run.InFreeze {
+		m.checkFreeze(ctx, job, run)
+	}
 	switch run.Status {
 	case store.StatusFailed:
 		if !up.Finished {
@@ -596,6 +626,7 @@ func (m *Monitor) OnRun(ctx context.Context, job *store.Job, up *store.RunUpdate
 		}
 		inc := m.recordIncident(ctx, job, store.EventFailure, run.ID)
 		if job.AlertState == "failing" {
+			m.followTickets(ctx, job, inc, store.EventFailure, run)
 			return
 		}
 		_ = m.Store.SetJobAlertState(ctx, job.ID, "failing")
@@ -691,7 +722,8 @@ const maxMissedPerSweep = 3
 // every scheduled run, up to their repository's last successful poll;
 // disabled workflows are skipped. GitLab pipeline schedules are checked
 // the same way, in their own time zone, up to their project's last
-// successful poll; inactive schedules are skipped.
+// successful poll; inactive schedules are skipped. So are Gitea and
+// Forgejo workflows, up to their repository's last successful poll.
 func (m *Monitor) CheckMissed(ctx context.Context) {
 	hosts, err := m.Store.Hosts(ctx)
 	if err != nil {
@@ -718,13 +750,20 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 	for id, at := range gitlab {
 		ci[id] = at
 	}
+	gitea, err := m.Store.GiteaSeen(ctx)
+	if err != nil {
+		return
+	}
+	for id, at := range gitea {
+		ci[id] = at
+	}
 	now := m.now()
 	for i := range jobs {
 		j := &jobs[i]
 		if j.IsCI() {
-			// The runs are read from GitHub or GitLab: the check never
-			// goes past the repository's or project's last successful
-			// poll.
+			// The runs are read from GitHub, GitLab, Gitea or Forgejo:
+			// the check never goes past the repository's or project's
+			// last successful poll.
 			seen, ok := ci[j.ID]
 			if !ok {
 				continue
@@ -756,12 +795,13 @@ func (m *Monitor) CheckMissed(ctx context.Context) {
 		switch j.Type {
 		case protocol.JobCron:
 			m.checkCron(ctx, j, now, seen, grace)
-		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd:
+		case protocol.JobK8sCronJob, protocol.JobOfelia, protocol.JobSchTask, protocol.JobLaunchd, protocol.JobNomad:
 			switch {
 			case j.Suspended:
 				// Nothing is expected while a CronJob is suspended (or a
-				// Windows task or launchd job disabled), nor for the time
-				// it was: the check resumes from now.
+				// Windows task or launchd job disabled, or a Nomad job
+				// stopped), nor for the time it was: the check resumes
+				// from now.
 				until := minTime(now, seen).Add(-grace)
 				_ = m.Store.SetJobCheck(ctx, j.ID, &until, nil)
 			case j.Period() > 0:
@@ -804,10 +844,35 @@ func (m *Monitor) checkPeriod(ctx context.Context, j *store.Job, period time.Dur
 	for slot := last; !slot.Before(first) && len(missed) < maxMissedPerSweep; slot = slot.Add(-period) {
 		missed = append([]time.Time{slot}, missed...)
 	}
-	for _, slot := range missed {
+	for _, slot := range m.notOnHolidays(ctx, j, missed) {
 		m.recordMissed(ctx, j, slot)
 	}
 	_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
+}
+
+// notOnHolidays leaves out, for a job that does not run on holidays, the
+// slots on a holiday of a calendar covering it (in the calendar's time
+// zone): they are not missed.
+func (m *Monitor) notOnHolidays(ctx context.Context, j *store.Job, slots []time.Time) []time.Time {
+	if !j.SkipHolidays || len(slots) == 0 {
+		return slots
+	}
+	idx, err := m.Store.HolidayCoverage(ctx, store.AllTeams(), slots[0], slots[len(slots)-1])
+	if err != nil {
+		m.log().Error("holiday calendars", "job", j.ID, "err", err)
+		return slots
+	}
+	cals := idx.For(j)
+	if len(cals) == 0 {
+		return slots
+	}
+	var out []time.Time
+	for _, slot := range slots {
+		if _, holiday := store.HolidayAt(cals, slot); !holiday {
+			out = append(out, slot)
+		}
+	}
+	return out
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -830,8 +895,8 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 	if !until.After(from) {
 		return
 	}
-	// GitHub and GitLab list every scheduled run: no need to see one
-	// first.
+	// GitHub, GitLab, Gitea and Forgejo list every scheduled run: no
+	// need to see one first.
 	if j.LastRunAt == nil && !j.FullTracking && !j.IsCI() {
 		_ = m.Store.SetJobCheck(ctx, j.ID, &until, j.ExpectedAt)
 		return
@@ -859,6 +924,7 @@ func (m *Monitor) checkCron(ctx context.Context, j *store.Job, now, seen time.Ti
 			missed = append(missed, slot)
 		}
 	}
+	missed = m.notOnHolidays(ctx, j, missed)
 	if len(missed) > maxMissedPerSweep {
 		missed = missed[len(missed)-maxMissedPerSweep:]
 	}
@@ -888,7 +954,7 @@ func (m *Monitor) checkTimer(ctx context.Context, j *store.Job, now, seen time.T
 			return
 		}
 	}
-	if !ran {
+	if !ran && len(m.notOnHolidays(ctx, j, []time.Time{*expected})) > 0 {
 		m.recordMissed(ctx, j, *expected)
 	}
 	var next *time.Time
@@ -909,6 +975,7 @@ func (m *Monitor) recordMissed(ctx context.Context, j *store.Job, slot time.Time
 	}
 	inc := m.recordIncident(ctx, j, store.EventMissed, run.ID)
 	if j.AlertState == "missed" {
+		m.followTickets(ctx, j, inc, store.EventMissed, run)
 		return
 	}
 	j.AlertState = "missed"

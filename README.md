@@ -43,25 +43,55 @@ to touch a single job:
   anacron, the `cron.daily`-style folders and systemd timers, read as they are,
   the Task Scheduler on
   [Windows servers](https://achedon12.github.io/croncrow/windows), launchd jobs
-  on [Macs](https://achedon12.github.io/croncrow/macos) and the crontabs of
-  [FreeBSD](https://achedon12.github.io/croncrow/freebsd).
+  on [Macs](https://achedon12.github.io/croncrow/macos), the crontabs of
+  [FreeBSD](https://achedon12.github.io/croncrow/freebsd) and the periodic jobs
+  of a [Nomad cluster](https://achedon12.github.io/croncrow/nomad).
   Nothing is modified on your servers by default.
+- 🌐 **Scheduled CI pipelines too.** The `on: schedule` workflows of
+  [GitHub Actions](https://achedon12.github.io/croncrow/github-actions), the
+  pipeline schedules of [GitLab CI](https://achedon12.github.io/croncrow/gitlab-ci)
+  and the scheduled workflows of
+  [Gitea and Forgejo](https://achedon12.github.io/croncrow/gitea-actions),
+  polled with a read-only token: a run that fails or never starts alerts like
+  any job.
 - 🖥️ **One screen for the whole fleet.** Every host and every job, its schedule
   in plain words, last run, next runs and status. Filter by host, type, status
   or name.
+- 💽 **Host health.** Disk space, memory and load of each host, charted over
+  30 days, an alert when a disk is too full, and a
+  [forecast](https://achedon12.github.io/croncrow/host-health#disk-forecast)
+  of when each disk will be full, with an alert days before.
 - 📜 **Run history and logs.** Output, exit status and duration of systemd timer
   runs from journald; start times of cron jobs from the system log. A log
-  viewer with ANSI colours and search.
+  viewer with ANSI colours and search, and a search through every run's
+  output by words or regular expression, by job, host, tag, status and period.
 - ⏰ **Missed runs.** The server knows every schedule and flags a run that
   should have happened and didn't.
+- 🧹 **Crontab hygiene.** The usual mistakes of your crontab lines, found for
+  you: a `%` that cron cuts, errors sent to `/dev/null`, programs out of
+  cron's `PATH`, runs that overlap, schedules that never run, root jobs that
+  need not be, each with the
+  [corrected line](https://achedon12.github.io/croncrow/hygiene).
 - 🎯 **Full tracking, opt-in per cron job.** One click wraps a single crontab
   line to capture its output, exit code and duration. The crontab is backed up
   first, output passes through unchanged (`MAILTO` and redirections keep
   working), and one click reverts it.
+- 📏 **Reliability objectives.** Promise 99.5 % successful runs or 99 % on
+  time for a job, a tag or a team over 7 to 90 days, and follow the
+  [error budget](https://achedon12.github.io/croncrow/slo) left and how fast
+  it burns, with an alert before it runs out.
+- 🏖️ **Holidays and freeze periods.** Calendars of public holidays, typed in
+  or imported from an `.ics` file, so jobs that don't run on holidays aren't
+  missed; runs during a [freeze period](https://achedon12.github.io/croncrow/holidays)
+  are flagged, and can alert.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
-  Microsoft Teams, Mattermost, ntfy), or as notifications on your phone through the installable app, with
-  an opt-in weekly digest. Works with
+  Microsoft Teams, Mattermost, ntfy), Telegram, Gotify, Matrix, Pushover,
+  PagerDuty, Opsgenie, an [Apprise](https://achedon12.github.io/croncrow/alerts#apprise)
+  server for dozens more services, or as notifications on your phone through the installable app, with
+  an opt-in weekly digest. Incidents can open, follow and close
+  [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
+  GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,
   `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API
@@ -69,6 +99,10 @@ to touch a single job:
   `croncrow config diff` and `croncrow config apply`. See the
   [command-line client](docs/cli.md) and
   [configuration as code](docs/config-as-code.md).
+- 🔑 **Sign-in your way.** Passwords with two-factor authentication,
+  [single sign-on](https://achedon12.github.io/croncrow/sso) through OpenID
+  Connect, or your [LDAP or Active Directory](https://achedon12.github.io/croncrow/ldap)
+  directory, with roles and team memberships that follow its groups.
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

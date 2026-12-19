@@ -90,14 +90,14 @@ export function TypeTag({ type, className, iconOnly }: { type: JobType; classNam
 }
 
 /**
- * A suspended Kubernetes CronJob, or a disabled Windows task or launchd
- * job: nothing starts until it is resumed.
+ * A suspended Kubernetes CronJob, a disabled Windows task or launchd job,
+ * or a stopped Nomad job: nothing starts until it is resumed.
  */
 export function SuspendedTag({ type }: { type: JobType }) {
   const { t } = useI18n()
   return (
     <Badge tone="neutral" icon={CirclePause}>
-      {t(type === 'schtask' || type === 'launchd' || type === 'github' || type === 'gitlab' ? 'job.disabled' : 'job.suspended')}
+      {t(type === 'schtask' || type === 'launchd' || type === 'github' || type === 'gitlab' || type === 'gitea' ? 'job.disabled' : type === 'nomad' ? 'nomad.stopped' : 'job.suspended')}
     </Badge>
   )
 }

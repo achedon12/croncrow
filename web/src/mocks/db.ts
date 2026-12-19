@@ -4,7 +4,10 @@
 import type { MockSshHost } from './sshHosts'
 import { githubJobs, githubRuns, type MockGitHubRepo } from './github'
 import { gitlabJobs, gitlabRuns, type MockGitLabProject } from './gitlab'
+import { giteaJobs, giteaRuns, type MockGiteaRepo } from './v09gitea'
 import type {
+  HygieneCheck,
+  HygieneIgnore,
   Alert,
   AuditEntry,
   AuthMethods,
@@ -80,6 +83,8 @@ import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
+import type { MockSLO } from './v09slo'
+import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
 
 /** The mock's signed-in account: 'viewer' is a member who views the Default team. */
@@ -117,6 +122,7 @@ interface JobPatch {
   output_failure_pattern?: string
   team_id?: number | null
   owner?: { user_id?: number | null; team_id?: number | null } | null
+  skip_holidays?: boolean
 }
 
 export interface MockStats {
@@ -158,6 +164,8 @@ export interface MockState {
   auth: AuthMethods
   /** The signed-in account is linked to its single sign-on identity. */
   ssoLinked: boolean
+  /** The signed-in account is linked to its LDAP directory entry. */
+  ldapLinked?: boolean
   jobTags: Record<number, string[]>
   hostTags: Record<number, string[]>
   /** Browsers with web push on, every account's. */
@@ -174,14 +182,22 @@ export interface MockState {
   githubRepos?: MockGitHubRepo[]
   /** GitLab projects (mocks/gitlab.ts); seeded on first use. */
   gitlabProjects?: MockGitLabProject[]
+  /** Gitea and Forgejo repositories (mocks/v09gitea.ts); seeded on first use. */
+  giteaRepos?: MockGiteaRepo[]
   /** Runbooks of jobs and tags (mocks/v07runbooks.ts); seeded on first use. */
   runbooks?: MockRunbook[]
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
   /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
   savedViews?: MockSavedView[]
+  /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
+  slos?: MockSLO[]
+  /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */
+  holidayCalendars?: MockHolidayCalendar[]
   /** Notes on runs and incidents (0.8.0), made from the fixtures' incident notes on first use. */
   notes?: MockNote[]
   duplicateIntents?: Record<string, MockDuplicateIntent>
+  /** Crontab hygiene checks ignored, by job then by check. */
+  hygieneIgnores?: Record<number, Partial<Record<HygieneCheck, HygieneIgnore>>>
 }
 
 function randomToken(length: number) {
@@ -324,6 +340,7 @@ export class MockDb {
     for (const check of this.state.checks) this.runs.set(check.id, buildCheckRuns(check, at, 50_000 + check.id * 100))
     for (const [jobId, runs] of githubRuns(at)) this.runs.set(jobId, runs)
     for (const [jobId, runs] of gitlabRuns(at)) this.runs.set(jobId, runs)
+    for (const [jobId, runs] of giteaRuns(at)) this.runs.set(jobId, runs)
     this.decorateRuns()
     withUsage(this.runs)
     withDurationAnomalies(this.runs)
@@ -517,6 +534,7 @@ export class MockDb {
       output_success_pattern: patch.output_success_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_success_pattern ?? '',
       output_failure_pattern: patch.output_failure_pattern ?? INITIAL_ASSERTIONS[job.id]?.output_failure_pattern ?? '',
       schedule_warnings: this.warnings(job),
+      skip_holidays: patch.skip_holidays ?? INITIAL_SKIP_HOLIDAYS.has(job.id),
       ...this.teamOf(job, patch),
       ...this.tagsOf(job),
     }
@@ -633,7 +651,7 @@ export class MockDb {
   }
 
   jobs(): Job[] {
-    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now())]
+    return [...this.agentJobs(), ...this.checkJobs(), ...githubJobs(this.state, (id) => this.runsOf(id), this.now()), ...gitlabJobs(this.state, (id) => this.runsOf(id), this.now()), ...giteaJobs(this.state, (id) => this.runsOf(id), this.now())]
   }
 
   private agentJobs(): Job[] {

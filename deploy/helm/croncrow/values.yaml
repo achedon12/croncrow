@@ -73,8 +73,8 @@ config: {}
 #     --from-literal=CRONCROW_SECRET_KEY="$(openssl rand -base64 32)"
 #
 # Usual keys: CRONCROW_SETUP_TOKEN, CRONCROW_SMTP_PASSWORD,
-# CRONCROW_OIDC_CLIENT_SECRET, CRONCROW_SECRET_KEY, CRONCROW_METRICS_TOKEN,
-# CRONCROW_OTEL_HEADERS, and the CRONCROW_CFG_* variables that configuration
+# CRONCROW_OIDC_CLIENT_SECRET, CRONCROW_LDAP_BIND_PASSWORD, CRONCROW_SECRET_KEY,
+# CRONCROW_METRICS_TOKEN, CRONCROW_OTEL_HEADERS, and the CRONCROW_CFG_* variables that configuration
 # as code refers to.
 secrets:
   # Name of an existing Secret (recommended: the values stay out of Helm).

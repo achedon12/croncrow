@@ -45,11 +45,17 @@ import { useCan } from '../../lib/session'
 import { OwnerPanel } from './OwnerPanel'
 import { RunbookPanel } from './RunbookPanel'
 import { ChainPanel } from '../../components/chains/ChainPanel'
+import { JobSLOPanel } from '../../components/slo/JobSLOPanel'
+import { JobHolidaysPanel } from '../../components/holidays/JobHolidaysPanel'
+import { JobHygienePanel } from '../../components/hygiene/JobHygienePanel'
 import { isPush } from '../../lib/checks'
 import { GitHubWorkflowPanel } from '../github/GitHubWorkflowPanel'
 import { GitLabSchedulePanel } from '../gitlab/GitLabSchedulePanel'
+import { GiteaWorkflowPanel } from '../gitea/GiteaWorkflowPanel'
 
 function sourceLocation(job: JobDetail) {
+  // A Nomad job's source is <namespace>/<job ID>: the namespace has its own line.
+  if (job.type === 'nomad') return job.source.slice(job.source.indexOf('/') + 1)
   return job.line ? `${job.source}:${job.line}` : job.source
 }
 
@@ -147,7 +153,7 @@ function CommandPanel({ job }: { job: JobDetail }) {
             {job.hostname}
           </Link>
         </Detail>
-        {job.type === 'k8s-cronjob' ? (
+        {job.type === 'k8s-cronjob' || job.type === 'nomad' ? (
           <Detail label={t('job.namespace')} mono>
             {job.source.split('/')[0] || '—'}
           </Detail>
@@ -164,7 +170,9 @@ function CommandPanel({ job }: { job: JobDetail }) {
                   ? t('job.task')
                   : job.type === 'launchd'
                     ? t('job.plist')
-                    : t('job.source')} mono wrap className="col-span-2">
+                    : job.type === 'nomad'
+                      ? t('nomad.jobId')
+                      : t('job.source')} mono wrap className="col-span-2">
           <PathText path={sourceLocation(job)} />
         </Detail>
         {job.container ? (
@@ -175,6 +183,11 @@ function CommandPanel({ job }: { job: JobDetail }) {
         {job.image ? (
           <Detail label={t('job.image')} mono wrap className="col-span-2">
             {job.image}
+          </Detail>
+        ) : null}
+        {job.type === 'nomad' ? (
+          <Detail label={t('nomad.prohibitOverlap')} className="col-span-2">
+            {t(job.prohibit_overlap ? 'nomad.overlapProhibited' : 'nomad.overlapAllowed')}
           </Detail>
         ) : null}
         {job.unit ? (
@@ -220,7 +233,7 @@ function SchedulePanel({ job }: { job: JobDetail }) {
 
       <h3 className="mt-5 text-xs font-medium text-fg-3">{t('job.nextRuns')}</h3>
       {job.suspended ? (
-        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : job.type === 'launchd' ? 'job.launchdDisabledNextRuns' : 'job.suspendedNextRuns')}</p>
+        <p className="mt-2 text-sm text-fg-3">{t(job.type === 'schtask' ? 'job.disabledNextRuns' : job.type === 'launchd' ? 'job.launchdDisabledNextRuns' : job.type === 'nomad' ? 'nomad.stoppedNextRuns' : 'job.suspendedNextRuns')}</p>
       ) : job.next_runs.length ? (
         <ol className="mt-2 space-y-px overflow-hidden rounded-lg border border-border">
           {job.next_runs.map((time, index) => (
@@ -317,6 +330,7 @@ export function JobDetailPage() {
   const push = isPush(data)
   const github = data.type === 'github'
   const gitlab = data.type === 'gitlab'
+  const gitea = data.type === 'gitea'
 
   return (
     <>
@@ -355,7 +369,7 @@ export function JobDetailPage() {
               ) : null
             ) : (
               <span className="text-13 text-fg-3" translate="no">
-                <Link to={github ? '/github' : gitlab ? '/gitlab' : `/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
+                <Link to={github ? '/github' : gitlab ? '/gitlab' : gitea ? '/gitea' : `/hosts/${data.host_id}`} className="hover:text-fg hover:underline">
                   {data.hostname}
                 </Link>
               </span>
@@ -378,7 +392,7 @@ export function JobDetailPage() {
           <Callout icon={Archive}>{t('job.removed')}</Callout>
         ) : null}
         {data.suspended ? (
-          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : data.type === 'gitlab' ? 'gitlab.inactiveNote' : 'job.suspendedNote')}</Callout>
+          <Callout icon={CirclePause}>{t(data.type === 'schtask' ? 'job.disabledNote' : data.type === 'launchd' ? 'job.launchdDisabledNote' : data.type === 'github' ? 'github.disabledNote' : data.type === 'gitlab' ? 'gitlab.inactiveNote' : data.type === 'gitea' ? 'gitea.disabledNote' : data.type === 'nomad' ? 'nomad.stoppedNote' : 'job.suspendedNote')}</Callout>
         ) : null}
         {data.overrunning && data.max_runtime_minutes ? (
           <Callout tone="warning" icon={Gauge} role="status">
@@ -404,7 +418,7 @@ export function JobDetailPage() {
         <Stats job={data} />
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-5">
-            {push ? isAdmin ? <PingPanel job={data} /> : null : github ? <GitHubWorkflowPanel job={data} /> : gitlab ? <GitLabSchedulePanel job={data} /> : <CommandPanel job={data} />}
+            {push ? isAdmin ? <PingPanel job={data} /> : null : github ? <GitHubWorkflowPanel job={data} /> : gitlab ? <GitLabSchedulePanel job={data} /> : gitea ? <GiteaWorkflowPanel job={data} /> : <CommandPanel job={data} />}
             <DurationPanel job={data} />
           </div>
           <div className="min-w-0 space-y-5">
@@ -415,13 +429,16 @@ export function JobDetailPage() {
         </div>
         <RunbookPanel key={`runbook-${data.id}`} job={data} />
         <ChainPanel job={data} />
+        <JobSLOPanel job={data} />
+        <JobHolidaysPanel job={data} />
+        <JobHygienePanel job={data} />
         <LiveSection key={`live-${data.id}`} job={data} />
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
         {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            {push || github || gitlab ? null : <TrackingCard job={data} host={host} />}
+            {push || github || gitlab || gitea ? null : <TrackingCard job={data} host={host} />}
             <AlertingCard key={`${data.id}-${data.grace_minutes}-${data.max_runtime_minutes ?? 0}-${data.max_memory_mb ?? 0}-${data.max_cpu_seconds ?? 0}`} job={data} />
             <BadgePanel job={data} />
             <AssertionsCard key={`${data.id}-${data.output_success_pattern ?? ''}-${data.output_failure_pattern ?? ''}`} job={data} editable />

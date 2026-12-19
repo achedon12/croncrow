@@ -32,6 +32,22 @@ type calendarJobDTO struct {
 	NextOnly bool        `json:"next_only"`
 	Count    int         `json:"count"`
 	Runs     []time.Time `json:"runs"`
+	// Skipped: the starts on a holiday of a calendar covering the job,
+	// which does not run on holidays (not in Runs).
+	Skipped []time.Time `json:"skipped,omitempty"`
+	// Calendars: the holiday calendars covering the job.
+	Calendars []int64 `json:"calendars,omitempty"`
+}
+
+// calendarBandDTO is a holiday or a freeze period of a calendar, from
+// Start to End.
+type calendarBandDTO struct {
+	CalendarID int64     `json:"calendar_id"`
+	Calendar   string    `json:"calendar"`
+	Kind       string    `json:"kind"`
+	Label      string    `json:"label"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
 }
 
 type collisionDTO struct {
@@ -47,6 +63,7 @@ type calendarHostDTO struct {
 	Push       bool             `json:"push"`
 	GitHub     bool             `json:"github,omitempty"`
 	GitLab     bool             `json:"gitlab,omitempty"`
+	Gitea      bool             `json:"gitea,omitempty"`
 	Jobs       []calendarJobDTO `json:"jobs"`
 	Collisions []collisionDTO   `json:"collisions"`
 }
@@ -56,6 +73,9 @@ type calendarDTO struct {
 	To        time.Time         `json:"to"`
 	Hosts     []calendarHostDTO `json:"hosts"`
 	Truncated bool              `json:"truncated"`
+	// Holidays: the holidays and freeze periods, over the window, of the
+	// holiday calendars the caller sees.
+	Holidays []calendarBandDTO `json:"holidays"`
 }
 
 // upcoming returns a job's starts in (from, to], at most max, and whether
@@ -126,7 +146,23 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	}
 	from := time.Now().UTC().Truncate(time.Minute)
 	to := from.Add(time.Duration(hours) * time.Hour)
-	out := calendarDTO{From: from, To: to, Hosts: []calendarHostDTO{}}
+	out := calendarDTO{From: from, To: to, Hosts: []calendarHostDTO{}, Holidays: []calendarBandDTO{}}
+	holidays, err := s.Store.HolidayCoverage(ctx, sc, from, to)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	for _, c := range holidays.Calendars {
+		for i := range c.Entries {
+			e := &c.Entries[i]
+			start, end := e.Span(c.Location)
+			if start.Before(to) && end.After(from) {
+				out.Holidays = append(out.Holidays, calendarBandDTO{CalendarID: c.ID, Calendar: c.Name, Kind: e.Kind, Label: e.Label,
+					Start: start.UTC(), End: end.UTC()})
+			}
+		}
+	}
+	sort.SliceStable(out.Holidays, func(a, b int) bool { return out.Holidays[a].Start.Before(out.Holidays[b].Start) })
 	byHost := map[int64]int{}
 	for i := range hosts {
 		h := &hosts[i]
@@ -141,20 +177,22 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 		j := &jobs[i]
 		hi, ok := byHost[j.HostID]
 		if !ok {
-			// The virtual hosts of push checks, GitHub workflows and
-			// GitLab schedules.
+			// The virtual hosts of push checks, GitHub workflows, GitLab
+			// schedules and Gitea workflows.
 			if !j.IsPush() && !j.IsCI() {
 				continue
 			}
 			hi = len(out.Hosts)
 			byHost[j.HostID] = hi
-			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), GitLab: j.IsGitLab(), Timezone: "UTC",
+			h := calendarHostDTO{ID: j.HostID, Push: j.IsPush(), GitHub: j.IsGitHub(), GitLab: j.IsGitLab(), Gitea: j.IsGitea(), Timezone: "UTC",
 				Jobs: []calendarJobDTO{}, Collisions: []collisionDTO{}}
 			switch {
 			case j.IsGitHub():
 				h.Hostname = "GitHub"
 			case j.IsGitLab():
 				h.Hostname = "GitLab"
+			case j.IsGitea():
+				h.Hostname = "Gitea"
 			}
 			out.Hosts = append(out.Hosts, h)
 		}
@@ -163,6 +201,22 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		cj := calendarJobDTO{ID: j.ID, Label: j.Label(), Type: j.Type, Schedule: j.Schedule, Status: j.Status, NextOnly: nextOnly, Count: len(runs)}
+		cals := holidays.For(j)
+		for _, c := range cals {
+			cj.Calendars = append(cj.Calendars, c.ID)
+		}
+		if j.SkipHolidays && len(cals) > 0 && len(runs) <= frequentCount {
+			kept := runs[:0:0]
+			for _, t := range runs {
+				if _, holiday := store.HolidayAt(cals, t); holiday {
+					cj.Skipped = append(cj.Skipped, t)
+				} else {
+					kept = append(kept, t)
+				}
+			}
+			runs = kept
+			cj.Count = len(runs)
+		}
 		if len(runs) > frequentCount {
 			cj.Frequent, cj.Runs = true, []time.Time{}
 			if sched, err := j.ParseSchedule(); err == nil && !j.IsPush() && j.Type != protocol.JobTimer && sched.Every() == 0 {
@@ -180,12 +234,12 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	for i := range out.Hosts {
 		h := &out.Hosts[i]
 		sort.SliceStable(h.Jobs, func(a, b int) bool { return h.Jobs[a].Label < h.Jobs[b].Label })
-		if !h.Push && !h.GitHub && !h.GitLab {
+		if !h.Push && !h.GitHub && !h.GitLab && !h.Gitea {
 			h.Collisions = collisions(h.Jobs)
 		}
 	}
-	// Hosts without upcoming runs are left out, GitHub, GitLab then push
-	// checks last.
+	// Hosts without upcoming runs are left out, GitHub, GitLab, Gitea then
+	// push checks last.
 	kept := out.Hosts[:0]
 	for _, h := range out.Hosts {
 		if len(h.Jobs) > 0 {
@@ -195,6 +249,8 @@ func (s *Server) calendar(w http.ResponseWriter, r *http.Request) {
 	rank := func(h calendarHostDTO) int {
 		switch {
 		case h.Push:
+			return 4
+		case h.Gitea:
 			return 3
 		case h.GitLab:
 			return 2

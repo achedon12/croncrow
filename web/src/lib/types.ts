@@ -1,5 +1,6 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
 import type { GitHubJobInfo } from './github'
+import type { GiteaJobInfo } from './gitea'
 import type { GitLabJobInfo } from './gitlab'
 
 /** A chain's state, from the latest runs of its two jobs. */
@@ -107,12 +108,12 @@ export interface ChainInput {
   alert_after_failure?: boolean
 }
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github' | 'gitlab'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github' | 'gitlab'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'nomad' | 'push' | 'github' | 'gitlab' | 'gitea'
 export type HostStatus = 'online' | 'offline'
-export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
+export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo' | 'freeze'
 export type ChannelType =
   | 'email'
   | 'webhook'
@@ -128,6 +129,10 @@ export type ChannelType =
   | 'webpush'
   | 'pagerduty'
   | 'opsgenie'
+  | 'apprise'
+  | 'github_issues'
+  | 'gitlab_issues'
+  | 'jira'
 
 export interface Paginated<T> {
   items: T[]
@@ -196,7 +201,14 @@ export interface AuthMethods {
   sso: boolean
   /** The single sign-on button's label, when sso is on. */
   sso_name?: string
+  /** LDAP sign-in is on. */
+  ldap?: boolean
+  /** The LDAP sign-in form's label, when ldap is on. */
+  ldap_name?: string
 }
+
+/** Why the directory checked the password but the sign-in was refused. */
+export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email'
 
 /** Why a single sign-on came back to the login page (`/login?sso_error=`). */
 export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited'
@@ -210,6 +222,8 @@ export interface Session {
   has_password?: boolean
   /** An identity at the single sign-on provider is linked to the account. */
   sso_linked?: boolean
+  /** An LDAP directory entry is linked to the account. */
+  ldap_linked?: boolean
   /** The server requires two-factor authentication and this account must set it up first. */
   two_factor_setup_required?: boolean
   /** The teams the account sees and its role in each (every team, as admin, for a server admin). */
@@ -289,6 +303,13 @@ export interface User {
   sso_linked?: boolean
   /** The next single sign-on with the account's verified email links it. */
   sso_link_allowed?: boolean
+  /** An LDAP directory entry is linked to the account. */
+  ldap_linked?: boolean
+  /** The linked entry's DN and display name at its last sign-in. */
+  ldap_dn?: string
+  ldap_name?: string
+  /** The next LDAP sign-in with the account's email links it. */
+  ldap_link_allowed?: boolean
   /** The caller's own account. */
   self: boolean
   /** The account has a second factor (an authenticator app or a passkey). */
@@ -337,7 +358,7 @@ export interface Run {
   max_rss_bytes?: number | null
   io_read_bytes?: number | null
   io_write_bytes?: number | null
-  /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab. */
+  /** The run's page elsewhere: a workflow run on GitHub, a pipeline on GitLab, a run on Gitea or Forgejo. */
   external_url?: string
   /**
    * Duration anomaly (0.8): long or short when the run took far more or far less than the
@@ -347,6 +368,8 @@ export interface Run {
   expected_duration_ms?: number | null
   /** How many notes the run has (0.8). */
   note_count?: number
+  /** Started during a freeze period of a holiday calendar covering its job (0.9). */
+  in_freeze?: boolean
 }
 
 export type DurationAnomaly = 'long' | 'short'
@@ -411,6 +434,8 @@ export interface Job {
   max_cpu_seconds?: number | null
   /** Which duration anomalies of the job's runs raise an alert. */
   anomaly_alert?: AnomalyAlert
+  /** Not expected on the holidays of the calendars covering the job (0.9). */
+  skip_holidays?: boolean
   /** The latest run is still going past the maximum runtime. */
   overrunning?: boolean
   /** Push checks only. */
@@ -419,6 +444,8 @@ export interface Job {
   github?: GitHubJobInfo
   /** GitLab pipeline schedules only (job detail): the project and schedule. */
   gitlab?: GitLabJobInfo
+  /** Gitea and Forgejo workflows only (job detail): the repository and workflow file. */
+  gitea?: GiteaJobInfo
   /** The public status badge, while it is on. */
   badge_url?: string
   /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
@@ -427,6 +454,8 @@ export interface Job {
   container?: string | null
   /** Kubernetes CronJobs and Ofelia jobs: the container image. */
   image?: string | null
+  /** Nomad periodic jobs: no run starts while the previous one is still going. */
+  prohibit_overlap?: boolean
   /** Possible mistakes in a cron schedule: hints, never errors. */
   schedule_warnings?: ScheduleWarning[]
   /** The job's own tags (set by an admin). */
@@ -513,6 +542,63 @@ export interface JobChange {
   team_id: number
 }
 
+/** The crontab hygiene checks (docs/hygiene.md), in the order they are shown. */
+export type HygieneCheck = 'percent' | 'schedule' | 'output_discarded' | 'path' | 'overlap' | 'same_minute' | 'root_user'
+export type HygieneSeverity = 'info' | 'warning' | 'error'
+/** What a finding's fix holds: the crontab line, the command, a line for the top of the crontab, or the schedule. */
+export type HygieneFixKind = 'line' | 'command' | 'env' | 'schedule'
+
+/** Who ignored a check for a job, when and why. */
+export interface HygieneIgnore {
+  note: string
+  actor: string
+  at: string
+}
+
+/** A problem found in a crontab line (GET /api/hygiene). */
+export interface HygieneFinding {
+  job_id: number
+  job_label: string
+  host_id: number
+  hostname: string
+  team_id: number
+  type: JobType
+  source: string
+  line: number
+  user: string
+  schedule: string
+  command: string
+  full_tracking: boolean
+  check: HygieneCheck
+  severity: HygieneSeverity
+  /** The form of the check, which picks its explanation. */
+  code: string
+  params: Record<string, unknown>
+  fix?: string
+  fix_kind?: HygieneFixKind
+  ignored: HygieneIgnore | null
+}
+
+export interface HygieneList {
+  items: HygieneFinding[]
+  total: number
+  ignored: number
+  truncated: boolean
+  by_check: Partial<Record<HygieneCheck, number>>
+  by_severity: Partial<Record<HygieneSeverity, number>>
+  by_host: { host_id: number; hostname: string; count: number }[]
+  jobs: number
+  /** Per check, the jobs it could not look at (the PATH check, for agents older than 0.9.0). */
+  skipped: Partial<Record<HygieneCheck, number>>
+}
+
+/** The findings of one job (GET /api/jobs/{id}/hygiene). */
+export interface JobHygiene {
+  checked: boolean
+  items: HygieneFinding[]
+  skipped: HygieneCheck[]
+}
+
 /** A job of a duplicate group (GET /api/duplicates). */
 export interface DuplicateJob {
   id: number
@@ -593,6 +679,7 @@ export interface JobSettingsInput {
   max_memory_mb?: number | null
   max_cpu_seconds?: number | null
   anomaly_alert?: AnomalyAlert
+  skip_holidays?: boolean
   tags?: string[]
   output_success_pattern?: string
   output_failure_pattern?: string
@@ -637,6 +724,8 @@ export interface Host {
   disk_alert_percent?: number | null
   /** A file system is over the disk alert threshold. */
   disk_alerting?: boolean
+  /** A disk_space alert is raised when a file system will be full in fewer days than this (null: off). */
+  disk_forecast_days?: number | null
 }
 
 export interface HostDetail extends Host {
@@ -684,12 +773,37 @@ export interface HealthSample {
 
 export type HealthRange = '24h' | '7d' | '30d'
 
+export type ForecastStatus = 'filling' | 'not_filling' | 'full' | 'unknown'
+
+/** When a file system will be full, from a line fitted through its used percentage (docs/host-health.md#disk-forecast). */
+export interface DiskForecast {
+  mount: string
+  status: ForecastStatus
+  used_percent: number
+  /** The slope of the line (negative when it empties; null: unknown). */
+  growth_percent_per_day: number | null
+  growth_bytes_per_day: number | null
+  /** Null: not filling, unknown, or more than a year away. */
+  days_left: number | null
+  full_at: string | null
+  /** How well the line fits, 0 to 1 (null: unknown). */
+  r2: number | null
+  points: number
+  /** The first sample used: the window's start, or the last cleanup. */
+  since: string | null
+  /** The host's forecast alert is raised for this file system. */
+  alerting: boolean
+}
+
 export interface HostHealthHistory {
   range: HealthRange
   latest: HostHealth | null
   samples: HealthSample[]
   disk_alert_percent: number | null
   disk_alerting: boolean
+  forecast_window: HealthRange
+  forecasts: DiskForecast[]
+  disk_forecast_days: number | null
 }
 
 export interface Overview {
@@ -720,12 +834,16 @@ export interface Alert {
   github?: boolean
   /** About a GitLab pipeline schedule: its host is GitLab, not a server. */
   gitlab?: boolean
+  /** About a Gitea or Forgejo workflow: its host is the forge, not a server. */
+  gitea?: boolean
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
   team_id?: number
   /** The job has a runbook: its own or one of its tags'. */
   has_runbook?: boolean
+  /** The reliability objective a "slo" alert is about (0.9). */
+  slo_id?: number | null
 }
 
 /** What a note is about. */
@@ -749,7 +867,7 @@ export interface Note {
 export type AlertEvent = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration'
 
 /** What a channel can receive: alerts, and the weekly digest (opt-in). */
-export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly'
+export type ChannelEvent = AlertEvent | 'digest' | 'schedule_changed' | 'disk_space' | 'duration_anomaly' | 'slo' | 'freeze'
 
 export interface Channel {
   id: number
@@ -939,6 +1057,20 @@ export interface CalendarJob {
   next_only: boolean
   count: number
   runs: string[]
+  /** The starts on a holiday of a calendar covering the job, which skips holidays (not in runs). */
+  skipped?: string[]
+  /** The holiday calendars covering the job. */
+  calendars?: number[]
+}
+
+/** A holiday or a freeze period of a calendar on the calendar page, from start to end. */
+export interface CalendarBand {
+  calendar_id: number
+  calendar: string
+  kind: HolidayKind
+  label: string
+  start: string
+  end: string
 }
 
 export interface CalendarHost {
@@ -951,6 +1083,8 @@ export interface CalendarHost {
   github?: boolean
   /** The virtual host of GitLab pipeline schedules. */
   gitlab?: boolean
+  /** The virtual host of Gitea and Forgejo workflows. */
+  gitea?: boolean
   jobs: CalendarJob[]
   collisions: { at: string; jobs: number[] }[]
 }
@@ -960,6 +1094,71 @@ export interface Calendar {
   to: string
   truncated: boolean
   hosts: CalendarHost[]
+  /** Holidays and freeze periods of the visible holiday calendars over the window (0.9). */
+  holidays?: CalendarBand[]
+}
+
+export type HolidayKind = 'holiday' | 'freeze'
+
+/**
+ * A holiday (start and end dates, YYYY-MM-DD, end included) or a freeze period (date-times,
+ * YYYY-MM-DDTHH:MM, end excluded), in its calendar's time zone.
+ */
+export interface HolidayEntry {
+  id: number
+  calendar_id: number
+  kind: HolidayKind
+  label: string
+  start: string
+  end: string
+  source: 'manual' | 'ical'
+  created_at: string
+}
+
+export interface HolidayEntryInput {
+  kind?: HolidayKind
+  label?: string
+  start?: string
+  end?: string
+}
+
+/** Public holidays and freeze periods of a team (0.9). */
+export interface HolidayCalendar {
+  id: number
+  team_id: number
+  name: string
+  description: string
+  timezone: string
+  /** A run during one of its freeze periods raises a freeze alert. */
+  alert_freeze: boolean
+  /** It covers the jobs of its team carrying one of these tags (or whose host does). */
+  tags: string[]
+  jobs: { id: number; label: string; hostname: string; host_id: number }[]
+  holidays: number
+  freezes: number
+  created_by: string
+  created_at: string
+  updated_at: string
+  /** One calendar only. */
+  entries?: HolidayEntry[]
+}
+
+export interface HolidayCalendarInput {
+  team_id?: number
+  name?: string
+  description?: string
+  timezone?: string
+  alert_freeze?: boolean
+  tags?: string[]
+}
+
+export interface HolidayImportResult {
+  holidays: { start: string; end: string; label: string }[]
+  events: number
+  skipped: number
+  skipped_reasons: Record<string, number>
+  added: number
+  dry_run: boolean
 }
 
 /** The server's VAPID public key, for PushManager.subscribe. */
@@ -1147,6 +1346,7 @@ export interface Incident {
   push: boolean
   github?: boolean
   gitlab?: boolean
+  gitea?: boolean
   kind: 'failure' | 'missed'
   status: IncidentStatus
   title: string
@@ -1166,6 +1366,26 @@ export interface Incident {
   has_runbook?: boolean
   /** What people wrote about it, oldest first (single incident, 0.8). */
   notes?: Note[]
+  /** The issues ticket channels opened for it (single incident, 0.9). */
+  tickets?: IncidentTicket[]
+}
+
+export type TicketState = 'pending' | 'open' | 'closed' | 'failed' | 'unknown'
+
+/** An issue a ticket channel (GitHub Issues, GitLab Issues, Jira) opened for an incident. */
+export interface IncidentTicket {
+  channel_id: number
+  /** Empty when the channel is gone. */
+  channel_name: string
+  service: 'github_issues' | 'gitlab_issues' | 'jira'
+  state: TicketState
+  /** owner/repo#12, group/project#12 or OPS-34; empty until created. */
+  key: string
+  /** The issue's page (http or https), empty until created. */
+  url: string
+  comments: number
+  created_at: string
+  closed_at: string | null
 }
 
 export interface IncidentFilters {
@@ -1304,6 +1524,55 @@ export interface SearchResult {
   hosts: SearchHost[]
   tags: TagCount[]
   runs: SearchRun[]
+}
+
+// Output search (0.9.0, docs/search.md): words in the full-text index, or
+// a regular expression over the whole stored output within time and size limits.
+
+export type OutputSearchMode = 'text' | 'regex'
+export type OutputSearchPeriod = '24h' | '7d' | '30d' | '90d' | 'all'
+export type OutputSearchTruncation = 'time' | 'bytes' | 'runs'
+
+export interface OutputSearchFilters {
+  q: string
+  mode: OutputSearchMode
+  /** Regular expressions only; words always ignore case. */
+  ignore_case: boolean
+  job?: number
+  host?: number
+  tag?: string
+  status?: RunStatus
+  period: OutputSearchPeriod
+}
+
+export interface OutputSearchLine {
+  /** From 1. */
+  line: number
+  /** The matches are between U+0002 and U+0003. */
+  text: string
+}
+
+export interface OutputSearchRun {
+  run_id: number
+  job: JobRef
+  started_at: string
+  status: RunStatus
+  /** The first matching lines, 5 at most. */
+  lines: OutputSearchLine[]
+  match_count: number
+  /** Text mode, when no line holds the words as typed. */
+  snippet?: string
+}
+
+export interface OutputSearchResult {
+  query: string
+  mode: OutputSearchMode
+  runs: OutputSearchRun[]
+  next_cursor: number | null
+  truncated: boolean
+  reason?: OutputSearchTruncation
+  scanned_runs: number
+  scanned_bytes: number
 }
 
 // Storage and retention
@@ -1503,4 +1772,94 @@ export interface SavedViewInput {
   filters?: Record<string, string>
   team_id?: number | null
   unshare?: boolean
+}
+
+/** What a reliability objective (SLO, 0.9) covers: one job, the jobs carrying a tag, or a team's jobs. */
+export type SLOTarget = 'job' | 'tag' | 'team'
+export type SLOStatus = 'healthy' | 'at_risk' | 'exhausted'
+export type SLOWindow = 7 | 30 | 90
+
+/** One objective of an SLO (success rate or punctuality) over its window. Percentages are 0 to 100. */
+export interface SLOReport {
+  objective: number
+  good: number
+  total: number
+  bad: number
+  /** good / total, null without events. */
+  sli: number | null
+  /** The error budget: (1 - objective) × total. */
+  allowed_failures: number
+  /** bad / allowed failures, capped at 1000. */
+  consumed_percent: number
+  remaining_percent: number
+  /** The error ratio of the last hour, and of the last 24 hours, over the allowed one (0 without events). */
+  burn_rate_1h: number
+  burn_rate_24h: number
+  status: SLOStatus
+}
+
+export interface SLOJob {
+  id: number
+  label: string
+  hostname: string
+  host_id: number
+}
+
+export interface SLO {
+  id: number
+  name: string
+  description: string
+  target: SLOTarget
+  job_id: number | null
+  tag: string
+  /** The team it belongs to: the job's for a job target, the target team for a team. */
+  team_id: number
+  job: SLOJob | null
+  window_days: SLOWindow
+  success_objective: number | null
+  punctuality_objective: number | null
+  /** Alert when the remaining budget is at or below this percentage (null: off). */
+  alert_budget_percent: number | null
+  /** Alert when the burn rates of the last hour and the last 24 hours both reach this factor (null: off). */
+  alert_burn_rate: number | null
+  budget_alerting: boolean
+  burn_alerting: boolean
+  /** Email of the account that created it ('' when the account is gone). */
+  created_by: string
+  created_at: string
+  updated_at: string
+  /** Jobs covered, removed ones left out. */
+  jobs: number
+  success: SLOReport | null
+  punctuality: SLOReport | null
+  status: SLOStatus
+}
+
+export interface SLOInput {
+  name?: string
+  description?: string
+  target?: SLOTarget
+  job_id?: number
+  tag?: string
+  team_id?: number
+  window_days?: number
+  success_objective?: number | null
+  punctuality_objective?: number | null
+  alert_budget_percent?: number | null
+  alert_burn_rate?: number | null
+}
+
+/** One UTC day of an SLO's window; remaining budgets are cumulative from the window's start. */
+export interface SLOHistoryPoint {
+  day: string
+  success_good: number
+  success_total: number
+  punctual_good: number
+  punctual_total: number
+  success_remaining_percent: number | null
+  punctuality_remaining_percent: number | null
+}
+
+export interface SLOHistory {
+  points: SLOHistoryPoint[]
 }

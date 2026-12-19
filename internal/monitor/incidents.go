@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/achedon12/croncrow/internal/auth"
+	"github.com/achedon12/croncrow/internal/logsafe"
 	"github.com/achedon12/croncrow/internal/notify"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -40,9 +41,10 @@ func (m *Monitor) recordIncident(ctx context.Context, j *store.Job, kind string,
 
 // withAckLink gives a channel's copy of a message about an open incident
 // its own acknowledgement link. Not for web push, whose notifications
-// only show a title and a line and open the app.
+// only show a title and a line and open the app, nor for ticket channels,
+// whose issues may be read by anyone who sees the repository.
 func (m *Monitor) withAckLink(ctx context.Context, msg notify.Message, c *store.Channel) notify.Message {
-	if msg.IncidentID == 0 || msg.ServerURL == "" || c.Type == notify.TypeWebPush ||
+	if msg.IncidentID == 0 || msg.ServerURL == "" || c.Type == notify.TypeWebPush || notify.TicketService(c.Type) ||
 		(msg.Type != store.AlertFailure && msg.Type != store.AlertMissed) {
 		return msg
 	}
@@ -174,12 +176,12 @@ func (m *Monitor) escalate(ctx context.Context, inc *store.Incident, j *store.Jo
 	msg = m.withAckLink(ctx, msg, target)
 	hostID := inc.HostID
 	if !m.enqueue(delivery{channel: *target, msg: msg, hostID: &hostID}) {
-		m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", target.Name)
+		m.log().Warn("notification queue full: escalation dropped", "incident", inc.ID, "channel", logsafe.String(target.Name))
 	}
 	if err := m.Store.AddIncidentEvent(ctx, store.IncidentEvent{IncidentID: inc.ID, At: now, Kind: store.EventEscalated, Text: target.Name + " (" + r.Name + ")"}); err != nil {
 		m.log().Error("incident timeline", "err", err)
 	}
-	m.log().Info("incident escalated", "incident", inc.ID, "rule", r.ID, "channel", target.Name)
+	m.log().Info("incident escalated", "incident", inc.ID, "rule", r.ID, "channel", logsafe.String(target.Name))
 }
 
 // enqueue delivers d, at once when Sync is set, else through the queue;
@@ -198,12 +200,12 @@ func (m *Monitor) enqueue(d delivery) bool {
 	return true
 }
 
-// noteServiceAlert remembers that an incident service channel is about to
-// open the alert of an incident, so that it gets the resolution. It is
-// noted before the delivery: a resolution can only follow it, and one for
-// an alert that failed to open is harmless.
+// noteServiceAlert remembers that an incident service or ticket channel is
+// about to open the alert or the issue of an incident, so that it gets
+// the resolution. It is noted before the delivery: a resolution can only
+// follow it, and one for an alert that failed to open is harmless.
 func (m *Monitor) noteServiceAlert(ctx context.Context, c *store.Channel, msg notify.Message) {
-	if c.ID == 0 || !notify.IncidentService(c.Type) || msg.IncidentID == 0 {
+	if c.ID == 0 || !notify.FollowsIncidents(c.Type) || msg.IncidentID == 0 {
 		return
 	}
 	if action, _ := notify.IncidentAction(msg); action != notify.ActionTrigger {
@@ -215,8 +217,8 @@ func (m *Monitor) noteServiceAlert(ctx context.Context, c *store.Channel, msg no
 }
 
 // IncidentClosed resolves the alerts PagerDuty and Opsgenie channels
-// opened for an incident that closed: the job recovered, or someone
-// resolved it. Every channel that opened one gets the resolution, whatever
+// opened for an incident that closed, and the issues ticket channels
+// opened for it: the job recovered, or someone resolved it. Every channel that opened one gets the resolution, whatever
 // its filters and silences say now, unless it was disabled.
 func (m *Monitor) IncidentClosed(ctx context.Context, incidentID int64) {
 	ids, err := m.Store.TakeIncidentServiceAlerts(ctx, incidentID)
@@ -243,7 +245,55 @@ func (m *Monitor) IncidentClosed(ctx context.Context, incidentID int64) {
 			continue
 		}
 		if !m.enqueue(delivery{channel: *c, msg: msg, hostID: &hostID}) {
-			m.log().Warn("notification queue full: incident resolution dropped", "incident", inc.ID, "channel", c.Name)
+			m.log().Warn("notification queue full: incident resolution dropped", "incident", inc.ID, "channel", logsafe.String(c.Name))
+		}
+	}
+}
+
+// followTickets tells the ticket channels that opened an issue for an
+// incident (or still try to) about a failure or a missed run that adds to
+// it while the job's alert is not sent again: they comment on the issue
+// (or create it, when that failed before). Muted and silenced jobs are
+// left out, like their alerts.
+func (m *Monitor) followTickets(ctx context.Context, j *store.Job, inc *store.Incident, kind string, run *store.Run) {
+	if inc == nil || j.Muted {
+		return
+	}
+	ids, err := m.Store.FollowedTickets(ctx, inc.ID)
+	if err != nil || len(ids) == 0 {
+		if err != nil {
+			m.log().Error("incident tickets", "incident", inc.ID, "err", err)
+		}
+		return
+	}
+	now := m.now().UTC()
+	if silenced, err := m.Store.Silenced(ctx, &j.HostID, &j.ID, now); err != nil || silenced {
+		return
+	}
+	title, what := j.Label()+" failed again"+where(j), "failed"
+	if kind == store.EventMissed {
+		title, what = j.Label()+" missed another run"+where(j), "missed a run"
+	}
+	base := m.Settings(ctx).PublicURL
+	msg := notify.Message{
+		Type: kind, Title: title, Hostname: j.Hostname, Time: now, ServerURL: base, Link: jobLink(j),
+		Text: fmt.Sprintf("%s %s at %s: %d failed runs and %d missed since %s.\n%s", j.Label(), what, run.StartedAt.Format(time.RFC3339),
+			inc.Failures, inc.Missed, inc.OpenedAt.Format(time.RFC3339), jobContext(j)),
+		Job: j.Label(), JobID: j.ID, JobType: j.Type, Schedule: j.Schedule, IncidentID: inc.ID, RunID: run.ID,
+		Status: run.Status, ExitCode: run.ExitCode,
+	}
+	if base != "" {
+		msg.URL = base + jobLink(j)
+		msg.IncidentURL = fmt.Sprintf("%s/incidents/%d", base, inc.ID)
+	}
+	hostID := j.HostID
+	for _, id := range ids {
+		c, err := m.Store.ChannelByID(ctx, id)
+		if err != nil || !c.Enabled || !notify.TicketService(c.Type) {
+			continue
+		}
+		if !m.enqueue(delivery{channel: *c, msg: msg, hostID: &hostID}) {
+			m.log().Warn("notification queue full: ticket comment dropped", "incident", inc.ID, "channel", logsafe.String(c.Name))
 		}
 	}
 }

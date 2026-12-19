@@ -2,8 +2,10 @@ import {
   Bell,
   BellOff,
   CalendarCog,
+  CalendarOff,
   CalendarRange,
   Copy,
+  FileSearch,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
@@ -19,12 +21,15 @@ import {
   Server,
   Settings,
   Siren,
+  Stethoscope,
+  Target,
   Users,
   type LucideIcon,
 } from 'lucide-react'
 import type { MessageKey } from '../../i18n/en'
 import { GitHubMark } from '../ui/GitHubMark'
 import { GitLabMark } from '../ui/GitLabMark'
+import { GiteaMark } from '../ui/GiteaMark'
 
 export interface NavItem {
   to: string
@@ -51,6 +56,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/chains', label: 'nav.chains', icon: Link2 },
+      { to: '/slos', label: 'nav.slos', icon: Target },
       { to: '/calendar', label: 'nav.calendar', icon: CalendarRange },
       { to: '/reports', label: 'nav.reports', icon: ChartNoAxesColumn },
     ],
@@ -59,10 +65,12 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
     label: 'nav.configuration',
     items: [
       { to: '/silences', label: 'nav.silences', icon: BellOff },
+      { to: '/holidays', label: 'nav.holidays', icon: CalendarOff },
       { to: '/notifications', label: 'nav.notifications', icon: Send },
       { to: '/status-pages', label: 'nav.statusPages', icon: Globe },
       { to: '/github', label: 'nav.github', icon: GitHubMark },
       { to: '/gitlab', label: 'nav.gitlab', icon: GitLabMark },
+      { to: '/gitea', label: 'nav.gitea', icon: GiteaMark },
       { to: '/agents', label: 'nav.agents', icon: KeyRound, teamAdmin: true },
       { to: '/teams', label: 'nav.teams', icon: Users },
       { to: '/storage', label: 'nav.storage', icon: HardDrive, adminOnly: true },
@@ -72,7 +80,10 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
   },
   {
     label: 'nav.tools',
-    items: [{ to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog }],
+    items: [
+      { to: '/tools/cron', label: 'nav.cronHelper', icon: CalendarCog },
+      { to: '/jobs/hygiene', label: 'nav.hygiene', icon: Stethoscope },
+    ],
   },
 ]
 
@@ -87,6 +98,7 @@ export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
 export const PALETTE_PAGES: NavItem[] = [
   { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
   { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
+  { to: '/search/output', label: 'osearch.title', icon: FileSearch },
 ]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */

@@ -569,6 +569,19 @@ function systemd(spec: string, locale: ScheduleLocale): string | null {
 }
 
 /**
+ * A Nomad cron spec as go-cron: 6 fields are 5 and a year, 7 are 6 (seconds
+ * first) and a year. Null when the year is not "*": no words for it.
+ */
+export function nomadToGoCron(spec: string): string | null {
+  const trimmed = spec.trim()
+  if (trimmed.startsWith('@')) return /^@every\b/i.test(trimmed) ? null : trimmed
+  const fields = trimmed.split(/\s+/)
+  if (fields.length === 5) return fields.join(' ')
+  if ((fields.length === 6 || fields.length === 7) && (fields.at(-1) === '*' || fields.at(-1) === '?')) return fields.slice(0, -1).join(' ')
+  return null
+}
+
+/**
  * The schedule in plain words in the UI language, or null when it can't be
  * described with confidence (the raw schedule is always shown next to it).
  */
@@ -580,6 +593,7 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'push':
     case 'github':
     case 'gitlab':
+    case 'gitea':
       return cron(schedule.trim(), locale)
     // A Windows task has go-cron when its triggers follow one, else the
     // agent's description of them, which is shown as it is.
@@ -592,6 +606,15 @@ export function humanizeSchedule(schedule: string, type: JobType, locale: Schedu
     case 'launchd': {
       const parts = schedule.split(/\s*;\s*/).filter(Boolean)
       const texts = parts.map((part) => goCron(part, locale))
+      return texts.length && texts.every((t): t is string => t !== null) ? texts.join(WORDS[locale].joiner) : null
+    }
+    // A Nomad job: its specs joined by "; ", each read as Nomad reads it.
+    case 'nomad': {
+      const parts = schedule.split(/\s*;\s*/).filter(Boolean)
+      const texts = parts.map((part) => {
+        const spec = nomadToGoCron(part)
+        return spec === null ? null : goCron(spec, locale)
+      })
       return texts.length && texts.every((t): t is string => t !== null) ? texts.join(WORDS[locale].joiner) : null
     }
     case 'anacron':

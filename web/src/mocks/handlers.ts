@@ -15,6 +15,7 @@ import { agentUpdateHandlers } from './agentUpdate'
 import { sshHostHandlers } from './sshHosts'
 import { githubHandlers } from './github'
 import { gitlabHandlers } from './gitlab'
+import { giteaHandlers } from './v09gitea'
 import { cronHelperHandlers } from './cronHelper'
 import { usageLimitError, v07LiveHandlers } from './v07live'
 import { anomalyAlertError } from './v08anomalies'
@@ -27,13 +28,20 @@ import { v08BulkHandlers } from './v08bulk'
 import { v08ViewHandlers } from './v08views'
 import { v08HealthHandlers } from './v08health'
 import { v08NoteHandlers } from './v08notes'
+import { sloHandlers } from './v09slo'
+import { holidayHandlers, withHolidays } from './v09calendars'
+import { outputSearchHandlers } from './v09outputsearch'
+import { hygieneHandlers } from './v09hygiene'
+import { ldapHandlers } from './v09ldap'
+import { APPRISE_SECRET_KEYS, URL_CHANGED, appriseError, restoreAppriseSecrets, sameTarget } from './v09apprise'
+import { isTicketType, restoreTicketToken, ticketError } from './v09tickets'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 
 const MASK = '••••'
-const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key']
+const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
 
-const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/logout', '/api/push/subscriptions'])
+const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/account/ldap', '/api/logout', '/api/push/subscriptions'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
 export const MOCK_VAPID_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
 const PUSH_PER_USER = 20
@@ -192,6 +200,7 @@ export function createHandlers(db: MockDb) {
     ...sshHostHandlers(db, authed, adminOnly),
     ...githubHandlers(db, authed, adminOnly),
     ...gitlabHandlers(db, authed, adminOnly),
+    ...giteaHandlers(db, authed, adminOnly),
     // Before the job's own route: it adds when its definition last changed.
     ...v08ChangeHandlers(db, authed),
     ...v08DuplicateHandlers(db, authed),
@@ -201,6 +210,11 @@ export function createHandlers(db: MockDb) {
     // Before the incidents' own routes: their notes.
     ...v08NoteHandlers(db, authed),
     ...v08ChainGraphHandlers(db, authed),
+    ...sloHandlers(db, authed),
+    ...holidayHandlers(db, authed),
+    ...outputSearchHandlers(db, authed),
+    ...hygieneHandlers(db, authed),
+    ...ldapHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -216,7 +230,7 @@ export function createHandlers(db: MockDb) {
       return HttpResponse.json({ email: body.email, csrf_token: csrf }, { status: 201 })
     }),
     http.get('/api/auth/methods', () =>
-      HttpResponse.json(db.state.auth.sso ? db.state.auth : { password: true, sso: false }),
+      HttpResponse.json(db.state.auth.sso || db.state.auth.ldap ? db.state.auth : { password: true, sso: false }),
     ),
     http.post('/api/login', async ({ request }) => {
       if (!db.state.auth.password && db.state.auth.sso) return error(403, 'password sign-in is turned off: use single sign-on')
@@ -249,6 +263,7 @@ export function createHandlers(db: MockDb) {
             csrf_token: db.state.csrf,
             has_password: true,
             sso_linked: db.state.ssoLinked,
+            ldap_linked: db.state.ldapLinked ?? false,
             two_factor_setup_required: twoFactorSetupRequired(db),
           })
         : error(401, 'not signed in'),
@@ -295,11 +310,11 @@ export function createHandlers(db: MockDb) {
         const email = body.email?.trim() ?? ''
         if (!/^[^\s@]+@[^\s@]+$/.test(email)) return error(400, 'a valid email is required')
         if (body.role !== 'admin' && body.role !== 'member') return error(400, 'role must be admin or member')
-        // With single sign-on, an account may have no password.
+        // With single sign-on or LDAP, an account may have no password.
         const password = body.password ?? ''
-        if ((password !== '' || !db.state.auth.sso) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
+        if ((password !== '' || (!db.state.auth.sso && !db.state.auth.ldap)) && password.length < 10) return error(400, 'the password must be at least 10 characters long')
         if (db.state.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) return error(409, 'an account with this email already exists')
-        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, passwordHash: mockPasswordHash(password), sso_link_allowed: password === '' }
+        const user = { id: db.state.nextId++, email, role: body.role, created_at: db.now().toISOString(), last_login_at: null, has_password: password !== '', owner: false, passwordHash: mockPasswordHash(password), sso_link_allowed: password === '' && db.state.auth.sso, ldap_link_allowed: password === '' && Boolean(db.state.auth.ldap) }
         if (body.role === 'member' && body.teams !== undefined) {
           const invalid = setUserTeams(db.state, user.id, body.teams, db.now())
           if (invalid) return error(400, invalid)
@@ -315,7 +330,17 @@ export function createHandlers(db: MockDb) {
         const user = db.state.users.find((u) => u.id === id(params))
         if (!user) return error(404, 'not found')
         if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
-        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; teams?: unknown }
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: unknown }
+        if (body.ldap_link !== undefined) {
+          if (!db.state.auth.ldap) return error(400, 'LDAP sign-in is not configured')
+          if (!body.ldap_link && user.passwordHash === '' && body.password === undefined) {
+            return error(409, 'an account without a password needs LDAP: set a password first')
+          }
+          user.ldap_linked = false
+          user.ldap_link_allowed = body.ldap_link
+          delete user.ldap_dn
+          delete user.ldap_name
+        }
         if (body.sso_link !== undefined) {
           if (!db.state.auth.sso) return error(400, 'single sign-on is not configured')
           if (!body.sso_link && user.passwordHash === '' && body.password === undefined) {
@@ -449,6 +474,7 @@ export function createHandlers(db: MockDb) {
         if (body.slow_factor != null && body.slow_factor !== 0 && (body.slow_factor < 1.5 || body.slow_factor > 100)) {
           return error(400, 'slow_factor must be 0 or between 1.5 and 100')
         }
+        if (body.skip_holidays !== undefined && typeof body.skip_holidays !== 'boolean') return error(400, 'skip_holidays must be a boolean')
         const usageError = usageLimitError(body) ?? anomalyAlertError(body)
         if (usageError) return error(400, usageError)
         const invalid = patternError('output_success_pattern', body.output_success_pattern) ?? patternError('output_failure_pattern', body.output_failure_pattern)
@@ -620,7 +646,7 @@ export function createHandlers(db: MockDb) {
             return seed && job.host_status !== 'offline' ? nextRuns(seed, db.runsOf(job.id), now, count) : []
           },
         }))
-        return HttpResponse.json(buildCalendar(now, hours, hosts, jobs))
+        return HttpResponse.json(withHolidays(db, buildCalendar(now, hours, hosts, jobs)))
       }),
     ),
 
@@ -784,6 +810,9 @@ export function createHandlers(db: MockDb) {
         if (!body.name?.trim()) return error(400, 'name is required')
         const routing = channelTags(body)
         if (typeof routing === 'string') return error(400, routing)
+        const invalid =
+          body.type === 'apprise' ? appriseError(body.config ?? {}, undefined, false) : isTicketType(body.type) ? ticketError(body.type, body.config ?? {}) : null
+        if (invalid) return error(400, invalid)
         const channel: Channel = {
           id: db.nextId(),
           type: body.type as ChannelType,
@@ -812,6 +841,17 @@ export function createHandlers(db: MockDb) {
         if (typeof routing === 'string') return error(400, routing)
         const previous = db.state.channels[index]!
         const config = { ...body.config }
+        if (previous.type === 'apprise') {
+          const invalid = appriseError(config, previous.config, restoreAppriseSecrets(config, previous))
+          if (invalid) return error(400, invalid)
+        }
+        if (isTicketType(previous.type)) {
+          const invalid = ticketError(previous.type, config, previous.config, restoreTicketToken(config, previous))
+          if (invalid) return error(400, invalid)
+        }
+        // A kept secret (not a webhook's signing secret, never sent) only goes to the same URL.
+        const kept = [...SECRET_KEYS, 'headers'].some((key) => key !== 'secret' && config[key]?.includes(MASK) && previous.config[key])
+        if (kept && config.url && !config.url.includes(MASK) && !sameTarget(config.url, previous.config.url)) return error(400, URL_CHANGED)
         for (const key of SECRET_KEYS) if (config[key] === MASK) config[key] = previous.config[key] ?? ''
         // Left out or still masked: the stored URL stays.
         if (previous.config.url !== undefined && (!config.url || config.url.includes(MASK))) config.url = previous.config.url

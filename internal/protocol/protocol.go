@@ -21,6 +21,9 @@ const (
 	JobSchTask = "schtask" // a task of the Windows Task Scheduler
 	// Since 0.6.0. An older server leaves these jobs out of the inventory.
 	JobLaunchd = "launchd" // a macOS launchd job with a calendar or an interval
+	// Since 0.9.0. An older server leaves these jobs out of the inventory
+	// and ignores their runs.
+	JobNomad = "nomad" // a periodic job of a Nomad cluster
 )
 
 // Run sources.
@@ -35,6 +38,8 @@ const (
 	SourceTaskScheduler = "task-scheduler" // the Task Scheduler's history (Windows event log)
 	// Since 0.6.0.
 	SourceLaunchd = "launchd" // launchd's messages in the macOS unified log
+	// Since 0.9.0.
+	SourceNomad = "nomad" // the child jobs of a periodic job, from the Nomad API
 )
 
 // Instruction types.
@@ -218,7 +223,9 @@ type Job struct {
 	// triggers follow a calendar exactly, else a description in words;
 	// for a launchd job, a cron expression or "@every <interval>", or
 	// several cron expressions joined by "; " when its calendar intervals
-	// do not make one.
+	// do not make one; for a Nomad periodic job, its cron spec as Nomad
+	// reads it (5 fields, 6 with a year, 7 with seconds and a year, or a
+	// macro), several joined by "; ".
 	Schedule string `json:"schedule"`
 	// Timezone set by CRON_TZ / TZ in the crontab, empty for the host zone.
 	Timezone    string     `json:"timezone,omitempty"`
@@ -235,8 +242,9 @@ type Job struct {
 	// Since 0.3.0, all optional (left out when empty, so an agent that
 	// finds no such job sends what older agents sent).
 	// Suspended: a Kubernetes CronJob with spec.suspend, or (0.5.0) a
-	// disabled Windows task, or (0.6.0) a disabled launchd job; no run is
-	// expected while it is set.
+	// disabled Windows task, or (0.6.0) a disabled launchd job, or (0.9.0)
+	// a stopped Nomad job or one whose periodic launches are disabled; no
+	// run is expected while it is set.
 	Suspended bool `json:"suspended,omitempty"`
 	// Container: for an Ofelia job, the container it runs in (job-exec),
 	// or that it starts (job-run with a container).
@@ -244,7 +252,32 @@ type Job struct {
 	// Image: the container image (Kubernetes CronJobs, Ofelia job-run and
 	// job-service-run).
 	Image string `json:"image,omitempty"`
+	// ProhibitOverlap (0.9.0): a Nomad periodic job that does not start
+	// while its previous run is still going. Older servers ignore it.
+	ProhibitOverlap bool `json:"prohibit_overlap,omitempty"`
+	// CronEnv (0.9.0): the environment the crontab sets for a cron line,
+	// for the crontab hygiene checks. Sent for every cron line, empty or
+	// not; nil from older agents (the checks that need it are skipped).
+	// Older servers ignore it.
+	CronEnv *CronEnv `json:"cron_env,omitempty"`
 }
+
+// CronEnv is what a crontab sets before a line. Only PATH and SHELL are
+// sent with their values: the others can hold secrets, so only their
+// names are.
+type CronEnv struct {
+	// Path is the PATH in effect for the line, empty when the crontab
+	// sets none (cron then uses /usr/bin:/bin).
+	Path string `json:"path,omitempty"`
+	// Shell is the SHELL in effect, empty for cron's /bin/sh.
+	Shell string `json:"shell,omitempty"`
+	// Names are the names of the variables set, in order (MAILTO,
+	// CRON_TZ…), at most MaxCronEnvNames.
+	Names []string `json:"names,omitempty"`
+}
+
+// MaxCronEnvNames bounds the variable names of a CronEnv.
+const MaxCronEnvNames = 64
 
 // EventsRequest carries a batch of run updates.
 type EventsRequest struct {

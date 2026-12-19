@@ -124,6 +124,19 @@ func (g *loginGuard) fail(email string, now time.Time, reserved bool) {
 	}
 }
 
+// release ends an attempt that allow let in without counting it as a
+// failure, when it could not be checked (the directory was unreachable).
+func (g *loginGuard) release(email string, reserved bool) {
+	if !reserved {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if a := g.accounts[email]; a != nil {
+		a.inFlight = false
+	}
+}
+
 func (g *loginGuard) reset(email string) {
 	g.mu.Lock()
 	delete(g.accounts, email)

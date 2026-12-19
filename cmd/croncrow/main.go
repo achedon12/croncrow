@@ -92,6 +92,8 @@ func run() error {
 	sender := notify.NewSender(cfg.Notify)
 	sender.SMTP = cfg.SMTP
 	sender.Log = log
+	sender.Store = st
+	sender.TicketAllowPrivate = cfg.TicketAllowPrivate()
 	mon := &monitor.Monitor{
 		Store: st, Sender: sender, Log: log,
 		Defaults: monitor.Defaults{RetentionDays: cfg.RetentionDays, GraceMinutes: cfg.GraceMinutes, PublicURL: cfg.PublicURL,
@@ -148,6 +150,11 @@ func run() error {
 		srv.RunGitLab(ctx)
 		close(gitlabDone)
 	}()
+	giteaDone := make(chan struct{})
+	go func() {
+		srv.RunGitea(ctx)
+		close(giteaDone)
+	}()
 	srv.Stats.Announce(ctx)
 	go srv.Stats.Run(ctx)
 
@@ -174,10 +181,11 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdown)
-	stop() // ends the SSH, GitHub and GitLab polls
+	stop() // ends the SSH, GitHub, GitLab and Gitea polls
 	<-sshDone
 	<-githubDone
 	<-gitlabDone
+	<-giteaDone
 	mon.Wait()
 	if exporterDone != nil {
 		stop()

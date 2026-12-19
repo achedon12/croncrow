@@ -36,12 +36,12 @@ features:
     linkText: Install it
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/><path d="m4 4 16 16"/></svg>'
     title: Missed runs, flagged
-    details: The server knows each schedule. When a run that should have started did not, it says so, and can alert you.
+    details: The server knows each schedule. When a run that should have started did not, it says so, and can alert you. Crontab hygiene points out the lines that will go wrong, with the corrected line.
     link: /alerts
     linkText: Alerts
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>'
     title: Run history and logs
-    details: For systemd timers, output, exit status and duration straight from journald. For cron jobs, start times from the system log, and full output with full tracking.
+    details: For systemd timers, output, exit status and duration straight from journald. For cron jobs, start times from the system log, and full output with full tracking. Search every run's output by words or regular expression.
     link: /agent#run-history
     linkText: What is recorded
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>'
@@ -51,7 +51,7 @@ features:
     linkText: How full tracking works
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
     title: Light, outbound only
-    details: One static binary per side, SQLite, no broker. The agent only connects out to the server over HTTPS; monitored hosts need no open port.
+    details: One static binary per side, SQLite, no broker. The agent only connects out to the server over HTTPS; monitored hosts need no open port. People sign in with a password and a second factor, single sign-on or LDAP.
     link: /security
     linkText: Security model
 ---
