@@ -6,6 +6,7 @@ import { http, HttpResponse, type HttpResponseResolver } from 'msw'
 import type { Incident, Note, NoteTarget } from '../lib/types'
 import { NOTE_MAX } from '../lib/limits'
 import type { MockDb } from './db'
+import { withRunbookFlags } from './v07runbooks'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
@@ -62,7 +63,7 @@ export function v08NoteHandlers(db: MockDb, authed: Wrap) {
   }
   // The incident's detail: its notes, out of its timeline.
   const incidentView = (incident: Incident) => ({
-    ...incident,
+    ...withRunbookFlags(db, [incident])[0],
     events: (incident.events ?? []).filter((e) => e.kind !== 'note').slice(-200),
     notes: list('incident', incident.id),
   })
