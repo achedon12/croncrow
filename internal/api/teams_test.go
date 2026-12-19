@@ -562,3 +562,57 @@ func TestHostDeleteServerAdmin(t *testing.T) {
 	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(f.job), map[string]any{"team_id": f.b}), 200)
 	expect(t, f.admin.do("DELETE", "/api/hosts/"+itoa(f.host), nil), 204)
 }
+
+// TestHostSilenceStaysInItsTeam checks a silence of a host, set by an
+// editor of its team, does not mute the jobs of that host moved to another
+// team.
+func TestHostSilenceStaysInItsTeam(t *testing.T) {
+	f := newTeamFixture(t)
+	expect(t, f.agentJobs(), 204)
+	var jobs paged[jobDTO]
+	f.admin.do("GET", "/api/jobs?host="+itoa(f.host), nil).json(t, &jobs)
+	var other, mine int64
+	for _, j := range jobs.Items {
+		switch j.Command {
+		case "/usr/bin/report":
+			other = j.ID
+		case "/usr/bin/cleanup":
+			mine = j.ID
+		}
+	}
+	expect(t, f.admin.do("PATCH", "/api/jobs/"+itoa(other), map[string]any{"team_id": f.b}), 200)
+	expect(t, f.as[store.TeamEditor].do("POST", "/api/silences", map[string]any{"scope": "host", "host_id": f.host, "duration_minutes": 60}), 201)
+	start := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	end, code := start.Add(time.Second), 1
+	expect(t, f.admin.agent(f.key, "/events", protocol.EventsRequest{Runs: []protocol.RunEvent{
+		{RunID: "s1", JobKey: "k3", Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &code},
+		{RunID: "s2", JobKey: "k2", Source: protocol.SourceWrapper, StartedAt: start, EndedAt: &end, ExitCode: &code},
+	}}), 200)
+	var alerts paged[alertDTO]
+	f.admin.do("GET", "/api/alerts", nil).json(t, &alerts)
+	seen := map[int64]bool{}
+	for _, a := range alerts.Items {
+		if a.JobID == nil || a.Kind != store.AlertFailure {
+			continue
+		}
+		seen[*a.JobID] = true
+		if *a.JobID == other && a.Silenced {
+			t.Errorf("the job of team B was silenced by a silence of team A's host")
+		}
+		if *a.JobID == mine && !a.Silenced {
+			t.Errorf("the job of team A was not silenced")
+		}
+	}
+	if !seen[other] || !seen[mine] {
+		t.Fatalf("alerts = %+v", alerts.Items)
+	}
+}
+
+// agentJobs sends an inventory of two jobs on the fixture's host.
+func (f *teamFixture) agentJobs() resp {
+	return f.admin.agent(f.key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "k1", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 1, User: "root", Schedule: "0 3 * * *", Command: "/usr/bin/" + marker + "-backup", Trackable: true},
+		{Key: "k2", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 2, User: "root", Schedule: "0 4 * * *", Command: "/usr/bin/report", Trackable: true},
+		{Key: "k3", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 3, User: "root", Schedule: "0 5 * * *", Command: "/usr/bin/cleanup", Trackable: true},
+	}})
+}

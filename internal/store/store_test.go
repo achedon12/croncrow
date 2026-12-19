@@ -669,9 +669,15 @@ func TestSilenceWindows(t *testing.T) {
 	}
 	host, job := int64(1), int64(2)
 	other := int64(3)
-	if !(&Silence{}).Covers(nil, nil, nil, nil) || !(&Silence{HostID: &host}).Covers(&host, &job, nil, nil) || (&Silence{HostID: &host}).Covers(&other, nil, nil, nil) ||
+	team, team2 := int64(1), int64(2)
+	if !(&Silence{}).Covers(nil, nil, nil, nil) || !(&Silence{HostID: &host, TeamID: &team}).Covers(&host, &job, nil, &team) || (&Silence{HostID: &host}).Covers(&other, nil, nil, nil) ||
+		!(&Silence{HostID: &host, TeamID: &team}).Covers(&host, nil, nil, nil) ||
 		!(&Silence{HostID: &host, JobID: &job}).Covers(&host, &job, nil, nil) || (&Silence{HostID: &host, JobID: &job}).Covers(&host, nil, nil, nil) {
 		t.Error("scopes")
+	}
+	// A host's silence leaves the jobs of other teams on the host alone.
+	if (&Silence{HostID: &host, TeamID: &team}).Covers(&host, &job, nil, &team2) || (&Silence{HostID: &host, TeamID: &team}).Covers(&host, &job, nil, nil) {
+		t.Error("host silence covers another team's job")
 	}
 }
 

@@ -362,6 +362,13 @@ under **Alerts → Silences**, or from a job's or host's page; delete it to end
 it early. A one-off silence is removed a day after it ends; a server holds at
 most 200 silences.
 
+With [teams](./teams.md), a silence belongs to the team of its job or host,
+and its editors create and delete it. A host's silence covers the host and
+the jobs of the host's team only: a job of that host moved to another team
+keeps alerting, since the host's editors cannot mute another team's jobs.
+A silence on a tag or on everything is limited to one team, or, for server
+administrators only, covers every team.
+
 ## Status badges
 
 A job can have a public **status badge**, an SVG image to put in a README, a

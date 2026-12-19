@@ -89,7 +89,8 @@ func (s *Silence) ActiveAt(t time.Time) bool {
 
 // Covers reports whether the silence applies to an alert of that host and
 // job (either may be nil) that carries tags and belongs to team (nil: to
-// no team).
+// no team). A silence of a host covers the host and the jobs of its team,
+// not those moved to another team: its editors cannot mute those.
 func (s *Silence) Covers(hostID, jobID *int64, tags []string, team *int64) bool {
 	if s.Team != nil && (team == nil || *team != *s.Team) {
 		return false
@@ -100,7 +101,10 @@ func (s *Silence) Covers(hostID, jobID *int64, tags []string, team *int64) bool 
 	case s.JobID != nil:
 		return jobID != nil && *jobID == *s.JobID
 	case s.HostID != nil:
-		return hostID != nil && *hostID == *s.HostID
+		if hostID == nil || *hostID != *s.HostID {
+			return false
+		}
+		return jobID == nil || s.TeamID != nil && team != nil && *team == *s.TeamID
 	}
 	return true
 }
@@ -214,7 +218,7 @@ func (s *Store) Silenced(ctx context.Context, hostID, jobID *int64, t time.Time)
 				return false, err
 			}
 		}
-		if list[i].Team != nil && !teamKnown {
+		if (list[i].Team != nil || list[i].HostID != nil && jobID != nil) && !teamKnown {
 			if team, err = s.TeamOf(ctx, hostID, jobID); err != nil {
 				return false, err
 			}
