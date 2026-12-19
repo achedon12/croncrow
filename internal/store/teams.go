@@ -50,7 +50,7 @@ func ValidTeamRole(r string) bool { return TeamRoleRank(r) > 0 }
 
 // ErrTeamNotEmpty is returned when deleting a team that still holds
 // something.
-var ErrTeamNotEmpty = errors.New("the team still has hosts, jobs, push checks, status pages or channels: move or delete them first")
+var ErrTeamNotEmpty = errors.New("the team still has hosts, jobs, push checks, GitHub repositories, status pages or channels: move or delete them first")
 
 // ErrTeamNameTaken is returned when another team has the name.
 var ErrTeamNameTaken = errors.New("another team has this name")
@@ -134,7 +134,7 @@ const JobTeamSQL = jobTeam
 
 const teamCols = `t.id, t.name, t.created_at,
 	(SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id),
-	(SELECT COUNT(*) FROM hosts h WHERE h.team_id = t.id AND h.kind != 'push'),
+	(SELECT COUNT(*) FROM hosts h WHERE h.team_id = t.id AND h.kind = 'agent'),
 	(SELECT COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE ` + jobTeam + ` = t.id AND j.removed_at IS NULL)`
 
 func scanTeam(sc interface{ Scan(...any) error }) (*Team, error) {
@@ -240,7 +240,8 @@ func (s *Store) DeleteTeam(ctx context.Context, id int64) error {
 		(SELECT COUNT(*) FROM hosts WHERE team_id = ?) +
 		(SELECT COUNT(*) FROM jobs WHERE team_id = ? OR owner_team_id = ?) +
 		(SELECT COUNT(*) FROM status_pages WHERE team_id = ?) +
-		(SELECT COUNT(*) FROM channels WHERE team_id = ?)`, id, id, id, id, id).Scan(&used)
+		(SELECT COUNT(*) FROM channels WHERE team_id = ?) +
+		(SELECT COUNT(*) FROM github_repos WHERE team_id = ?)`, id, id, id, id, id, id).Scan(&used)
 	if err != nil {
 		return err
 	}
@@ -411,9 +412,10 @@ func (s *Store) SetHostTeam(ctx context.Context, hostID, teamID int64) error {
 }
 
 // SetJobTeam gives a job a team of its own (nil: its host's team again).
-// Push checks always keep a team of their own.
+// Push checks always keep a team of their own; GitHub workflows have
+// their repository's (see UpdateGitHubRepo).
 func (s *Store) SetJobTeam(ctx context.Context, jobID int64, teamID *int64) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push')`, nullInt64(teamID), jobID, nullInt64(teamID))
+	res, err := s.DB.ExecContext(ctx, `UPDATE jobs SET team_id = ? WHERE id = ? AND (? IS NOT NULL OR type != 'push') AND type != 'github'`, nullInt64(teamID), jobID, nullInt64(teamID))
 	if err != nil {
 		return err
 	}

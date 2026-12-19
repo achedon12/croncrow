@@ -244,6 +244,10 @@ func (s *Server) readJobTeam(w http.ResponseWriter, r *http.Request, j *store.Jo
 	if !s.allow(w, r, j.TeamID, store.TeamAdmin, "job") {
 		return nil, false, false
 	}
+	if j.IsGitHub() {
+		writeError(w, http.StatusBadRequest, "a GitHub workflow belongs to its repository's team: move the repository")
+		return nil, false, false
+	}
 	var team *int64
 	if err := json.Unmarshal(raw, &team); err != nil || team != nil && *team <= 0 {
 		writeError(w, http.StatusBadRequest, "team_id must be a team's id, or null for the host's team")

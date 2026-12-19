@@ -344,7 +344,8 @@ false; it is for admins only (never an API token) and is audited as
 Kubernetes CronJob, from an agent in [cluster mode](./kubernetes.md)),
 `ofelia` (a job of [Ofelia labels](./agent.md#docker-containers-ofelia)),
 `schtask` (a task of the [Windows Task Scheduler](./windows.md), 0.5.0),
-`push`. `status` filter: `ok`,
+`push`, `github` (a cron of a [GitHub Actions workflow](./github-actions.md),
+0.7.0). `status` filter: `ok`,
 `failing`, `missed`, `running`, `unknown`. `tag` keeps the jobs carrying the
 tag, their own or through their host. `q` searches the command, unit, user and
 host name.
@@ -398,13 +399,17 @@ means in a crontab.
 
 ```json
 {
-  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia",
+  "id": 981, "job_id": 12, "source": "wrapper" | "journal" | "cron-log" | "kubernetes" | "ofelia" | "github",
   "started_at": "…", "ended_at": "…" | null, "duration_ms": 1200 | null,
   "exit_code": 1 | null,
   "status": "success" | "failed" | "running" | "missed" | "unknown",
-  "output_size": 2048, "output_truncated": false
+  "output_size": 2048, "output_truncated": false,
+  "external_url": "https://github.com/acme/backups/actions/runs/123"
 }
 ```
+
+`external_url` is only there for the runs of [GitHub workflows](#github-repositories): their page on
+GitHub, where their logs are (they have no output in Croncrow).
 
 `scheduled_at` is set on `missed` runs (the slot that was missed). `manual`
 is `true` for a run started with [run now](#run-now) (manual runs count in
@@ -765,7 +770,7 @@ seconds per check, or past the run limits.
 "hostname","job_id"|null,"job_label"|null,"message","created_at","resolved_at"|null}`,
 plus `title`, `run_id`, `silenced` (true when it was raised during a
 [silence](#silences) and not sent) and `push` (the alert is about a push
-check, whose `host_id` is not a server). Failure and missed alerts are raised when a job
+check, whose `host_id` is not a server; `github` likewise for a GitHub workflow). Failure and missed alerts are raised when a job
 changes state (not for every failed run) and resolved when it runs again;
 offline alerts are resolved when the host reports again. Muted jobs still get
 alerts in this list but no notifications.
@@ -1349,6 +1354,58 @@ journal without the right group...).
 `test` connects, checks the host key and signs in, then runs `true`, within
 40 seconds; it records a host key it has not seen like a poll does.
 
+### GitHub repositories
+
+Repositories whose scheduled workflows are monitored (see
+[GitHub Actions](./github-actions.md)). They need `CRONCROW_SECRET_KEY`:
+without it, every route answers `409` with `{"error"}` saying so. A
+repository belongs to a team, and the jobs of its workflows with it: reads
+list the repositories of the teams the caller sees (`404` for another
+team's); changes are for the repository team's admins (`404` outside the
+team, `403` below admin), each one recorded in the audit log
+(`github_repo.create`, `github_repo.update`, `github_repo.delete`,
+`github_repo.test`; a new token is written as `token: set` or
+`token: replaced` with its hint, never the token).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/github/repos` | | `{"items":[GitHubRepo],"total"}` |
+| POST | `/api/github/repos` | `{"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitHubRepo`; `409` if already monitored, or past 100 repositories |
+| GET | `/api/github/repos/{id}` | | `GitHubRepo` |
+| PATCH | `/api/github/repos/{id}` | any of the fields of `POST` | team admin: `GitHubRepo` |
+| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| POST | `/api/github/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GitHubRepo}`; `409` while the repository is being polled |
+
+The body: `owner` a GitHub user or organization (1 to 39 letters, digits,
+`-` or `_`), `name` a repository name (1 to 100 letters, digits, `.`, `_` or
+`-`; a trailing `.git` is dropped), `token` a GitHub access token (20 to 255
+letters, digits or `_`), `interval_seconds` 120 to 3600 (300 by default),
+`team_id` a team the caller administers (the default team by default;
+changing it moves the workflows' jobs). A `PATCH` that changes `owner` or
+`name` must give a new `token` (`400` otherwise): a token is never moved to
+another repository. Changing the repository or the token polls it again
+soon and resets the backoff.
+
+`GitHubRepo`: `{"id","owner","name","full_name","html_url","token_hint","interval_seconds","default_branch","status",
+"last_poll_at","last_success_at","last_error","last_warning","last_duration_ms","next_poll_at","failures",
+"rate_limit_remaining","rate_limit_reset_at","jobs","created_at","team_id"}`. The token is never returned:
+`token_hint` is its kind and last 4 characters (`github_pat_…x7Qe`). `status` is `new` (never polled),
+`error` (`last_error` says why) or `ok`; `last_warning` lists what the last poll skipped (an unparsable
+workflow file or cron...). `failures` counts the polls that failed in a row (each doubles the wait, 6 hours
+at most); `rate_limit_remaining` and `rate_limit_reset_at` are the token's API budget at the last request.
+`jobs` counts the crons of its scheduled workflows.
+
+`test` reads the repository, its workflows and one workflow file with the
+token, within 2 minutes.
+
+The workflows' jobs are [jobs](#jobs) of type `github`, of the virtual host
+named `GitHub` (not listed in `/api/hosts`): their `team_id` is their
+repository's, so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's
+detail has `"github":{"repo_id","repository","workflow_id","path","workflow_url"}`;
+their runs have `source` `github` and `external_url`, the run's page on
+GitHub. Alerts and incidents about them have `"github":true`, the calendar
+groups them under a host with `"github":true`.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with
@@ -1604,7 +1661,9 @@ The server is configured with environment variables.
 | `CRONCROW_PASSWORD_LOGIN` | `true` | `false` turns password sign-in off (needs single sign-on). Set it back to `true` and restart if the provider is down. |
 | `CRONCROW_NOTIFY_BLOCK_PRIVATE` | `false` | Refuse private ranges (RFC 1918, fc00::/7) and 100.64.0.0/10 for webhook channels. Off because self-hosters usually notify services on their LAN or tailnet. |
 | `CRONCROW_IMPORT_ALLOW_PRIVATE` | `false` | Let [imports from a self-hosted Healthchecks](./importers.md#healthchecks-io) reach private ranges (RFC 1918, fc00::/7, 100.64.0.0/10). Off: imports only reach public addresses. Loopback and link-local addresses stay refused. |
-| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) (AES-256-GCM). SSH hosts are off without it. Changing it makes the stored keys unreadable: each SSH host then needs its key again. |
+| `CRONCROW_SECRET_KEY` | | 32 random bytes, in base64 or hexadecimal (`openssl rand -base64 32`), that encrypt the private keys of [SSH hosts](./ssh.md) and the tokens of [GitHub repositories](./github-actions.md) (AES-256-GCM). Both are off without it. Changing it makes the stored keys and tokens unreadable: each SSH host then needs its key again, each repository its token. |
+| `CRONCROW_GITHUB_API_URL` | `https://api.github.com` | The GitHub API polled for [GitHub repositories](./github-actions.md); for GitHub Enterprise Server, its `https://…/api/v3`. `https` only. |
+| `CRONCROW_GITHUB_ALLOW_PRIVATE` | `false` | Lets the GitHub API be on a private address (RFC 1918, fc00::/7, 100.64.0.0/10). Loopback, link-local and metadata addresses are always refused. |
 | `CRONCROW_WEBPUSH_SUBJECT` | the public URL when it is `https://` | The contact sent to push services with web push messages (VAPID `sub`): a `mailto:` address or an `https://` URL. Safari needs one; see [App and push notifications](./pwa.md#the-contact-sent-to-push-services). |
 
 ### Agent configuration

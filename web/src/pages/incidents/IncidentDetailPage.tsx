@@ -15,6 +15,7 @@ import {
   Siren,
   type LucideIcon,
 } from 'lucide-react'
+import { GitHubMark } from '../../components/ui/GitHubMark'
 import { api } from '../../lib/api'
 import { errorMessage, isNotFound } from '../../lib/errors'
 import { keys, useIncident } from '../../lib/queries'
@@ -202,6 +203,11 @@ function Summary({ incident }: { incident: Incident }) {
             <Link to="/checks" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
               <RadioTower className="size-3.5 shrink-0" aria-hidden="true" />
               {t('checks.hostName')}
+            </Link>
+          ) : incident.github ? (
+            <Link to="/github" className="inline-flex items-center gap-1 font-medium text-fg hover:underline">
+              <GitHubMark className="size-3.5 shrink-0" aria-hidden="true" />
+              GitHub
             </Link>
           ) : (
             <Link to={`/hosts/${incident.host_id}`} className="inline-flex items-center gap-1 font-medium text-fg hover:underline" translate="no">

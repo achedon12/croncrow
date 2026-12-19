@@ -1,4 +1,5 @@
 // Types mirroring docs/api.md. Times are RFC 3339 strings in UTC.
+import type { GitHubJobInfo } from './github'
 
 /** A chain's state, from the latest runs of its two jobs. */
 export type ChainState = 'idle' | 'waiting' | 'ok' | 'missed' | 'upstream_failed' | 'after_failure'
@@ -46,10 +47,10 @@ export interface ChainInput {
   alert_after_failure?: boolean
 }
 
-export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push'
+export type JobType = 'cron' | 'anacron' | 'run-parts' | 'timer' | 'k8s-cronjob' | 'ofelia' | 'schtask' | 'launchd' | 'push' | 'github'
 export type JobStatus = 'ok' | 'failing' | 'missed' | 'running' | 'unknown'
 export type RunStatus = 'success' | 'failed' | 'running' | 'missed' | 'unknown'
-export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push'
+export type RunSource = 'wrapper' | 'journal' | 'cron-log' | 'kubernetes' | 'ofelia' | 'task-scheduler' | 'launchd' | 'push' | 'github'
 export type HostStatus = 'online' | 'offline'
 export type AlertKind = 'failure' | 'missed' | 'host_offline' | 'recovered' | 'duration' | 'chain'
 export type ChannelType =
@@ -274,6 +275,8 @@ export interface Run {
   max_rss_bytes?: number | null
   io_read_bytes?: number | null
   io_write_bytes?: number | null
+  /** The run's page elsewhere: a workflow run on GitHub. */
+  external_url?: string
 }
 
 /** Why an output assertion failed a run: the output lacked the success pattern, or matched the failure one. */
@@ -336,6 +339,8 @@ export interface Job {
   overrunning?: boolean
   /** Push checks only. */
   check?: PushCheckInfo
+  /** GitHub workflows only (job detail): the repository and workflow file. */
+  github?: GitHubJobInfo
   /** The public status badge, while it is on. */
   badge_url?: string
   /** A Kubernetes CronJob with spec.suspend: no run is expected meanwhile. */
@@ -492,6 +497,8 @@ export interface Alert {
   /** Raised during a silence: recorded, not sent. */
   silenced?: boolean
   /** The alert is about a push check; its host is the virtual one. */
+  /** About a GitHub workflow: its host is GitHub, not a server. */
+  github?: boolean
   push?: boolean
   /** The incident the alert belongs to. */
   incident_id?: number | null
@@ -699,6 +706,8 @@ export interface CalendarHost {
   timezone: string
   offline: boolean
   push: boolean
+  /** The virtual host of GitHub workflows. */
+  github?: boolean
   jobs: CalendarJob[]
   collisions: { at: string; jobs: number[] }[]
 }
@@ -893,6 +902,7 @@ export interface Incident {
   job_label: string
   job_type: JobType
   push: boolean
+  github?: boolean
   kind: 'failure' | 'missed'
   status: IncidentStatus
   title: string

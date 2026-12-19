@@ -123,3 +123,51 @@ func roleTeams(roles map[int64]string) []int64 {
 	}
 	return out
 }
+
+// TestUpgradeFrom060GitHub checks a 0.6 database gets the GitHub host,
+// out of the host lists, and that its runs keep their data with no
+// external link.
+func TestUpgradeFrom060GitHub(t *testing.T) {
+	dir := openV060(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO runs (id, job_id, host_id, source, status, started_at, output) VALUES (1, 1, 5, 'wrapper', 'success', 100, 'done')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	id, err := s.GitHubHostID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name, kind string
+	var team int64
+	if err := s.DB.QueryRow(`SELECT hostname, kind, team_id FROM hosts WHERE id = ?`, id).Scan(&name, &kind, &team); err != nil ||
+		name != "GitHub" || kind != "github" || team != DefaultTeamID {
+		t.Fatalf("github host = %q %q %d %v", name, kind, team, err)
+	}
+	if _, err := s.HostByID(ctx, id); err == nil {
+		t.Fatal("the GitHub host reads as an agent host")
+	}
+	hosts, err := s.Hosts(ctx)
+	if err != nil || len(hosts) != 1 || hosts[0].ID != 5 {
+		t.Fatalf("hosts = %+v %v", hosts, err)
+	}
+	teams, err := s.Teams(ctx, AllTeams())
+	if err != nil || len(teams) != 1 || teams[0].Hosts != 1 {
+		t.Fatalf("teams = %+v %v", teams, err)
+	}
+	if repos, err := s.GitHubRepos(ctx); err != nil || len(repos) != 0 {
+		t.Fatalf("repos = %+v %v", repos, err)
+	}
+	r, err := s.RunByID(ctx, 1, true)
+	if err != nil || r.ExternalURL != "" || r.Output == nil || *r.Output != "done" {
+		t.Fatalf("run = %+v %v", r, err)
+	}
+}

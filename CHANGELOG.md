@@ -19,6 +19,18 @@ always run on their own at startup; back up the data folder first all the same.
   **Chains** page lists them with their state, and each job's page shows its
   chains as a small graph. Chain alerts go to the channels that receive
   failures; webhooks see them as the `chain` event.
+- **GitHub Actions**: watch the scheduled workflows of your GitHub
+  repositories (GitHub in the sidebar). Add a repository with a read-only
+  fine-grained access token (Actions and Contents, read-only) and each cron
+  of its `on: schedule` workflows becomes a job of a GitHub host, with its
+  scheduled runs, a link to each run on GitHub, and missed and failed run
+  alerts. Schedules are read in UTC with 30 minutes of grace by default,
+  since GitHub often starts them late; workflows disabled on GitHub expect
+  nothing, and removed ones are marked removed. The token is encrypted with
+  `CRONCROW_SECRET_KEY` and never shown again. Polling uses conditional
+  requests that do not count against GitHub's rate limit, and backs off on
+  errors and limits. GitHub Enterprise Server works through
+  `CRONCROW_GITHUB_API_URL`. See [GitHub Actions](https://achedon12.github.io/croncrow/github-actions).
 - **Cron expression helper** (Tools → Cron helper, `/tools/cron`): type or
   build a cron expression and see it in plain words, field by field, its next
   10 runs in any time zone (with their UTC time), and what the coming

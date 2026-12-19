@@ -91,3 +91,16 @@ export function safeNext(next: string | null | undefined): string {
     return '/'
   }
 }
+
+/**
+ * The teams the signed-in user administers: what they may add things to,
+ * and change. Without teams in the session (older servers), an admin
+ * manages the default team.
+ */
+export function useAdminTeams(): SessionTeam[] {
+  const session = useSession()
+  const data = session.data
+  if (!data) return []
+  if (data.teams) return data.teams.filter((team) => team.role === 'admin')
+  return data.role === 'admin' ? [{ id: 1, name: 'Default', role: 'admin' }] : []
+}

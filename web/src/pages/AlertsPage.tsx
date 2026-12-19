@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router'
 import { BellOff, CircleCheck, ListChecks, RadioTower, Send, Server, Siren } from 'lucide-react'
+import { GitHubMark } from '../components/ui/GitHubMark'
 import { ALERTS_PER_PAGE, useAlerts } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { useFormat } from '../lib/useFormat'
@@ -58,6 +59,11 @@ function AlertRow({ alert }: { alert: Alert }) {
             <Link to="/checks" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
               <RadioTower className="size-3.5" aria-hidden="true" />
               {t('checks.hostName')}
+            </Link>
+          ) : alert.github ? (
+            <Link to="/github" className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline">
+              <GitHubMark className="size-3.5" aria-hidden="true" />
+              GitHub
             </Link>
           ) : (
             <Link to={`/hosts/${alert.host_id}`} className="relative inline-flex items-center gap-1 font-medium text-fg-2 hover:text-fg hover:underline" translate="no">

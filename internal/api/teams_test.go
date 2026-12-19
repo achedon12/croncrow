@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/achedon12/croncrow/internal/github/githubtest"
 	"github.com/achedon12/croncrow/internal/protocol"
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -55,6 +56,10 @@ var teamRoutes = map[string]bool{
 	"POST /api/chains":                          true,
 	"PATCH /api/chains/{id}":                    true,
 	"DELETE /api/chains/{id}":                   true,
+	"POST /api/github/repos":                    true,
+	"PATCH /api/github/repos/{id}":              true,
+	"DELETE /api/github/repos/{id}":             true,
+	"POST /api/github/repos/{id}/test":          true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -74,13 +79,18 @@ type teamFixture struct {
 	job   int64
 	run   int64
 	n     int
+	// githubRepos: repositories made so far.
+	githubRepos int
 }
 
 func newTeamFixture(t *testing.T) *teamFixture {
 	t.Helper()
+	gh := githubtest.New(t, "acme", marker+"-repo", ghToken)
+	gh.SetWorkflows(githubtest.Workflow{ID: 11, Name: "Nightly " + marker, Path: ".github/workflows/nightly.yml", File: ghNightly})
 	e := newEnvWith(t, func(c *Config) {
 		c.Notify.AllowLoopback = true
 		c.SecretKey = bytes.Repeat([]byte{42}, 32)
+		useFakeGitHub(c, gh)
 	})
 	e.setup()
 	f := &teamFixture{t: t, admin: e, as: map[string]*testEnv{}}
@@ -215,6 +225,17 @@ func (f *teamFixture) newSSHHost() int64 {
 func (f *teamFixture) newChain() int64 {
 	up, _ := f.newCheck()
 	return f.created("/api/chains", map[string]any{"upstream_job_id": up, "downstream_job_id": f.job, "window_minutes": 30})
+}
+
+// newGitHubRepo adds a repository of team A (only the first, marker-repo,
+// exists on the fake GitHub).
+func (f *teamFixture) newGitHubRepo() int64 {
+	name := marker + "-repo"
+	if f.githubRepos > 0 {
+		name = f.unique()
+	}
+	f.githubRepos++
+	return f.created("/api/github/repos", map[string]any{"owner": "acme", "name": name, "token": ghToken, "team_id": f.a})
 }
 
 func (f *teamFixture) newMember() int64 {
@@ -352,6 +373,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/import/cronitor": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/import/cronitor", map[string]any{"content": cronitorSample, "team_id": f.a, "dry_run": false}
 		}},
+		"POST /api/github/repos": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/github/repos", map[string]any{"owner": "acme", "name": f.unique(), "token": ghToken, "team_id": f.a}
+		}},
+		"PATCH /api/github/repos/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/github/repos/" + itoa(f.newGitHubRepo()), map[string]any{"interval_seconds": 600}
+		}},
+		"DELETE /api/github/repos/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/github/repos/" + itoa(f.newGitHubRepo()), nil
+		}},
+		"POST /api/github/repos/{id}/test": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/github/repos/" + itoa(f.newGitHubRepo()) + "/test", nil
+		}},
 	}
 }
 
@@ -409,6 +442,9 @@ func TestTeamAuthorization(t *testing.T) {
 func TestTeamReadIsolation(t *testing.T) {
 	f := newTeamFixture(t)
 	ssh := f.newSSHHost()
+	// A repository of A whose workflow (named after the marker) is a job.
+	repo := f.newGitHubRepo()
+	f.admin.server.githubPoller().Poll(t.Context(), repo)
 	inc := f.newIncident()
 	f.newSilence()
 	f.newPage()
@@ -418,7 +454,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/hosts/" + itoa(f.host), "/api/hosts/" + itoa(f.host) + "/heatmap", "/api/hosts/" + itoa(f.host) + "/agent-update",
 		"/api/jobs/" + itoa(f.job), "/api/jobs/" + itoa(f.job) + "/trends", "/api/jobs/" + itoa(f.job) + "/runs",
 		"/api/jobs/" + itoa(f.job) + "/runs.csv", "/api/runs/" + itoa(f.run), "/api/incidents/" + itoa(inc),
-		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members",
+		"/api/ssh-hosts/" + itoa(ssh), "/api/teams/" + itoa(f.a) + "/members", "/api/github/repos/" + itoa(repo),
 		"/api/jobs?team=" + itoa(f.a),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
@@ -434,7 +470,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	}
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
-		"/api/ssh-hosts", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
+		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker}
 	for _, path := range lists {

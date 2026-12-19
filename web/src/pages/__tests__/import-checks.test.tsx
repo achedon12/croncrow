@@ -13,16 +13,18 @@ const EXPORT = JSON.stringify({
   ],
 })
 
-/** The session with teams, as a server with teams answers it. */
+/** The session of a member of these teams (a server admin edits every team). */
 function withTeams(teams: SessionTeam[]) {
   server.use(
     http.get('/api/session', () =>
-      HttpResponse.json({ id: 1, email: db.state.email, role: 'admin', csrf_token: db.state.csrf, has_password: true, teams }),
+      HttpResponse.json({ id: 1, email: db.state.email, role: 'member', csrf_token: db.state.csrf, has_password: true, teams }),
     ),
   )
 }
 
-async function openDialog() {
+/** Opens the import as a member editing the given teams, or as the demo's server admin (null). */
+async function openDialog(teams: SessionTeam[] | null = [{ id: 1, name: 'Default', role: 'editor' }]) {
+  if (teams) withTeams(teams)
   const user = userEvent.setup()
   renderApp('/checks')
   await user.click(await screen.findByRole('button', { name: 'Import' }))
@@ -72,8 +74,11 @@ describe('importing push checks', () => {
   })
 
   it('shows what the server refuses, and goes back to the form', async () => {
-    const { user, dialog } = await openDialog()
+    // Only server admins may point the import at another instance.
+    const { user, dialog } = await openDialog(null)
     await user.type(within(dialog).getByLabelText('API key'), 'bad')
+    // A server admin edits every team, so chooses one.
+    await user.selectOptions(within(dialog).getByLabelText('Team'), 'Default')
     await user.type(within(dialog).getByLabelText(/Instance address/), 'ftp://nope')
     await user.click(within(dialog).getByRole('button', { name: 'Preview' }))
     expect(await within(dialog).findByText('Give an address starting with https://')).toBeInTheDocument()
@@ -104,12 +109,11 @@ describe('importing push checks', () => {
   })
 
   it('asks for the team when the user edits several, and hides the import from those who edit none', async () => {
-    withTeams([
+    const { user, dialog } = await openDialog([
       { id: 1, name: 'Ops', role: 'editor' },
       { id: 2, name: 'Data', role: 'admin' },
       { id: 3, name: 'Web', role: 'viewer' },
     ])
-    const { user, dialog } = await openDialog()
     const team = within(dialog).getByLabelText('Team')
     expect(within(team).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a team', 'Ops', 'Data'])
     await user.type(within(dialog).getByLabelText('API key'), 'hcro_key')

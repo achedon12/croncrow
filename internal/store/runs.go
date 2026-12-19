@@ -36,6 +36,8 @@ type Run struct {
 	// FailureReason: why an output assertion failed the run
 	// ("<rule>:<pattern>", see SplitReason), empty otherwise.
 	FailureReason string `json:"-"`
+	// ExternalURL: the run's page elsewhere (a workflow run on GitHub).
+	ExternalURL string `json:"external_url,omitempty"`
 	// Set by listing queries that join jobs and hosts.
 	Hostname   string `json:"hostname,omitempty"`
 	JobCommand string `json:"job_command,omitempty"`
@@ -46,7 +48,7 @@ type Run struct {
 
 const runCols = `r.id, r.job_id, r.host_id, r.source, r.status, r.scheduled_at, r.started_at, r.ended_at, r.exit_code,
 	r.duration_ms, r.output_truncated, length(r.output), r.manual, r.failure_reason,
-	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes`
+	r.cpu_user_ms, r.cpu_system_ms, r.max_rss_bytes, r.io_read_bytes, r.io_write_bytes, r.external_url`
 
 func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var r Run
@@ -54,7 +56,7 @@ func scanRun(sc interface{ Scan(...any) error }, extra ...any) (*Run, error) {
 	var started int64
 	var trunc, manual int
 	dest := []any{&r.ID, &r.JobID, &r.HostID, &r.Source, &r.Status, &sched, &started, &ended, &exit, &dur, &trunc, &r.OutputSize, &manual, &r.FailureReason,
-		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite}
+		&cpuUser, &cpuSys, &rss, &ioRead, &ioWrite, &r.ExternalURL}
 	dest = append(dest, extra...)
 	if err := sc.Scan(dest...); err != nil {
 		return nil, err

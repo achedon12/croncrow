@@ -49,6 +49,11 @@ members on the **Teams** page, by email: the account must exist.
   to the team chosen when creating them. A status page shows jobs of its team
   only, tags included: a tag item only lists the tag's jobs in the page's
   team.
+- **GitHub repositories** belong to the team chosen when adding them, and
+  their workflows with them; moving a repository moves its workflows. See
+  [GitHub Actions](./github-actions.md).
+- **Chains** belong to the team of the job that must follow; you see one
+  when you see both jobs. See [job chains](./chains.md).
 - **Silences** of a job or a host belong to its team. A silence of a host
   mutes only the jobs of the host's team, not those moved elsewhere. A
   silence of a tag, or of everything, belongs to one team or, set by a

@@ -86,6 +86,10 @@ var auditActions = map[string]string{
 	"DELETE /api/ssh-hosts/{id}":                "ssh_host.delete",
 	"POST /api/ssh-hosts/{id}/confirm-host-key": "ssh_host.confirm_host_key",
 	"POST /api/ssh-hosts/{id}/test":             "ssh_host.test",
+	"POST /api/github/repos":                    "github_repo.create",
+	"PATCH /api/github/repos/{id}":              "github_repo.update",
+	"DELETE /api/github/repos/{id}":             "github_repo.delete",
+	"POST /api/github/repos/{id}/test":          "github_repo.test",
 
 	// Teams and owners.
 	"POST /api/teams":                       "team.create",
