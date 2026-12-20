@@ -64,7 +64,9 @@ type PostmortemAction struct {
 	PostmortemID int64
 	Text         string
 	// OwnerID: who should do it (nil for nobody); OwnerEmail, their
-	// account's.
+	// account's, only while they are a member of the post-mortem's team
+	// (empty otherwise: a server administrator outside the team, or
+	// someone who left it).
 	OwnerID    *int64
 	OwnerEmail string
 	// DueDate: YYYY-MM-DD, or empty.
@@ -240,7 +242,12 @@ func (s *Store) DeletePostmortem(ctx context.Context, id int64) error {
 	return nil
 }
 
-const actionCols = `a.id, a.postmortem_id, a.text, a.owner_id, COALESCE(u.email, ''), COALESCE(a.due_date, ''), a.done_at, a.done_by, a.done_by_name, a.created_at
+const actionCols = `a.id, a.postmortem_id, a.text, a.owner_id,
+	CASE WHEN EXISTS (SELECT 1 FROM postmortems p JOIN incidents i ON i.id = p.incident_id
+		LEFT JOIN jobs j ON j.id = i.job_id LEFT JOIN hosts h ON h.id = i.host_id
+		JOIN team_members m ON m.team_id = COALESCE(j.team_id, h.team_id, 0) AND m.user_id = a.owner_id
+		WHERE p.id = a.postmortem_id) THEN COALESCE(u.email, '') ELSE '' END,
+	COALESCE(a.due_date, ''), a.done_at, a.done_by, a.done_by_name, a.created_at
 	FROM postmortem_actions a LEFT JOIN users u ON u.id = a.owner_id`
 
 func scanAction(sc interface{ Scan(...any) error }) (*PostmortemAction, error) {

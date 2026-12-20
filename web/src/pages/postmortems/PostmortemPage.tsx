@@ -261,7 +261,7 @@ function ActionRow({ postmortem, action }: { postmortem: Postmortem; action: Pos
           {action.owner ? (
             <span className="inline-flex items-center gap-1">
               <UserRound className="size-3.5" aria-hidden="true" />
-              {action.owner.email}
+              {action.owner.email || t('postmortem.ownerOutside')}
             </span>
           ) : null}
           {due ? (

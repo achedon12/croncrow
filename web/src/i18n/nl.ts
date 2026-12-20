@@ -2916,4 +2916,6 @@ export const nl: Messages = {
   'postmortem.author': 'Geschreven',
   'postmortem.updated': 'Laatst gewijzigd',
   'postmortem.publishedAt': 'Gepubliceerd',
+
+  'postmortem.ownerOutside': 'Iemand buiten het team',
 }

@@ -2916,4 +2916,6 @@ export const de: Messages = {
   'postmortem.author': 'Verfasst',
   'postmortem.updated': 'Zuletzt geändert',
   'postmortem.publishedAt': 'Veröffentlicht',
+
+  'postmortem.ownerOutside': 'Jemand außerhalb des Teams',
 }

@@ -425,7 +425,7 @@ func cleanActionText(w http.ResponseWriter, v string) (string, bool) {
 }
 
 // applyActionInput sets the fields of in onto a, checked: the owner must
-// be an account of the team (or a server administrator), the due date a
+// be a member of the team (or the calling server administrator), the due date a
 // day between 2000 and 2199.
 func (s *Server) applyActionInput(w http.ResponseWriter, r *http.Request, team int64, in actionInput, a *store.PostmortemAction) bool {
 	if in.Text != nil {
@@ -465,22 +465,20 @@ func (s *Server) applyActionInput(w http.ResponseWriter, r *http.Request, team i
 	return true
 }
 
-// mayOwnAction checks an action's owner sees the team: a member of it, or
-// a server administrator. Anyone else is refused as unknown.
+// mayOwnAction checks an action's owner: a member of the team, or the
+// caller themselves when they are a server administrator. Anyone else,
+// a server administrator outside the team included, is refused exactly
+// like an account that does not exist, so ids cannot be probed.
 func (s *Server) mayOwnAction(w http.ResponseWriter, r *http.Request, team, userID int64) bool {
-	u, err := s.Store.UserByID(r.Context(), userID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusBadRequest, "owner_id must be a member of the team")
-		return false
-	}
+	c, err := s.callerOf(r)
 	if err != nil {
 		s.internalError(w, r, err)
 		return false
 	}
-	if u.IsAdmin() {
+	if c.admin && c.userID != nil && *c.userID == userID {
 		return true
 	}
-	roles, err := s.Store.UserTeamRoles(r.Context(), u.ID)
+	roles, err := s.Store.UserTeamRoles(r.Context(), userID)
 	if err != nil {
 		s.internalError(w, r, err)
 		return false

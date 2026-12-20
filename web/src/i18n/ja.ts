@@ -2798,4 +2798,6 @@ export const ja: Messages = {
   'postmortem.author': '作成',
   'postmortem.updated': '最終更新',
   'postmortem.publishedAt': '公開',
+
+  'postmortem.ownerOutside': 'チーム外のメンバー',
 }

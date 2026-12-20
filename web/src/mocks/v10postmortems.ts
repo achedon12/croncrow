@@ -161,6 +161,7 @@ export function postmortemIdOf(db: MockDb, incidentId: number): number | undefin
 }
 
 export function postmortemHandlers(db: MockDb, authed: Wrap) {
+  const isMember = (user: number, team: number) => (db.state.memberships ?? []).some((m) => m.user_id === user && m.team_id === team)
   const me = (): Actor => ({ kind: 'user', name: db.state.email || db.state.users[0]?.email || 'admin@example.com' })
   const sees = (team: number) => sessionTeams(db).some((t) => t.id === team)
   const canEdit = (team: number) => sessionTeams(db).some((t) => t.id === team && (t.role === 'editor' || t.role === 'admin'))
@@ -198,7 +199,14 @@ export function postmortemHandlers(db: MockDb, authed: Wrap) {
       body: p.body,
       actions: p.actions.map(({ owner_id, ...a }) => ({
         ...a,
-        owner: owner_id === null ? null : { id: owner_id, email: db.state.users.find((u) => u.id === owner_id)?.email ?? '' },
+        // The email only while the owner is a member of the team.
+        owner:
+          owner_id === null
+            ? null
+            : {
+                id: owner_id,
+                email: isMember(owner_id, s.team_id) ? (db.state.users.find((u) => u.id === owner_id)?.email ?? '') : '',
+              },
       })),
       mine,
       can_edit: edit,
@@ -225,9 +233,10 @@ export function postmortemHandlers(db: MockDb, authed: Wrap) {
     }
     if (input.owner_id !== undefined) {
       if (input.owner_id !== null) {
+        // A member of the team, or the calling server administrator.
         const user = db.state.users.find((u) => u.id === input.owner_id)
-        const member = (db.state.memberships ?? []).some((m) => m.user_id === input.owner_id && m.team_id === team)
-        if (!user || (user.role !== 'admin' && !member)) return 'owner_id must be a member of the team'
+        const self = user?.email === me().name && user.role === 'admin'
+        if (!user || (!self && !isMember(user.id, team))) return 'owner_id must be a member of the team'
       }
       a.owner_id = input.owner_id
     }

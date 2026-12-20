@@ -2914,6 +2914,8 @@ export const en = {
   'postmortem.author': 'Written',
   'postmortem.updated': 'Last changed',
   'postmortem.publishedAt': 'Published',
+
+  'postmortem.ownerOutside': 'Someone outside the team',
 } as const
 
 export type MessageKey = keyof typeof en

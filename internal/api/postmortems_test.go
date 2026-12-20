@@ -192,3 +192,60 @@ func TestPostmortems(t *testing.T) {
 		t.Fatalf("audit = %v", counts)
 	}
 }
+
+// An action's owner is a member of the team, or the calling server
+// administrator: an editor cannot name a server administrator outside the
+// team (refused like an unknown id, nothing about the account returned),
+// and an owner's email is only shown while they are in the team.
+func TestPostmortemActionOwnerNoLeak(t *testing.T) {
+	f := newTeamFixture(t)
+	editor, viewer, teamAdmin := f.as[store.TeamEditor], f.as[store.TeamViewer], f.as[store.TeamAdmin]
+	inc := f.newIncident()
+	expect(t, f.admin.do("POST", "/api/incidents/"+itoa(inc)+"/resolve", map[string]any{"note": "fixed"}), http.StatusOK)
+	r := editor.do("POST", "/api/incidents/"+itoa(inc)+"/postmortem", nil)
+	expect(t, r, http.StatusCreated)
+	var p postmortemDetailDTO
+	r.json(t, &p)
+	pp := "/api/postmortems/" + itoa(p.ID)
+	actions := pp + "/actions"
+
+	r = f.admin.do("POST", "/api/users", map[string]any{"email": "other-admin@example.com", "role": "admin", "password": "long enough pw"})
+	expect(t, r, http.StatusCreated)
+	var otherAdmin struct {
+		ID int64 `json:"id"`
+	}
+	r.json(t, &otherAdmin)
+	unknown := editor.do("POST", actions, map[string]any{"text": "x", "owner_id": 999999})
+	refused := editor.do("POST", actions, map[string]any{"text": "x", "owner_id": otherAdmin.ID})
+	if refused.status != http.StatusBadRequest || string(refused.body) != string(unknown.body) || strings.Contains(string(refused.body), "other-admin") {
+		t.Fatalf("server admin outside the team: %d %s (unknown id: %s)", refused.status, refused.body, unknown.body)
+	}
+	// Another server administrator is refused to a server administrator
+	// too; themselves is accepted, without their email for the team.
+	expect(t, f.admin.do("POST", actions, map[string]any{"text": "x", "owner_id": otherAdmin.ID}), http.StatusBadRequest)
+	var me sessionDTO
+	f.admin.do("GET", "/api/session", nil).json(t, &me)
+	expect(t, f.admin.do("POST", actions, map[string]any{"text": "Check the admin's runbook", "owner_id": me.ID}), http.StatusCreated)
+
+	var ta sessionDTO
+	teamAdmin.do("GET", "/api/session", nil).json(t, &ta)
+	expect(t, editor.do("POST", actions, map[string]any{"text": "Rotate the key", "owner_id": ta.ID}), http.StatusCreated)
+	var got postmortemDetailDTO
+	viewer.do("GET", pp, nil).json(t, &got)
+	if len(got.Actions) != 2 || got.Actions[0].Owner == nil || got.Actions[0].Owner.ID != me.ID || got.Actions[0].Owner.Email != "" ||
+		got.Actions[1].Owner == nil || got.Actions[1].Owner.Email != "team-admin@example.com" {
+		t.Fatalf("actions = %+v", got.Actions)
+	}
+
+	// The owner leaves the team: their id stays, their email goes.
+	expect(t, f.admin.do("DELETE", "/api/teams/"+itoa(f.a)+"/members/"+itoa(ta.ID), nil), http.StatusNoContent)
+	viewer.do("GET", pp, nil).json(t, &got)
+	if got.Actions[1].Owner == nil || got.Actions[1].Owner.ID != ta.ID || got.Actions[1].Owner.Email != "" {
+		t.Fatalf("owner gone from the team = %+v", got.Actions[1].Owner)
+	}
+	export := viewer.do("GET", pp+"/export", nil)
+	expect(t, export, http.StatusOK)
+	if _, list, _ := strings.Cut(string(export.body), "## Follow-up actions"); strings.Contains(list, "owner:") {
+		t.Fatalf("export names an owner outside the team:\n%s", export.body)
+	}
+}
