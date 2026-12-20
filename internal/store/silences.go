@@ -35,6 +35,10 @@ type Silence struct {
 	// one, or the team of its host or job.
 	Team   *int64
 	TeamID *int64
+	// CreatedBy: "link:<channel>" for a snooze link's silence, else
+	// empty; IncidentID: the incident the link was about.
+	CreatedBy  string
+	IncidentID *int64
 }
 
 // Weekly reports whether the silence repeats every week.
@@ -130,9 +134,14 @@ func createSilence(ctx context.Context, db querier, si *Silence) error {
 	if si.Team != nil && si.HostID == nil && si.JobID == nil {
 		team = *si.Team
 	}
+	var incident any
+	if si.IncidentID != nil {
+		incident = *si.IncidentID
+	}
 	res, err := db.ExecContext(ctx, `INSERT INTO silences (host_id, job_id, tag, reason, starts_at, ends_at, weekdays, start_minute,
-		duration_minutes, timezone, created_at, team_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		host, job, tag, si.Reason, si.StartsAt.Unix(), nullTime(si.EndsAt), si.Weekdays, si.StartMinute, si.DurationMinutes, si.Timezone, si.CreatedAt.Unix(), team)
+		duration_minutes, timezone, created_at, team_id, created_by, incident_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		host, job, tag, si.Reason, si.StartsAt.Unix(), nullTime(si.EndsAt), si.Weekdays, si.StartMinute, si.DurationMinutes, si.Timezone, si.CreatedAt.Unix(), team,
+		cut(si.CreatedBy, 120), incident)
 	if err != nil {
 		return err
 	}
@@ -157,7 +166,7 @@ func (s *Store) SilencesIn(ctx context.Context, sc Scope) ([]Silence, error) {
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT si.id, si.host_id, si.job_id, COALESCE(si.tag, ''), si.reason, si.starts_at, si.ends_at, si.weekdays, si.start_minute,
 		si.duration_minutes, si.timezone, si.created_at, COALESCE(h.hostname, ''), COALESCE(j.type, ''), COALESCE(j.command, ''),
-		COALESCE(j.unit, ''), COALESCE(j.description, ''), si.team_id, `+silenceTeam+`
+		COALESCE(j.unit, ''), COALESCE(j.description, ''), si.team_id, `+silenceTeam+`, si.created_by, si.incident_id
 		FROM silences si LEFT JOIN jobs j ON j.id = si.job_id LEFT JOIN hosts h ON h.id = COALESCE(si.host_id, j.host_id)
 		WHERE 1 = 1`+cond+` ORDER BY si.id DESC`, args...)
 	if err != nil {
@@ -167,12 +176,13 @@ func (s *Store) SilencesIn(ctx context.Context, sc Scope) ([]Silence, error) {
 	out := []Silence{}
 	for rows.Next() {
 		var si Silence
-		var host, job, ends, team, teamID sql.NullInt64
+		var host, job, ends, team, teamID, incident sql.NullInt64
 		var starts, created int64
 		if err := rows.Scan(&si.ID, &host, &job, &si.Tag, &si.Reason, &starts, &ends, &si.Weekdays, &si.StartMinute, &si.DurationMinutes,
-			&si.Timezone, &created, &si.Hostname, &si.JobType, &si.JobCommand, &si.JobUnit, &si.JobDesc, &team, &teamID); err != nil {
+			&si.Timezone, &created, &si.Hostname, &si.JobType, &si.JobCommand, &si.JobUnit, &si.JobDesc, &team, &teamID, &si.CreatedBy, &incident); err != nil {
 			return nil, err
 		}
+		si.IncidentID = int64Ptr(incident)
 		si.Team, si.TeamID = int64Ptr(team), int64Ptr(teamID)
 		si.HostID, si.JobID, si.EndsAt = int64Ptr(host), int64Ptr(job), timePtr(ends)
 		si.StartsAt, si.CreatedAt = time.Unix(starts, 0).UTC(), time.Unix(created, 0).UTC()

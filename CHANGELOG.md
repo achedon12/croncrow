@@ -68,6 +68,15 @@ always run on their own at startup; back up the data folder first all the same.
   **Settings → Users**, as SCIM does: it can no longer sign in by any method,
   its sessions end, and its API tokens, calendar subscriptions and
   notifications stop until it is enabled again.
+- **Snooze from the notification**: next to the acknowledgement link, each
+  notification about an open incident now carries links that snooze the
+  job for 1, 4 or 24 hours without signing in: lines in emails and chat
+  messages, a Snooze button in Teams, and `snooze_urls` in the generic
+  webhook's JSON and body templates. A snooze is a silence of the job, shown
+  with the channel it came from on the Silences page and in the incident's
+  timeline; the incident does not escalate while it lasts. One link of a
+  notification works, once, for 12 hours, after a confirmation page. See
+  [acknowledge or snooze from the notification](https://achedon12.github.io/croncrow/incidents#acknowledge-or-snooze-from-the-notification).
 
 ### Upgrading
 
@@ -101,6 +110,14 @@ always run on their own at startup; back up the data folder first all the same.
   proxy that filters paths, pass `/scim/v2/` through to use it. Sign-in
   through single sign-on or LDAP now answers `disabled` for a disabled
   account.
+- Migration 056 adds four columns to `ack_tokens` (`action`, `batch`,
+  `channel_id`, `sibling_used`) and two to `silences` (`created_by`,
+  `incident_id`). It changes no existing data: the acknowledgement links
+  sent before the upgrade keep working, alone, until they expire. The
+  acknowledgement page now also serves snooze links; the
+  `ack_url` field is unchanged, and links in a notification's text now end
+  with three `Snooze …` lines: a script that parses the text should expect
+  them.
 
 ## [0.9.0] - 2026-12-20
 

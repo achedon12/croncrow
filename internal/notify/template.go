@@ -390,6 +390,7 @@ func TemplateData(m Message) map[string]any {
 		"status": m.Status, "exit_code": nil, "started_at": rfc3339(m.StartedAt), "ended_at": rfc3339(m.EndedAt),
 		"duration_ms": nil, "duration": "", "digest": nil,
 		"incident_id": nil, "incident_url": m.IncidentURL, "ack_url": m.AckURL, "escalated": m.Escalated,
+		"snooze_urls": nil, "snooze_1h_url": m.SnoozeURLs["1h"], "snooze_4h_url": m.SnoozeURLs["4h"], "snooze_24h_url": m.SnoozeURLs["24h"],
 		"runbook_url": m.RunbookURL, "changes": nil, "slo": nil, "disk_forecast": nil,
 	}
 	if m.SLO != nil {
@@ -403,6 +404,13 @@ func TemplateData(m Message) map[string]any {
 	}
 	if m.IncidentID != 0 {
 		d["incident_id"] = m.IncidentID
+	}
+	if len(m.SnoozeURLs) > 0 {
+		urls := make(map[string]any, len(m.SnoozeURLs))
+		for k, v := range m.SnoozeURLs {
+			urls[k] = v
+		}
+		d["snooze_urls"] = urls
 	}
 	if m.JobID != 0 {
 		d["job_id"] = m.JobID
@@ -700,6 +708,8 @@ func SampleMessage(kind string) Message {
 		m.Text = "backup failed with exit code 1 at " + started.Format(time.RFC3339) + ".\nHost: db-1\nSchedule: 30 3 * * *"
 		m.IncidentID, m.IncidentURL = 7, "https://croncrow.example.com/incidents/7"
 		m.AckURL = "https://croncrow.example.com/ack/sample-link-0123456789abcdefghijk"
+		m.SnoozeURLs = map[string]string{"1h": "https://croncrow.example.com/ack/sample-snooze-1h-0123456789abcdef",
+			"4h": "https://croncrow.example.com/ack/sample-snooze-4h-0123456789abcdef", "24h": "https://croncrow.example.com/ack/sample-snooze-24h-0123456789abcde"}
 		m.RunbookURL = "https://croncrow.example.com/jobs/12#runbook"
 	case store.AlertMissed:
 		run(store.StatusMissed)

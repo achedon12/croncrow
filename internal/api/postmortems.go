@@ -746,6 +746,8 @@ func (s *Server) postmortemTemplate(r *http.Request, inc *store.Incident) (strin
 			text = "Acknowledged"
 		case store.EventEscalated:
 			text = "Escalated"
+		case store.EventSnoozed:
+			text = "Snoozed"
 		case store.EventResolved:
 			text = "Resolved"
 		case store.EventRecovered:

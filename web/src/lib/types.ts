@@ -1043,6 +1043,10 @@ export interface Silence {
   created_at: string
   /** The silence's team (null: every team). */
   team_id?: number | null
+  /** The snooze link that made the silence (1.0): kind `link`, the channel it was sent to. Absent for silences people make. */
+  created_by?: Actor
+  /** The incident the snooze link was about (1.0). */
+  incident_id?: number
 }
 
 export interface SilenceInput {
@@ -1365,7 +1369,7 @@ export interface JobFilters {
 export type IncidentStatus = 'open' | 'acknowledged' | 'resolved'
 /** The status filter of the incidents list; `active` is open or acknowledged. */
 export type IncidentFilter = 'active' | IncidentStatus | 'all'
-export type IncidentEventKind = 'opened' | 'failure' | 'missed' | 'acknowledged' | 'note' | 'escalated' | 'resolved' | 'recovered'
+export type IncidentEventKind = 'opened' | 'failure' | 'missed' | 'acknowledged' | 'note' | 'escalated' | 'resolved' | 'recovered' | 'snoozed'
 
 /** Who did something: an account, or the acknowledgement link sent to a channel. */
 export interface Actor {

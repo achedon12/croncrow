@@ -87,6 +87,7 @@ import type { MockICalFeed } from './v10icalfeeds'
 import type { MockPostmortem } from './v10postmortems'
 import type { MockAnnouncement } from './v10announcements'
 import type { MockDeploy } from './v10deploys'
+import { snoozeSilences } from './v10snooze'
 import type { MockApproval } from './v10approvals'
 import type { MockScim } from './v10scim'
 import type { MockSLO } from './v09slo'
@@ -282,7 +283,7 @@ export function freshState(now: Date, ready = false): MockState {
     deletedHosts: [],
     nextId: 1000,
     checks: initialChecks(now),
-    silences: initialSilences(now),
+    silences: [...initialSilences(now), ...snoozeSilences(now)],
     apiTokens: [],
     stats: { enabled: true, notice: true },
     role: 'admin',

@@ -124,7 +124,7 @@ func newTicketEnv(t *testing.T, tr *tracker, typ string, cfg map[string]string) 
 func (e *ticketEnv) failure(title string) Message {
 	code := 3
 	return Message{Type: store.AlertFailure, Title: title, Hostname: "db-1", Job: "vacuum `x` @ops", Schedule: "30 3 * * *",
-		Text: title + " with exit code 3.\nHost: db-1\nIncident: https://cron.example.com/incidents/1\nAcknowledge: https://cron.example.com/ack/SECRETACK",
+		Text: title + " with exit code 3.\nHost: db-1\nIncident: https://cron.example.com/incidents/1\nAcknowledge: https://cron.example.com/ack/SECRETACK\nSnooze 4 h: https://cron.example.com/ack/SECRETACK4H",
 		Time: time.Date(2026, 12, 19, 3, 30, 0, 0, time.UTC), IncidentID: e.inc.ID, IncidentURL: "https://cron.example.com/incidents/1",
 		URL: "https://cron.example.com/jobs/1", ExitCode: &code, Status: "failed"}
 }

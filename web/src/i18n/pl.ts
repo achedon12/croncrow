@@ -1470,7 +1470,7 @@ export const pl: Messages = {
   'channels.mattermostChannelHelp': 'Publikuje w tym kanale zamiast w domyślnym kanale webhooka, jeśli webhook na to pozwala.',
   'channels.mattermostUsername': 'Nazwa użytkownika',
   'channels.messageTemplate': 'Szablon wiadomości',
-  'channels.messageTemplateHelp': 'Zastępuje tekst wiadomości; dostępne są te same pola co w szablonach webhooków. Linki do incydentu i potwierdzenia pozostają.',
+  'channels.messageTemplateHelp': 'Zastępuje tekst wiadomości; dostępne są te same pola co w szablonach webhooków. Linki do incydentu, potwierdzenia i wyciszenia pozostają.',
   'apiTokens.scopes': 'Zakresy',
   'apiTokens.scopesLead': 'Dostęp do odczytu jest przyznawany zawsze. Dodaj tylko to, czego potrzebuje skrypt.',
   'apiTokens.scopeRead': 'Odczyt',
@@ -3375,4 +3375,9 @@ export const pl: Messages = {
   'approvals.action.deleteGitHubRepo': 'Przestać monitorować repozytorium GitHub {target} i usunąć jego zadania',
   'approvals.action.deleteGitLabProject': 'Przestać monitorować projekt GitLab {target} i usunąć jego zadania',
   'approvals.action.deleteGiteaRepo': 'Przestać monitorować repozytorium Gitea {target} i usunąć jego zadania',
+
+  'incident.event.snoozed': 'Wyciszono',
+  'incident.snoozedUntil': 'Alerty zadania wyciszone do {time}',
+  'silences.snoozedBy': 'Wyciszono z powiadomienia wysłanego do {channel}',
+  'silences.snoozeIncident': 'Incydent nr {id}',
 }

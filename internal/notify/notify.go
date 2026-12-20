@@ -62,11 +62,14 @@ type Message struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
-	// The incident a failure or a missed run belongs to: its page, and a
-	// single-use link that acknowledges it (each channel gets its own).
-	IncidentID  int64  `json:"incident_id,omitempty"`
-	IncidentURL string `json:"incident_url,omitempty"`
-	AckURL      string `json:"ack_url,omitempty"`
+	// The incident a failure or a missed run belongs to: its page, a link
+	// that acknowledges it and links that snooze its job, keyed "1h", "4h"
+	// and "24h" (each channel gets its own set; one link of a set works,
+	// once).
+	IncidentID  int64             `json:"incident_id,omitempty"`
+	IncidentURL string            `json:"incident_url,omitempty"`
+	AckURL      string            `json:"ack_url,omitempty"`
+	SnoozeURLs  map[string]string `json:"snooze_urls,omitempty"`
 	// RunbookURL is the page of the job's runbook, when it has one (its
 	// own or one of its tags').
 	RunbookURL string `json:"runbook_url,omitempty"`

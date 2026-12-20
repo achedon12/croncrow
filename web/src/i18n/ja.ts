@@ -1317,7 +1317,7 @@ export const ja: Messages = {
   'channels.mattermostChannelHelp': 'Webhook が許可していれば、Webhook の既定のチャンネルではなくこのチャンネルに投稿します。',
   'channels.mattermostUsername': 'ユーザー名',
   'channels.messageTemplate': 'メッセージのテンプレート',
-  'channels.messageTemplateHelp': 'メッセージ本文を置き換えます。Webhook のテンプレートと同じフィールドを使えます。インシデントへのリンクと確認用リンクは残ります。',
+  'channels.messageTemplateHelp': 'メッセージ本文を置き換えます。Webhook のテンプレートと同じフィールドを使えます。インシデントへのリンク、確認用リンク、スヌーズ用リンクは残ります。',
   'apiTokens.scopes': 'スコープ',
   'apiTokens.scopesLead': '読み取りアクセスは常に付与されます。スクリプトに必要なものだけを追加してください。',
   'apiTokens.scopeRead': '読み取り',
@@ -3000,4 +3000,9 @@ export const ja: Messages = {
   'approvals.action.deleteGitHubRepo': 'GitHub リポジトリ {target} の監視をやめ、そのジョブを削除',
   'approvals.action.deleteGitLabProject': 'GitLab プロジェクト {target} の監視をやめ、そのジョブを削除',
   'approvals.action.deleteGiteaRepo': 'Gitea リポジトリ {target} の監視をやめ、そのジョブを削除',
+
+  'incident.event.snoozed': 'スヌーズ',
+  'incident.snoozedUntil': '{time} までジョブのアラートを停止',
+  'silences.snoozedBy': '{channel}に送信した通知からスヌーズ',
+  'silences.snoozeIncident': 'インシデント #{id}',
 }

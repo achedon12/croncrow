@@ -539,10 +539,14 @@ the audit log.
 A few things are reachable without signing in, all off until someone creates
 them, and each limited to what it is for:
 
-- **Acknowledgement links** in notifications: random, single-use, valid 12
-  hours, stored as a hash. Opening one shows a page; only its button (a
-  same-origin `POST`) acknowledges that one incident. It gives no session and
-  no access to anything else.
+- **Acknowledgement and snooze links** in notifications: random, valid 12
+  hours, stored as a hash; the four links of a notification make one action,
+  once (using one spends the others). Opening one shows a page without
+  script; only its button (a same-origin `POST`) acknowledges that one
+  incident or silences its job for 1, 4 or 24 hours. A link stops working
+  when the channel it was sent to no longer covers the job's team. It gives
+  no session and no access to anything else, and is never put in tickets or
+  web push notifications.
 - **Status pages** at `/status/<32 random characters>`: labels chosen by the
   admin, states and daily bars, nothing about hosts, commands or output.
   Server-rendered without script, with a policy of their own
@@ -635,6 +639,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Deployment markers (1.0.0) | a title of 200 characters, a description of 1000, an `http`/`https` link of 2048 without credentials, never fetched; within 7 days of now; request 16 KB; 10,000 per team, the oldest dropped; 60 at once then 1 per second per API token or account | fixed |
 | Output search (0.9.0) | words: 200 characters, 10 words, the first 64 KB of each run (the full-text index); regular expressions: 200 characters, RE2 (linear time, no backreferences), 2000 compiled instructions, matched line by line on the first 16 KB of each line; per request at most 2000 runs, 64 MB of output read and 3 seconds, then partial results; 50 runs per page, 5 lines shown per run; 30 searches at once then 1 per second per account, regular expressions also 10 at once then 1 every 5 seconds per account and 4 at once on the server; only the caller's teams, filtered before any output is read; not with API tokens | fixed |
 | Ticket channels (0.9.0) | one issue per incident and channel; title 200 characters, body 30000 (alert text 4000, output 30 lines and 3000 characters); 20 comments per issue, 10 minutes apart; 10 labels of 50 characters; 15 seconds and 1 MB of answer per request; a creation in progress taken over after 2 minutes | private networks: `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` |
+| Acknowledgement and snooze links (1.0.0) | 4 per notification, 400 per incident (100 notifications; past that, none); valid 12 hours, one action per notification; pages 20 at once then 1 every 5 seconds per address; a snooze within the 200 silences | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |

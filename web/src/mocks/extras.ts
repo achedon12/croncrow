@@ -37,6 +37,9 @@ export interface MockSilence {
   ends_at: string | null
   weekly: Silence['weekly']
   created_at: string
+  /** A snooze link's silence (1.0, mocks/v10snooze.ts). */
+  created_by?: Silence['created_by']
+  incident_id?: number
 }
 
 export interface MockApiToken {

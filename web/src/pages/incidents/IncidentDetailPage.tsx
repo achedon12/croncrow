@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
+  BellOff,
   BellRing,
   CircleAlert,
   CircleCheck,
@@ -60,6 +61,14 @@ const EVENT_STYLE: Record<IncidentEventKind, { icon: LucideIcon; tone: Tone }> =
   escalated: { icon: BellRing, tone: 'accent' },
   resolved: { icon: CircleCheck, tone: 'success' },
   recovered: { icon: CircleCheck, tone: 'success' },
+  snoozed: { icon: BellOff, tone: 'neutral' },
+}
+
+/** The end of a snooze, from its event's text ("until <RFC 3339>"); null when it is not one. */
+function snoozedUntil(event: IncidentEvent): string | null {
+  if (event.kind !== 'snoozed') return null
+  const at = event.text.startsWith('until ') ? event.text.slice(6) : ''
+  return at && !Number.isNaN(Date.parse(at)) ? at : null
 }
 
 function NoteText({ value, className }: { value: string; className?: string }) {
@@ -71,6 +80,7 @@ function EventRow({ event, incident }: { event: IncidentEvent; incident: Inciden
   const f = useFormat()
   const text = useIncidentText()
   const { icon: Icon, tone } = EVENT_STYLE[event.kind]
+  const until = snoozedUntil(event)
   return (
     <li className="relative flex gap-3 py-3">
       <span className={cn('relative z-10 grid size-8 shrink-0 place-items-center rounded-full ring-4 ring-surface', toneSoft[tone])}>
@@ -86,7 +96,11 @@ function EventRow({ event, incident }: { event: IncidentEvent; incident: Inciden
             {f.shortDateTime(event.at)}
           </time>
         </div>
-        {event.text ? <NoteText value={event.text} className={cn('mt-1', event.kind === 'note' && 'rounded-lg bg-surface-2 px-3 py-2 text-fg')} /> : null}
+        {until ? (
+          <NoteText value={t('incident.snoozedUntil', { time: f.shortDateTime(until) })} className="mt-1" />
+        ) : event.text ? (
+          <NoteText value={event.text} className={cn('mt-1', event.kind === 'note' && 'rounded-lg bg-surface-2 px-3 py-2 text-fg')} />
+        ) : null}
         {event.run_id ? (
           <Link to={`/jobs/${incident.job_id}?run=${event.run_id}`} className="mt-1 inline-block text-13 font-medium text-accent-text hover:underline">
             {t('incident.viewRun')}

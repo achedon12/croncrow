@@ -1452,8 +1452,11 @@ silences (`409`).
 
 `Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"tag"?,"reason",
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
-"created_at"}`: `window_start` and `window_end` are the window open now, or the
-next one (`null` once `ended`).
+"created_at","team_id","created_by"?,"incident_id"?}`: `window_start` and `window_end` are the window open now, or the
+next one (`null` once `ended`). `created_by` (1.0.0) is set on the silences a
+notification's snooze link made, `{"kind": "link", "name": "<channel>"}`, with
+`incident_id` the incident it was about; both are left out for the silences
+people make.
 
 ### Four-eyes approval
 
@@ -1603,7 +1606,9 @@ successful run (`recovered` in its timeline) or by an admin.
 ```
 
 Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
-`escalated` (text: the channel and the rule), `resolved`, `recovered`
+`escalated` (text: the channel and the rule), `resolved`, `recovered`,
+`snoozed` (1.0.0: a snooze link silenced the job; `actor` is the link,
+text `until <RFC 3339>`)
 (`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
 alerts. A single incident (0.9.0) also lists the issues
@@ -1614,7 +1619,16 @@ there is none: `[{"channel_id", "channel_name", "service": "github_issues" |
 "closed_at"}]` (`key` and `url` empty until the issue is created; `url` only
 an `http(s)` URL; `channel_name` empty once the channel is gone). Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
-single-use acknowledgement link.
+set of links: one acknowledges the incident, three snooze its job for 1, 4 or
+24 hours; one link of a set works, once (see
+[acknowledge or snooze from the notification](./incidents.md#acknowledge-or-snooze-from-the-notification)).
+The generic webhook's JSON carries them in `ack_url` and, since 1.0.0,
+`snooze_urls` (`{"1h","4h","24h"}`), both left out when there are none.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/ack/{token}` | | public HTML page of an acknowledgement or snooze link, with a button; changes nothing. `404` for an unknown, expired or malformed link, or one whose incident, job or channel's team no longer matches; `429` past the rate limit |
+| POST | `/ack/{token}` | | same origin only (`403` otherwise): acknowledges the incident, or makes a silence of its job for 1, 4 or 24 hours with `created_by` the link; spends the other links of the same notification. `409` when this link or another of its notification was used, or at 200 silences; `200` with a message, and no change, on a resolved incident |
 
 #### Notes
 

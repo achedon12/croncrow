@@ -339,9 +339,20 @@ type ackView struct {
 	Lead, Button, Message, Link, LinkLabel                                                     string
 }
 
-func (s *Server) renderAck(w http.ResponseWriter, r *http.Request, status int, inc *store.Incident, form bool, message string) {
+// linkWords returns the heading, lead and button of the page of a link
+// with action.
+func linkWords(lang, action string) (heading, lead, button string) {
+	if _, ok := store.SnoozeFor[action]; ok {
+		d := tr(lang, "dur."+strings.TrimPrefix(action, "snooze_"))
+		return tr(lang, "snooze.title"), tr(lang, "snooze.lead", "d", d), tr(lang, "snooze.button", "d", d)
+	}
+	return tr(lang, "ack.title"), tr(lang, "ack.lead"), tr(lang, "ack.button")
+}
+
+func (s *Server) renderAck(w http.ResponseWriter, r *http.Request, status int, action string, inc *store.Incident, form bool, message string) {
 	lang := publicLang(r)
-	v := ackView{Heading: tr(lang, "ack.title"), Message: message}
+	heading, lead, button := linkWords(lang, action)
+	v := ackView{Heading: heading, Message: message}
 	if inc != nil {
 		v.Incident = inc.Title
 		v.Dot = map[string]string{store.IncidentOpen: "failing", store.IncidentAcknowledged: "missed", store.IncidentResolved: "ok"}[inc.Status]
@@ -349,7 +360,7 @@ func (s *Server) renderAck(w http.ResponseWriter, r *http.Request, status int, i
 		v.SinceLabel, v.Since = tr(lang, "ack.since"), inc.OpenedAt.Format("2006-01-02 15:04")
 		v.FailuresLabel, v.Failures = tr(lang, "ack.failures"), inc.Failures
 		v.MissedLabel, v.Missed = tr(lang, "ack.missed"), inc.Missed
-		v.Form, v.Lead, v.Button = form, tr(lang, "ack.lead"), tr(lang, "ack.button")
+		v.Form, v.Lead, v.Button = form, lead, button
 		v.Link, v.LinkLabel = "/incidents/"+strconv.FormatInt(inc.ID, 10), tr(lang, "ack.open")
 	}
 	var b bytes.Buffer
@@ -359,11 +370,37 @@ func (s *Server) renderAck(w http.ResponseWriter, r *http.Request, status int, i
 	w.Header().Set("Cache-Control", "no-store")
 	// The form posts to the page itself: the browser must send its
 	// origin, which it does not under no-referrer.
-	writePublicPage(w, status, lang, tr(lang, "ack.title"), template.HTML(b.String()), "same-origin")
+	writePublicPage(w, status, lang, heading, template.HTML(b.String()), "same-origin")
 }
 
-// ackPage shows what an acknowledgement link is about, with a button: a
-// GET never changes anything (mail scanners open links).
+// linkAction reports whether a link's action is one this server knows.
+func linkAction(action string) bool {
+	_, snooze := store.SnoozeFor[action]
+	return snooze || action == store.LinkAck
+}
+
+// linkCovers reports whether the channel a link was sent to still covers
+// the team of its incident: a link sent before the job moved to another
+// team, or to a channel deleted since, does nothing. The links made
+// before 1.0.0 do not name their channel.
+func (s *Server) linkCovers(ctx context.Context, t *store.AckToken, inc *store.Incident) bool {
+	if t.ChannelID == nil {
+		return true
+	}
+	c, err := s.Store.ChannelByID(ctx, *t.ChannelID)
+	return err == nil && c.ForTeam(&inc.TeamID)
+}
+
+// linkUsedMessage says why a link that was used does nothing more.
+func linkUsedMessage(lang string, t *store.AckToken) string {
+	if t.SiblingUsed {
+		return tr(lang, "ack.spent")
+	}
+	return tr(lang, "ack.used")
+}
+
+// ackPage shows what an acknowledgement or snooze link is about, with a
+// button: a GET never changes anything (mail scanners open links).
 func (s *Server) ackPage(w http.ResponseWriter, r *http.Request) {
 	lang := publicLang(r)
 	if ok, wait := s.ackLimiter.allow(limitKey(s.clientIP(r))); !ok {
@@ -373,12 +410,12 @@ func (s *Server) ackPage(w http.ResponseWriter, r *http.Request) {
 	}
 	token := r.PathValue("token")
 	if !ackTokenFormat.MatchString(token) {
-		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
 	}
 	t, err := s.Store.AckTokenByHash(r.Context(), auth.HashToken(token), time.Now())
 	if errors.Is(err, store.ErrNotFound) {
-		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
 	}
 	if err != nil {
@@ -386,24 +423,26 @@ func (s *Server) ackPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inc, err := s.Store.IncidentByID(r.Context(), t.IncidentID)
-	if err != nil {
-		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+	if err != nil || !linkAction(t.Action) || !s.linkCovers(r.Context(), t, inc) {
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
 	}
 	switch {
 	case t.Used:
-		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.used"))
-	case inc.Status == store.IncidentAcknowledged:
-		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.already"))
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, false, linkUsedMessage(lang, t))
 	case inc.Status == store.IncidentResolved:
-		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.resolved"))
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.resolved"))
+	case t.Action == store.LinkAck && inc.Status == store.IncidentAcknowledged:
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.already"))
 	default:
-		s.renderAck(w, r, http.StatusOK, inc, true, "")
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, true, "")
 	}
 }
 
-// ackSubmit acknowledges the incident of a link, once. The link grants
-// nothing else: no session, no other page.
+// ackSubmit does what a link of a notification does, once: acknowledge
+// its incident, or snooze its job. Using it spends the other links of the
+// same notification. The link grants nothing else: no session, no other
+// page, no other incident.
 func (s *Server) ackSubmit(w http.ResponseWriter, r *http.Request) {
 	lang := publicLang(r)
 	if ok, wait := s.ackLimiter.allow(limitKey(s.clientIP(r))); !ok {
@@ -417,7 +456,7 @@ func (s *Server) ackSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	token := r.PathValue("token")
 	if !ackTokenFormat.MatchString(token) {
-		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
 	}
 	now := time.Now().UTC()
@@ -426,34 +465,72 @@ func (s *Server) ackSubmit(w http.ResponseWriter, r *http.Request) {
 		// Unknown, expired, or used meanwhile: say which when it can.
 		if t, err := s.Store.AckTokenByHash(r.Context(), auth.HashToken(token), now); err == nil && t.Used {
 			inc, _ := s.Store.IncidentByID(r.Context(), t.IncidentID)
-			s.renderAck(w, r, http.StatusConflict, inc, false, tr(lang, "ack.used"))
+			s.renderAck(w, r, http.StatusConflict, t.Action, inc, false, linkUsedMessage(lang, t))
 			return
 		}
-		s.renderAck(w, r, http.StatusNotFound, nil, false, tr(lang, "ack.invalid"))
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
 	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	err = s.Store.AcknowledgeIncident(r.Context(), t.IncidentID, nil, linkActor+t.ChannelName, now)
-	inc, _ := s.Store.IncidentByID(r.Context(), t.IncidentID)
-	switch {
-	case errors.Is(err, store.ErrConflict) && inc != nil && inc.Status == store.IncidentResolved:
-		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.resolved"))
+	inc, err := s.Store.IncidentByID(r.Context(), t.IncidentID)
+	if err != nil || !linkAction(t.Action) || !s.linkCovers(r.Context(), t, inc) {
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
 		return
+	}
+	if d, ok := store.SnoozeFor[t.Action]; ok {
+		s.snoozeFromLink(w, r, t, inc, d, now)
+		return
+	}
+	err = s.Store.AcknowledgeIncident(r.Context(), inc.ID, nil, linkActor+t.ChannelName, now)
+	switch {
 	case errors.Is(err, store.ErrConflict):
-		s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.already"))
+		inc, _ = s.Store.IncidentByID(r.Context(), t.IncidentID)
+		if inc != nil && inc.Status == store.IncidentResolved {
+			s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.resolved"))
+			return
+		}
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.already"))
 		return
 	case err != nil:
 		s.internalError(w, r, err)
 		return
 	}
-	note := auditNote{targetType: "incident", targetID: t.IncidentID}
+	inc, _ = s.Store.IncidentByID(r.Context(), t.IncidentID)
+	note := auditNote{targetType: "incident", targetID: t.IncidentID, details: []string{"from the link sent to " + t.ChannelName}}
 	if inc != nil {
 		note.target = inc.Title
 	}
-	note.details = []string{"from the link sent to " + t.ChannelName}
 	s.audit(r, "incident.acknowledge", "acknowledgement link ("+t.ChannelName+")", note)
-	s.renderAck(w, r, http.StatusOK, inc, false, tr(lang, "ack.done"))
+	s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.done"))
+}
+
+// snoozeFromLink silences the job of a link's incident for d: a silence
+// of the job made by the link, noted in the incident's timeline. The
+// incident stays as it is; while the silence lasts, the job sends no
+// alert and the incident does not escalate.
+func (s *Server) snoozeFromLink(w http.ResponseWriter, r *http.Request, t *store.AckToken, inc *store.Incident, d time.Duration, now time.Time) {
+	lang := publicLang(r)
+	reason := "Snoozed for " + strings.TrimPrefix(t.Action, "snooze_") + " from a notification: " + inc.Title
+	si, err := s.Store.SnoozeIncident(r.Context(), inc.ID, d, linkActor+t.ChannelName, reason, maxSilences, now)
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		inc.Status = store.IncidentResolved
+		s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "ack.resolved"))
+		return
+	case errors.Is(err, store.ErrNotFound):
+		s.renderAck(w, r, http.StatusNotFound, store.LinkAck, nil, false, tr(lang, "ack.invalid"))
+		return
+	case errors.Is(err, store.ErrTooManySilences):
+		s.renderAck(w, r, http.StatusConflict, t.Action, inc, false, tr(lang, "snooze.full"))
+		return
+	case err != nil:
+		s.internalError(w, r, err)
+		return
+	}
+	s.audit(r, "silence.create", "snooze link ("+t.ChannelName+")", auditNote{targetType: "silence", targetID: si.ID, target: "job " + inc.JobLabel(),
+		details: []string{"from the link sent to " + t.ChannelName, "for " + d.String() + ", incident #" + strconv.FormatInt(inc.ID, 10) + ": " + inc.Title}})
+	s.renderAck(w, r, http.StatusOK, t.Action, inc, false, tr(lang, "snooze.done", "t", si.EndsAt.UTC().Format("2006-01-02 15:04")))
 }

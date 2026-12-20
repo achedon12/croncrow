@@ -1366,7 +1366,7 @@ export const en = {
   'channels.mattermostChannelHelp': 'Posts to this channel instead of the webhook’s own, if the webhook allows it.',
   'channels.mattermostUsername': 'Username',
   'channels.messageTemplate': 'Message template',
-  'channels.messageTemplateHelp': 'Replaces the message text, with the same fields as webhook templates. The incident and acknowledge links stay.',
+  'channels.messageTemplateHelp': 'Replaces the message text, with the same fields as webhook templates. The incident, acknowledge and snooze links stay.',
   'apiTokens.scopes': 'Scopes',
   'apiTokens.scopesLead': 'Read access is always given. Add only what the script needs.',
   'apiTokens.scopeRead': 'Read',
@@ -3123,6 +3123,11 @@ export const en = {
   'approvals.action.deleteGitHubRepo': 'Stop monitoring the GitHub repository {target} and delete its jobs',
   'approvals.action.deleteGitLabProject': 'Stop monitoring the GitLab project {target} and delete its jobs',
   'approvals.action.deleteGiteaRepo': 'Stop monitoring the Gitea repository {target} and delete its jobs',
+
+  'incident.event.snoozed': 'Snoozed',
+  'incident.snoozedUntil': 'Alerts of the job silenced until {time}',
+  'silences.snoozedBy': 'Snoozed from the notification sent to {channel}',
+  'silences.snoozeIncident': 'Incident #{id}',
 } as const
 
 export type MessageKey = keyof typeof en

@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -289,5 +290,53 @@ func TestUpgradeFrom090SCIM(t *testing.T) {
 	}
 	if u, _ := s.UserByID(ctx, 2); !u.Disabled() {
 		t.Fatal("not disabled")
+	}
+}
+
+// TestUpgradeFrom090SnoozeLinks checks the acknowledgement links and the
+// silences of a 0.9 database: a link made before the upgrade still
+// acknowledges, alone, and an old silence has no author.
+func TestUpgradeFrom090SnoozeLinks(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, q := range []string{
+		`INSERT INTO incidents (id, job_id, host_id, kind, status, title, failures, opened_at, last_event_at) VALUES (4, 1, 5, 'failure', 'open', 'vacuum on db-1', 1, 100, 100)`,
+		`INSERT INTO ack_tokens (token_hash, incident_id, channel_name, created_at, expires_at) VALUES ('h1', 4, 'Ops mail', 100, ` + strconv.FormatInt(now.Add(time.Hour).Unix(), 10) + `)`,
+		`INSERT INTO ack_tokens (token_hash, incident_id, channel_name, created_at, expires_at) VALUES ('h2', 4, 'Ops mail', 100, ` + strconv.FormatInt(now.Add(time.Hour).Unix(), 10) + `)`,
+		`INSERT INTO silences (job_id, host_id, reason, starts_at, ends_at, created_at) VALUES (1, 5, 'patching', 100, ` + strconv.FormatInt(now.Add(time.Hour).Unix(), 10) + `, 100)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tok, err := s.AckTokenByHash(ctx, "h1", now)
+	if err != nil || tok.Action != LinkAck || tok.ChannelID != nil || tok.Used || tok.ChannelName != "Ops mail" {
+		t.Fatalf("old link = %+v %v", tok, err)
+	}
+	if tok, err = s.UseAckToken(ctx, "h1", now); err != nil || tok.IncidentID != 4 || tok.Action != LinkAck {
+		t.Fatalf("old link used = %+v %v", tok, err)
+	}
+	// Old links have no batch: using one spends no other.
+	if tok, err := s.AckTokenByHash(ctx, "h2", now); err != nil || tok.Used || tok.SiblingUsed {
+		t.Fatalf("other old link = %+v %v", tok, err)
+	}
+	list, err := s.Silences(ctx)
+	if err != nil || len(list) != 1 || list[0].CreatedBy != "" || list[0].IncidentID != nil {
+		t.Fatalf("old silences = %+v %v", list, err)
+	}
+	// The job can then be snoozed from a new link.
+	si, err := s.SnoozeIncident(ctx, 4, time.Hour, "link:Ops mail", "snoozed", 200, now)
+	if err != nil || si.CreatedBy != "link:Ops mail" || si.IncidentID == nil || *si.IncidentID != 4 {
+		t.Fatalf("snooze after the upgrade = %+v %v", si, err)
 	}
 }

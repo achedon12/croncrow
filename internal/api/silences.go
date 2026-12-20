@@ -52,11 +52,17 @@ type silenceDTO struct {
 	// TeamID: the silence's team (that of its job or host, or the one a
 	// tag or everything silence is limited to); nil: every team.
 	TeamID *int64 `json:"team_id"`
+	// CreatedBy: the snooze link that made the silence (kind "link", the
+	// channel it was sent to), and IncidentID the incident it was about;
+	// absent for the silences people make.
+	CreatedBy  *actorDTO `json:"created_by,omitempty"`
+	IncidentID *int64    `json:"incident_id,omitempty"`
 }
 
 func toSilence(si *store.Silence, now time.Time) silenceDTO {
 	d := silenceDTO{ID: si.ID, Scope: silenceScopeAll, HostID: si.HostID, JobID: si.JobID, Reason: si.Reason, StartsAt: si.StartsAt,
-		EndsAt: si.EndsAt, CreatedAt: si.CreatedAt, Active: si.ActiveAt(now), Hostname: si.Hostname, TeamID: si.TeamID}
+		EndsAt: si.EndsAt, CreatedAt: si.CreatedAt, Active: si.ActiveAt(now), Hostname: si.Hostname, TeamID: si.TeamID,
+		CreatedBy: toActor(si.CreatedBy), IncidentID: si.IncidentID}
 	switch {
 	case si.Tag != "":
 		d.Scope, d.Tag = silenceScopeTag, si.Tag

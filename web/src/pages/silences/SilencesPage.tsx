@@ -89,6 +89,19 @@ function SilenceRow({ silence, onEnd }: { silence: Silence; onEnd?: () => void }
             {silence.weekly ? <CalendarRange className="size-3.5 shrink-0" aria-hidden="true" /> : <Clock className="size-3.5 shrink-0" aria-hidden="true" />}
             <span className="min-w-0">{when(silence)}</span>
           </p>
+          {silence.created_by?.kind === 'link' ? (
+            <p className="mt-0.5 text-xs text-fg-3" data-testid="silence-snoozed-by">
+              {t('silences.snoozedBy', { channel: silence.created_by.name })}
+              {silence.incident_id ? (
+                <>
+                  {' · '}
+                  <Link to={`/incidents/${silence.incident_id}`} className="font-medium text-accent-text hover:underline">
+                    {t('silences.snoozeIncident', { id: silence.incident_id })}
+                  </Link>
+                </>
+              ) : null}
+            </p>
+          ) : null}
           {silence.weekly && !silence.active && silence.window_start ? (
             <p className="mt-0.5 text-xs text-fg-3">{t('silences.nextWindow', { time: f.shortDateTime(silence.window_start) })}</p>
           ) : null}

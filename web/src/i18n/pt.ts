@@ -1368,7 +1368,7 @@ export const pt: Messages = {
   'channels.mattermostChannelHelp': 'Publica neste canal em vez do próprio canal do webhook, se o webhook permitir.',
   'channels.mattermostUsername': 'Nome de usuário',
   'channels.messageTemplate': 'Modelo da mensagem',
-  'channels.messageTemplateHelp': 'Substitui o texto da mensagem, com os mesmos campos dos modelos de webhook. Os links para o incidente e de reconhecimento continuam.',
+  'channels.messageTemplateHelp': 'Substitui o texto da mensagem, com os mesmos campos dos modelos de webhook. Os links para o incidente, de reconhecimento e para adiar continuam.',
   'apiTokens.scopes': 'Escopos',
   'apiTokens.scopesLead': 'A leitura é sempre concedida. Adicione só o que o script precisa.',
   'apiTokens.scopeRead': 'Leitura',
@@ -3125,4 +3125,9 @@ export const pt: Messages = {
   'approvals.action.deleteGitHubRepo': 'Deixar de monitorizar o repositório GitHub {target} e eliminar as suas tarefas',
   'approvals.action.deleteGitLabProject': 'Deixar de monitorizar o projeto GitLab {target} e eliminar as suas tarefas',
   'approvals.action.deleteGiteaRepo': 'Deixar de monitorizar o repositório Gitea {target} e eliminar as suas tarefas',
+
+  'incident.event.snoozed': 'Adiado',
+  'incident.snoozedUntil': 'Alertas da tarefa silenciados até {time}',
+  'silences.snoozedBy': 'Adiado a partir da notificação enviada para {channel}',
+  'silences.snoozeIncident': 'Incidente n.º {id}',
 }

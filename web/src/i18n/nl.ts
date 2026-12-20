@@ -1368,7 +1368,7 @@ export const nl: Messages = {
   'channels.mattermostChannelHelp': 'Plaatst in dit kanaal in plaats van dat van de webhook, als de webhook dat toestaat.',
   'channels.mattermostUsername': 'Gebruikersnaam',
   'channels.messageTemplate': 'Berichtsjabloon',
-  'channels.messageTemplateHelp': 'Vervangt de berichttekst, met dezelfde velden als webhooksjablonen. De links naar het incident en om te bevestigen blijven.',
+  'channels.messageTemplateHelp': 'Vervangt de berichttekst, met dezelfde velden als webhooksjablonen. De links naar het incident, om te bevestigen en om te sluimeren blijven.',
   'apiTokens.scopes': 'Bereiken',
   'apiTokens.scopesLead': 'Leestoegang wordt altijd gegeven. Voeg alleen toe wat het script nodig heeft.',
   'apiTokens.scopeRead': 'Lezen',
@@ -3125,4 +3125,9 @@ export const nl: Messages = {
   'approvals.action.deleteGitHubRepo': 'GitHub-repository {target} niet meer bewaken en de jobs ervan verwijderen',
   'approvals.action.deleteGitLabProject': 'GitLab-project {target} niet meer bewaken en de jobs ervan verwijderen',
   'approvals.action.deleteGiteaRepo': 'Gitea-repository {target} niet meer bewaken en de jobs ervan verwijderen',
+
+  'incident.event.snoozed': 'Sluimert',
+  'incident.snoozedUntil': 'Waarschuwingen van de taak stil tot {time}',
+  'silences.snoozedBy': 'Sluimert via de melding die naar {channel} is gestuurd',
+  'silences.snoozeIncident': 'Incident #{id}',
 }

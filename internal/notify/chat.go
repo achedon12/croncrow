@@ -110,6 +110,17 @@ func ChatBody(typ string, cfg map[string]string, m Message) ([]byte, error) {
 			"$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
 			"type":    "AdaptiveCard", "version": "1.4", "body": body,
 		}
+		// The snooze links fold under one button: Teams shows few actions.
+		if len(m.SnoozeURLs) > 0 {
+			var snooze []map[string]any
+			for _, k := range []string{"1h", "4h", "24h"} {
+				if u := m.SnoozeURLs[k]; u != "" {
+					snooze = append(snooze, map[string]any{"type": "Action.OpenUrl", "title": "Snooze " + strings.TrimSuffix(k, "h") + " h", "url": u})
+				}
+			}
+			actions = append(actions, map[string]any{"type": "Action.ShowCard", "title": "Snooze",
+				"card": map[string]any{"type": "AdaptiveCard", "body": []map[string]any{}, "actions": snooze}})
+		}
 		if len(actions) > 0 {
 			card["actions"] = actions
 		}

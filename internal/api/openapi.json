@@ -10932,8 +10932,8 @@
         "tags": [
           "Public"
         ],
-        "summary": "Acknowledgement page",
-        "description": "The page of a single-use acknowledgement link sent with a notification.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "summary": "Acknowledgement or snooze page",
+        "description": "The page of a link sent with a notification about an open incident: it acknowledges the incident, or snoozes its job for 1, 4 or 24 hours. Shows a button; opening the page changes nothing.\n\nAccess: Anyone: the route checks what it needs itself.",
         "operationId": "ackPage",
         "x-croncrow-access": "public",
         "parameters": [
@@ -10959,7 +10959,7 @@
             }
           },
           "404": {
-            "description": "Unknown, used or expired link.",
+            "description": "Unknown or expired link, unknown format, the incident or its job deleted, or the channel it was sent to no longer covers the job's team.",
             "content": {
               "text/html": {
                 "schema": {
@@ -10978,8 +10978,8 @@
         "tags": [
           "Public"
         ],
-        "summary": "Acknowledge through a link",
-        "description": "Same origin only. Acknowledges that incident; signs nobody in.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "summary": "Acknowledge or snooze through a link",
+        "description": "Same origin only. Does what the link does, once: acknowledges that incident, or silences its job for 1, 4 or 24 hours (a silence made by the link). Using a link spends the other links of the same notification. Signs nobody in.\n\nAccess: Anyone: the route checks what it needs itself.",
         "operationId": "ackSubmit",
         "x-croncrow-access": "public",
         "parameters": [
@@ -11015,7 +11015,7 @@
             }
           },
           "404": {
-            "description": "Unknown, used or expired link.",
+            "description": "Unknown or expired link, unknown format, the incident or its job deleted, or the channel it was sent to no longer covers the job's team.",
             "content": {
               "text/html": {
                 "schema": {
@@ -11025,7 +11025,7 @@
             }
           },
           "409": {
-            "description": "The incident is not open.",
+            "description": "The link, or another link of the same notification, was already used; or a snooze found the bound of silences reached.",
             "content": {
               "text/html": {
                 "schema": {
@@ -19396,8 +19396,10 @@
               "note",
               "escalated",
               "resolved",
-              "recovered"
-            ]
+              "recovered",
+              "snoozed"
+            ],
+            "description": "`snoozed` (1.0.0): a snooze link silenced the job; `actor` is the link, `text` says until when."
           },
           "run_id": {
             "type": [
@@ -20228,6 +20230,19 @@
               "null"
             ],
             "format": "int64"
+          },
+          "created_by": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IncidentActor"
+              }
+            ],
+            "description": "(1.0.0) The snooze link that made the silence: kind `link` and the name of the channel it was sent to. Absent for the silences people make."
+          },
+          "incident_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "(1.0.0) The incident the snooze link was about. Absent for the silences people make."
           }
         }
       },

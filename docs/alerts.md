@@ -50,8 +50,9 @@ Workflows webhook instead, as above; its URL is on `logic.azure.com` or
 `environment.api.powerplatform.com`.
 
 Teams and Mattermost messages carry the title, the details, and buttons or
-links to the job, the incident and its acknowledgement link, like the other
-chat channels. Their text can be your own: a **message template** written with
+links to the job, the incident and its
+[acknowledgement and snooze links](./incidents.md#acknowledge-or-snooze-from-the-notification),
+like the other chat channels. Their text can be your own: a **message template** written with
 the same fields and functions as [custom webhook bodies](#custom-webhook-bodies),
 rendered as plain text, with a preview. Their webhook URL is the credential:
 it is never shown again once saved (only its host), never logged, and is kept
@@ -303,7 +304,9 @@ escapes quotes, new lines and the rest, which `{{.title}}` alone does not.
 | `.digest` | The [weekly digest](#weekly-digest)'s figures, null for other events |
 | `.incident_id` | The [incident](./incidents) a failure or a missed run belongs to, or null |
 | `.incident_url` | The incident's page (empty when no public URL is set) |
-| `.ack_url` | A single-use link that acknowledges the incident, valid 12 hours (empty when there is none) |
+| `.ack_url` | A link that acknowledges the incident, valid 12 hours (empty when there is none); one link of a message works, once |
+| `.snooze_urls` | (1.0.0) The links that [snooze](./incidents.md#acknowledge-or-snooze-from-the-notification) the incident's job, `{"1h", "4h", "24h"}`, or null when there are none: `{{index .snooze_urls "4h"}}` |
+| `.snooze_1h_url`, `.snooze_4h_url`, `.snooze_24h_url` | (1.0.0) The same links one by one (empty when there are none) |
 | `.runbook_url` | The job's [runbook](./runbooks.md), `<public url>/jobs/<id>#runbook` (empty when the job and its tags have none, or no public URL is set) |
 | `.escalated` | `true` when an [escalation rule](./incidents#escalation) sent the message |
 | `.slo` | (0.9.0) The [objective](./slo.md) of an `slo` message, null for other events: `id`, `name`, `target` (`job`, `tag`, `team`), `tag`, `team_id`, `window_days`, `reason` (`budget` or `burn_rate`), `threshold` (the percentage or factor crossed), `objective` (`success` or `punctuality`, the one that alerts), `objective_percent`, `sli` (null without runs), `remaining_percent`, `burn_rate_1h`, `burn_rate_24h`, `resolved` |
@@ -522,6 +525,11 @@ shows a banner, and the pages of a silenced job or host say so. Create one
 under **Alerts → Silences**, or from a job's or host's page; delete it to end
 it early. A one-off silence is removed a day after it ends; a server holds at
 most 200 silences.
+
+Since 1.0.0, a notification's **Snooze** links make a silence of the job for
+1, 4 or 24 hours without signing in: the list shows who made it ("Snoozed
+from the notification sent to Ops Slack") and links to the incident. See
+[acknowledge or snooze from the notification](./incidents.md#acknowledge-or-snooze-from-the-notification).
 
 With [teams](./teams.md), a silence belongs to the team of its job or host,
 and its editors create and delete it. A host's silence covers the host and
