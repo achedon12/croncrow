@@ -79,7 +79,8 @@ describe('silences', () => {
     const list = await screen.findByRole('region', { name: 'Silences' })
     expect(await within(list).findByRole('link', { name: 'backup-1' })).toBeInTheDocument()
     expect(within(list).getByText(/Disk replacement/)).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('A silence is active')
+    // The weekly demo window silences everything on Sundays from 02:00.
+    expect(screen.getByRole('status')).toHaveTextContent(/A silence is active|All alerts are silenced until/)
 
     await user.click(screen.getByRole('button', { name: 'New Silence' }))
     const dialog = await screen.findByRole('dialog', { name: 'New Silence' })
