@@ -503,8 +503,8 @@ export function HealthPanel({ host }: { host: HostDetail }) {
             </div>
           </>
         )}
-        {isAdmin && !host.ssh ? <DiskAlertForm key={threshold ?? 'off'} host={host} /> : null}
-        {isAdmin && !host.ssh ? <ForecastAlertForm key={forecastDays ?? 'off'} host={host} /> : null}
+        {isAdmin && !host.ssh ? <DiskAlertForm key={`disk-${threshold ?? 'off'}`} host={host} /> : null}
+        {isAdmin && !host.ssh ? <ForecastAlertForm key={`forecast-${forecastDays ?? 'off'}`} host={host} /> : null}
       </div>
     </Panel>
   )
