@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, Globe, ListChecks, Pencil, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { Link } from 'react-router'
+import { ExternalLink, Globe, ListChecks, Megaphone, Pencil, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useAllJobs, useSettings, useStatusPages, useTags } from '../../lib/queries'
@@ -233,6 +234,14 @@ function PageCard({ page, jobs, isAdmin, onEdit, onRotate, onDelete }: {
           />
         </div>
         {!page.url ? <p className="text-xs text-fg-3">{t('statusPages.noPublicUrl')}</p> : null}
+        <Link
+          to={`/status-pages/${page.id}/announcements`}
+          aria-label={t('announcements.openLabel', { title: page.title })}
+          className="inline-flex items-center gap-1.5 rounded-md text-13 font-medium text-accent-text hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent pointer-coarse:min-h-10"
+        >
+          <Megaphone className="size-4" aria-hidden="true" />
+          {t('announcements.open')}
+        </Link>
         <ul className="space-y-1.5 text-13" aria-label={t('statusPages.items')}>
           {page.items.map((item, index) => (
             <li key={index} className="flex min-w-0 items-center gap-2">

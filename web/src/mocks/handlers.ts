@@ -39,6 +39,7 @@ import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
 import { icalFeedHandlers } from './v10icalfeeds'
 import { postmortemHandlers } from './v10postmortems'
+import { announcementHandlers } from './v10announcements'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
@@ -219,6 +220,7 @@ export function createHandlers(db: MockDb) {
     ...ldapHandlers(db, authed),
     ...icalFeedHandlers(db, authed),
     ...postmortemHandlers(db, authed),
+    ...announcementHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

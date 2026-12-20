@@ -28,6 +28,14 @@ always run on their own at startup; back up the data folder first all the same.
   open actions, and each downloads as a Markdown file with its actions as a
   task list. See
   [post-mortems](https://achedon12.github.io/croncrow/incidents#post-mortems).
+- **Status page announcements**: editors of a team post incidents, with a
+  timeline of updates (investigating, identified, monitoring, resolved), and
+  planned maintenance, shown as scheduled, in progress then completed by
+  their window, on the team's status pages. The public page shows the
+  current ones on top and the last 30 days below its jobs, a history page
+  lists the last 90 days, and Atom and RSS feeds follow the page's secret
+  address. The public pages also speak Polish and Japanese. See
+  [status pages](https://achedon12.github.io/croncrow/status-pages#announcements).
 
 ### Upgrading
 
@@ -36,6 +44,11 @@ always run on their own at startup; back up the data folder first all the same.
 - Migration 051 adds the `postmortems` and `postmortem_actions` tables. It
   changes no existing data. The retention of resolved incidents now keeps
   those that have a post-mortem.
+- Migration 052 adds the `status_announcements` and
+  `status_announcement_updates` tables. It changes no existing data. Status
+  pages now link to their history and feeds: a reverse proxy that only lets
+  `/status/<id>` through should also pass `/status/<id>/history`,
+  `/status/<id>/feed.atom` and `/status/<id>/feed.rss`.
 
 ## [0.9.0] - 2026-12-20
 

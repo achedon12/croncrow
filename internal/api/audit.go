@@ -90,6 +90,12 @@ var auditActions = map[string]string{
 	"POST /api/import/healthchecks":           "import.healthchecks",
 	"POST /api/import/cronitor":               "import.cronitor",
 
+	// Announcements of status pages.
+	"POST /api/status-pages/{id}/announcements":               "status_announcement.create",
+	"PATCH /api/status-pages/{id}/announcements/{ann}":        "status_announcement.edit",
+	"DELETE /api/status-pages/{id}/announcements/{ann}":       "status_announcement.delete",
+	"POST /api/status-pages/{id}/announcements/{ann}/updates": "status_announcement.post_update",
+
 	// Post-mortems.
 	"POST /api/incidents/{id}/postmortem":           "postmortem.create",
 	"PATCH /api/postmortems/{id}":                   "postmortem.update",

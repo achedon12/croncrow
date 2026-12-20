@@ -84,6 +84,7 @@ export const keys = {
   storage: ['storage'] as const,
   backups: ['backups'] as const,
   statusPages: ['status-pages'] as const,
+  announcements: (page: number) => ['status-pages', page, 'announcements'] as const,
 }
 
 const LIVE = 30_000
@@ -265,6 +266,7 @@ export const useOutputSearch = (filters: OutputSearchFilters, enabled: boolean) 
 export const useStorage = () => useQuery({ queryKey: keys.storage, queryFn: api.storage })
 export const useBackups = (enabled = true) => useQuery({ queryKey: keys.backups, queryFn: api.backups, enabled })
 export const useStatusPages = () => useQuery({ queryKey: keys.statusPages, queryFn: api.statusPages })
+export const useAnnouncements = (page: number) => useQuery({ queryKey: keys.announcements(page), queryFn: () => api.announcements(page) })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

@@ -39,6 +39,11 @@ What is recorded, when it succeeds:
 - [saved views](./saved-views.md) saved, changed or deleted (`view.create`,
   `view.update`, `view.delete`, with the list, the filters and whom the view
   is shared with);
+- [status page announcements](./status-pages.md#announcements) posted,
+  changed, updated or deleted (`status_announcement.create`,
+  `status_announcement.edit`, `status_announcement.post_update`,
+  `status_announcement.delete`, on the status page, with the kind, the
+  title, the state or the window, never the text);
 - [calendar subscriptions](./ical.md) made or revoked (`ical_feed.create`,
   `ical_feed.revoke`, with the name and the filters, never the URL);
 - [post-mortems](./incidents.md#post-mortems) written, changed, published,

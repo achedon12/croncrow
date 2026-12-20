@@ -1864,9 +1864,30 @@ See [restoring a backup](./backups.md).
 | PUT | `/api/status-pages/{id}` | the same | admin: `StatusPage` |
 | POST | `/api/status-pages/{id}/rotate` | | admin: `StatusPage` with a new address; the old one stops working |
 | DELETE | `/api/status-pages/{id}` | | admin: `204` |
+| GET | `/api/status-pages/{id}/announcements` | | `[StatusAnnouncement]`, newest first; members of the page's team (since 1.0.0) |
+| POST | `/api/status-pages/{id}/announcements` | `{"kind":"incident","title","body","state"?}` or `{"kind":"maintenance","title","body"?,"starts_at","ends_at"}` | editor: `201` `StatusAnnouncement`; `409` past 200 on the page |
+| PATCH | `/api/status-pages/{id}/announcements/{ann}` | `{"title"?,"body"?,"starts_at"?,"ends_at"?}` | editor: `StatusAnnouncement`; `body` and the window are a maintenance's only |
+| POST | `/api/status-pages/{id}/announcements/{ann}/updates` | `{"state","body"}` | editor: `201` the incident; `409` for a maintenance or past 50 updates |
+| DELETE | `/api/status-pages/{id}/announcements/{ann}` | | editor: `204` |
 
 `StatusPage`: `id`, `public_id`, `path` (`/status/<public_id>`), `url` (with
 the public URL, when set), `title`, `items`, `created_at`, `updated_at`.
+
+`StatusAnnouncement` (1.0.0): `id`, `page_id`, `kind` (`incident` or
+`maintenance`), `title`, `body` (a maintenance's text; an incident's is in
+its updates), `state`, `active`, `starts_at`, `ends_at` (a maintenance's
+window), `resolved_at`, `author` (`{"kind","name"}`, for the team only),
+`created_at`, `updated_at` and `updates` (an incident's, oldest first:
+`{"id","state","body","author","created_at"}`). An incident's `state` is its
+latest update's: `investigating` (the default of a new one), `identified`,
+`monitoring` or `resolved`; a maintenance's is `upcoming`, `in_progress` or
+`completed` by its window at the time of the request. `active`: shown on top
+of the public page (an incident not resolved, a maintenance not over). A
+title is 1 to 150 characters on one line, a text at most 5,000 characters of
+plain text (line breaks kept, no control characters); a maintenance lasts at
+most 31 days and starts within a year of now. Making one deletes the page's
+announcements over for more than a year. Another team's page answers `404`,
+a viewer's change `403`.
 
 `GET /status/{public_id}` is public: a server-rendered page, without
 script, showing the title and, for each item, its label, its state
@@ -1876,6 +1897,15 @@ else (no host, command, output nor schedule). It has its own
 `Content-Security-Policy` (`default-src 'none'`, a nonce for its style
 sheet), sends no referrer, is not cached (`no-store`), and is limited to 60
 requests then 1 per second per address. Unknown addresses get `404`.
+
+Since 1.0.0 the page shows its current announcements above the items and
+those of the last 30 days below them, and links to three more public routes
+at the same secret address, under the same limit and headers:
+`GET /status/{public_id}/history` (the announcements of the last 90 days),
+`GET /status/{public_id}/feed.atom` (Atom 1.0) and
+`GET /status/{public_id}/feed.rss` (RSS 2.0). The feeds hold the 50
+announcements changed last, plain text, every link absolute (from the public
+URL), and are not cached; a new address moves them all.
 
 ### Configuration as code
 

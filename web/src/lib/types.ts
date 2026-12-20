@@ -1764,6 +1764,55 @@ export interface StatusPageInput {
   team_id?: number
 }
 
+export type AnnouncementKind = 'incident' | 'maintenance'
+/** An incident's state, from its latest update. */
+export type IncidentAnnouncementState = 'investigating' | 'identified' | 'monitoring' | 'resolved'
+/** A maintenance's state, by its window at the time of the request. */
+export type MaintenanceState = 'upcoming' | 'in_progress' | 'completed'
+
+export interface AnnouncementUpdate {
+  id: number
+  state: IncidentAnnouncementState
+  body: string
+  author: Actor | null
+  created_at: string
+}
+
+/** An incident or a planned maintenance shown on a status page (1.0). */
+export interface StatusAnnouncement {
+  id: number
+  page_id: number
+  kind: AnnouncementKind
+  title: string
+  /** A maintenance's text; empty for an incident (its text is in its updates). */
+  body: string
+  state: IncidentAnnouncementState | MaintenanceState
+  /** Shown on top of the page: an incident not resolved, a maintenance not over. */
+  active: boolean
+  starts_at: string | null
+  ends_at: string | null
+  resolved_at: string | null
+  author: Actor | null
+  created_at: string
+  updated_at: string
+  /** An incident's updates, oldest first. */
+  updates: AnnouncementUpdate[]
+}
+
+export interface StatusAnnouncementInput {
+  kind?: AnnouncementKind
+  title?: string
+  body?: string
+  state?: IncidentAnnouncementState
+  starts_at?: string
+  ends_at?: string
+}
+
+export interface AnnouncementUpdateInput {
+  state: IncidentAnnouncementState
+  body: string
+}
+
 /** A run on a job's trend charts. */
 export interface TrendPoint {
   run_id: number

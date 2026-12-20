@@ -101,6 +101,10 @@ to touch a single job:
   timeline, runs, alerts and notes, follow up on its actions with owners and
   due dates, publish it and download it as
   [Markdown](https://achedon12.github.io/croncrow/incidents#post-mortems).
+- 📣 **Public status pages.** Show a few jobs to people without an account,
+  with incidents and planned maintenance on top, a 90-day history and Atom
+  and RSS feeds, at a secret address you can change. See
+  [status pages](https://achedon12.github.io/croncrow/status-pages).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,
   `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API
   token, and the whole alerting configuration in a YAML file you keep in git:

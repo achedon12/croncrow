@@ -40,6 +40,9 @@ import type {
   OutputSearchResult,
   StatusPage,
   StatusPageInput,
+  StatusAnnouncement,
+  StatusAnnouncementInput,
+  AnnouncementUpdateInput,
   Storage,
   Alert,
   ApiToken,
@@ -547,6 +550,14 @@ export const api = {
   updateStatusPage: (id: number, body: StatusPageInput) => request<StatusPage>('PUT', `/api/status-pages/${id}`, body),
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
+  announcements: (page: number) => request<StatusAnnouncement[]>('GET', `/api/status-pages/${page}/announcements`),
+  createAnnouncement: (page: number, body: StatusAnnouncementInput) =>
+    request<StatusAnnouncement>('POST', `/api/status-pages/${page}/announcements`, body),
+  updateAnnouncement: (page: number, id: number, body: StatusAnnouncementInput) =>
+    request<StatusAnnouncement>('PATCH', `/api/status-pages/${page}/announcements/${id}`, body),
+  deleteAnnouncement: (page: number, id: number) => request<undefined>('DELETE', `/api/status-pages/${page}/announcements/${id}`),
+  addAnnouncementUpdate: (page: number, id: number, body: AnnouncementUpdateInput) =>
+    request<StatusAnnouncement>('POST', `/api/status-pages/${page}/announcements/${id}/updates`, body),
 
   importHealthchecks: (body: HealthchecksImportInput) => request<ImportResult>('POST', '/api/import/healthchecks', body),
   importCronitor: (body: CronitorImportInput) => request<ImportResult>('POST', '/api/import/cronitor', body),

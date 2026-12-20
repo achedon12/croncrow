@@ -45,6 +45,10 @@ export const routes: RouteObject[] = [
       { path: 'gitlab', lazy: async () => ({ Component: (await import('./pages/gitlab/GitLabPage')).GitLabPage }) },
       { path: 'gitea', lazy: async () => ({ Component: (await import('./pages/gitea/GiteaPage')).GiteaPage }) },
       { path: 'status-pages', lazy: async () => ({ Component: (await import('./pages/status-pages/StatusPagesPage')).StatusPagesPage }) },
+      {
+        path: 'status-pages/:id/announcements',
+        lazy: async () => ({ Component: (await import('./pages/status-pages/AnnouncementsPage')).AnnouncementsPage }),
+      },
       { path: 'storage', lazy: async () => ({ Component: (await import('./pages/storage/StoragePage')).StoragePage }) },
       { path: 'audit', lazy: async () => ({ Component: (await import('./pages/audit/AuditPage')).AuditPage }) },
       { path: 'tools/cron', lazy: async () => ({ Component: (await import('./pages/tools/CronToolPage')).CronToolPage }) },

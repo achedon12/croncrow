@@ -110,3 +110,37 @@ func TestUpgradeFrom090Postmortems(t *testing.T) {
 		t.Fatalf("incident with a post-mortem pruned: %v", err)
 	}
 }
+
+// TestUpgradeFrom090StatusAnnouncements checks the status pages of a 0.9
+// database start without announcements, and can then get some.
+func TestUpgradeFrom090StatusAnnouncements(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO status_pages (id, public_id, title, created_at, updated_at) VALUES (4, 'pub', 'Acme', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if p, err := s.StatusPageByPublicID(ctx, "pub"); err != nil || p.ID != 4 || p.TeamID != DefaultTeamID {
+		t.Fatalf("0.9 page = %+v %v", p, err)
+	}
+	if list, err := s.StatusAnnouncements(ctx, 4, time.Time{}); err != nil || len(list) != 0 {
+		t.Fatalf("announcements after the upgrade: %+v %v", list, err)
+	}
+	uid := int64(2)
+	a := &StatusAnnouncement{PageID: 4, Kind: AnnouncementIncident, Title: "Slow", State: AnnouncementInvestigating, AuthorID: &uid, AuthorName: "member@example.com",
+		Updates: []AnnouncementUpdate{{State: AnnouncementInvestigating, Body: "Looking"}}}
+	if err := s.CreateStatusAnnouncement(ctx, a, time.Unix(500, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.StatusAnnouncementByID(ctx, a.ID); err != nil || got.PageID != 4 || len(got.Updates) != 1 {
+		t.Fatalf("announcement = %+v %v", got, err)
+	}
+}

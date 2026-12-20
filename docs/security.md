@@ -513,7 +513,9 @@ them, and each limited to what it is for:
   admin, states and daily bars, nothing about hosts, commands or output.
   Server-rendered without script, with a policy of their own
   (`default-src 'none'`, a per-response style nonce, no frames, no referrer),
-  rate-limited per address, revocable by changing the address.
+  rate-limited per address, revocable by changing the address. Their
+  announcements (1.0.0) are plain text escaped on the page and in the Atom
+  and RSS feeds, which live at the same address and move with it.
 - **Calendar subscriptions** at `/ical/<token>.ics` (1.0.0): each account's
   own, read-only, showing what that account sees at the time of the fetch;
   `404` once revoked or once the account is deleted. See

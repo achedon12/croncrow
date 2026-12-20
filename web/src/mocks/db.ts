@@ -85,6 +85,7 @@ import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
 import type { MockICalFeed } from './v10icalfeeds'
 import type { MockPostmortem } from './v10postmortems'
+import type { MockAnnouncement } from './v10announcements'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -195,6 +196,8 @@ export interface MockState {
   icalFeeds?: MockICalFeed[]
   /** Post-mortems (1.0, mocks/v10postmortems.ts); seeded on first use. */
   postmortems?: MockPostmortem[]
+  /** Status page announcements (1.0, mocks/v10announcements.ts); seeded on first use. */
+  announcements?: MockAnnouncement[]
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */

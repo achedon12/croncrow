@@ -10,3 +10,7 @@ export const POSTMORTEM_MAX_BYTES = 100 * 1024
 /** The longest follow-up action of a post-mortem, in characters, and the most actions. */
 export const POSTMORTEM_ACTION_MAX = 500
 export const POSTMORTEM_ACTIONS_MAX = 50
+/** Status page announcements: the longest title and text, in characters, and the longest maintenance, in days. */
+export const ANNOUNCEMENT_TITLE_MAX = 150
+export const ANNOUNCEMENT_TEXT_MAX = 5000
+export const MAINTENANCE_MAX_DAYS = 31

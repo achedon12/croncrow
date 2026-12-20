@@ -97,6 +97,11 @@ var teamRoutes = map[string]bool{
 	"POST /api/holiday-calendars/{id}/import":            true,
 	"POST /api/holiday-calendars/{id}/jobs":              true,
 	"DELETE /api/holiday-calendars/{id}/jobs/{job}":      true,
+
+	"POST /api/status-pages/{id}/announcements":               true,
+	"PATCH /api/status-pages/{id}/announcements/{ann}":        true,
+	"DELETE /api/status-pages/{id}/announcements/{ann}":       true,
+	"POST /api/status-pages/{id}/announcements/{ann}/updates": true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -297,6 +302,13 @@ func (f *teamFixture) newSilence() int64 {
 func (f *teamFixture) newPage() int64 {
 	return f.created("/api/status-pages", map[string]any{"title": f.unique(), "team_id": f.a,
 		"items": []map[string]any{{"kind": "job", "job_id": f.job, "label": "Backups"}}})
+}
+
+// newAnnouncement posts an incident on a new status page of team A: its
+// path.
+func (f *teamFixture) newAnnouncement() string {
+	path := "/api/status-pages/" + itoa(f.newPage()) + "/announcements"
+	return path + "/" + itoa(f.created(path, map[string]any{"kind": "incident", "title": "Backups " + marker, "body": "Looking"}))
 }
 
 func (f *teamFixture) newSSHHost() int64 {
@@ -575,6 +587,18 @@ func teamCases() map[string]teamCase {
 		"POST /api/status-pages/{id}/rotate": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/status-pages/" + itoa(f.newPage()) + "/rotate", nil
 		}},
+		"POST /api/status-pages/{id}/announcements": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/status-pages/" + itoa(f.newPage()) + "/announcements", map[string]any{"kind": "incident", "title": f.unique(), "body": "Looking"}
+		}},
+		"PATCH /api/status-pages/{id}/announcements/{ann}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement(), map[string]any{"title": f.unique()}
+		}},
+		"DELETE /api/status-pages/{id}/announcements/{ann}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement(), nil
+		}},
+		"POST /api/status-pages/{id}/announcements/{ann}/updates": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement() + "/updates", map[string]any{"state": "identified", "body": "Found it"}
+		}},
 		"POST /api/ssh-hosts": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/ssh-hosts", map[string]any{"address": "127.0.0.1", "port": 1, "username": "u", "generate_key": true, "team_id": f.a}
 		}},
@@ -723,7 +747,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	inc := f.newIncident()
 	pm, _ := f.newPostmortem()
 	f.newSilence()
-	f.newPage()
+	statusPage := f.newPage()
 	f.newChain()
 	slo := f.newSLO()
 	holidays, _ := f.newHolidayCalendar()
@@ -744,6 +768,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/holiday-calendars/" + itoa(holidays), "/api/holiday-calendars?job=" + itoa(f.job),
 		"/api/jobs/" + itoa(f.job) + "/hygiene",
 		"/api/postmortems/" + itoa(pm), "/api/postmortems/" + itoa(pm) + "/export", "/api/postmortems/" + itoa(pm) + "/template",
+		"/api/status-pages/" + itoa(statusPage) + "/announcements",
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)

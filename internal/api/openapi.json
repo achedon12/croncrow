@@ -9047,6 +9047,333 @@
         ]
       }
     },
+    "/api/status-pages/{id}/announcements": {
+      "get": {
+        "tags": [
+          "Status pages"
+        ],
+        "summary": "List a page's announcements",
+        "description": "Its incidents and maintenance, newest first, with their updates: for the members of the page's team.\n\nAccess: Any signed-in user.",
+        "operationId": "listAnnouncements",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StatusAnnouncement"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Status pages"
+        ],
+        "summary": "Post an announcement",
+        "description": "An incident (its first update: `state`, default `investigating`, and `body`) or a maintenance (`starts_at`, `ends_at`, at most 31 days long and starting within a year of now, and an optional `body`). Editors of the page's team. At most 200 per page; those over for more than a year go when a new one is made.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "createAnnouncement",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusAnnouncementInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusAnnouncement"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The page has 200 announcements.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/status-pages/{id}/announcements/{ann}": {
+      "patch": {
+        "tags": [
+          "Status pages"
+        ],
+        "summary": "Edit an announcement",
+        "description": "Its `title`, and a maintenance's `body`, `starts_at` and `ends_at`. An incident's text and state change with an update. Editors of the page's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "patchAnnouncement",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ann",
+            "in": "path",
+            "required": true,
+            "description": "The announcement's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusAnnouncementInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusAnnouncement"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Status pages"
+        ],
+        "summary": "Delete an announcement",
+        "description": "It leaves the page, its history and its feeds. Editors of the page's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteAnnouncement",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ann",
+            "in": "path",
+            "required": true,
+            "description": "The announcement's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/status-pages/{id}/announcements/{ann}/updates": {
+      "post": {
+        "tags": [
+          "Status pages"
+        ],
+        "summary": "Post an incident update",
+        "description": "The incident takes its state: `resolved` resolves it, any other opens it again. At most 50 updates. Editors of the page's team.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "addAnnouncementUpdate",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "ann",
+            "in": "path",
+            "required": true,
+            "description": "The announcement's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created: the incident.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusAnnouncement"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A maintenance, or 50 updates already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/config/export": {
       "get": {
         "tags": [
@@ -10697,7 +11024,7 @@
           "Public"
         ],
         "summary": "A public status page",
-        "description": "A server-rendered page without script: each item's state and its last 30 days.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "description": "A server-rendered page without script: its current announcements, each item's state and its last 30 days, its announcements of the last 30 days, and links to its history and feeds.\n\nAccess: Anyone: the route checks what it needs itself.",
         "operationId": "publicStatus",
         "x-croncrow-access": "public",
         "parameters": [
@@ -10716,6 +11043,129 @@
             "description": "The page.",
             "content": {
               "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown address."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": []
+      }
+    },
+    "/status/{id}/history": {
+      "get": {
+        "tags": [
+          "Public"
+        ],
+        "summary": "A status page's history",
+        "description": "A server-rendered page without script: the page's announcements of the last 90 days, the current ones first.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "publicStatusHistory",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's secret `public_id`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown address."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": []
+      }
+    },
+    "/status/{id}/feed.atom": {
+      "get": {
+        "tags": [
+          "Public"
+        ],
+        "summary": "A status page's Atom feed",
+        "description": "Atom 1.0: the page's 50 announcements changed last, with absolute links. It moves with the page's address.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "statusFeedAtom",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's secret `public_id`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The feed.",
+            "content": {
+              "application/atom+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown address."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": []
+      }
+    },
+    "/status/{id}/feed.rss": {
+      "get": {
+        "tags": [
+          "Public"
+        ],
+        "summary": "A status page's RSS feed",
+        "description": "RSS 2.0: the page's 50 announcements changed last, with absolute links. It moves with the page's address.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "statusFeedRSS",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The status page's secret `public_id`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The feed.",
+            "content": {
+              "application/rss+xml": {
                 "schema": {
                   "type": "string"
                 }
@@ -23715,6 +24165,217 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "StatusAnnouncement": {
+        "type": "object",
+        "required": [
+          "id",
+          "page_id",
+          "kind",
+          "title",
+          "body",
+          "state",
+          "active",
+          "starts_at",
+          "ends_at",
+          "resolved_at",
+          "author",
+          "created_at",
+          "updated_at",
+          "updates"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "page_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "incident",
+              "maintenance"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string",
+            "description": "A maintenance's text, plain; empty for an incident (its text is in its updates)."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "investigating",
+              "identified",
+              "monitoring",
+              "resolved",
+              "upcoming",
+              "in_progress",
+              "completed"
+            ],
+            "description": "An incident's, from its latest update; a maintenance's, by its window at the time of the request."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Shown on top of the page: an incident not resolved, a maintenance not over."
+          },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolved_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnnouncementUpdate"
+            },
+            "description": "An incident's, oldest first."
+          }
+        }
+      },
+      "AnnouncementUpdate": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "body",
+          "author",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "investigating",
+              "identified",
+              "monitoring",
+              "resolved"
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "author": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "StatusAnnouncementInput": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "incident",
+              "maintenance"
+            ],
+            "description": "Required to create; it does not change."
+          },
+          "title": {
+            "type": "string",
+            "description": "1 to 150 characters on one line; required to create."
+          },
+          "body": {
+            "type": "string",
+            "description": "Plain text, at most 5000 characters: an incident's first update (required), a maintenance's text."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "investigating",
+              "identified",
+              "monitoring",
+              "resolved"
+            ],
+            "description": "An incident's first state (default `investigating`)."
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AnnouncementUpdateInput": {
+        "type": "object",
+        "required": [
+          "state",
+          "body"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "investigating",
+              "identified",
+              "monitoring",
+              "resolved"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "Plain text, 1 to 5000 characters."
           }
         }
       }
