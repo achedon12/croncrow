@@ -251,11 +251,14 @@ func (s *Server) icalFeed(w http.ResponseWriter, r *http.Request) {
 
 // icalCaller is what a feed's owner sees now: a server administrator
 // everything, anyone else their teams of the moment. An account that is
-// gone answers store.ErrNotFound.
+// gone or disabled answers store.ErrNotFound.
 func (s *Server) icalCaller(ctx context.Context, userID int64) (*caller, error) {
 	u, err := s.Store.UserByID(ctx, userID)
 	if err != nil {
 		return nil, err
+	}
+	if u.Disabled() {
+		return nil, store.ErrNotFound
 	}
 	id := u.ID
 	c := &caller{userID: &id, admin: u.IsAdmin()}

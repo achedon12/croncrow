@@ -128,7 +128,7 @@ type LDAPAccess struct {
 	Teams       map[int64]string
 }
 
-// LDAPChange says what SyncLDAPAccess changed.
+// LDAPChange says what SyncLDAPAccess (or a SCIM change) changed.
 type LDAPChange struct {
 	// Role is the new role, "" when it did not change.
 	Role                    string
@@ -213,12 +213,20 @@ func teamRolesTx(ctx context.Context, q querier, userID int64) (map[int64]source
 }
 
 func syncLDAPTeams(ctx context.Context, tx *sql.Tx, userID int64, want map[int64]string, ch *LDAPChange) error {
+	return syncSourcedTeams(ctx, tx, userID, want, SourceLDAP, ch)
+}
+
+// syncSourcedTeams makes the memberships of source (SourceLDAP or
+// SourceSCIM) those of want (team id to team role): added where the
+// account has no membership, given another role, or removed. Memberships
+// of another source, or set by an admin, are never touched.
+func syncSourcedTeams(ctx context.Context, tx *sql.Tx, userID int64, want map[int64]string, source string, ch *LDAPChange) error {
 	current, err := teamRolesTx(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
 	for id, cur := range current {
-		if cur.source != SourceLDAP {
+		if cur.source != source {
 			continue
 		}
 		role, ok := want[id]
@@ -251,7 +259,7 @@ func syncLDAPTeams(ctx context.Context, tx *sql.Tx, userID int64, want map[int64
 			return errors.New("unknown team role")
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at, source) SELECT id, ?, ?, ?, ? FROM teams WHERE id = ?`,
-			userID, role, now, SourceLDAP, id)
+			userID, role, now, source, id)
 		if err != nil {
 			return err
 		}

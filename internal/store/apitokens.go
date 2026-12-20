@@ -120,10 +120,11 @@ func (s *Store) APITokens(ctx context.Context) ([]APIToken, error) {
 }
 
 // APITokenByHash finds a token by its hash, and records its use (at most
-// once a minute, to keep reads cheap).
+// once a minute, to keep reads cheap). The token of a disabled account is
+// not found.
 func (s *Store) APITokenByHash(ctx context.Context, hash string, now time.Time) (*APIToken, error) {
 	t, err := scanAPIToken(s.DB.QueryRowContext(ctx, `SELECT `+apiTokenCols+` FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ?`, hash))
+		WHERE t.token_hash = ? AND u.disabled_at IS NULL`, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

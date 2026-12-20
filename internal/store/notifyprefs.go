@@ -202,9 +202,11 @@ func (s *Store) ConfirmEmailVerification(ctx context.Context, hash string, now t
 	return userID, address, tx.Commit()
 }
 
-// AllNotifyPrefs returns the saved preferences of every account.
+// AllNotifyPrefs returns the saved preferences of every account that is
+// not disabled: a disabled account is sent nothing.
 func (s *Store) AllNotifyPrefs(ctx context.Context) ([]NotifyPrefs, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+prefsCols+` FROM notification_prefs p JOIN users u ON u.id = p.user_id ORDER BY p.user_id`)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+prefsCols+` FROM notification_prefs p JOIN users u ON u.id = p.user_id
+		WHERE u.disabled_at IS NULL ORDER BY p.user_id`)
 	if err != nil {
 		return nil, err
 	}

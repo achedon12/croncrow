@@ -246,3 +246,48 @@ func TestUpgradeFrom090Approvals(t *testing.T) {
 		t.Fatalf("after the host's deletion %+v %v", got, err)
 	}
 }
+
+// TestUpgradeFrom090SCIM checks the accounts of a 0.9 database stay
+// enabled and unprovisioned, with their memberships, and that SCIM can
+// then link and disable one.
+func TestUpgradeFrom090SCIM(t *testing.T) {
+	s, err := Open(openV090(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.DB.Exec(`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (1, 2, 'editor', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		if u, err := s.UserByID(ctx, id); err != nil || u.Disabled() {
+			t.Fatalf("0.9 account %d = %+v %v", id, u, err)
+		}
+	}
+	if list, err := s.SCIMUsers(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("provisioned after the upgrade: %+v %v", list, err)
+	}
+	if n, err := s.CountSCIMTokens(ctx); err != nil || n != 0 {
+		t.Fatalf("tokens = %d %v", n, err)
+	}
+	u, created, err := s.CreateSCIMUser(ctx, SCIMUserInput{UserName: "member", Email: "member@example.com"}, 200)
+	if err != nil || created || u.ID != 2 {
+		t.Fatalf("link = %+v %v %v", u, created, err)
+	}
+	if _, err := s.SetSCIMMappings(ctx, []SCIMMapping{{Group: "ops", TeamID: 1, Role: TeamViewer}}, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveSCIMGroup(ctx, &SCIMGroup{DisplayName: "ops", Members: []int64{2}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	members, _ := s.TeamMembers(ctx, 1)
+	if len(members) != 1 || members[0].Role != TeamEditor || members[0].Source != "" {
+		t.Fatalf("the 0.9 membership changed: %+v", members)
+	}
+	if active, err := s.SetSCIMUserActive(ctx, 2, false); err != nil || active {
+		t.Fatalf("disable = %v %v", active, err)
+	}
+	if u, _ := s.UserByID(ctx, 2); !u.Disabled() {
+		t.Fatal("not disabled")
+	}
+}

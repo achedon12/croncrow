@@ -130,6 +130,10 @@
       "description": "Bearer tokens for scripts and the command-line client."
     },
     {
+      "name": "Provisioning (SCIM)",
+      "description": "SCIM 2.0 provisioning: the identity provider's routes at /scim/v2, and their settings. See docs/scim.md."
+    },
+    {
       "name": "Administration",
       "description": "Settings, storage, backups, statistics and the audit log."
     },
@@ -15114,6 +15118,1587 @@
           }
         ]
       }
+    },
+    "/api/scim": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "SCIM provisioning",
+        "description": "Whether SCIM answers, its base URL, the admin group and the group mappings.\n\nAccess: A server admin.",
+        "operationId": "getSCIM",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/scim/mappings": {
+      "put": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Set the SCIM group mappings",
+        "description": "Replaces the mappings (group → team and role) and, unless `CRONCROW_SCIM_ADMIN_GROUP` is set, the admin group. Every provisioned account then gets what its groups give it now.\n\nAccess: A server admin.",
+        "operationId": "putSCIMMappings",
+        "x-croncrow-access": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMMappingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The admin group is set by CRONCROW_SCIM_ADMIN_GROUP.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/scim/tokens": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "List SCIM tokens",
+        "description": "The tokens the identity provider calls /scim/v2 with (never the tokens themselves).\n\nAccess: A server admin.",
+        "operationId": "listSCIMTokens",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SCIMToken"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Create a SCIM token",
+        "description": "The token is shown once; the first one turns SCIM on. A server holds at most 5.\n\nAccess: A server admin.",
+        "operationId": "createSCIMToken",
+        "x-croncrow-access": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMTokenCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "Too many tokens, or SCIM is turned off by CRONCROW_SCIM_ENABLED=false.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/scim/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Revoke a SCIM token",
+        "description": "The identity provider can no longer call with it; revoking the last one turns SCIM off.\n\nAccess: A server admin.",
+        "operationId": "deleteSCIMToken",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/scim/users": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "List provisioned accounts",
+        "description": "The accounts the identity provider manages, with their groups.\n\nAccess: A server admin.",
+        "operationId": "listSCIMUsers",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SCIMProvisionedUser"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/scim/groups": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "List provisioned groups",
+        "description": "The identity provider's groups, their member count and what their mappings give.\n\nAccess: A server admin.",
+        "operationId": "listSCIMGroups",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SCIMProvisionedGroup"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/ServiceProviderConfig": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "SCIM service provider configuration",
+        "description": "What the SCIM server supports (RFC 7643 §5): PATCH and filters, no bulk, sort, ETag or password change.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimServiceProviderConfig",
+        "x-croncrow-access": "public",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/ResourceTypes": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "SCIM resource types",
+        "description": "User and Group.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimListResourceTypes",
+        "x-croncrow-access": "public",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/ResourceTypes/{id}": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "A SCIM resource type",
+        "description": "`User` or `Group`.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimGetResourceType",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Schemas": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "SCIM schemas",
+        "description": "The attributes of User and Group Croncrow keeps.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimListSchemas",
+        "x-croncrow-access": "public",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Schemas/{id}": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "A SCIM schema",
+        "description": "By its URN.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimGetSchema",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Users": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "List provisioned users",
+        "description": "Filters on userName, externalId, emails.value or displayName.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimListUsers",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`attribute eq \"value\"` only, at most 256 characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "description": "From 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "description": "At most 200 (default 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Provision a user",
+        "description": "Links the account that has the email, or creates one without a password (it signs in through single sign-on or LDAP).\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimCreateUser",
+        "x-croncrow-access": "public",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account created at setup, or a server administrator without an admin group configured, cannot be disabled, deleted or given another email through SCIM.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Users/{id}": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "A provisioned user",
+        "description": "Only accounts SCIM manages.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimGetUser",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Replace a provisioned user",
+        "description": "userName, externalId, name, displayName, emails and active.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimPutUser",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account created at setup, or a server administrator without an admin group configured, cannot be disabled, deleted or given another email through SCIM.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Patch a provisioned user",
+        "description": "add, replace and remove, with or without a path; `active` may be a boolean or \"True\"/\"False\".\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimPatchUser",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account created at setup, or a server administrator without an admin group configured, cannot be disabled, deleted or given another email through SCIM.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Delete a provisioned user",
+        "description": "Removes an account SCIM created; an account it linked is disabled and unlinked.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimDeleteUser",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account created at setup, or a server administrator without an admin group configured, cannot be disabled, deleted or given another email through SCIM.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Groups": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "List provisioned groups",
+        "description": "Filters on displayName or externalId.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimListGroups",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "`attribute eq \"value\"` only, at most 256 characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "description": "From 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "description": "At most 200 (default 100).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "excludedAttributes",
+            "in": "query",
+            "description": "`members` leaves the members out.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Provision a group",
+        "description": "Its members must be provisioned users. At most 500 groups of 1,000 members.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimCreateGroup",
+        "x-croncrow-access": "public",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
+    },
+    "/scim/v2/Groups/{id}": {
+      "get": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "A provisioned group",
+        "description": "Access: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimGetGroup",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "excludedAttributes",
+            "in": "query",
+            "description": "`members` leaves the members out.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Replace a provisioned group",
+        "description": "displayName, externalId and members.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimPutGroup",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Patch a provisioned group",
+        "description": "Members added, removed (also by the path `members[value eq \"id\"]`) or replaced; displayName and externalId.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimPatchGroup",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/scim+json": {
+              "schema": {
+                "$ref": "#/components/schemas/SCIMResource"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability or noTarget.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "uniqueness: another user or group has this userName, externalId, email or displayName.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Provisioning (SCIM)"
+        ],
+        "summary": "Delete a provisioned group",
+        "description": "Its members lose what it gave them.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "operationId": "scimDeleteGroup",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The resource's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done."
+          },
+          "401": {
+            "description": "No SCIM token, or not a valid one.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SCIM is off (no SCIM token), or no such resource.",
+            "content": {
+              "application/scim+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SCIMError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": [
+          {
+            "scimToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -15989,6 +17574,14 @@
           "team_name": {
             "type": "string",
             "description": "In a user's list of teams."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "ldap",
+              "scim"
+            ],
+            "description": "Where the membership comes from: `ldap` the account's directory groups, `scim` its groups at the identity provider. Left out for a membership an admin set."
           }
         }
       },
@@ -16080,6 +17673,22 @@
               "$ref": "#/components/schemas/TeamMember"
             },
             "description": "A member's teams."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "The account is disabled: it cannot sign in, its sessions ended, and its API tokens, calendar subscriptions and push devices do not work."
+          },
+          "disabled_by": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "scim"
+            ],
+            "description": "Who disabled it: an admin, or the identity provider through SCIM (which may enable it again). Left out when the account is not disabled."
+          },
+          "scim": {
+            "type": "boolean",
+            "description": "The identity provider manages the account through SCIM."
           }
         }
       },
@@ -16144,6 +17753,10 @@
               "$ref": "#/components/schemas/TeamMembership"
             },
             "description": "Replaced as a whole; ignored for an admin."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Disables the account, or enables it again (also one the identity provider disabled). The account created at setup cannot be disabled."
           }
         }
       },
@@ -25383,6 +26996,257 @@
             "$ref": "#/components/schemas/ApprovalRequest"
           }
         }
+      },
+      "SCIMMapping": {
+        "type": "object",
+        "required": [
+          "group",
+          "team_id",
+          "role"
+        ],
+        "properties": {
+          "group": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "A group's displayName (whatever its case), externalId or SCIM id."
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_name": {
+            "type": "string",
+            "readOnly": true
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "editor",
+              "admin"
+            ]
+          }
+        }
+      },
+      "SCIMStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The operator did not turn SCIM off (`CRONCROW_SCIM_ENABLED`)."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "SCIM answers: a SCIM token exists."
+          },
+          "base_url": {
+            "type": "string",
+            "description": "The SCIM base URL to give the identity provider (`…/scim/v2`)."
+          },
+          "env_token": {
+            "type": "boolean",
+            "description": "`CRONCROW_SCIM_TOKEN` is set."
+          },
+          "admin_group": {
+            "type": "string",
+            "description": "The group whose members are server administrators; empty: none, SCIM never changes a role."
+          },
+          "admin_group_from_env": {
+            "type": "boolean",
+            "description": "The admin group is `CRONCROW_SCIM_ADMIN_GROUP` and cannot be changed here."
+          },
+          "mappings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SCIMMapping"
+            }
+          }
+        }
+      },
+      "SCIMMappingsInput": {
+        "type": "object",
+        "required": [
+          "mappings"
+        ],
+        "properties": {
+          "mappings": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/SCIMMapping"
+            }
+          },
+          "admin_group": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Left out: kept. Empty: no admin group. Refused (409) when `CRONCROW_SCIM_ADMIN_GROUP` is set."
+          }
+        }
+      },
+      "SCIMToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "The token's first characters (`ccscim_` and 4 more)."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Email of the admin who created it; empty once that account is gone."
+          }
+        }
+      },
+      "SCIMTokenCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SCIMToken"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "The token, shown this once."
+              }
+            }
+          }
+        ]
+      },
+      "SCIMProvisionedUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "boolean",
+            "description": "SCIM created the account (else it linked the account that had the email)."
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SCIMProvisionedGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "members": {
+            "type": "integer"
+          },
+          "admin": {
+            "type": "boolean",
+            "description": "The admin group."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SCIMMapping"
+            }
+          }
+        }
+      },
+      "SCIMError": {
+        "type": "object",
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "const": "urn:ietf:params:scim:api:messages:2.0:Error"
+            }
+          },
+          "status": {
+            "type": "string"
+          },
+          "scimType": {
+            "type": "string",
+            "description": "invalidFilter, invalidSyntax, invalidPath, invalidValue, mutability, noTarget or uniqueness."
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "SCIMResource": {
+        "type": "object",
+        "description": "A SCIM resource (RFC 7643): User, Group, ServiceProviderConfig, ResourceType or Schema.",
+        "additionalProperties": true
+      },
+      "SCIMListResponse": {
+        "type": "object",
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "totalResults": {
+            "type": "integer"
+          },
+          "startIndex": {
+            "type": "integer"
+          },
+          "itemsPerPage": {
+            "type": "integer"
+          },
+          "Resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SCIMResource"
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -25530,6 +27394,12 @@
         "type": "http",
         "scheme": "bearer",
         "description": "The `CRONCROW_METRICS_TOKEN` of the server."
+      },
+      "scimToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ccscim_…",
+        "description": "A SCIM token created in Settings → Provisioning (`ccscim_…`), or the `CRONCROW_SCIM_TOKEN` of the server. Session cookies and API tokens are refused on /scim/v2."
       }
     }
   }

@@ -111,7 +111,26 @@ type Config struct {
 	// fake forge's certificate.
 	giteaLoopback bool
 	giteaTLS      *tls.Config
+	// SCIM is the SCIM provisioning configuration (CRONCROW_SCIM_*).
+	SCIM SCIMConfig
 }
+
+// SCIMConfig is what the operator says of SCIM provisioning. SCIM answers
+// once an admin created a SCIM token in Settings, or Token is set.
+type SCIMConfig struct {
+	// Enabled: false (CRONCROW_SCIM_ENABLED=false) turns SCIM off
+	// whatever the tokens; true by default.
+	Enabled bool
+	// Token is a SCIM token the operator chose (CRONCROW_SCIM_TOKEN),
+	// valid next to those created in Settings; empty: none.
+	Token string
+	// AdminGroup, when set (CRONCROW_SCIM_ADMIN_GROUP), names the group
+	// whose members are server administrators, instead of the setting.
+	AdminGroup string
+}
+
+// minSCIMTokenLength keeps a chosen SCIM token out of guessing range.
+const minSCIMTokenLength = 32
 
 // minSetupTokenLength keeps a chosen setup token out of guessing range.
 const minSetupTokenLength = 16
@@ -226,6 +245,9 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	if !c.PasswordLogin && !c.OIDC.Enabled() && !c.LDAP.Enabled() {
 		return nil, fmt.Errorf("CRONCROW_PASSWORD_LOGIN=false needs single sign-on (CRONCROW_OIDC_ISSUER) or LDAP (CRONCROW_LDAP_URL): nobody could sign in")
 	}
+	if c.SCIM, err = scimConfigFromEnv(getenv); err != nil {
+		return nil, err
+	}
 	if c.WebPushSubject != "" && !validVAPIDSubject(c.WebPushSubject) {
 		return nil, fmt.Errorf("CRONCROW_WEBPUSH_SUBJECT must be a mailto: address (mailto:ops@example.com) or an https URL")
 	}
@@ -240,6 +262,23 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 	// Written into the install script, between double quotes.
 	if u, err := url.Parse(c.AgentDownloadURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || !SafeURL(c.AgentDownloadURL) {
 		return nil, fmt.Errorf("CRONCROW_AGENT_DOWNLOAD_URL must be an http(s) URL made of letters, digits and . - _ ~ : / %% only")
+	}
+	return c, nil
+}
+
+func scimConfigFromEnv(getenv func(string) string) (SCIMConfig, error) {
+	c := SCIMConfig{Enabled: true, Token: strings.TrimSpace(getenv("CRONCROW_SCIM_TOKEN")), AdminGroup: strings.TrimSpace(getenv("CRONCROW_SCIM_ADMIN_GROUP"))}
+	if v := getenv("CRONCROW_SCIM_ENABLED"); v != "" {
+		var err error
+		if c.Enabled, err = strconv.ParseBool(v); err != nil {
+			return c, fmt.Errorf("CRONCROW_SCIM_ENABLED: %q is not a boolean", v)
+		}
+	}
+	if c.Token != "" && (len(c.Token) < minSCIMTokenLength || len(c.Token) > maxSCIMTokenLength || strings.ContainsAny(c.Token, " \t\r\n")) {
+		return c, fmt.Errorf("CRONCROW_SCIM_TOKEN must be %d to %d characters long, without spaces", minSCIMTokenLength, maxSCIMTokenLength)
+	}
+	if len(c.AdminGroup) > maxSCIMText || cleanText(c.AdminGroup, maxSCIMText) != c.AdminGroup {
+		return c, fmt.Errorf("CRONCROW_SCIM_ADMIN_GROUP must be at most %d printable characters", maxSCIMText)
 	}
 	return c, nil
 }

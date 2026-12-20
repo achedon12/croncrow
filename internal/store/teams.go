@@ -78,6 +78,10 @@ type TeamMember struct {
 	Role     string    `json:"role"`
 	Since    time.Time `json:"since"`
 	TeamName string    `json:"team_name,omitempty"`
+	// Source says where the membership comes from: "" an admin,
+	// SourceLDAP the account's directory groups, SourceSCIM its groups at
+	// the identity provider.
+	Source string `json:"source,omitempty"`
 }
 
 // Scope limits what a query returns to some teams. The zero value is not
@@ -311,7 +315,7 @@ func scanMembers(rows *sql.Rows) ([]TeamMember, error) {
 	for rows.Next() {
 		var m TeamMember
 		var since int64
-		if err := rows.Scan(&m.TeamID, &m.UserID, &m.Email, &m.Role, &since, &m.TeamName); err != nil {
+		if err := rows.Scan(&m.TeamID, &m.UserID, &m.Email, &m.Role, &since, &m.TeamName, &m.Source); err != nil {
 			return nil, err
 		}
 		m.Since = time.Unix(since, 0).UTC()
@@ -320,7 +324,7 @@ func scanMembers(rows *sql.Rows) ([]TeamMember, error) {
 	return out, rows.Err()
 }
 
-const memberCols = `m.team_id, m.user_id, u.email, m.role, m.created_at, t.name
+const memberCols = `m.team_id, m.user_id, u.email, m.role, m.created_at, t.name, m.source
 	FROM team_members m JOIN users u ON u.id = m.user_id JOIN teams t ON t.id = m.team_id`
 
 // TeamMembers lists a team's members, by email.
@@ -477,8 +481,8 @@ type TeamRole struct {
 }
 
 // keepSource ends an upsert of team_members: a membership the directory
-// gave stays the directory's while its role is the same; an admin giving
-// it another role makes it theirs.
+// (or the identity provider) gave stays theirs while its role is the
+// same; an admin giving it another role makes it theirs.
 const keepSource = `source = CASE WHEN team_members.role = excluded.role THEN team_members.source ELSE '' END`
 
 // SetMemberships replaces an account's memberships, all at once.

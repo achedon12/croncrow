@@ -74,6 +74,13 @@ type userDTO struct {
 	// Teams: the account's teams and its role in each (none for a server
 	// administrator, who sees them all).
 	Teams []store.TeamMember `json:"teams"`
+	// Disabled: the account cannot sign in, and nothing it made works
+	// for it; DisabledBy says who disabled it ("admin" or "scim").
+	Disabled   bool   `json:"disabled"`
+	DisabledBy string `json:"disabled_by,omitempty"`
+	// SCIM: the identity provider manages the account (Settings,
+	// Provisioning).
+	SCIM bool `json:"scim"`
 }
 
 // withOIDC adds the single sign-on state to an account.
@@ -90,7 +97,8 @@ func (d userDTO) withLDAP(l store.LDAPLink) userDTO {
 
 func toUser(u *store.User, owner, self int64) userDTO {
 	return userDTO{ID: u.ID, Email: u.Email, Role: u.Role, CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
-		HasPassword: u.PasswordHash != "", Owner: u.ID == owner, Self: u.ID == self, Teams: []store.TeamMember{}}
+		HasPassword: u.PasswordHash != "", Owner: u.ID == owner, Self: u.ID == self, Teams: []store.TeamMember{},
+		Disabled: u.Disabled(), DisabledBy: u.DisabledBy}
 }
 
 func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -124,11 +132,20 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	provisioned, err := s.Store.SCIMUsers(r.Context())
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	scim := map[int64]bool{}
+	for _, p := range provisioned {
+		scim[p.UserID] = true
+	}
 	self := sessionFrom(r.Context()).user.ID
 	out := make([]userDTO, 0, len(list))
 	for i := range list {
 		d := toUser(&list[i], owner, self).withOIDC(links[list[i].ID]).withLDAP(ldapLinks[list[i].ID])
-		d.TwoFactor = tfa[list[i].ID]
+		d.TwoFactor, d.SCIM = tfa[list[i].ID], scim[list[i].ID]
 		if m := members[list[i].ID]; m != nil {
 			d.Teams = m
 		}
@@ -275,12 +292,20 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		LDAPLink *bool `json:"ldap_link"`
 		// Teams replaces a member's teams and roles.
 		Teams *[]store.TeamRole `json:"teams"`
+		// Disabled disables the account (it cannot sign in, its sessions
+		// end, its API tokens, calendar subscriptions and push devices
+		// stop working) or enables it again.
+		Disabled *bool `json:"disabled"`
 	}
 	if !readJSON(w, r, 16384, &body) {
 		return
 	}
 	u, owner, ok := s.loadOtherUser(w, r)
 	if !ok {
+		return
+	}
+	if body.Disabled != nil && *body.Disabled && u.ID == owner {
+		writeError(w, http.StatusConflict, "the account created at setup cannot be disabled")
 		return
 	}
 	if !s.validMemberships(w, r, body.Teams) {
@@ -389,6 +414,29 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		auditDetail(r, "LDAP link allowed: %t", *body.LDAPLink)
 		s.Log.Info("account LDAP link reset", "id", u.ID, "allowed", email != "", "by", sessionFrom(r.Context()).user.ID)
+	}
+	if body.Disabled != nil && *body.Disabled != u.Disabled() {
+		if *body.Disabled {
+			if err := s.Store.DisableUser(r.Context(), u.ID, store.DisabledByAdmin); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			auditAction(r, "user.disable")
+			s.Log.Info("account disabled", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
+		} else {
+			if _, err := s.Store.EnableUser(r.Context(), u.ID, ""); err != nil {
+				s.internalError(w, r, err)
+				return
+			}
+			auditAction(r, "user.enable")
+			s.Log.Info("account enabled", "id", u.ID, "by", sessionFrom(r.Context()).user.ID)
+		}
+		now, err := s.Store.UserByID(r.Context(), u.ID)
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		u.DisabledAt, u.DisabledBy = now.DisabledAt, now.DisabledBy
 	}
 	auditTarget(r, "user", u.ID, u.Email)
 	link, err := s.Store.UserOIDC(r.Context(), u.ID)

@@ -66,6 +66,8 @@ type Server struct {
 	// icalFeedLimiter: per subscription.
 	icalLimiter     *bucketLimiter
 	icalFeedLimiter *bucketLimiter
+	// scimLimiter: SCIM requests per address.
+	scimLimiter *bucketLimiter
 	// runNowLimiter: run now requests per admin.
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account; regexLimiter, regular
@@ -155,6 +157,9 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		// 10 at once then 1 every 30 seconds per subscription.
 		icalLimiter:     newBucketLimiter(1, 60, 100000),
 		icalFeedLimiter: newBucketLimiter(1.0/30, 10, 10000),
+		// SCIM: 300 at once then 10 per second per address (a full sync
+		// of the identity provider is a burst).
+		scimLimiter: newBucketLimiter(10, 300, 10000),
 		// Run now: 10 at once then 1 every 30 seconds per admin.
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
@@ -361,6 +366,13 @@ func (s *Server) routes() []route {
 		{"GET /api/api-tokens", accessAdmin, s.listAPITokens},
 		{"POST /api/api-tokens", accessAdmin, s.createAPIToken},
 		{"DELETE /api/api-tokens/{id}", accessAdmin, s.deleteAPIToken},
+		{"GET /api/scim", accessAdmin, s.getSCIM},
+		{"PUT /api/scim/mappings", accessAdmin, s.putSCIMMappings},
+		{"GET /api/scim/tokens", accessAdmin, s.listSCIMTokens},
+		{"POST /api/scim/tokens", accessAdmin, s.createSCIMToken},
+		{"DELETE /api/scim/tokens/{id}", accessAdmin, s.deleteSCIMToken},
+		{"GET /api/scim/users", accessAdmin, s.listSCIMUsers},
+		{"GET /api/scim/groups", accessAdmin, s.listSCIMGroups},
 		{"GET /api/settings", accessUser, s.getSettings},
 		{"PUT /api/settings", accessAdmin, s.putSettings},
 		{"GET /api/push/key", accessUser, s.pushKey},
@@ -475,6 +487,25 @@ func (s *Server) routes() []route {
 		{"GET /status/{id}/feed.atom", accessPublic, s.statusFeedAtom},
 		{"GET /status/{id}/feed.rss", accessPublic, s.statusFeedRSS},
 		{"GET /ical/{file}", accessPublic, s.icalFeed},
+
+		// SCIM 2.0: each route checks the SCIM token itself (scim.go).
+		{"GET /scim/v2/ServiceProviderConfig", accessPublic, s.scimRoute(s.scimServiceProviderConfig)},
+		{"GET /scim/v2/ResourceTypes", accessPublic, s.scimRoute(s.scimListResourceTypes)},
+		{"GET /scim/v2/ResourceTypes/{id}", accessPublic, s.scimRoute(s.scimGetResourceType)},
+		{"GET /scim/v2/Schemas", accessPublic, s.scimRoute(s.scimListSchemas)},
+		{"GET /scim/v2/Schemas/{id}", accessPublic, s.scimRoute(s.scimGetSchema)},
+		{"GET /scim/v2/Users", accessPublic, s.scimRoute(s.scimListUsers)},
+		{"POST /scim/v2/Users", accessPublic, s.scimRoute(s.scimCreateUser)},
+		{"GET /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimGetUser)},
+		{"PUT /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimPutUser)},
+		{"PATCH /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimPatchUser)},
+		{"DELETE /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimDeleteUser)},
+		{"GET /scim/v2/Groups", accessPublic, s.scimRoute(s.scimListGroups)},
+		{"POST /scim/v2/Groups", accessPublic, s.scimRoute(s.scimCreateGroup)},
+		{"GET /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimGetGroup)},
+		{"PUT /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimPutGroup)},
+		{"PATCH /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimPatchGroup)},
+		{"DELETE /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimDeleteGroup)},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
 		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},
