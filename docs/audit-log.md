@@ -39,6 +39,8 @@ What is recorded, when it succeeds:
 - [saved views](./saved-views.md) saved, changed or deleted (`view.create`,
   `view.update`, `view.delete`, with the list, the filters and whom the view
   is shared with);
+- [calendar subscriptions](./ical.md) made or revoked (`ical_feed.create`,
+  `ical_feed.revoke`, with the name and the filters, never the URL);
 - [runbooks](./runbooks.md) of jobs and tags saved or deleted
   (`runbook.update`, `runbook.delete`, with the version and its size); the
   entry links to the runbook, whose history holds that version.

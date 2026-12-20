@@ -979,6 +979,27 @@ instants; each job's `calendars` are the ids of those covering it, and
 `skipped` the starts left out of `runs` because the job doesn't run on their
 holidays.
 
+#### Calendar subscriptions
+
+Since 1.0.0, each account can subscribe a calendar application to what it
+sees coming, through a secret iCalendar URL (see
+[calendar subscriptions](./ical.md)).
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/account/ical-feeds` | `[ICalFeed]`: the caller's own, newest first, without their URL |
+| POST | `/api/account/ical-feeds` | `ICalFeed` with its `url`, shown this once (`201`); `409` past 10 per account |
+| DELETE | `/api/account/ical-feeds/{id}` | `204`; only the caller's own (`404` otherwise) |
+| GET | `/ical/{token}.ics` | public: the feed, `text/calendar; charset=utf-8`; `404` for an unknown or revoked token, or once its account is gone; limited per address and per subscription (`429`) |
+
+`ICalFeed`: `{"id","name","prefix","team_id","host_id","tag","runs","holidays","freezes","days","created_at","last_fetched_at"}`.
+A new one takes `name` (100 characters at most) and optionally `team_id`
+and `host_id` (one the caller sees, `404` otherwise), `tag`, `runs`,
+`holidays` and `freezes` (all `true` by default, at least one) and `days`
+(1 to 31, 14 by default). The routes need a session (API tokens can't call
+them); creating and revoking are in the audit log (`ical_feed.create`,
+`ical_feed.revoke`), never with the token.
+
 ### Push checks
 
 | Method | Path | Body | Response |
@@ -1645,7 +1666,8 @@ paginated, newest first:
 
 Every change made through the API is recorded when it succeeds: accounts,
 roles, hosts, jobs (settings, full tracking, run now, badges, assertions),
-channels and their tests, enrollment and API tokens, push checks, silences,
+channels and their tests, enrollment and API tokens, calendar subscriptions,
+push checks, silences,
 settings, incidents, escalation and retention rules, status pages, backups
 (made, downloaded, deleted), the manual cleanup, configuration exports and
 imports. `api_token` names the API token a change was made with (`""` for a

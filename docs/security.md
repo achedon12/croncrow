@@ -54,6 +54,7 @@ What Croncrow defends against, and how:
 | A team admin, or whoever takes over that account | use a Gitea or Forgejo token given for one forge to send it to another, or make the server request internal addresses | the token is sealed together with the forge's address and only sent there, with `GET` requests (changing the forge, the owner or the name takes a new token); `https` only, the name resolved at each connection, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITEA_ALLOW_PRIVATE` ([Gitea and Forgejo Actions](./gitea-actions.md)) |
 | A server admin, or whoever takes over that account | send a ticket channel's token (GitHub, GitLab, Jira) to another server, or make the server request internal addresses | the token is masked in every answer and export and only kept for the address it was saved with (scheme, host, port and path: changing any takes the token again); `https` only, the name resolved at each connection, redirects not followed, public addresses only unless `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or `CRONCROW_JIRA_ALLOW_PRIVATE`, loopback, link-local and metadata addresses always refused; an issue is only commented on or closed through a channel still pointing to its repository or project ([Automatic tickets](./tickets.md)) |
 | Whoever reads the issues of a repository or project that tickets go to | learn secrets or act on incidents | issues carry no command line and no acknowledgement link; the run's output only when the channel asks for it, its last 30 lines with secret-looking values masked |
+| Whoever gets hold of a calendar subscription URL (a shared calendar, a synced phone) | read what jobs run where, or more than its owner sees | the URL only shows labels, hosts, schedules and expected times, holidays and freeze periods (no command line, output or status); what it shows is worked out at each fetch from its owner's teams of the moment, and it stops working when its owner revokes it or the account is deleted; random tokens (192 bits) stored hashed, shown once, never logged; limited per address and per subscription ([calendar subscriptions](./ical.md)) |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -501,7 +502,7 @@ the audit log.
 
 ## Links and pages without an account
 
-Three things are reachable without signing in, all off until an admin creates
+A few things are reachable without signing in, all off until someone creates
 them, and each limited to what it is for:
 
 - **Acknowledgement links** in notifications: random, single-use, valid 12
@@ -513,6 +514,10 @@ them, and each limited to what it is for:
   Server-rendered without script, with a policy of their own
   (`default-src 'none'`, a per-response style nonce, no frames, no referrer),
   rate-limited per address, revocable by changing the address.
+- **Calendar subscriptions** at `/ical/<token>.ics` (1.0.0): each account's
+  own, read-only, showing what that account sees at the time of the fetch;
+  `404` once revoked or once the account is deleted. See
+  [calendar subscriptions](./ical.md).
 - **Badges** and **push check URLs**, as before.
 
 The [OpenAPI document](./api-reference.md) at `/api/openapi.json` is public
@@ -588,6 +593,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Saved views | 100 per account; a name of 80 characters, 20 filters of 200 characters, request 16 KB | fixed |
 | Notes on runs and incidents | 10,000 characters of Markdown each, request 128 KB, 200 per run or incident; 30 at once then 1 every 2 seconds per account; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
 | Holiday calendars (0.9.0) | 500 per server, 2000 entries, 1000 attached jobs and 50 tags each; a name of 100 characters, a label of 200, an entry of 366 days at most; an iCalendar import of 1 MB (request 3 MB), lines of 8 KB, 5000 events and 2000 holidays, yearly events expanded over 7 years, 8 nested components; upload only, never fetched from a URL | fixed |
+| Calendar subscriptions (1.0.0) | 10 per account, a name of 100 characters, 1 to 31 days ahead (14 by default); 2000 events per feed, the earliest kept; a job starting more than 24 times a day shown as one event a day; 60 fetches at once then 1 per second per address, 10 at once then 1 every 30 seconds per subscription | fixed |
 | Output search (0.9.0) | words: 200 characters, 10 words, the first 64 KB of each run (the full-text index); regular expressions: 200 characters, RE2 (linear time, no backreferences), 2000 compiled instructions, matched line by line on the first 16 KB of each line; per request at most 2000 runs, 64 MB of output read and 3 seconds, then partial results; 50 runs per page, 5 lines shown per run; 30 searches at once then 1 per second per account, regular expressions also 10 at once then 1 every 5 seconds per account and 4 at once on the server; only the caller's teams, filtered before any output is read; not with API tokens | fixed |
 | Ticket channels (0.9.0) | one issue per incident and channel; title 200 characters, body 30000 (alert text 4000, output 30 lines and 3000 characters); 20 comments per issue, 10 minutes apart; 10 labels of 50 characters; 15 seconds and 1 MB of answer per request; a creation in progress taken over after 2 minutes | private networks: `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |

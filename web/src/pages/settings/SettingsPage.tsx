@@ -30,6 +30,7 @@ import { BackupsPanel } from './BackupsPanel'
 import { UsersPanel } from './UsersPanel'
 import { SecurityPanel, TwoFactorPanel } from './TwoFactorPanel'
 import { ConfigPanel } from './ConfigPanel'
+import { IcalFeedsPanel } from './IcalFeedsPanel'
 
 /** Factors offered for unusually slow runs; 0 is off. */
 const SLOW_FACTORS = [0, 2, 3, 5, 10] as const
@@ -384,6 +385,7 @@ export function SettingsPage() {
               <TwoFactorPanel />
               <SsoPanel />
               <LdapPanel />
+              <IcalFeedsPanel />
             </div>
           )}
         </div>

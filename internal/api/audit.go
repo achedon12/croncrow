@@ -30,6 +30,8 @@ var auditActions = map[string]string{
 	"POST /api/account/2fa/passkeys/options": "",
 	"POST /api/account/2fa/passkeys":         "account.passkey_add",
 	"DELETE /api/account/2fa/passkeys/{id}":  "account.passkey_remove",
+	"POST /api/account/ical-feeds":           "ical_feed.create",
+	"DELETE /api/account/ical-feeds/{id}":    "ical_feed.revoke",
 	"POST /api/users/{id}/2fa/reset":         "user.2fa_reset",
 	"POST /api/users":                        "user.create",
 	"PATCH /api/users/{id}":                  "user.update",

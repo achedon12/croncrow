@@ -1,5 +1,6 @@
-// Package ical reads the public holidays of an iCalendar file (RFC 5545):
-// the VEVENTs of a VCALENDAR, all-day or timed, with their SUMMARY, and
+// Package ical reads the public holidays of an iCalendar file (RFC 5545),
+// and writes the calendar feeds of Croncrow (write.go). It reads the
+// VEVENTs of a VCALENDAR, all-day or timed, with their SUMMARY, and
 // their yearly recurrences, turned into ranges of whole days in a time
 // zone. It reads what holiday calendars use and skips, with a count of
 // why, the events it cannot place: other recurrences, unknown time zones,

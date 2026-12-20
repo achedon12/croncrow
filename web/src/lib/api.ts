@@ -39,6 +39,8 @@ import type {
   Alert,
   ApiToken,
   ApiTokenScope,
+  ICalFeed,
+  ICalFeedInput,
   ConfigResult,
   CronitorImportInput,
   HealthchecksImportInput,
@@ -442,6 +444,9 @@ export const api = {
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
   createApiToken: (name: string, scopes: ApiTokenScope[] = []) => request<ApiToken>('POST', '/api/api-tokens', { name, scopes }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),
+  icalFeeds: () => request<ICalFeed[]>('GET', '/api/account/ical-feeds'),
+  createICalFeed: (input: ICalFeedInput) => request<ICalFeed>('POST', '/api/account/ical-feeds', input),
+  deleteICalFeed: (id: number) => request<undefined>('DELETE', `/api/account/ical-feeds/${id}`),
 
   stats: () => request<StatsState>('GET', '/api/stats'),
   setStats: (enabled: boolean) => request<StatsState>('PUT', '/api/stats', { enabled }),

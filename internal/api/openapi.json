@@ -1729,6 +1729,145 @@
         ]
       }
     },
+    "/api/account/ical-feeds": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "One's calendar subscriptions",
+        "description": "The caller's own iCalendar feeds, newest first, without their URL.\n\nAccess: Any signed-in user.",
+        "operationId": "listICalFeeds",
+        "x-croncrow-access": "user",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ICalFeed"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Create a calendar subscription",
+        "description": "A secret iCalendar feed of the upcoming expected runs, holidays and freeze periods the caller sees, for a calendar application. Its URL is shown once. An account holds at most 10; a team or host the caller does not see is not found.\n\nAccess: Any signed-in user.",
+        "operationId": "createICalFeed",
+        "x-croncrow-access": "user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ICalFeedInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ICalFeedCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Too many calendar subscriptions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/account/ical-feeds/{id}": {
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Revoke a calendar subscription",
+        "description": "Only the caller's own: its URL stops working at once.\n\nAccess: Any signed-in user.",
+        "operationId": "deleteICalFeed",
+        "x-croncrow-access": "user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/users": {
       "get": {
         "tags": [
@@ -9986,6 +10125,47 @@
         "security": []
       }
     },
+    "/ical/{file}": {
+      "get": {
+        "tags": [
+          "Public"
+        ],
+        "summary": "A calendar subscription",
+        "description": "The iCalendar feed (RFC 5545, times in UTC) for calendar applications: what the subscription's owner sees at the time of the fetch.\n\nAccess: Anyone: the route checks what it needs itself.",
+        "operationId": "icalFeed",
+        "x-croncrow-access": "public",
+        "parameters": [
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "description": "`<token>.ics`: the subscription's secret token (`ccal_…`).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The feed.",
+            "content": {
+              "text/calendar": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or revoked subscription, or its account is gone."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "security": []
+      }
+    },
     "/metrics": {
       "get": {
         "tags": [
@@ -13838,6 +14018,156 @@
           "label": {
             "type": "string",
             "description": "At most 100 characters; by default the browser and system."
+          }
+        }
+      },
+      "ICalFeed": {
+        "type": "object",
+        "description": "A calendar subscription, without its URL.",
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "team_id",
+          "host_id",
+          "tag",
+          "runs",
+          "holidays",
+          "freezes",
+          "days",
+          "created_at",
+          "last_fetched_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "The token's first characters, to tell subscriptions apart."
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only this team's jobs and calendars."
+          },
+          "host_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Only this host's jobs."
+          },
+          "tag": {
+            "type": "string",
+            "description": "Only the jobs with this tag (or whose host has it); empty: no filter."
+          },
+          "runs": {
+            "type": "boolean",
+            "description": "The expected starts of the jobs."
+          },
+          "holidays": {
+            "type": "boolean",
+            "description": "The holidays of the holiday calendars."
+          },
+          "freezes": {
+            "type": "boolean",
+            "description": "The freeze periods of the holiday calendars."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31,
+            "description": "How many days ahead it shows."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The last fetch by a calendar application (to the minute)."
+          }
+        }
+      },
+      "ICalFeedCreated": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ICalFeed"
+          },
+          {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "`…/ical/ccal_….ics`, shown this once: it carries the secret token."
+              }
+            }
+          }
+        ]
+      },
+      "ICalFeedInput": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A team the caller sees."
+          },
+          "host_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A host the caller sees."
+          },
+          "tag": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "boolean",
+            "default": true
+          },
+          "holidays": {
+            "type": "boolean",
+            "default": true
+          },
+          "freezes": {
+            "type": "boolean",
+            "default": true
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31,
+            "default": 14
           }
         }
       },

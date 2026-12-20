@@ -180,6 +180,8 @@ it was kept, and the page says so.
 timeline per host. Minutes where three jobs or more start together on the same
 host are highlighted: they compete for the disk, the CPU or the database, and
 spreading them (`17 3 * * *` rather than `0 3 * * *`) is an easy win.
+Its **Subscribe** button makes a [calendar subscription](./ical.md): the same
+upcoming runs, in your own calendar application.
 
 Then set up [alerts](./alerts.md), so a failure, a missed run or a host that
 stops reporting reaches you.

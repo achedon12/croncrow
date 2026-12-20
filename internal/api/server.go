@@ -62,6 +62,10 @@ type Server struct {
 	badgeLimiter     *bucketLimiter
 	statusLimiter    *bucketLimiter
 	ackLimiter       *bucketLimiter
+	// icalLimiter: calendar subscription fetches per address;
+	// icalFeedLimiter: per subscription.
+	icalLimiter     *bucketLimiter
+	icalFeedLimiter *bucketLimiter
 	// runNowLimiter: run now requests per admin.
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account; regexLimiter, regular
@@ -145,6 +149,10 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		statusLimiter: newBucketLimiter(1, 60, 100000),
 		// Acknowledgement links: 20 at once then 1 every 5 seconds.
 		ackLimiter: newBucketLimiter(0.2, 20, 100000),
+		// Calendar subscriptions: 60 at once then 1 per second per address,
+		// 10 at once then 1 every 30 seconds per subscription.
+		icalLimiter:     newBucketLimiter(1, 60, 100000),
+		icalFeedLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Run now: 10 at once then 1 every 30 seconds per admin.
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
@@ -232,6 +240,9 @@ func (s *Server) routes() []route {
 		{"POST /api/account/2fa/passkeys/options", accessUser, s.passkeyOptions},
 		{"POST /api/account/2fa/passkeys", accessUser, s.addPasskey},
 		{"DELETE /api/account/2fa/passkeys/{id}", accessUser, s.deletePasskey},
+		{"GET /api/account/ical-feeds", accessUser, s.listICalFeeds},
+		{"POST /api/account/ical-feeds", accessUser, s.createICalFeed},
+		{"DELETE /api/account/ical-feeds/{id}", accessUser, s.deleteICalFeed},
 
 		{"GET /api/users", accessAdmin, s.listUsers},
 		{"POST /api/users", accessAdmin, s.createUser},
@@ -431,6 +442,7 @@ func (s *Server) routes() []route {
 		{"GET /verify-email/{token}", accessPublic, s.verifyEmailPage},
 		{"POST /verify-email/{token}", accessPublic, s.verifyEmailSubmit},
 		{"GET /status/{id}", accessPublic, s.publicStatus},
+		{"GET /ical/{file}", accessPublic, s.icalFeed},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
 		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},

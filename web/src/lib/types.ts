@@ -1202,6 +1202,40 @@ export interface ApiToken {
 
 export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import'
 
+// Calendar subscriptions (1.0.0, docs/ical.md)
+
+/** An account's secret iCalendar feed; its URL only comes with its creation. */
+export interface ICalFeed {
+  id: number
+  name: string
+  /** The token's first characters, to tell feeds apart. */
+  prefix: string
+  team_id: number | null
+  host_id: number | null
+  /** '' for none. */
+  tag: string
+  runs: boolean
+  holidays: boolean
+  freezes: boolean
+  /** Days ahead, 1 to 31. */
+  days: number
+  /** Only in the answer to its creation: it carries the secret token. */
+  url?: string
+  created_at: string
+  last_fetched_at: string | null
+}
+
+export interface ICalFeedInput {
+  name: string
+  team_id?: number
+  host_id?: number
+  tag?: string
+  runs: boolean
+  holidays: boolean
+  freezes: boolean
+  days: number
+}
+
 // Importing push checks from Healthchecks.io and Cronitor (docs/importers.md)
 
 export type ImportSource = 'healthchecks' | 'cronitor'

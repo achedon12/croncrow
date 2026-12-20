@@ -84,6 +84,10 @@ to touch a single job:
   or imported from an `.ics` file, so jobs that don't run on holidays aren't
   missed; runs during a [freeze period](https://achedon12.github.io/croncrow/holidays)
   are flagged, and can alert.
+- 📅 **Calendar subscriptions.** The upcoming runs, holidays and freeze
+  periods you see, in Google Calendar, Outlook, Apple Calendar or Thunderbird
+  through a secret [iCalendar URL](https://achedon12.github.io/croncrow/ical),
+  filtered by team, host or tag.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
   Microsoft Teams, Mattermost, ntfy), Telegram, Gotify, Matrix, Pushover,

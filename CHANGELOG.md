@@ -10,6 +10,22 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+### Added
+
+- **Calendar subscriptions**: each account can subscribe Google Calendar,
+  Outlook, Apple Calendar or Thunderbird to the upcoming expected runs, the
+  holidays and the freeze periods it sees, through a secret iCalendar URL
+  (`/ical/<token>.ics`) shown once, filtered by team, host or tag, 1 to 31
+  days ahead. A feed shows what its owner sees at each fetch, holds at most
+  2,000 events (a job starting more than 24 times a day is one event a day),
+  and is revoked from **Settings → Account**. See
+  [calendar subscriptions](https://achedon12.github.io/croncrow/ical).
+
+### Upgrading
+
+- Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
+  changes no existing data.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

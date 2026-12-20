@@ -83,6 +83,7 @@ import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
+import type { MockICalFeed } from './v10icalfeeds'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -189,6 +190,8 @@ export interface MockState {
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
   /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
   savedViews?: MockSavedView[]
+  /** Calendar subscriptions (1.0, mocks/v10icalfeeds.ts) of the demo account. */
+  icalFeeds?: MockICalFeed[]
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */

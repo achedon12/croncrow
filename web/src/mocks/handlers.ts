@@ -37,11 +37,12 @@ import { APPRISE_SECRET_KEYS, URL_CHANGED, appriseError, restoreAppriseSecrets, 
 import { isTicketType, restoreTicketToken, ticketError } from './v09tickets'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
+import { icalFeedHandlers } from './v10icalfeeds'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
 
-const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/account/ldap', '/api/logout', '/api/push/subscriptions'])
+const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/account/ldap', '/api/logout', '/api/push/subscriptions', '/api/account/ical-feeds'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
 export const MOCK_VAPID_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
 const PUSH_PER_USER = 20
@@ -115,7 +116,7 @@ export function createHandlers(db: MockDb) {
       }
       // Viewers only read, and change their own account.
       const path = new URL(info.request.url).pathname
-      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/')) {
+      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/') && !path.startsWith('/api/account/ical-feeds/')) {
         return error(403, 'this account can only read')
       }
       return resolver(info)
@@ -215,6 +216,7 @@ export function createHandlers(db: MockDb) {
     ...outputSearchHandlers(db, authed),
     ...hygieneHandlers(db, authed),
     ...ldapHandlers(db, authed),
+    ...icalFeedHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
