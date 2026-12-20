@@ -18,7 +18,9 @@ const main = (title) => title === 'Added'
 Each Croncrow version and what it brought, newest first. This page is built
 from the [changelog](./changelog.md), which has every detail; each release's
 notes and files are on [GitHub](https://github.com/achedon12/croncrow/releases).
-To upgrade, see [Upgrading](./upgrading.md).
+To upgrade, see [Upgrading](./upgrading.md). From 1.0 on, a 1.x release
+only adds to what 1.0 offers: [API stability](./api-stability.md) says what
+is kept and how deprecations work.
 
 <div v-for="v in versions" :key="v.version" class="cc-version">
   <h2 :id="v.unreleased ? 'upcoming' : 'v' + v.version.replaceAll('.', '-')" tabindex="-1">
