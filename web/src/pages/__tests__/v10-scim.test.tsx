@@ -35,9 +35,9 @@ describe('SCIM provisioning', () => {
     const user = userEvent.setup()
     renderApp('/settings?tab=provisioning')
     const group = await screen.findByDisplayValue('Croncrow Platform')
-    expect(screen.getByText('1 account')).toBeInTheDocument()
+    expect(await screen.findByText('1 account')).toBeInTheDocument()
     expect(screen.getByText('dev-team@example.com')).toBeInTheDocument()
-    expect(screen.getByText('1 member')).toBeInTheDocument()
+    expect(await screen.findByText('1 member')).toBeInTheDocument()
 
     await user.clear(group)
     await user.click(screen.getByRole('button', { name: 'Save' }))
