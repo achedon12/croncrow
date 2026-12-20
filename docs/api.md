@@ -224,7 +224,7 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 |---|---|---|---|
 | GET | `/api/teams` | | `[Team]`: the caller's teams (every team for a server admin) |
 | POST | `/api/teams` | `{"name"}` | `201` `Team`; server admins; `409` when the name is taken; at most 200 teams |
-| PATCH | `/api/teams/{id}` | `{"name"}` | `Team`; the team's admins |
+| PATCH | `/api/teams/{id}` | `{"name"?,"require_approval"?,"approval_ttl_minutes"?}` | `Team`; the team's admins; at least one field (`name` alone as before); `approval_ttl_minutes` from 5 to 1440 (see [four-eyes approval](#four-eyes-approval)) |
 | DELETE | `/api/teams/{id}` | | `204`; server admins; `409` for the Default team (id 1) or a team that still has hosts, jobs, status pages or channels |
 | GET | `/api/teams/{id}/members` | | `[{"team_id","user_id","email","role","since"}]`; the team's members |
 | PUT | `/api/teams/{id}/members` | `{"email","role"}` | the membership; adds an existing account or changes its role; the team's admins; `409` for a server admin, who is in every team already |
@@ -232,8 +232,9 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 | GET | `/api/tag-owners` | | `[{"tag","user_id","team_id","email","team_name","created_at"}]`, those the caller may see |
 | PUT | `/api/tag-owners/{tag}` | `{"user_id"}`, `{"team_id"}` or `null` | `204`; server admins; `null` removes it; at most 500 |
 
-`Team` is `{"id","name","created_at","members","hosts","jobs","my_role"}`
-(`my_role`: the caller's role, `admin` for a server admin). Names have 1 to 60
+`Team` is `{"id","name","created_at","members","hosts","jobs","my_role",
+"require_approval","approval_ttl_minutes"}` (`my_role`: the caller's role,
+`admin` for a server admin; the last two since 1.0.0). Names have 1 to 60
 characters.
 
 Objects that belong to a team carry `team_id`: hosts, jobs (their own team,
@@ -421,7 +422,7 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
 | PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent", "disk_forecast_days"}` → `Host` (admins) |
 | GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
-| DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
+| DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs; held for [approval](#four-eyes-approval) when its team, or the team of one of its jobs, requires it |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
 | POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
 
@@ -545,7 +546,8 @@ false; it is for admins only (never an API token) and is audited as
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
 | PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?,"skip_holidays"?}` | `Job`; `grace_minutes: null` goes back to the default, `skip_holidays` (0.9.0) stops expecting runs on the [holidays](#holiday-calendars) of the calendars covering the job, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
-| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
+| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits; held for [approval](#four-eyes-approval) when its team requires it |
+| DELETE | `/api/jobs/{id}` | | `204`: forgets a job its host no longer reports, with its runs and everything attached (since 1.0.0); the team's admins; `409` while the host still reports it; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
@@ -717,7 +719,9 @@ offline, its agent does not allow it (`allow_run_now: false`, the default) or
 a request for the job is still pending; `429` with `Retry-After` past 10
 requests in a row (then 1 every 30 seconds) per admin. An instruction not
 delivered within 10 minutes expires. Every request is in the
-[audit log](#audit-log).
+[audit log](#audit-log). When the job's team requires a second person, it answers
+`202` with a pending request instead (see
+[four-eyes approval](#four-eyes-approval)).
 
 #### Output assertions
 
@@ -1432,6 +1436,46 @@ silences (`409`).
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
 "created_at"}`: `window_start` and `window_end` are the window open now, or the
 next one (`null` once `ended`).
+
+### Four-eyes approval
+
+When a team turns on `require_approval` (`PATCH /api/teams/{id}`, see
+[four-eyes approval](./teams.md#four-eyes-approval); since 1.0.0), these
+routes no longer act on its jobs and hosts: `POST /api/jobs/{id}/run`,
+`POST /api/jobs/{id}/full-tracking`, `DELETE /api/jobs/{id}` and
+`DELETE /api/hosts/{id}` (when the host's team or a team of one of its jobs
+requires it). After their usual checks (role, `409` when the action could
+not run) they answer `202` `{"state":"approval_required","approval":
+ApprovalRequest}` and change nothing else; `409` when the same action on the
+same job or host already waits, or the team has 50 requests waiting. This
+is the only change of behaviour, and only for the teams that turn it on:
+with the setting off (the default) every route answers as before.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/approvals?status=&job=&host=&team=&limit=` | | `[ApprovalRequest]`, newest first, of the caller's teams; `status`: `pending` (default), `recent` (answered, cancelled or expired) or `all`; `limit` 1 to 200 (default 200); a job, host or team the caller does not see answers `404`. Read-only API tokens read it |
+| GET | `/api/approvals/{id}` | | `ApprovalRequest` |
+| POST | `/api/approvals/{id}/approve` | `{"note"?}` | `ApprovalRequest`: the action ran once as the requester (`status` `approved`), or could not (`failed`, with the reason in `result`) |
+| POST | `/api/approvals/{id}/reject` | `{"note"?}` | `ApprovalRequest` (`rejected`) |
+| POST | `/api/approvals/{id}/cancel` | | `ApprovalRequest` (`cancelled`); its requester only |
+
+Approving and rejecting take a signed-in editor or admin of the request's
+team (for a host, of every team of its jobs that requires approval) who is
+not the requester, never an API token: `403` otherwise, `404` for a request
+of a team the caller does not see. `409` when the request was already
+answered, or when its action cannot run now (the requester lost the rights,
+the job or host is gone or cannot run: the request stays pending); `410`
+when it expired. A note has at most 500 characters on one line.
+
+`ApprovalRequest`: `{"id","team_id","team_name","action","job_id"|null,
+"host_id"|null,"target","enabled"?,"status","requested_by_id"|null,
+"requested_by","created_at","expires_at","decided_by_id"|null,"decided_by",
+"decided_at"|null,"note","result","mine"}`. `action` is `run_now`,
+`full_tracking` (with `enabled`), `delete_job` or `delete_host`; `status`
+`pending`, `approved`, `failed`, `rejected`, `cancelled` or `expired`.
+`team_id` is the team of the job or host as it is now. `requested_by` and
+`decided_by` are emails only while those accounts are members of the team
+(`""` otherwise); `mine` says whether the caller asked.
 
 ### Deployment markers
 

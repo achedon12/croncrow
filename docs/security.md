@@ -405,6 +405,14 @@ host, and it is off unless `allow_run_now: true` is in that host's
 - the job runs outside the agent's sandbox, as cron would run it: this is
   what an admin asks for, and why it is opt-in per host.
 
+A team can also require a **second person** before a job of its runs now,
+full tracking changes, or one of its jobs or hosts is deleted
+([four-eyes approval](./teams.md#four-eyes-approval)): the request runs only
+once another signed-in editor or admin of the team approves it (never its
+requester, never an API token, server admins included), with both rights
+checked again at that moment, in a single conditional update so that it
+runs at most once, and every step in the audit log.
+
 ## What full tracking changes
 
 Full tracking is the only change Croncrow makes to a host's files. For one job, after
@@ -598,6 +606,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Holiday calendars (0.9.0) | 500 per server, 2000 entries, 1000 attached jobs and 50 tags each; a name of 100 characters, a label of 200, an entry of 366 days at most; an iCalendar import of 1 MB (request 3 MB), lines of 8 KB, 5000 events and 2000 holidays, yearly events expanded over 7 years, 8 nested components; upload only, never fetched from a URL | fixed |
 | Calendar subscriptions (1.0.0) | 10 per account, a name of 100 characters, 1 to 31 days ahead (14 by default); 2000 events per feed, the earliest kept; a job starting more than 24 times a day shown as one event a day; 60 fetches at once then 1 per second per address, 10 at once then 1 every 30 seconds per subscription | fixed |
 | Post-mortems (1.0.0) | one per resolved incident; 100 KB of Markdown, request 640 KB; 50 follow-up actions of 500 characters on one line, request 16 KB; the facts it starts with: 50 runs, 100 notes, 200 alerts, 100 channels, never a secret nor a run's output; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
+| Four-eyes approval (1.0.0) | off by default; a request waits 5 minutes to 24 hours (1 hour by default) then expires; one pending request per action and job or host; 50 pending per team; the 500 newest answered kept per team; a note of 500 characters; answered only by another signed-in editor or admin of the team, never an API token nor the requester, once | fixed |
 | Deployment markers (1.0.0) | a title of 200 characters, a description of 1000, an `http`/`https` link of 2048 without credentials, never fetched; within 7 days of now; request 16 KB; 10,000 per team, the oldest dropped; 60 at once then 1 per second per API token or account | fixed |
 | Output search (0.9.0) | words: 200 characters, 10 words, the first 64 KB of each run (the full-text index); regular expressions: 200 characters, RE2 (linear time, no backreferences), 2000 compiled instructions, matched line by line on the first 16 KB of each line; per request at most 2000 runs, 64 MB of output read and 3 seconds, then partial results; 50 runs per page, 5 lines shown per run; 30 searches at once then 1 per second per account, regular expressions also 10 at once then 1 every 5 seconds per account and 4 at once on the server; only the caller's teams, filtered before any output is read; not with API tokens | fixed |
 | Ticket channels (0.9.0) | one issue per incident and channel; title 200 characters, body 30000 (alert text 4000, output 30 lines and 3000 characters); 20 comments per issue, 10 minutes apart; 10 labels of 50 characters; 15 seconds and 1 MB of answer per request; a creation in progress taken over after 2 minutes | private networks: `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` |

@@ -22,24 +22,17 @@ func (s *Server) runNow(w http.ResponseWriter, r *http.Request) {
 	if r.ContentLength != 0 && !readJSON(w, r, 1024, &body) {
 		return
 	}
-	switch {
-	case !store.RunNowTypes[j.Type]:
-		writeError(w, http.StatusConflict, "this kind of job cannot be started from Croncrow")
-		return
-	case j.RemovedAt != nil:
-		writeError(w, http.StatusConflict, "this job is no longer on its host")
-		return
-	case !j.HostAllowRunNow:
-		writeError(w, http.StatusConflict, "the agent on this host does not allow it (allow_run_now: true in agent.yml)")
-		return
-	case j.HostOffline:
-		writeError(w, http.StatusConflict, "the host is offline: the job would start whenever it comes back")
+	if msg := runNowBlocker(j); msg != "" {
+		writeError(w, http.StatusConflict, msg)
 		return
 	}
 	user := sessionFrom(r.Context()).user
 	if ok, wait := s.runNowLimiter.allow(strconv.FormatInt(user.ID, 10)); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "too many runs requested, try again later")
+		return
+	}
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: j.TeamID, Action: store.ApprovalRunNow, JobID: &j.ID, Target: j.Label() + where(j)}, []int64{j.TeamID}) {
 		return
 	}
 	id, err := s.Store.QueueRunNow(r.Context(), j.HostID, j.ID, j.Key, user.ID, time.Now())
@@ -55,4 +48,19 @@ func (s *Server) runNow(w http.ResponseWriter, r *http.Request) {
 	auditDetail(r, "user: %s", orNone(j.User))
 	s.Log.Info("run now requested", "job", j.ID, "host", j.HostID, "by", user.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"state": "pending", "instruction_id": id})
+}
+
+// runNowBlocker says why a job cannot be started now ("" when it can).
+func runNowBlocker(j *store.Job) string {
+	switch {
+	case !store.RunNowTypes[j.Type]:
+		return "this kind of job cannot be started from Croncrow"
+	case j.RemovedAt != nil:
+		return "this job is no longer on its host"
+	case !j.HostAllowRunNow:
+		return "the agent on this host does not allow it (allow_run_now: true in agent.yml)"
+	case j.HostOffline:
+		return "the host is offline: the job would start whenever it comes back"
+	}
+	return ""
 }

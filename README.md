@@ -97,6 +97,10 @@ to touch a single job:
   [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
   GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
+- 🔐 **Four-eyes approval.** A team can require a second person before a
+  job runs on demand, full tracking changes, or a job or host is deleted:
+  another editor or admin approves the request, and the action runs once.
+  See [teams](https://achedon12.github.io/croncrow/teams#four-eyes-approval).
 - 🚀 **Deployment markers.** Your CI records each deploy with a scoped API
   token (a `curl` in GitHub Actions or GitLab CI), and Croncrow draws it on
   the job's trend charts, the host's health charts and the incident

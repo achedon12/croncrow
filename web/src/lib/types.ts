@@ -167,6 +167,10 @@ export interface Team {
   jobs: number
   /** The caller's role in the team. */
   my_role: TeamRole
+  /** Four-eyes approval (1.0): running jobs now, full tracking and deletions wait for a second person. */
+  require_approval?: boolean
+  /** How long a request waits for an answer, in minutes. */
+  approval_ttl_minutes?: number
 }
 
 /** A member of a team. */
@@ -2054,4 +2058,49 @@ export interface DeployFilters {
   from?: string
   to?: string
   limit?: number
+}
+
+/** What a four-eyes approval request asks for (1.0, docs/teams.md). */
+export type ApprovalAction = 'run_now' | 'full_tracking' | 'delete_job' | 'delete_host'
+export type ApprovalStatus = 'pending' | 'approved' | 'failed' | 'rejected' | 'cancelled' | 'expired'
+
+/** A request waiting for, or given, a second person's approval. */
+export interface ApprovalRequest {
+  id: number
+  team_id: number
+  team_name: string
+  action: ApprovalAction
+  job_id: number | null
+  host_id: number | null
+  /** The job or host, as named when requested. */
+  target: string
+  /** For full tracking: turned on or off. */
+  enabled?: boolean
+  status: ApprovalStatus
+  requested_by_id: number | null
+  /** The requester's email while they are a member of the team; empty otherwise. */
+  requested_by: string
+  created_at: string
+  expires_at: string
+  decided_by_id: number | null
+  decided_by: string
+  decided_at: string | null
+  note: string
+  /** Why an approved action could not run. */
+  result: string
+  /** Whether the signed-in user asked for it. */
+  mine: boolean
+}
+
+/** What a guarded action answers when its team requires an approval. */
+export interface ApprovalHeld {
+  state: 'approval_required'
+  approval: ApprovalRequest
+}
+
+export interface ApprovalFilters {
+  status?: 'pending' | 'recent' | 'all'
+  job?: number
+  host?: number
+  team?: number
 }

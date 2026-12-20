@@ -104,6 +104,14 @@ var auditActions = map[string]string{
 	"PATCH /api/postmortems/{id}/actions/{action}":  "postmortem.action_update",
 	"DELETE /api/postmortems/{id}/actions/{action}": "postmortem.action_delete",
 
+	// Four-eyes approval: an action of a team that requires it is recorded
+	// as approval.request; once approved, the action itself is recorded
+	// as its requester's, naming the approver.
+	"DELETE /api/jobs/{id}":            "job.delete",
+	"POST /api/approvals/{id}/approve": "approval.approve",
+	"POST /api/approvals/{id}/reject":  "approval.reject",
+	"POST /api/approvals/{id}/cancel":  "approval.cancel",
+
 	// Deployment markers.
 	"POST /api/deploys":        "deploy.create",
 	"DELETE /api/deploys/{id}": "deploy.delete",

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Hourglass, Lock, Radar, ShieldCheck } from 'lucide-react'
+import { Check, Hourglass, Lock, Radar, ShieldCheck, UserCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
@@ -13,6 +13,7 @@ import { Callout } from '../../components/ui/States'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/toast-context'
 import { trackingBlocker, wrappedCommand } from '../../lib/tracking'
+import { isHeld, useApprovalRequested, useRequiresApproval } from '../../lib/approvals'
 
 /** What full tracking gives, in three short lines. */
 function Benefits() {
@@ -36,10 +37,17 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
   const [confirm, setConfirm] = useState(false)
   const blocker = trackingBlocker(job, host, t)
   const enabling = !job.full_tracking
+  const needsApproval = useRequiresApproval(job.team_id)
+  const approvalRequested = useApprovalRequested()
 
   const mutation = useMutation({
     mutationFn: () => api.setFullTracking(job.id, enabling),
-    onSuccess: () => {
+    onSuccess: (answer) => {
+      if (isHeld(answer)) {
+        setConfirm(false)
+        approvalRequested()
+        return
+      }
       queryClient.setQueryData<JobDetail>(keys.job(job.id), (old) => (old ? { ...old, full_tracking_pending: true } : old))
       void queryClient.invalidateQueries({ queryKey: keys.job(job.id) })
       setConfirm(false)
@@ -118,6 +126,11 @@ export function TrackingCard({ job, host }: { job: JobDetail; host: Host | undef
             </pre>
             <p>{t('tracking.keeps')}</p>
           </div>
+        ) : null}
+        {needsApproval ? (
+          <Callout icon={UserCheck} className={enabling ? 'mt-3' : undefined}>
+            {t('approvals.required')}
+          </Callout>
         ) : null}
       </ConfirmDialog>
     </Panel>

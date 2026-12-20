@@ -23,7 +23,7 @@ function Item({ item, collapsed, count }: { item: NavItem; collapsed: boolean; c
   const { t, tn } = useI18n()
   const Icon = item.icon
   const label = t(item.label)
-  const attention = count ? tn(item.badge === 'hosts' ? 'nav.hostsAttention' : 'nav.jobsAttention', count) : null
+  const attention = count ? tn(item.badge === 'hosts' ? 'nav.hostsAttention' : item.badge === 'approvals' ? 'nav.approvalsAttention' : 'nav.jobsAttention', count) : null
   return (
     <li>
       <NavLink

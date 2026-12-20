@@ -36,6 +36,7 @@ export const routes: RouteObject[] = [
       { path: 'agents', lazy: async () => ({ Component: (await import('./pages/agents/AgentsPage')).AgentsPage }) },
       { path: 'incidents', lazy: async () => ({ Component: (await import('./pages/incidents/IncidentsPage')).IncidentsPage }) },
       { path: 'incidents/:id', lazy: async () => ({ Component: (await import('./pages/incidents/IncidentDetailPage')).IncidentDetailPage }) },
+      { path: 'approvals', lazy: async () => ({ Component: (await import('./pages/approvals/ApprovalsPage')).ApprovalsPage }) },
       { path: 'postmortems', lazy: async () => ({ Component: (await import('./pages/postmortems/PostmortemsPage')).PostmortemsPage }) },
       { path: 'postmortems/:id', lazy: async () => ({ Component: (await import('./pages/postmortems/PostmortemPage')).PostmortemPage }) },
       { path: 'reports', lazy: async () => ({ Component: (await import('./pages/reports/ReportsPage')).ReportsPage }) },

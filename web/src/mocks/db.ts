@@ -87,6 +87,7 @@ import type { MockICalFeed } from './v10icalfeeds'
 import type { MockPostmortem } from './v10postmortems'
 import type { MockAnnouncement } from './v10announcements'
 import type { MockDeploy } from './v10deploys'
+import type { MockApproval } from './v10approvals'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -201,6 +202,8 @@ export interface MockState {
   announcements?: MockAnnouncement[]
   /** Deployment markers (1.0, mocks/v10deploys.ts); seeded on first use. */
   deploys?: MockDeploy[]
+  /** Four-eyes approval requests (1.0, mocks/v10approvals.ts); seeded on first use. */
+  approvals?: MockApproval[]
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */
@@ -271,7 +274,8 @@ export function freshState(now: Date, ready = false): MockState {
     channels: structuredClone(INITIAL_CHANNELS),
     tokens: initialTokens(now),
     settings: { ...INITIAL_SETTINGS },
-    jobPatches: {},
+    // warm-cache.sh belongs to the Data team, which requires approvals (mocks/v10approvals.ts).
+    jobPatches: { 15: { team_id: 2 } },
     deletedHosts: [],
     nextId: 1000,
     checks: initialChecks(now),

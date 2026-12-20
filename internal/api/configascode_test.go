@@ -354,6 +354,9 @@ teams:
   - name: Ops
     members:
       dev@example.com: editor
+    approval:
+      required: true
+      ttl_minutes: 30
 channels:
   - name: ops
     type: slack
@@ -400,9 +403,12 @@ owners:
 	if len(teams) != 2 {
 		t.Fatalf("teams = %+v", teams)
 	}
-	ops := teams[1].ID
+	ops, opsTeam := teams[1].ID, teams[1]
 	if teams[1].Name != "Ops" {
-		ops = teams[0].ID
+		ops, opsTeam = teams[0].ID, teams[0]
+	}
+	if !opsTeam.RequireApproval || opsTeam.ApprovalTTLMinutes != 30 {
+		t.Errorf("Ops approval = %+v", opsTeam)
 	}
 	chs, _ := v.server.Store.Channels(t.Context())
 	for _, c := range chs {
@@ -416,7 +422,7 @@ owners:
 	}
 	// The export says the same, and importing it changes nothing.
 	out := v.export()
-	for _, want := range []string{"name: Ops", "dev@example.com: editor", "team: Ops", "nightly: team:Ops", "web-1/backup: dev@example.com"} {
+	for _, want := range []string{"name: Ops", "dev@example.com: editor", "team: Ops", "nightly: team:Ops", "web-1/backup: dev@example.com", "required: true", "ttl_minutes: 30"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("export lacks %q:\n%s", want, out)
 		}
@@ -433,6 +439,7 @@ owners:
 		"version: 1\nchannels:\n  - name: x\n    type: email\n    events: [failure]\n    team: Nope\n    config:\n      to: a@example.com\n",
 		"version: 1\nteams:\n  - name: Ops\n    members:\n      nobody@example.com: viewer\n",
 		"version: 1\nteams:\n  - name: Ops\n    members:\n      admin@example.com: viewer\n",
+		"version: 1\nteams:\n  - name: Ops\n    approval:\n      required: true\n      ttl_minutes: 4\n",
 		"version: 1\nowners:\n  tags:\n    db: team:Nope\n",
 	} {
 		if r := v.yamlReq("POST", "/api/config/import?dry_run=true", bad); r.status != 400 {

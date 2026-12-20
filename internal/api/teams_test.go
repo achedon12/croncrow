@@ -105,6 +105,11 @@ var teamRoutes = map[string]bool{
 
 	"POST /api/deploys":        true,
 	"DELETE /api/deploys/{id}": true,
+
+	"DELETE /api/jobs/{id}":            true,
+	"POST /api/approvals/{id}/approve": true,
+	"POST /api/approvals/{id}/reject":  true,
+	"POST /api/approvals/{id}/cancel":  true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -312,6 +317,32 @@ func (f *teamFixture) newPage() int64 {
 func (f *teamFixture) newAnnouncement() string {
 	path := "/api/status-pages/" + itoa(f.newPage()) + "/announcements"
 	return path + "/" + itoa(f.created(path, map[string]any{"kind": "incident", "title": "Backups " + marker, "body": "Looking"}))
+}
+
+// newRemovedJob registers a host of team A with a job its agent then no
+// longer reports: the job's id.
+func (f *teamFixture) newRemovedJob() int64 {
+	key, host := f.newHost()
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "gone", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 1, User: "root", Schedule: "0 4 * * *", Command: "/usr/bin/" + f.unique()},
+	}}), 204)
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{}), 204)
+	jobs, err := f.admin.server.Store.Jobs(f.t.Context(), store.JobFilter{HostID: host, Removed: true})
+	if err != nil || len(jobs) != 1 || jobs[0].RemovedAt == nil {
+		f.t.Fatalf("removed job: %+v %v", jobs, err)
+	}
+	return jobs[0].ID
+}
+
+// newApproval makes a pending request of action on the job of team A,
+// asked by the account of email: its id.
+func (f *teamFixture) newApproval(action, email string) int64 {
+	a, err := f.admin.server.Store.CreateApproval(f.t.Context(), store.ApprovalInput{TeamID: f.a, Action: action, JobID: &f.job, Target: marker,
+		RequestedBy: f.admin.user(email).ID, TTL: time.Hour}, time.Now())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a.ID
 }
 
 // newDeploy marks the job of team A: the marker's id.
@@ -612,6 +643,20 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/deploys/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/deploys/" + itoa(f.newDeploy()), nil
+		}},
+		"DELETE /api/jobs/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/" + itoa(f.newRemovedJob()), nil
+		}},
+		// Asked by the team's admin: its editors may answer.
+		"POST /api/approvals/{id}/approve": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalRunNow, "team-admin@example.com")) + "/approve", nil
+		}},
+		"POST /api/approvals/{id}/reject": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalFullTracking, "team-admin@example.com")) + "/reject", map[string]any{"note": "not now"}
+		}},
+		// Asked by the team's editor, who cancels it.
+		"POST /api/approvals/{id}/cancel": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalDeleteJob, "team-editor@example.com")) + "/cancel", nil
 		}},
 		"POST /api/ssh-hosts": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/ssh-hosts", map[string]any{"address": "127.0.0.1", "port": 1, "username": "u", "generate_key": true, "team_id": f.a}

@@ -44,6 +44,16 @@ always run on their own at startup; back up the data folder first all the same.
   page lists them and lets editors add or delete one. A team keeps its
   10,000 newest. See
   [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
+- **Four-eyes approval**: a team's admin can require a second person before
+  a job of the team runs now, its full tracking is turned on or off, or one
+  of its jobs (no longer reported by its host, now deletable from its page)
+  or hosts is deleted. The action then waits as a request, shown on the new
+  **Approvals** page and on the job's or host's page, until another editor
+  or admin of the team approves it (it runs once, as the requester) or
+  rejects it; requests expire after an hour by default (at most a day), can
+  be cancelled by their requester, and every step is in the audit log. Off
+  by default. See
+  [four-eyes approval](https://achedon12.github.io/croncrow/teams#four-eyes-approval).
 
 ### Upgrading
 
@@ -60,6 +70,14 @@ always run on their own at startup; back up the data folder first all the same.
 - Migration 053 adds the `deploy_markers` table. It changes no existing
   data. Existing API tokens keep their scopes; give a CI token the new
   `deploys:write` scope to record markers.
+- Migration 054 adds the `approval_requests` table and two columns to
+  `teams` (`require_approval`, off, and `approval_ttl_minutes`). It changes
+  no existing data and no team requires approval after the upgrade. Only a
+  team that turns it on sees a change in the API: `POST /api/jobs/{id}/run`,
+  `POST /api/jobs/{id}/full-tracking`, `DELETE /api/hosts/{id}` and the new
+  `DELETE /api/jobs/{id}` then answer `202` with a pending request
+  (`"state": "approval_required"`) instead of acting; scripts that call them
+  for such a team must expect it.
 
 ## [0.9.0] - 2026-12-20
 

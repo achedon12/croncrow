@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, DeployFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { ApprovalFilters, AuditFilters, DeployFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -78,6 +78,7 @@ export const keys = {
   postmortemList: (filters: PostmortemFilters) => ['postmortems', 'list', filters] as const,
   postmortem: (id: number) => ['postmortems', id] as const,
   deploys: ['deploys'] as const,
+  approvals: ['approvals'] as const,
   escalations: ['escalations'] as const,
   report: (filters: ReportFilters) => ['reports', filters] as const,
   audit: (filters: AuditFilters) => ['audit', filters] as const,
@@ -245,6 +246,10 @@ export const useRecentDeploys = (target: { job: number } | { host: number }, hou
     staleTime: 60_000,
     enabled,
   })
+/** Four-eyes approval requests (1.0): pending ones refresh like the rest of the live data. */
+export const useApprovals = (filters: ApprovalFilters, enabled = true) =>
+  useQuery({ queryKey: [...keys.approvals, filters], queryFn: () => api.approvals(filters), enabled, refetchInterval: LIVE })
+
 /** Deployment markers selected by fixed filters. */
 export const useDeploys = (filters: DeployFilters, enabled = true) =>
   useQuery({ queryKey: [...keys.deploys, filters], queryFn: () => api.deploys(filters), enabled })

@@ -645,6 +645,14 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	if !ok || !s.mayDeleteHost(w, r, h.ID) {
 		return
 	}
+	teams, err := s.hostTeams(r.Context(), h)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: h.TeamID, Action: store.ApprovalDeleteHost, HostID: &h.ID, Target: h.Hostname}, teams) {
+		return
+	}
 	id := h.ID
 	auditTarget(r, "host", id, h.Hostname)
 	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
@@ -1080,17 +1088,15 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
-	if !j.Trackable || j.RemovedAt != nil {
-		writeError(w, http.StatusConflict, "full tracking is only available for crontab lines")
-		return
-	}
-	h, err := s.Store.HostByID(r.Context(), j.HostID)
-	if err != nil {
+	if msg, err := s.fullTrackingBlocker(r.Context(), j); err != nil {
 		s.internalError(w, r, err)
 		return
+	} else if msg != "" {
+		writeError(w, http.StatusConflict, msg)
+		return
 	}
-	if !h.AllowCrontabEdits {
-		writeError(w, http.StatusConflict, "the agent on this host does not allow crontab edits (allow_crontab_edits: false)")
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: j.TeamID, Action: store.ApprovalFullTracking, JobID: &j.ID, Target: j.Label() + where(j),
+		Enabled: body.Enabled}, []int64{j.TeamID}) {
 		return
 	}
 	if err := s.Store.QueueTrackingInstruction(r.Context(), j.HostID, j.ID, j.Key, *body.Enabled); err != nil {
@@ -1100,6 +1106,22 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 	auditTarget(r, "job", j.ID, j.Label()+where(j))
 	auditDetail(r, "full tracking: %t", *body.Enabled)
 	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
+}
+
+// fullTrackingBlocker says why full tracking of a job cannot change now
+// ("" when it can).
+func (s *Server) fullTrackingBlocker(ctx context.Context, j *store.Job) (string, error) {
+	if !j.Trackable || j.RemovedAt != nil {
+		return "full tracking is only available for crontab lines", nil
+	}
+	h, err := s.Store.HostByID(ctx, j.HostID)
+	if err != nil {
+		return "", err
+	}
+	if !h.AllowCrontabEdits {
+		return "the agent on this host does not allow crontab edits (allow_crontab_edits: false)", nil
+	}
+	return "", nil
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {

@@ -75,6 +75,12 @@ func (t *ConfigTx) CreateTeam(ctx context.Context, name string) (int64, error) {
 	return createTeam(ctx, t.tx, name)
 }
 
+// SetTeamApproval sets a team's four-eyes approval.
+func (t *ConfigTx) SetTeamApproval(ctx context.Context, teamID int64, require bool, ttlMinutes int) error {
+	_, err := t.tx.ExecContext(ctx, `UPDATE teams SET require_approval = ?, approval_ttl_minutes = ? WHERE id = ?`, b2i(require), ttlMinutes, teamID)
+	return err
+}
+
 // SetTeamMembers replaces a team's members: account id to role.
 func (t *ConfigTx) SetTeamMembers(ctx context.Context, teamID int64, members map[int64]string) error {
 	rows, err := t.tx.QueryContext(ctx, `SELECT user_id FROM team_members WHERE team_id = ?`, teamID)

@@ -41,6 +41,7 @@ import { icalFeedHandlers } from './v10icalfeeds'
 import { postmortemHandlers } from './v10postmortems'
 import { announcementHandlers } from './v10announcements'
 import { deployHandlers } from './v10deploys'
+import { approvalHandlers } from './v10approvals'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
@@ -198,6 +199,8 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
+    // Before the jobs' and hosts' own routes: actions held for approval.
+    ...approvalHandlers(db, authed),
     // Before the hosts' own routes: the health of the agents' hosts, then
     // SSH hosts join the host list and pages.
     ...v08HealthHandlers(db, authed),

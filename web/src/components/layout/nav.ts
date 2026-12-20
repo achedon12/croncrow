@@ -21,6 +21,7 @@ import {
   Send,
   Server,
   Settings,
+  ShieldCheck,
   Siren,
   Stethoscope,
   Target,
@@ -38,7 +39,7 @@ export interface NavItem {
   icon: LucideIcon
   end?: boolean
   /** Where the attention count comes from. */
-  badge?: 'jobs' | 'hosts'
+  badge?: 'jobs' | 'hosts' | 'approvals'
   /** Only for server admins (members can't use the page). */
   adminOnly?: boolean
   /** Only for server admins and the admins of a team. */
@@ -55,6 +56,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
       { to: '/runs', label: 'nav.runs', icon: History },
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
+      { to: '/approvals', label: 'nav.approvals', icon: ShieldCheck, badge: 'approvals' },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/chains', label: 'nav.chains', icon: Link2 },
       { to: '/slos', label: 'nav.slos', icon: Target },

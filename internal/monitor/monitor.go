@@ -202,6 +202,9 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
+		if _, err := m.Store.ExpireApprovals(ctx, m.now()); err != nil {
+			m.log().Error("approval requests expiry", "err", err)
+		}
 		if time.Since(lastSLO) >= SLOInterval {
 			m.CheckSLOs(ctx)
 			lastSLO = time.Now()

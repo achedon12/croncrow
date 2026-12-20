@@ -92,6 +92,9 @@ teams:
     members:
       alice@example.com: editor
       bob@example.com: viewer
+    approval:
+      required: true
+      ttl_minutes: 60
 owners:
   jobs:
     db-1/backup: alice@example.com
@@ -150,7 +153,10 @@ a channel or a silence is for every team and a status page is in the Default
 team. A file can create a team and give it channels and owners at once.
 A team that lists `members` gets exactly those members, prune or not; one
 without `members` keeps its own. Teams are never deleted by an import, even
-with prune: their hosts and jobs would have nowhere to go.
+with prune: their hosts and jobs would have nowhere to go. `approval` sets the team's
+[four-eyes approval](./teams.md#four-eyes-approval) (`required`, and
+`ttl_minutes` from 5 to 1440, 60 when left out); a team without it keeps its
+own, and the export lists it only when it differs from the default.
 
 ### Merge and prune
 

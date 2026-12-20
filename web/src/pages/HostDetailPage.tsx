@@ -2,10 +2,10 @@ import { useState, type ReactNode } from 'react'
 import { HeatmapPanel } from '../components/trends/HeatmapPanel'
 import { useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpCircle, BellOff, Info as InfoIcon, ListChecks, Server, ServerOff, Trash2 } from 'lucide-react'
+import { ArrowUpCircle, BellOff, Info as InfoIcon, ListChecks, Server, ServerOff, Trash2, UserCheck } from 'lucide-react'
 import { api } from '../lib/api'
 import { errorMessage, isNotFound } from '../lib/errors'
-import { keys, useHost } from '../lib/queries'
+import { keys, useHost, useTeams } from '../lib/queries'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 import { cn } from '../lib/cn'
 import { useI18n } from '../i18n/useI18n'
@@ -29,6 +29,8 @@ import { AgentUpdatePanel } from '../components/hosts/AgentUpdatePanel'
 import { HealthPanel } from '../components/hosts/HealthPanel'
 import { SshBadge } from './ssh/SshBadge'
 import { SshHostPanel } from './ssh/SshHostPanel'
+import { isHeld, useApprovalRequested } from '../lib/approvals'
+import { PendingApprovals } from '../components/approvals/PendingApprovals'
 
 function Info({ label, children, mono, wide }: { label: string; children: ReactNode; mono?: boolean; wide?: boolean }) {
   return (
@@ -93,9 +95,23 @@ export function HostDetailPage() {
   useDocumentTitle(host.data?.hostname ?? t('host.title'))
   const back = { to: '/hosts', label: t('hosts.title') }
 
+  const teams = useTeams()
+  const approvalRequested = useApprovalRequested()
+  // Deleting a host waits for a second person when its team, or a team
+  // of one of its jobs, requires it.
+  const needsApproval = Boolean(
+    host.data &&
+      teams.data?.some((team) => team.require_approval && (team.id === host.data.team_id || host.data.jobs.some((j) => j.team_id === team.id))),
+  )
+
   const remove = useMutation({
     mutationFn: () => api.deleteHost(id),
-    onSuccess: () => {
+    onSuccess: (answer) => {
+      if (isHeld(answer)) {
+        setConfirm(false)
+        approvalRequested()
+        return
+      }
       const hostname = host.data?.hostname ?? ''
       queryClient.removeQueries({ queryKey: ['hosts', id] })
       void queryClient.invalidateQueries()
@@ -190,6 +206,7 @@ export function HostDetailPage() {
         }
       />
       <div className="space-y-5">
+        <PendingApprovals target={{ host: data.id }} />
         {data.agent_outdated ? (
           <Callout tone="warning" icon={ArrowUpCircle}>
             <p>{t('host.outdated', { version: data.agent_version || '—' })}</p>
@@ -232,7 +249,9 @@ export function HostDetailPage() {
         onClose={() => setConfirm(false)}
         pending={remove.isPending}
         error={remove.isError ? errorMessage(remove.error, t) : null}
-      />
+      >
+        {needsApproval ? <Callout icon={UserCheck}>{t('approvals.required')}</Callout> : null}
+      </ConfirmDialog>
     </>
   )
 }

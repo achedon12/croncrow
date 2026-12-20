@@ -15,6 +15,9 @@ export interface MockTeam {
   id: number
   name: string
   created_at: string
+  /** Four-eyes approval (1.0, mocks/v10approvals.ts). */
+  require_approval?: boolean
+  approval_ttl_minutes?: number
 }
 
 export interface MockMembership {
@@ -29,7 +32,7 @@ export function initialTeams(now: Date): { teams: MockTeam[]; memberships: MockM
   return {
     teams: [
       { id: DEFAULT_TEAM, name: 'Default', created_at: ago(40) },
-      { id: 2, name: 'Data', created_at: ago(6) },
+      { id: 2, name: 'Data', created_at: ago(6), require_approval: true, approval_ttl_minutes: 60 },
     ],
     memberships: [
       { team_id: DEFAULT_TEAM, user_id: 3, role: 'editor', since: ago(9) },
@@ -106,6 +109,8 @@ export function teamHandlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
       hosts: hosts.length,
       jobs: jobs.length,
       my_role: roleIn(db, t.id) || 'viewer',
+      require_approval: Boolean(t.require_approval),
+      approval_ttl_minutes: t.approval_ttl_minutes ?? 60,
     }
   }
   const members = (team: number): TeamMember[] =>
@@ -139,11 +144,22 @@ export function teamHandlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         const team = teamOf(params)
         if (!team || roleIn(db, team.id) === '') return error(404, 'not found')
         if (!allowed(db, team.id, 'admin')) return error(403, 'only the admins of the team rename it')
-        const name = validName(((await request.json()) as { name?: unknown }).name)
-        if (!name) return error(400, 'a team name has 1 to 60 characters')
-        if (db.state.teams.some((t) => t.id !== team.id && t.name.toLowerCase() === name.toLowerCase())) return error(409, 'a team with this name already exists')
-        team.name = name
-        db.record('team.rename', 'team', team.id, name)
+        const body = (await request.json()) as { name?: unknown; require_approval?: unknown; approval_ttl_minutes?: unknown }
+        const approval = body.require_approval !== undefined || body.approval_ttl_minutes !== undefined
+        if (body.name !== undefined || !approval) {
+          const name = validName(body.name)
+          if (!name) return error(400, 'a team name has 1 to 60 characters')
+          if (db.state.teams.some((t) => t.id !== team.id && t.name.toLowerCase() === name.toLowerCase())) return error(409, 'a team with this name already exists')
+          team.name = name
+          db.record('team.rename', 'team', team.id, name)
+        }
+        if (approval) {
+          const ttl = body.approval_ttl_minutes === undefined ? (team.approval_ttl_minutes ?? 60) : Number(body.approval_ttl_minutes)
+          if (!Number.isInteger(ttl) || ttl < 5 || ttl > 1440) return error(400, 'approval_ttl_minutes must be from 5 to 1440')
+          team.require_approval = body.require_approval === undefined ? Boolean(team.require_approval) : Boolean(body.require_approval)
+          team.approval_ttl_minutes = ttl
+          db.record('team.approval', 'team', team.id, team.name, `four-eyes approval: ${team.require_approval ? 'on' : 'off'}, requests expire after ${ttl} minutes`)
+        }
         db.save()
         return HttpResponse.json(view(team))
       }),

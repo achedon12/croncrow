@@ -44,6 +44,13 @@ What is recorded, when it succeeds:
   `status_announcement.edit`, `status_announcement.post_update`,
   `status_announcement.delete`, on the status page, with the kind, the
   title, the state or the window, never the text);
+- [four-eyes approval](./teams.md#four-eyes-approval): the setting of a
+  team (`team.approval`), requests made, approved, rejected, cancelled or
+  expired (`approval.request`, `approval.approve`, `approval.reject`,
+  `approval.cancel`, `approval.expire`, the last by Croncrow itself), and the
+  approved action as its requester's (`job.run_now`, `job.full_tracking`,
+  `job.delete`, `host.delete`) naming the approver; `job.delete` also for a
+  job deleted without approval;
 - [deployment markers](./deploy-markers.md) made or deleted
   (`deploy.create`, `deploy.delete`, with the title and what the marker is
   on, never the link), with the API token's name when made by one;

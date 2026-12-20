@@ -23,6 +23,9 @@ import type {
   Note,
   NoteTarget,
   Postmortem,
+  ApprovalFilters,
+  ApprovalHeld,
+  ApprovalRequest,
   DeployFilters,
   DeployMarker,
   DeployMarkerInput,
@@ -310,6 +313,8 @@ export const api = {
   teams: () => request<Team[]>('GET', '/api/teams'),
   createTeam: (name: string) => request<Team>('POST', '/api/teams', { name }),
   renameTeam: (id: number, name: string) => request<Team>('PATCH', `/api/teams/${id}`, { name }),
+  setTeamApproval: (id: number, settings: { require_approval: boolean; approval_ttl_minutes: number }) =>
+    request<Team>('PATCH', `/api/teams/${id}`, settings),
   deleteTeam: (id: number) => request<undefined>('DELETE', `/api/teams/${id}`),
   teamMembers: (id: number) => request<TeamMember[]>('GET', `/api/teams/${id}/members`),
   setTeamMember: (id: number, email: string, role: TeamRole) => request<TeamMember>('PUT', `/api/teams/${id}/members`, { email, role }),
@@ -355,7 +360,10 @@ export const api = {
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
-  deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
+  /** Deletes a host, or answers the approval request its team requires. */
+  deleteHost: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/hosts/${id}`),
+  /** Forgets a job its host no longer reports, or answers the approval request its team requires. */
+  deleteJob: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/jobs/${id}`),
   updateHost: (id: number, body: { tags?: string[]; team_id?: number; disk_alert_percent?: number | null; disk_forecast_days?: number | null }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
   hostHealth: (id: number, range: HealthRange) => request<HostHealthHistory>('GET', `/api/hosts/${id}/health`, undefined, { range }),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
@@ -379,7 +387,7 @@ export const api = {
   disableBadge: (id: number) => request<JobDetail>('DELETE', `/api/jobs/${id}/badge`),
   runsCsvUrl: (id: number) => `/api/jobs/${id}/runs.csv`,
   setFullTracking: (id: number, enabled: boolean) =>
-    request<{ state: string }>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
+    request<{ state: 'pending' } | ApprovalHeld>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
@@ -463,7 +471,7 @@ export const api = {
   setStats: (enabled: boolean) => request<StatsState>('PUT', '/api/stats', { enabled }),
   dismissStats: () => request<undefined>('POST', '/api/stats/dismiss'),
 
-  runNow: (id: number) => request<{ state: RunNowState; instruction_id: number }>('POST', `/api/jobs/${id}/run`),
+  runNow: (id: number) => request<{ state: RunNowState; instruction_id: number } | ApprovalHeld>('POST', `/api/jobs/${id}/run`),
 
   incidents: (filters: IncidentFilters, perPage: number) =>
     request<Paginated<Incident>>('GET', '/api/incidents', undefined, {
@@ -498,6 +506,10 @@ export const api = {
   deploys: (filters: DeployFilters) => request<DeployMarker[]>('GET', '/api/deploys', undefined, { ...filters }),
   createDeploy: (input: DeployMarkerInput) => request<DeployMarker>('POST', '/api/deploys', input),
   deleteDeploy: (id: number) => request<undefined>('DELETE', `/api/deploys/${id}`),
+  approvals: (filters: ApprovalFilters) => request<ApprovalRequest[]>('GET', '/api/approvals', undefined, { ...filters }),
+  approveRequest: (id: number, note = '') => request<ApprovalRequest>('POST', `/api/approvals/${id}/approve`, note ? { note } : undefined),
+  rejectRequest: (id: number, note = '') => request<ApprovalRequest>('POST', `/api/approvals/${id}/reject`, note ? { note } : undefined),
+  cancelRequest: (id: number) => request<ApprovalRequest>('POST', `/api/approvals/${id}/cancel`),
   notes: (target: NoteTarget, id: number) => request<{ items: Note[] }>('GET', `/api/${target}s/${id}/notes`).then((r) => r.items),
   addRunNote: (id: number, body: string) => request<Note>('POST', `/api/runs/${id}/notes`, { body }),
   updateNote: (id: number, body: string) => request<Note>('PATCH', `/api/notes/${id}`, { body }),

@@ -42,6 +42,10 @@
       "description": "Teams, their members, and tag owners."
     },
     {
+      "name": "Approvals",
+      "description": "Four-eyes approval: requests waiting for a second person of the team before running a job now, changing full tracking or deleting a job or a host."
+    },
+    {
       "name": "Overview",
       "description": "The dashboard summary."
     },
@@ -2235,8 +2239,8 @@
         "tags": [
           "Teams"
         ],
-        "summary": "Rename a team",
-        "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "summary": "Change a team",
+        "description": "Renames it and sets its four-eyes approval. The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "renameTeam",
         "x-croncrow-access": "team",
         "parameters": [
@@ -2256,7 +2260,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TeamName"
+                "$ref": "#/components/schemas/TeamChange"
               }
             }
           }
@@ -2850,7 +2854,7 @@
           "Hosts"
         ],
         "summary": "Forget a host",
-        "description": "Deletes the host, its jobs and runs. Admin rights in every team with a job on it.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the host, its jobs and runs. Admin rights in every team with a job on it.\n\nWhen the host's team, or a team of its jobs, requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteHost",
         "x-croncrow-access": "team",
         "parameters": [
@@ -2866,6 +2870,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -3355,6 +3369,67 @@
           }
         ]
       },
+      "delete": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Delete a job no longer reported",
+        "description": "Forgets a job its host no longer reports, with its runs, incidents and everything attached to it. The team's admins.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteJob",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The job is still on its host, or the same request already waits for approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "Jobs"
@@ -3480,7 +3555,7 @@
           "Jobs"
         ],
         "summary": "Turn full tracking on or off",
-        "description": "Queues an instruction for the agent, which wraps the crontab line.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Queues an instruction for the agent, which wraps the crontab line.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "fullTracking",
         "x-croncrow-access": "team",
         "parameters": [
@@ -3515,22 +3590,29 @@
         },
         "responses": {
           "202": {
-            "description": "Queued.",
+            "description": "Queued, or held for approval (`state`: `approval_required`, with `approval`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "state"
-                  ],
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "pending"
-                      ]
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "state"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/ApprovalHeld"
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -4126,7 +4208,7 @@
           "Jobs"
         ],
         "summary": "Run a job now",
-        "description": "Queues an instruction the agent picks up with its next heartbeat. The team's editors, never an API token.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Queues an instruction the agent picks up with its next heartbeat. The team's editors, never an API token.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "runNow",
         "x-croncrow-access": "team",
         "parameters": [
@@ -4143,27 +4225,34 @@
         ],
         "responses": {
           "202": {
-            "description": "Queued.",
+            "description": "Queued, or held for approval (`state`: `approval_required`, with `approval`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "state",
-                    "instruction_id"
-                  ],
-                  "properties": {
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "pending"
-                      ]
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "state",
+                        "instruction_id"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "pending"
+                          ]
+                        },
+                        "instruction_id": {
+                          "type": "integer",
+                          "format": "int64"
+                        }
+                      }
                     },
-                    "instruction_id": {
-                      "type": "integer",
-                      "format": "int64"
+                    {
+                      "$ref": "#/components/schemas/ApprovalHeld"
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -14628,6 +14717,403 @@
           }
         ]
       }
+    },
+    "/api/approvals": {
+      "get": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "List approval requests",
+        "description": "The requests of the teams the caller sees, newest first.\n\nAccess: Any signed-in user, or any API token.",
+        "operationId": "listApprovals",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`pending` (the default), `recent` (answered, cancelled or expired) or `all`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "recent",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Only those about this job; a job the caller does not see answers `404`.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "description": "Only those about this host; a host the caller does not see answers `404`.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Team"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApprovalRequest"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/approvals/{id}": {
+      "get": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "Get an approval request",
+        "description": "Access: Any signed-in user, or any API token.",
+        "operationId": "getApproval",
+        "x-croncrow-access": "read",
+        "x-croncrow-scopes": [
+          "read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "apiToken": [
+              "read"
+            ]
+          }
+        ]
+      }
+    },
+    "/api/approvals/{id}/approve": {
+      "post": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "Approve a request",
+        "description": "Another editor or admin of the team than the requester, signed in (never an API token). The action runs once, as the requester; if it can no longer run, the request is `failed` with the reason in `result`. Of two approvals at once, only one runs it.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "approveApproval",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "description": "At most 500 characters, on one line."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request, answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Already answered or cancelled, or it cannot run now (the request stays pending).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The request has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/approvals/{id}/reject": {
+      "post": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "Reject a request",
+        "description": "Another editor or admin of the team than the requester, signed in.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "rejectApproval",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string",
+                    "description": "At most 500 characters, on one line."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The request, answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Already answered or cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The request has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/approvals/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Approvals"
+        ],
+        "summary": "Cancel a request",
+        "description": "Its requester only.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "cancelApproval",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request, answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRequest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Already answered or cancelled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "The request has expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -15670,7 +16156,9 @@
           "members",
           "hosts",
           "jobs",
-          "my_role"
+          "my_role",
+          "require_approval",
+          "approval_ttl_minutes"
         ],
         "properties": {
           "id": {
@@ -15702,6 +16190,14 @@
               "admin"
             ],
             "description": "The caller's role; `admin` for a server admin."
+          },
+          "require_approval": {
+            "type": "boolean",
+            "description": "Whether running a job now, full tracking and deletions wait for a second person of the team."
+          },
+          "approval_ttl_minutes": {
+            "type": "integer",
+            "description": "How long a request waits for an answer, in minutes."
           }
         }
       },
@@ -24718,6 +25214,173 @@
             "type": "integer",
             "format": "int64",
             "description": "The team of a tag marker: required, except with a token limited to a team (its team) or for a member of a single team where they edit."
+          }
+        }
+      },
+      "TeamChange": {
+        "type": "object",
+        "description": "At least one field.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "1 to 60 characters."
+          },
+          "require_approval": {
+            "type": "boolean",
+            "description": "Four-eyes approval of running jobs now, full tracking and deletions."
+          },
+          "approval_ttl_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 1440,
+            "description": "How long a request waits (60 by default)."
+          }
+        }
+      },
+      "ApprovalRequest": {
+        "type": "object",
+        "description": "A request waiting for, or given, a second person's approval.",
+        "required": [
+          "id",
+          "team_id",
+          "team_name",
+          "action",
+          "job_id",
+          "host_id",
+          "target",
+          "status",
+          "requested_by_id",
+          "requested_by",
+          "created_at",
+          "expires_at",
+          "decided_by_id",
+          "decided_by",
+          "decided_at",
+          "note",
+          "result",
+          "mine"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The object's id."
+          },
+          "team_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The team of its job or host, as it is now."
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "run_now",
+              "full_tracking",
+              "delete_job",
+              "delete_host"
+            ]
+          },
+          "job_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "host_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "target": {
+            "type": "string",
+            "description": "The job or host, as named when requested."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "For full tracking: turned on or off."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "failed",
+              "rejected",
+              "cancelled",
+              "expired"
+            ]
+          },
+          "requested_by_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "The requester's email while they are a member of the team; empty otherwise."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_by_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "decided_by": {
+            "type": "string",
+            "description": "The email of who answered while they are a member of the team; empty otherwise."
+          },
+          "decided_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "note": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string",
+            "description": "Why an approved action could not run (`failed`)."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether the caller asked for it."
+          }
+        }
+      },
+      "ApprovalHeld": {
+        "type": "object",
+        "required": [
+          "state",
+          "approval"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "approval_required"
+            ]
+          },
+          "approval": {
+            "$ref": "#/components/schemas/ApprovalRequest"
           }
         }
       }

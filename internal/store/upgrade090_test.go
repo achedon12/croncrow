@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"sort"
@@ -165,5 +166,83 @@ func TestUpgradeFrom090DeployMarkers(t *testing.T) {
 	}
 	if d, err := s.DeployMarkerByID(ctx, id); err != nil || d.TeamID != DefaultTeamID || d.Hostname != "db-1" || d.JobLabel == "" {
 		t.Fatalf("marker = %+v %v", d, err)
+	}
+}
+
+// TestUpgradeFrom090Approvals checks the teams of a 0.9 database keep
+// four-eyes approval off, and that a request then follows its job from
+// team to team.
+func TestUpgradeFrom090Approvals(t *testing.T) {
+	s, err := Open(openV090(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	team, err := s.TeamByID(ctx, DefaultTeamID)
+	if err != nil || team.RequireApproval || team.ApprovalTTLMinutes != DefaultApprovalTTLMinutes {
+		t.Fatalf("default team after the upgrade = %+v %v", team, err)
+	}
+	if err := s.SetTeamApproval(ctx, DefaultTeamID, true, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTeamApproval(ctx, DefaultTeamID, true, MaxApprovalTTLMinutes+1); err == nil {
+		t.Fatal("ttl out of range accepted")
+	}
+	job := int64(1)
+	now := time.Now()
+	a, err := s.CreateApproval(ctx, ApprovalInput{TeamID: DefaultTeamID, Action: ApprovalRunNow, JobID: &job, Target: "vacuum", RequestedBy: 2, TTL: time.Hour}, now)
+	if err != nil || a.Status != ApprovalPending || a.RequestedBy != "" {
+		t.Fatalf("request = %+v %v", a, err)
+	}
+	if _, err := s.CreateApproval(ctx, ApprovalInput{TeamID: DefaultTeamID, Action: ApprovalRunNow, JobID: &job, Target: "vacuum", RequestedBy: 2, TTL: time.Hour}, now); !errors.Is(err, ErrApprovalPending) {
+		t.Fatalf("second request: %v", err)
+	}
+	other, err := s.CreateTeam(ctx, "Data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The job moves, then follows its host back.
+	if _, err := s.DB.Exec(`UPDATE jobs SET team_id = ? WHERE id = 1`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ApprovalByID(ctx, a.ID); got.TeamID != other.ID {
+		t.Fatalf("team after the move = %d", got.TeamID)
+	}
+	if list, _ := s.Approvals(ctx, ApprovalFilter{Scope: OnlyTeams(DefaultTeamID), Pending: true}); len(list) != 0 {
+		t.Fatalf("old team lists %+v", list)
+	}
+	if _, err := s.DB.Exec(`UPDATE jobs SET team_id = NULL WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE hosts SET team_id = ? WHERE id = 5`, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ApprovalByID(ctx, a.ID); got.TeamID != other.ID {
+		t.Fatalf("team after the host moved = %d", got.TeamID)
+	}
+	// Answered once.
+	if err := s.DecideApproval(ctx, a.ID, ApprovalApproved, 1, 0, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DecideApproval(ctx, a.ID, ApprovalRejected, 1, 0, "", now); !errors.Is(err, ErrApprovalDecided) {
+		t.Fatalf("second answer: %v", err)
+	}
+	// Expiry.
+	b, err := s.CreateApproval(ctx, ApprovalInput{TeamID: other.ID, Action: ApprovalDeleteHost, HostID: ptr(5), Target: "db-1", RequestedBy: 2, TTL: time.Minute}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DecideApproval(ctx, b.ID, ApprovalApproved, 1, 0, "", now.Add(2*time.Minute)); !errors.Is(err, ErrApprovalExpired) {
+		t.Fatalf("expired answer: %v", err)
+	}
+	if n, err := s.ExpireApprovals(ctx, now.Add(2*time.Minute)); err != nil || n != 1 {
+		t.Fatalf("expired %d %v", n, err)
+	}
+	// The host goes: its requests stay as history.
+	if err := s.DeleteHost(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ApprovalByID(ctx, b.ID); err != nil || got.HostID != nil || got.Status != ApprovalExpired || got.TeamID != other.ID {
+		t.Fatalf("after the host's deletion %+v %v", got, err)
 	}
 }

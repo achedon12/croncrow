@@ -66,11 +66,18 @@ type configRunbooks struct {
 	Tags map[string]string `yaml:"tags,omitempty"`
 }
 
-// configTeam is a team, by name, and its members (email: role) when the
-// file lists them.
+// configTeam is a team, by name, and its members (email: role) and
+// four-eyes approval when the file lists them.
 type configTeam struct {
-	Name    string            `yaml:"name"`
-	Members map[string]string `yaml:"members,omitempty"`
+	Name     string            `yaml:"name"`
+	Members  map[string]string `yaml:"members,omitempty"`
+	Approval *configApproval   `yaml:"approval,omitempty"`
+}
+
+// configApproval is a team's four-eyes approval (approvals.go).
+type configApproval struct {
+	Required   bool `yaml:"required"`
+	TTLMinutes int  `yaml:"ttl_minutes,omitempty"`
 }
 
 // configOwners are the owners of jobs (by reference) and tags: an
@@ -484,6 +491,9 @@ func (st *configState) export(now time.Time) *configFile {
 	teams := []configTeam{}
 	for _, t := range st.teams {
 		ct := configTeam{Name: t.Name, Members: map[string]string{}}
+		if t.RequireApproval || t.ApprovalTTLMinutes != store.DefaultApprovalTTLMinutes {
+			ct.Approval = &configApproval{Required: t.RequireApproval, TTLMinutes: t.ApprovalTTLMinutes}
+		}
 		for _, list := range st.members {
 			for _, m := range list {
 				if m.TeamID == t.ID {
@@ -641,8 +651,11 @@ type configPlan struct {
 	teamIDs     map[string]int64
 	newTeams    []string
 	teamMembers map[int64]map[int64]string
-	jobOwners   map[int64]store.Owner
-	tagOwners   map[string]store.Owner
+	// teamApproval: the four-eyes approval of the teams whose file entry
+	// changes it.
+	teamApproval map[int64]configApproval
+	jobOwners    map[int64]store.Owner
+	tagOwners    map[string]store.Owner
 	// runbooks: the new bodies of runbooks (empty: deleted), saved as a
 	// new version by the account that imports.
 	runbooks   map[store.RunbookKey]string
@@ -738,7 +751,7 @@ func lenOf[T any](list *[]T) int {
 // deleted.
 func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune bool, lookup func(string) (string, bool), now time.Time) (*configPlan, error) {
 	p := &configPlan{hostTags: map[int64][]string{}, jobTags: map[int64][]string{}, teamIDs: map[string]int64{},
-		teamMembers: map[int64]map[int64]string{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{},
+		teamMembers: map[int64]map[int64]string{}, teamApproval: map[int64]configApproval{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{},
 		runbooks: map[store.RunbookKey]string{}}
 	p.result.Prune = prune
 	if f.Settings != nil {
@@ -821,9 +834,13 @@ func (p *configPlan) planTeams(st *configState, list []configTeam) {
 			p.teamIDs[key] = id
 			p.change("team", name, actionCreate, nil)
 		}
+		approval, ok := p.planTeamApproval(st, where, id, exists, ct.Approval)
+		if !ok {
+			continue
+		}
 		if ct.Members == nil {
 			if exists {
-				p.result.Unchanged++
+				p.change("team", name, actionUpdate, approval)
 			}
 			continue
 		}
@@ -872,8 +889,40 @@ func (p *configPlan) planTeams(st *configState, list []configTeam) {
 		}
 		var fields []fieldChange
 		diff(&fields, "members", old, names)
-		p.change("team", name, actionUpdate, fields)
+		p.change("team", name, actionUpdate, append(fields, approval...))
 	}
+}
+
+// planTeamApproval checks the four-eyes approval of a team of the file
+// (nil: left as it is) and keeps it to apply when it changes: the changed
+// fields, and false on a problem.
+func (p *configPlan) planTeamApproval(st *configState, where string, id int64, exists bool, a *configApproval) ([]fieldChange, bool) {
+	if a == nil {
+		return nil, true
+	}
+	want := *a
+	if want.TTLMinutes == 0 {
+		want.TTLMinutes = store.DefaultApprovalTTLMinutes
+	}
+	if want.TTLMinutes < store.MinApprovalTTLMinutes || want.TTLMinutes > store.MaxApprovalTTLMinutes {
+		p.problem(where, fmt.Errorf("approval.ttl_minutes must be from %d to %d", store.MinApprovalTTLMinutes, store.MaxApprovalTTLMinutes))
+		return nil, false
+	}
+	cur := configApproval{TTLMinutes: store.DefaultApprovalTTLMinutes}
+	if exists {
+		for _, t := range st.teams {
+			if t.ID == id {
+				cur = configApproval{Required: t.RequireApproval, TTLMinutes: t.ApprovalTTLMinutes}
+			}
+		}
+	}
+	var fields []fieldChange
+	diff(&fields, "approval.required", cur.Required, want.Required)
+	diff(&fields, "approval.ttl_minutes", cur.TTLMinutes, want.TTLMinutes)
+	if len(fields) > 0 {
+		p.teamApproval[id] = want
+	}
+	return fields, true
 }
 
 // owner resolves an owner of the file: an account's email or
@@ -1740,6 +1789,11 @@ func (s *Server) apply(ctx context.Context, p *configPlan) error {
 		}
 		for id, members := range p.teamMembers {
 			if err := tx.SetTeamMembers(ctx, *team(&id), members); err != nil {
+				return err
+			}
+		}
+		for id, a := range p.teamApproval {
+			if err := tx.SetTeamApproval(ctx, *team(&id), a.Required, a.TTLMinutes); err != nil {
 				return err
 			}
 		}

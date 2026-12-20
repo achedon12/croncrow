@@ -63,6 +63,11 @@ type Team struct {
 	Members   int       `json:"members"`
 	Hosts     int       `json:"hosts"`
 	Jobs      int       `json:"jobs"`
+	// RequireApproval: running a job now, full tracking and deletions
+	// wait for a second person of the team (approvals.go), whose answer
+	// is awaited at most ApprovalTTLMinutes.
+	RequireApproval    bool `json:"require_approval"`
+	ApprovalTTLMinutes int  `json:"approval_ttl_minutes"`
 }
 
 // TeamMember is an account's role in a team.
@@ -135,12 +140,13 @@ const JobTeamSQL = jobTeam
 const teamCols = `t.id, t.name, t.created_at,
 	(SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id),
 	(SELECT COUNT(*) FROM hosts h WHERE h.team_id = t.id AND h.kind = 'agent'),
-	(SELECT COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE ` + jobTeam + ` = t.id AND j.removed_at IS NULL)`
+	(SELECT COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE ` + jobTeam + ` = t.id AND j.removed_at IS NULL),
+	t.require_approval, t.approval_ttl_minutes`
 
 func scanTeam(sc interface{ Scan(...any) error }) (*Team, error) {
 	var t Team
 	var created int64
-	if err := sc.Scan(&t.ID, &t.Name, &created, &t.Members, &t.Hosts, &t.Jobs); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &created, &t.Members, &t.Hosts, &t.Jobs, &t.RequireApproval, &t.ApprovalTTLMinutes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -213,6 +219,23 @@ func (s *Store) RenameTeam(ctx context.Context, id int64, name string) error {
 	if nameTaken(err) {
 		return ErrTeamNameTaken
 	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetTeamApproval turns the team's four-eyes approval on or off, with how
+// long a request waits (DefaultApprovalTTLMinutes to MaxApprovalTTLMinutes).
+// Requests already pending stay until answered or expired.
+func (s *Store) SetTeamApproval(ctx context.Context, id int64, require bool, ttlMinutes int) error {
+	if ttlMinutes < MinApprovalTTLMinutes || ttlMinutes > MaxApprovalTTLMinutes {
+		return errors.New("approval_ttl_minutes out of range")
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE teams SET require_approval = ?, approval_ttl_minutes = ? WHERE id = ?`, b2i(require), ttlMinutes, id)
 	if err != nil {
 		return err
 	}
