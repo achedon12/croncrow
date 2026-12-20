@@ -163,6 +163,26 @@ func TestDisabledAccounts(t *testing.T) {
 	if prefs, _ := s.AllNotifyPrefs(ctx); len(prefs) != 0 {
 		t.Fatalf("prefs = %+v", prefs)
 	}
+	// An admin's lock over one SCIM set becomes the admin's.
+	if _, err := s.EnableUser(ctx, u.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisableUser(ctx, u.ID, DisabledBySCIM); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisableUser(ctx, u.ID, DisabledByAdmin); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.UserByID(ctx, u.ID); again.DisabledBy != DisabledByAdmin {
+		t.Fatalf("disabled by %q", again.DisabledBy)
+	}
+	// SCIM disabling again leaves it the admin's.
+	if err := s.DisableUser(ctx, u.ID, DisabledBySCIM); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := s.UserByID(ctx, u.ID); again.DisabledBy != DisabledByAdmin {
+		t.Fatalf("disabled by %q", again.DisabledBy)
+	}
 	// SCIM does not enable what an admin disabled; an admin does.
 	if on, err := s.EnableUser(ctx, u.ID, DisabledBySCIM); err != nil || on {
 		t.Fatalf("enabled by SCIM: %v %v", on, err)

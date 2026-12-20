@@ -415,7 +415,9 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		auditDetail(r, "LDAP link allowed: %t", *body.LDAPLink)
 		s.Log.Info("account LDAP link reset", "id", u.ID, "allowed", email != "", "by", sessionFrom(r.Context()).user.ID)
 	}
-	if body.Disabled != nil && *body.Disabled != u.Disabled() {
+	// Disabling records the admin's lock even over one SCIM set, so that
+	// the identity provider can never lift it; enabling is the admin's.
+	if body.Disabled != nil && (*body.Disabled != u.Disabled() || (*body.Disabled && u.DisabledBy != store.DisabledByAdmin)) {
 		if *body.Disabled {
 			if err := s.Store.DisableUser(r.Context(), u.ID, store.DisabledByAdmin); err != nil {
 				s.internalError(w, r, err)

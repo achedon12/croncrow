@@ -298,8 +298,11 @@ func (s *Store) DisableUser(ctx context.Context, id int64, by string) error {
 }
 
 func disableUser(ctx context.Context, q querier, id int64, by string) error {
-	res, err := q.ExecContext(ctx, `UPDATE users SET disabled_at = COALESCE(disabled_at, ?), disabled_by = COALESCE(disabled_by, ?) WHERE id = ?`,
-		time.Now().Unix(), by, id)
+	// An admin's lock always becomes the admin's, even over one the
+	// identity provider set: only an admin lifts it (enableUser).
+	res, err := q.ExecContext(ctx, `UPDATE users SET disabled_at = COALESCE(disabled_at, ?),
+		disabled_by = CASE WHEN ? = 'admin' THEN 'admin' ELSE COALESCE(disabled_by, ?) END WHERE id = ?`,
+		time.Now().Unix(), by, by, id)
 	if err != nil {
 		return err
 	}

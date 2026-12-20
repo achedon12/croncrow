@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -672,5 +673,72 @@ func TestSCIMAccountsSignInThroughSSOAndLDAP(t *testing.T) {
 	r := ldapLogin(l.fresh(), "jane", "jane-password")
 	if r.status != 403 || !strings.Contains(string(r.body), `"disabled"`) {
 		t.Fatalf("LDAP sign-in of a disabled account: %d %s", r.status, r.body)
+	}
+}
+
+// An admin's lock is the admin's: an account SCIM disabled, then an admin
+// disabled too, stays disabled when the identity provider reactivates it,
+// until an admin enables it.
+func TestSCIMNeverLiftsAnAdminLock(t *testing.T) {
+	e := newEnv(t)
+	e.setup()
+	token := e.scimToken()
+	id := e.scimCreate(token, "/Users", `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"jane@example.com","active":true}`)
+	jane := uid(t, id)
+	path := fmt.Sprintf("/api/users/%d", jane)
+	deactivate := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":"False"}]}`
+	activate := `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","value":{"active":true}}]}`
+	disabledBy := func() string {
+		t.Helper()
+		var list []userDTO
+		e.do("GET", "/api/users", nil).json(t, &list)
+		for _, u := range list {
+			if u.ID == jane && u.Disabled {
+				return u.DisabledBy
+			}
+		}
+		return ""
+	}
+
+	expect(t, e.scimReq("PATCH", "/Users/"+id, token, deactivate), 200)
+	if by := disabledBy(); by != store.DisabledBySCIM {
+		t.Fatalf("after SCIM: disabled by %q", by)
+	}
+	before := len(e.auditActionsList())
+	expect(t, e.do("PATCH", path, map[string]any{"disabled": true}), 200)
+	if by := disabledBy(); by != store.DisabledByAdmin {
+		t.Fatalf("after the admin: disabled by %q", by)
+	}
+	if acts := e.auditActionsList(); len(acts) != before+1 || acts[0] != "user.disable" {
+		t.Fatalf("audit = %v", acts)
+	}
+	expect(t, e.scimReq("PATCH", "/Users/"+id, token, activate), 200)
+	if u := e.scimUser(token, id); u.Active {
+		t.Fatalf("SCIM lifted the admin's lock: %+v", u)
+	}
+	if by := disabledBy(); by != store.DisabledByAdmin {
+		t.Fatalf("after SCIM reactivated: disabled by %q", by)
+	}
+	// PUT with active true does not either.
+	expect(t, e.scimReq("PUT", "/Users/"+id, token, `{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"jane@example.com","active":true}`), 200)
+	if u := e.scimUser(token, id); u.Active {
+		t.Fatalf("PUT lifted the admin's lock: %+v", u)
+	}
+	// Disabling again changes nothing and records nothing more.
+	before = len(e.auditActionsList())
+	expect(t, e.do("PATCH", path, map[string]any{"disabled": true}), 200)
+	if acts := e.auditActionsList(); len(acts) != before+1 || acts[0] != "user.update" {
+		t.Fatalf("audit = %v", acts)
+	}
+
+	expect(t, e.do("PATCH", path, map[string]any{"disabled": false}), 200)
+	if by := disabledBy(); by != "" {
+		t.Fatalf("enabled by the admin: still disabled by %q", by)
+	}
+	if acts := e.auditActionsList(); acts[0] != "user.enable" {
+		t.Fatalf("audit = %v", acts)
+	}
+	if u := e.scimUser(token, id); !u.Active {
+		t.Fatalf("user = %+v", u)
 	}
 }
