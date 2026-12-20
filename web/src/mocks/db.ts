@@ -90,6 +90,7 @@ import type { MockDeploy } from './v10deploys'
 import { snoozeSilences } from './v10snooze'
 import type { MockApproval } from './v10approvals'
 import type { MockScim } from './v10scim'
+import type { MockExportDestination } from './v10export'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -208,6 +209,8 @@ export interface MockState {
   approvals?: MockApproval[]
   /** SCIM provisioning (1.0, mocks/v10scim.ts); seeded on first use. */
   scim?: MockScim
+  /** Export destinations (1.0, mocks/v10export.ts); seeded on first use. */
+  exportDestinations?: MockExportDestination[]
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */

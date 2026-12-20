@@ -2179,3 +2179,75 @@ export interface ScimProvisionedGroup {
   admin: boolean
   teams: ScimMapping[]
 }
+
+/** Export to Loki and syslog (1.0, docs/export.md). */
+export type ExportType = 'loki' | 'syslog'
+export type ExportKind = 'run' | 'incident' | 'audit'
+export type ExportAuth = '' | 'basic' | 'bearer'
+export type ExportTransport = 'tcp' | 'tls' | 'udp'
+
+export interface ExportDestination {
+  id: number
+  name: string
+  type: ExportType
+  enabled: boolean
+  /** Loki: base or push URL, tenant (X-Scope-OrgID), authentication. */
+  url: string
+  tenant: string
+  auth: ExportAuth
+  username: string
+  /** A password or token is stored; it is never returned. */
+  secret_set: boolean
+  /** Syslog: host:port, transport, CA (PEM) and certificate name for TLS, facility. */
+  address: string
+  transport: ExportTransport | ''
+  ca_pem: string
+  server_name: string
+  facility: number
+  /** Filters (empty: everything). */
+  kinds: ExportKind[]
+  statuses: RunStatus[]
+  tags: string[]
+  team_filter: boolean
+  teams: number[]
+  include_output: boolean
+  /** Delivery. */
+  status: 'new' | 'ok' | 'error'
+  queued: number
+  sent: number
+  dropped: number
+  last_success_at: string | null
+  last_error_at: string | null
+  last_error: string
+  created_at: string
+  updated_at: string
+}
+
+export type ExportDestinationInput = Partial<
+  Pick<
+    ExportDestination,
+    | 'name'
+    | 'type'
+    | 'enabled'
+    | 'url'
+    | 'tenant'
+    | 'auth'
+    | 'username'
+    | 'address'
+    | 'transport'
+    | 'ca_pem'
+    | 'server_name'
+    | 'facility'
+    | 'kinds'
+    | 'statuses'
+    | 'tags'
+    | 'team_filter'
+    | 'teams'
+    | 'include_output'
+  >
+> & { secret?: string }
+
+export interface ExportTestResult {
+  ok: boolean
+  error?: string
+}
