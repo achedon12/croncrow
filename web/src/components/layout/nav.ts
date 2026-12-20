@@ -6,6 +6,7 @@ import {
   CalendarRange,
   Copy,
   FileSearch,
+  FileText,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
@@ -99,6 +100,7 @@ export const PALETTE_PAGES: NavItem[] = [
   { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
   { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
   { to: '/search/output', label: 'osearch.title', icon: FileSearch },
+  { to: '/postmortems', label: 'postmortems.title', icon: FileText },
 ]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */

@@ -20,6 +20,12 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
+	"POST /api/incidents/{id}/postmortem":                true,
+	"PATCH /api/postmortems/{id}":                        true,
+	"DELETE /api/postmortems/{id}":                       true,
+	"POST /api/postmortems/{id}/actions":                 true,
+	"PATCH /api/postmortems/{id}/actions/{action}":       true,
+	"DELETE /api/postmortems/{id}/actions/{action}":      true,
 	"POST /api/runs/{id}/notes":                          true,
 	"PATCH /api/notes/{id}":                              true,
 	"DELETE /api/notes/{id}":                             true,
@@ -257,6 +263,27 @@ func (f *teamFixture) newIncident() int64 {
 	}
 	f.t.Fatalf("no incident for check %d: %+v", id, list.Items)
 	return 0
+}
+
+// newResolvedIncident opens an incident on a new check of team A and
+// resolves it.
+func (f *teamFixture) newResolvedIncident() int64 {
+	inc := f.newIncident()
+	expect(f.t, f.admin.do("POST", "/api/incidents/"+itoa(inc)+"/resolve", nil), 200)
+	return inc
+}
+
+// newPostmortem writes, as a server administrator, the post-mortem of a
+// resolved incident of team A, with an action: its id and the action's.
+func (f *teamFixture) newPostmortem() (int64, int64) {
+	r := f.admin.do("POST", "/api/incidents/"+itoa(f.newResolvedIncident())+"/postmortem", nil)
+	expect(f.t, r, 201)
+	var p postmortemDetailDTO
+	r.json(f.t, &p)
+	r = f.admin.do("POST", "/api/postmortems/"+itoa(p.ID)+"/actions", map[string]any{"text": "Watch " + marker})
+	expect(f.t, r, 201)
+	r.json(f.t, &p)
+	return p.ID, p.Actions[0].ID
 }
 
 func (f *teamFixture) newSilence() int64 {
@@ -499,6 +526,31 @@ func teamCases() map[string]teamCase {
 		"POST /api/incidents/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/incidents/" + itoa(f.newIncident()) + "/notes", map[string]any{"text": "looking"}
 		}},
+		"POST /api/incidents/{id}/postmortem": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/incidents/" + itoa(f.newResolvedIncident()) + "/postmortem", nil
+		}},
+		"PATCH /api/postmortems/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id), map[string]any{"status": "published"}
+		}},
+		// Its author (still an editor) or a team admin deletes it: one of a
+		// server administrator.
+		"DELETE /api/postmortems/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id), nil
+		}},
+		"POST /api/postmortems/{id}/actions": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions", map[string]any{"text": "Add a disk alert"}
+		}},
+		"PATCH /api/postmortems/{id}/actions/{action}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, action := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions/" + itoa(action), map[string]any{"done": true}
+		}},
+		"DELETE /api/postmortems/{id}/actions/{action}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, action := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions/" + itoa(action), nil
+		}},
 		"POST /api/runs/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/runs/" + itoa(f.run) + "/notes", map[string]any{"body": "looking"}
 		}},
@@ -669,6 +721,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	gtRepo := f.newGiteaRepo()
 	f.admin.server.giteaPoller().Poll(t.Context(), gtRepo)
 	inc := f.newIncident()
+	pm, _ := f.newPostmortem()
 	f.newSilence()
 	f.newPage()
 	f.newChain()
@@ -690,6 +743,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/jobs?team=" + itoa(f.a), "/api/slos/" + itoa(slo), "/api/slos/" + itoa(slo) + "/history", "/api/slos?job=" + itoa(f.job),
 		"/api/holiday-calendars/" + itoa(holidays), "/api/holiday-calendars?job=" + itoa(f.job),
 		"/api/jobs/" + itoa(f.job) + "/hygiene",
+		"/api/postmortems/" + itoa(pm), "/api/postmortems/" + itoa(pm) + "/export", "/api/postmortems/" + itoa(pm) + "/template",
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)
@@ -705,7 +759,7 @@ func TestTeamReadIsolation(t *testing.T) {
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
-		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars",
+		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars", "/api/postmortems",
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker, "/api/search/output?q=" + marker, "/api/search/output?mode=regex&q=" + marker}
 	for _, path := range lists {

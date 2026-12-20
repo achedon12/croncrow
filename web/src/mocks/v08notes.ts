@@ -8,6 +8,7 @@ import { NOTE_MAX } from '../lib/limits'
 import type { MockDb } from './db'
 import { withRunbookFlags } from './v07runbooks'
 import { incidentTickets } from './v09tickets'
+import { postmortemIdOf } from './v10postmortems'
 
 type Resolver = HttpResponseResolver<Record<string, string>, never>
 type Wrap = (resolver: Resolver) => Resolver
@@ -18,7 +19,7 @@ export type MockNote = Omit<Note, 'mine' | 'can_edit' | 'can_delete'>
 const error = (status: number, message: string) => HttpResponse.json({ error: message }, { status })
 
 /** The notes of the demo, the fixtures' incident notes first. */
-function notesOf(db: MockDb): MockNote[] {
+export function notesOf(db: MockDb): MockNote[] {
   if (!db.state.notes) {
     let next = 1
     db.state.notes = db.incidents().flatMap((incident) =>
@@ -68,6 +69,7 @@ export function v08NoteHandlers(db: MockDb, authed: Wrap) {
     events: (incident.events ?? []).filter((e) => e.kind !== 'note').slice(-200),
     notes: list('incident', incident.id),
     tickets: incidentTickets(db, incident),
+    postmortem_id: postmortemIdOf(db, incident.id),
   })
   const runExists = (id: number) => db.jobs().some((j) => db.runsOf(j.id).some((r) => r.id === id))
 

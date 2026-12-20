@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { AuditFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -13,6 +13,7 @@ export const STRIP_RUNS = 20
 export const CHART_RUNS = 40
 export const ALERTS_PER_PAGE = 25
 export const INCIDENTS_PER_PAGE = 20
+export const POSTMORTEMS_PER_PAGE = 20
 export const AUDIT_PER_PAGE = 50
 
 export const keys = {
@@ -73,6 +74,9 @@ export const keys = {
   incidents: ['incidents'] as const,
   incidentList: (filters: IncidentFilters) => ['incidents', 'list', filters] as const,
   incident: (id: number) => ['incidents', id] as const,
+  postmortems: ['postmortems'] as const,
+  postmortemList: (filters: PostmortemFilters) => ['postmortems', 'list', filters] as const,
+  postmortem: (id: number) => ['postmortems', id] as const,
   escalations: ['escalations'] as const,
   report: (filters: ReportFilters) => ['reports', filters] as const,
   audit: (filters: AuditFilters) => ['audit', filters] as const,
@@ -228,6 +232,9 @@ export const useIncidents = (filters: IncidentFilters) =>
     refetchInterval: LIVE,
   })
 export const useIncident = (id: number) => useQuery({ queryKey: keys.incident(id), queryFn: () => api.incident(id), refetchInterval: LIVE })
+export const usePostmortems = (filters: PostmortemFilters) =>
+  useQuery({ queryKey: keys.postmortemList(filters), queryFn: () => api.postmortems(filters, POSTMORTEMS_PER_PAGE), placeholderData: keepPreviousData })
+export const usePostmortem = (id: number) => useQuery({ queryKey: keys.postmortem(id), queryFn: () => api.postmortem(id) })
 export const useEscalations = () => useQuery({ queryKey: keys.escalations, queryFn: api.escalations })
 export const useReport = (filters: ReportFilters) =>
   useQuery({ queryKey: keys.report(filters), queryFn: () => api.report(filters), placeholderData: keepPreviousData, staleTime: 60_000 })

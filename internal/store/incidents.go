@@ -577,13 +577,14 @@ func (s *Store) UseAckToken(ctx context.Context, hash string, now time.Time) (*A
 	return &t, nil
 }
 
-// PruneIncidents deletes the incidents resolved before before, and the
-// acknowledgement links expired for a day.
+// PruneIncidents deletes the incidents resolved before before, but those
+// with a post-mortem, and the acknowledgement links expired for a day.
 func (s *Store) PruneIncidents(ctx context.Context, before, now time.Time) error {
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM ack_tokens WHERE expires_at < ?`, now.Add(-24*time.Hour).Unix()); err != nil {
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM incidents WHERE status = 'resolved' AND resolved_at < ?`, before.Unix())
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM incidents WHERE status = 'resolved' AND resolved_at < ?
+		AND NOT EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = incidents.id)`, before.Unix())
 	return err
 }
 

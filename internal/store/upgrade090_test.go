@@ -75,3 +75,38 @@ func TestUpgradeFrom090ICalFeeds(t *testing.T) {
 		t.Fatalf("feed after the upgrade %+v %v", got, err)
 	}
 }
+
+// TestUpgradeFrom090Postmortems checks the incidents of a 0.9 database,
+// resolved before the upgrade, can then get a post-mortem, and that the
+// retention keeps them.
+func TestUpgradeFrom090Postmortems(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO incidents (id, job_id, host_id, kind, status, title, failures, opened_at, last_event_at, resolved_at, resolved_by, resolved_name)
+		VALUES (3, 1, 5, 'failure', 'resolved', 'vacuum on db-1', 2, 100, 200, 200, 2, 'member@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if id, err := s.PostmortemOfIncident(ctx, 3); err != nil || id != 0 {
+		t.Fatalf("post-mortem after the upgrade: %d %v", id, err)
+	}
+	uid := int64(2)
+	p, err := s.CreatePostmortem(ctx, 3, &uid, "member@example.com", "# Vacuum", time.Unix(300, 0))
+	if err != nil || p.IncidentTitle != "vacuum on db-1" || p.JobID != 1 || p.Hostname != "db-1" {
+		t.Fatalf("post-mortem = %+v %v", p, err)
+	}
+	if err := s.PruneIncidents(ctx, time.Unix(1000, 0), time.Unix(1000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.IncidentByID(ctx, 3); err != nil {
+		t.Fatalf("incident with a post-mortem pruned: %v", err)
+	}
+}

@@ -1402,6 +1402,8 @@ export interface Incident {
   notes?: Note[]
   /** The issues ticket channels opened for it (single incident, 0.9). */
   tickets?: IncidentTicket[]
+  /** Its post-mortem (single incident, 1.0), when it has one. */
+  postmortem_id?: number
 }
 
 export type TicketState = 'pending' | 'open' | 'closed' | 'failed' | 'unknown'
@@ -1420,6 +1422,69 @@ export interface IncidentTicket {
   comments: number
   created_at: string
   closed_at: string | null
+}
+
+// Post-mortems (1.0.0, docs/incidents.md#post-mortems)
+
+export type PostmortemStatus = 'draft' | 'published'
+
+/** A post-mortem in the list: no text. */
+export interface PostmortemSummary {
+  id: number
+  incident_id: number
+  incident_title: string
+  job_id: number
+  job_label: string
+  job_type: JobType
+  host_id: number
+  hostname: string
+  team_id: number
+  status: PostmortemStatus
+  author: Actor | null
+  created_at: string
+  updated_by: Actor | null
+  updated_at: string
+  published_at: string | null
+  actions_total: number
+  actions_open: number
+}
+
+/** A follow-up action of a post-mortem. */
+export interface PostmortemAction {
+  id: number
+  text: string
+  owner: { id: number; email: string } | null
+  /** YYYY-MM-DD. */
+  due_date: string | null
+  done: boolean
+  done_at: string | null
+  done_by: Actor | null
+  created_at: string
+}
+
+export interface Postmortem extends PostmortemSummary {
+  /** Markdown, 100 KB at most. */
+  body: string
+  actions: PostmortemAction[]
+  mine: boolean
+  can_edit: boolean
+  can_delete: boolean
+}
+
+export interface PostmortemActionInput {
+  text?: string
+  owner_id?: number | null
+  due_date?: string | null
+  done?: boolean
+}
+
+export type PostmortemStatusFilter = 'all' | PostmortemStatus
+
+export interface PostmortemFilters {
+  status: PostmortemStatusFilter
+  team?: number
+  openActions: boolean
+  page: number
 }
 
 export interface IncidentFilters {

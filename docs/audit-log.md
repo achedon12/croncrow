@@ -41,6 +41,11 @@ What is recorded, when it succeeds:
   is shared with);
 - [calendar subscriptions](./ical.md) made or revoked (`ical_feed.create`,
   `ical_feed.revoke`, with the name and the filters, never the URL);
+- [post-mortems](./incidents.md#post-mortems) written, changed, published,
+  deleted, and their follow-up actions (`postmortem.create`,
+  `postmortem.update`, `postmortem.delete`, `postmortem.action_add`,
+  `postmortem.action_update`, `postmortem.action_delete`, with the
+  incident's title, the new status and the text's length, never the text);
 - [runbooks](./runbooks.md) of jobs and tags saved or deleted
   (`runbook.update`, `runbook.delete`, with the version and its size); the
   entry links to the runbook, whose history holds that version.

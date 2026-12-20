@@ -5,3 +5,8 @@ export const GRACE = { min: 1, max: 1440 }
 export const AUDIT_RETENTION = { min: 1, max: 3650 }
 /** The longest note on a run or an incident, in characters. */
 export const NOTE_MAX = 10000
+/** The longest post-mortem, in bytes of UTF-8 (100 KB). */
+export const POSTMORTEM_MAX_BYTES = 100 * 1024
+/** The longest follow-up action of a post-mortem, in characters, and the most actions. */
+export const POSTMORTEM_ACTION_MAX = 500
+export const POSTMORTEM_ACTIONS_MAX = 50

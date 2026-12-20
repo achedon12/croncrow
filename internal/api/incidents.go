@@ -52,6 +52,8 @@ type incidentDTO struct {
 	HasRunbook bool `json:"has_runbook"`
 	// Tickets: the issues ticket channels opened for it (incident detail).
 	Tickets []ticketDTO `json:"tickets,omitempty"`
+	// PostmortemID: its post-mortem (incident detail, 1.0.0).
+	PostmortemID *int64 `json:"postmortem_id,omitempty"`
 }
 
 // ticketDTO is an issue a ticket channel opened for an incident.
@@ -218,6 +220,12 @@ func (s *Server) writeIncident(w http.ResponseWriter, r *http.Request, id int64)
 	d.Events = make([]eventDTO, 0, len(events))
 	for _, e := range events {
 		d.Events = append(d.Events, eventDTO{ID: e.ID, At: e.At, Kind: e.Kind, RunID: e.RunID, Actor: toActor(e.Actor), Text: e.Text})
+	}
+	if pm, err := s.Store.PostmortemOfIncident(r.Context(), inc.ID); err != nil {
+		s.internalError(w, r, err)
+		return
+	} else if pm != 0 {
+		d.PostmortemID = &pm
 	}
 	tickets, err := s.Store.IncidentTickets(r.Context(), inc.ID)
 	if err != nil {

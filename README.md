@@ -97,6 +97,10 @@ to touch a single job:
   [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
   GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
+- 📝 **Post-mortems.** Write the post-mortem of a resolved incident from its
+  timeline, runs, alerts and notes, follow up on its actions with owners and
+  due dates, publish it and download it as
+  [Markdown](https://achedon12.github.io/croncrow/incidents#post-mortems).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,
   `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API
   token, and the whole alerting configuration in a YAML file you keep in git:

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   BellRing,
@@ -7,6 +7,7 @@ import {
   CircleCheck,
   Eye,
   FileSearch,
+  FileText,
   Hourglass,
   ListChecks,
   MessageSquare,
@@ -225,6 +226,18 @@ export function IncidentDetailPage() {
   useDocumentTitle(incident.data?.title ?? t('incidents.title'))
   const back = { to: '/incidents', label: t('incidents.title') }
 
+  const navigate = useNavigate()
+  const startPostmortem = useMutation({
+    mutationFn: () => api.createPostmortem(id),
+    onSuccess: (data) => {
+      queryClient.setQueryData(keys.postmortem(data.id), data)
+      void queryClient.invalidateQueries({ queryKey: keys.postmortems })
+      void queryClient.invalidateQueries({ queryKey: keys.incident(id) })
+      void navigate(`/postmortems/${data.id}`)
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
+
   const ack = useMutation({
     mutationFn: () => api.ackIncident(id),
     onSuccess: () => {
@@ -289,6 +302,14 @@ export function IncidentDetailPage() {
                 {t('incident.resolve')}
               </Button>
             </>
+          ) : data.postmortem_id ? (
+            <ButtonLink to={`/postmortems/${data.postmortem_id}`} icon={<FileText className="size-4" aria-hidden="true" />}>
+              {t('postmortem.view')}
+            </ButtonLink>
+          ) : isAdmin && data.status === 'resolved' ? (
+            <Button loading={startPostmortem.isPending} onClick={() => startPostmortem.mutate()} icon={<FileText className="size-4" aria-hidden="true" />}>
+              {t('postmortem.start')}
+            </Button>
           ) : undefined
         }
       />

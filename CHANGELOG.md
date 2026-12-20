@@ -20,11 +20,22 @@ always run on their own at startup; back up the data folder first all the same.
   2,000 events (a job starting more than 24 times a day is one event a day),
   and is revoked from **Settings → Account**. See
   [calendar subscriptions](https://achedon12.github.io/croncrow/ical).
+- **Post-mortems**: editors of a team write the post-mortem of a resolved
+  incident, started in Markdown from what Croncrow knows of it (summary,
+  timeline, runs, alerts and channels, notes, runbook link), with a preview,
+  draft and published states, and follow-up actions with an owner, a due
+  date and a checkbox. A **Post-mortems** page lists them by team, status and
+  open actions, and each downloads as a Markdown file with its actions as a
+  task list. See
+  [post-mortems](https://achedon12.github.io/croncrow/incidents#post-mortems).
 
 ### Upgrading
 
 - Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
   changes no existing data.
+- Migration 051 adds the `postmortems` and `postmortem_actions` tables. It
+  changes no existing data. The retention of resolved incidents now keeps
+  those that have a post-mortem.
 
 ## [0.9.0] - 2026-12-20
 

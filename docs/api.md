@@ -1471,7 +1471,7 @@ successful run (`recovered` in its timeline) or by an admin.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/incidents?status=&q=&tag=&host=&job=&page=&per_page=` | | paginated `Incident`, newest first |
-| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes` and `tickets` |
+| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes`, `tickets` and `postmortem_id` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
 | GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
@@ -1536,6 +1536,56 @@ account writes at most 30 notes at once, then one every 2 seconds (`429`
 with `Retry-After` over it). The audit log records `note.create`,
 `note.update` and `note.delete` (what the note is about and its length,
 never its text).
+
+#### Post-mortems
+
+The post-mortem of a resolved incident (1.0.0), in Markdown, with its
+follow-up actions. Reading takes seeing the team of the incident's job (else
+`404`); writing and the actions, the editor role there (else `403`);
+deleting, its author while an editor of the team, or an administrator of the
+team. A single incident carries `postmortem_id` when it has one.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/incidents/{id}/postmortem` | | editor: `201` `Postmortem`, a draft filled in with the facts of the incident; `409` unless it is resolved, or when it has one |
+| GET | `/api/postmortems?status=&open_actions=&team=&page=&per_page=` | | paginated post-mortems without `body`, `actions` and permissions, last changed first |
+| GET | `/api/postmortems/{id}` | | `Postmortem` |
+| PATCH | `/api/postmortems/{id}` | `{"body"?, "status"?}` | editor: `Postmortem` |
+| DELETE | `/api/postmortems/{id}` | | `204` |
+| GET | `/api/postmortems/{id}/export` | | the Markdown file (`text/markdown`, `croncrow-postmortem-<incident id>.md`) |
+| GET | `/api/postmortems/{id}/template` | | `{"body"}`: the facts a new post-mortem of the incident would start with, now |
+| POST | `/api/postmortems/{id}/actions` | `{"text", "owner_id"?, "due_date"?, "done"?}` | editor: `201` `Postmortem`; `409` at 50 actions |
+| PATCH | `/api/postmortems/{id}/actions/{action}` | `{"text"?, "owner_id"?, "due_date"?, "done"?}` | editor: `Postmortem` |
+| DELETE | `/api/postmortems/{id}/actions/{action}` | | editor: `204` |
+
+```json
+{
+  "id": 4, "incident_id": 7, "incident_title": "backup on db-1", "job_id": 12, "job_label": "backup", "job_type": "cron",
+  "host_id": 3, "hostname": "db-1", "team_id": 1, "status": "draft" | "published",
+  "author": {"kind": "user", "name": "ana@example.com"}, "created_at": "…",
+  "updated_by": {"kind": "user", "name": "…"}, "updated_at": "…", "published_at": "…" | null,
+  "actions_total": 2, "actions_open": 1,
+  "body": "# Post-mortem: backup on db-1\n\n- **Job:** …",
+  "actions": [{"id": 9, "text": "Retry the upload once", "owner": {"id": 3, "email": "bo@example.com"} | null,
+    "due_date": "2027-01-15" | null, "done": true, "done_at": "…" | null, "done_by": {"kind": "user", "name": "…"} | null, "created_at": "…"}],
+  "mine": true, "can_edit": true, "can_delete": true
+}
+```
+
+`status`: `all` (the default), `draft` or `published`; `open_actions=true`
+keeps those with actions not done. `body` is 1 byte to 100 KB of UTF-8,
+control characters (but newlines and tabs) removed; render it without HTML.
+Publishing sets `published_at`, going back to draft clears it. An action's
+`text` is 1 to 500 characters on one line; `owner_id` an account that is a
+member of the team, or a server administrator (`null` clears it);
+`due_date` `YYYY-MM-DD` between 2000 and 2199 (`null` clears it). Fields
+left out are kept. `done` records who checked it and when; checking it
+again keeps them. Changing an action counts as a change of the post-mortem.
+The facts never hold a secret nor a run's output. The audit log records
+`postmortem.create`, `postmortem.update` (with the new status and the
+text's length), `postmortem.delete`, `postmortem.action_add`,
+`postmortem.action_update` and `postmortem.action_delete`, with the
+incident's title, never the text.
 
 #### Acknowledgement links
 

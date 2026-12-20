@@ -97,6 +97,60 @@ most 200 notes.
 Until 0.7, the notes of an incident were events of its timeline. The
 upgrade to 0.8.0 turns them into notes, with their author and date.
 
+## Post-mortems
+
+Since 1.0.0, a team writes the **post-mortem** of a resolved incident: what
+happened, why, and what it will do so that it does not happen again. Open a
+resolved incident and choose **Write the post-mortem**: Croncrow starts a
+draft, in Markdown, with what it knows of the incident:
+
+- a summary: the job (linked), its host, its team, when the incident opened,
+  was acknowledged and resolved (and by whom), how long it lasted, its
+  failures and missed runs, and the job's runbook when it has one;
+- the timeline of the incident;
+- its runs, with their status, exit code, duration and a link to each;
+- the alerts recorded for it, and the channels known to have been sent them
+  (those given an acknowledgement link, the ticket channels that opened an
+  issue, the channels of the escalation rules that fired);
+- the notes of the incident and of its runs, quoted;
+- headings to fill: summary, root cause, what went well, lessons learned.
+
+It never holds a secret nor the output of a run. The text is edited with a
+**Write** and a **Preview** tab, up to 100 KB, and rendered like the notes:
+HTML is never interpreted. **Insert the facts again** puts the facts of the
+incident, as they are now, back in the editor in place of the text (nothing
+is saved until you save). A post-mortem is a **draft** until it is
+**published**, and can go back to draft; it shows who wrote it, who changed
+it last and when, and when it was published. An incident has at most one
+post-mortem, and the incident's page links to it.
+
+**Follow-up actions** go with it: what to do, an optional owner (a member of
+the team, or a server administrator), an optional due date, and a checkbox.
+Checking one off records who did it and when; an action past its due date
+and not done shows as overdue. A post-mortem holds at most 50 actions of 500
+characters.
+
+**Download (.md)** exports the post-mortem as a Markdown file, its actions at
+the end as a task list (`- [ ]`, `- [x]`) with their owner, due date and who
+did them.
+
+The **Post-mortems** page (from the incidents page, or the command palette)
+lists them, last changed first, filtered by status, team and whether they
+still have actions to do.
+
+- **Who reads them**: everyone who sees the team of the incident's job.
+- **Who writes them**: editors and administrators of the team: creating,
+  changing the text, publishing, and the actions.
+- **Who deletes them**: their author (while still an editor of the team),
+  the administrators of the team and server administrators.
+
+Every change is recorded in the [audit log](./audit-log.md)
+(`postmortem.create`, `postmortem.update`, `postmortem.delete`,
+`postmortem.action_add`, `postmortem.action_update`,
+`postmortem.action_delete`), with the incident's title, never the text. The
+retention of resolved incidents keeps those that have a post-mortem; a
+post-mortem goes with its incident when its job is deleted.
+
 ## Escalation
 
 An escalation rule pages someone else when an incident stays **open** for too

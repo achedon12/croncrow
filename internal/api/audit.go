@@ -90,6 +90,14 @@ var auditActions = map[string]string{
 	"POST /api/import/healthchecks":           "import.healthchecks",
 	"POST /api/import/cronitor":               "import.cronitor",
 
+	// Post-mortems.
+	"POST /api/incidents/{id}/postmortem":           "postmortem.create",
+	"PATCH /api/postmortems/{id}":                   "postmortem.update",
+	"DELETE /api/postmortems/{id}":                  "postmortem.delete",
+	"POST /api/postmortems/{id}/actions":            "postmortem.action_add",
+	"PATCH /api/postmortems/{id}/actions/{action}":  "postmortem.action_update",
+	"DELETE /api/postmortems/{id}/actions/{action}": "postmortem.action_delete",
+
 	// SSH hosts.
 	"POST /api/ssh-hosts":                       "ssh_host.create",
 	"PATCH /api/ssh-hosts/{id}":                 "ssh_host.update",
