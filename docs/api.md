@@ -1852,6 +1852,43 @@ RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
 kept `audit_retention_days` (365 by default).
 
+`GET /api/audit/export?format=csv|json&from=&to=&q=&action=&user=` (admins
+only, 1.0.0) downloads the entries of a period, oldest first, streamed with
+`Content-Disposition: attachment; filename="croncrow-audit-<from>-<to>.<format>"`.
+`from` (included) and `to` (excluded) are required RFC 3339 times at most
+366 days apart, else `400`; `q`, `action` and `user` filter as above. `csv`
+has the columns `id,at,actor,user_id,api_token,action,target_type,target_id,target,details,ip`,
+cells starting with `= + - @`, a tab or a carriage return prefixed with
+`'`; `json` is an array of entries. At most 100,000 entries, the oldest:
+`X-Croncrow-Total` is how many the period holds and `X-Croncrow-Truncated:
+true` says the export stopped. The export holds what was recorded when it
+was asked for, and is recorded as `audit.export` (format, period, number of
+entries, filters).
+
+The audit log stream (admins only, 1.0.0, see
+[Audit log](./audit-log.md#stream-to-a-webhook)):
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/audit/webhook` | | `AuditWebhook` |
+| PUT | `/api/audit/webhook` | `{"enabled"?,"url"?,"secret"?,"generate_secret"?}` | `AuditWebhook`, with `secret` when `generate_secret` made one (only in this answer); `400` for a URL that is not `https` and public (unless `CRONCROW_EXPORT_ALLOW_PRIVATE`), no secret, a secret under 16 or over 1024 characters, both `secret` and `generate_secret`, or another URL without the secret again; `409` without `CRONCROW_SECRET_KEY` |
+| DELETE | `/api/audit/webhook` | | `204`; forgets the URL, the secret, the status and the stream's place |
+| POST | `/api/audit/webhook/test` | | `{"ok","error"?}`: a signed entry with `id` 0 and action `audit.webhook_test`, outside the stream; `404` when none is set |
+
+```json
+{"enabled": true, "url": "https://siem.example.com/hooks/croncrow", "secret_set": true,
+ "status": "ok", "pending": 0, "last_delivered_id": 4211, "last_delivered_at": "…",
+ "last_error": "", "last_error_at": null}
+```
+
+`status` is `off`, `new` (nothing delivered yet), `ok` or `error` (the last
+delivery failed: it is being retried); `pending` counts the entries not
+delivered yet. Each entry is posted as JSON with `X-Croncrow-Timestamp`
+(Unix seconds) and `X-Croncrow-Signature: sha256=<hex HMAC-SHA256 of
+timestamp + "." + body>`. Changes are recorded as `audit_webhook.update`,
+`audit_webhook.test` and `audit_webhook.delete`, with the webhook's scheme
+and host only.
+
 ### Saved views
 
 Named filters of the jobs and runs lists (0.8.0, see

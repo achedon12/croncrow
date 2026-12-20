@@ -133,7 +133,8 @@ to touch a single job:
   incidents and the audit log sent to
   [Grafana Loki or any syslog collector](https://achedon12.github.io/croncrow/export),
   filtered by kind, team, tag and result, with a queue that survives outages
-  and restarts.
+  and restarts. The [audit log](https://achedon12.github.io/croncrow/audit-log)
+  streams, signed, to a webhook, and exports as CSV or JSON.
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

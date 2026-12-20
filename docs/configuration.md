@@ -252,13 +252,16 @@ Destinations are added by admins in **Settings → Export**, not here. See
 
 | Variable | Default | |
 |---|---|---|
-| `CRONCROW_EXPORT_ALLOW_PRIVATE` | `false` | `true` lets export destinations be at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`) and Loki be reached over `http`. Syslog collectors usually are on a private network, so most setups that export to syslog need it. Loopback, link-local and cloud metadata addresses are always refused. |
+| `CRONCROW_EXPORT_ALLOW_PRIVATE` | `false` | `true` lets export destinations and the [audit log stream](./audit-log.md#stream-to-a-webhook) be at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`) and Loki and the stream's webhook be reached over `http`. Syslog collectors usually are on a private network, so most setups that export to syslog need it. Loopback, link-local and cloud metadata addresses are always refused. |
 
 A Loki password or token is encrypted with `CRONCROW_SECRET_KEY` together
 with Loki's URL, and only ever sent there; without the key, destinations
 without credentials still work. Changing the key makes stored credentials
 unreadable: the destination then shows an error until they are entered
-again.
+again. The same goes for the signing secret of the
+[audit log stream](./audit-log.md#stream-to-a-webhook), set in
+**Settings → Export** too: it needs `CRONCROW_SECRET_KEY`, and the stream
+stops with an error until it is entered (or generated) again.
 
 ## Web push
 

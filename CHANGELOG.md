@@ -88,6 +88,16 @@ always run on their own at startup; back up the data folder first all the same.
   and last error, and has a test button. Private addresses need
   `CRONCROW_EXPORT_ALLOW_PRIVATE`, Loki credentials `CRONCROW_SECRET_KEY`.
   See [export to Loki and syslog](https://achedon12.github.io/croncrow/export).
+- **Audit log stream and export**: server admins stream every audit entry,
+  in order, to a webhook of a SIEM or an archive from **Settings → Export**,
+  each delivery signed with HMAC-SHA256 (`X-Croncrow-Signature` over
+  `X-Croncrow-Timestamp` and the body) with a secret generated or given,
+  retried until the webhook answers 2xx and resumed after a restart, with
+  its status (waiting entries, last delivered, last error) and a test
+  button. The **Audit log** page exports a period of up to a year as CSV or
+  JSON with its search and action filter, each export being itself
+  recorded. See
+  [audit log](https://achedon12.github.io/croncrow/audit-log#stream-to-a-webhook).
 
 ### Upgrading
 
@@ -135,6 +145,10 @@ always run on their own at startup; back up the data folder first all the same.
   `export_destination_teams`, `export_backlog` and `event_cursors` tables;
   nothing is exported until an admin adds a destination. Collectors on a
   private network need `CRONCROW_EXPORT_ALLOW_PRIVATE=true`.
+- Migration 058 adds the `audit_webhook` table of the audit log stream. It
+  changes no existing data and the stream stays off until an admin sets it;
+  once set, it starts with the entries recorded from then on, the history
+  is not sent. Its signing secret needs `CRONCROW_SECRET_KEY`.
 
 ## [0.9.0] - 2026-12-20
 

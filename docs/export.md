@@ -11,7 +11,9 @@ chooses what it gets:
 - **Incidents**: opened, acknowledged, escalated, snoozed, resolved and
   recovered (each failure is already a run; notes are not sent).
 - **The audit log**: every change made in Croncrow, as on the
-  [Audit log](./audit-log.md) page.
+  [Audit log](./audit-log.md) page. To a SIEM that takes webhooks, the
+  [audit log stream](./audit-log.md#stream-to-a-webhook), at the bottom of
+  the same page, sends each entry signed, in order, and never drops one.
 
 Only what is new is sent: adding a destination does not replay the past.
 For dashboards on the jobs' state, the [Prometheus metrics](./metrics.md)
