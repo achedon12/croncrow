@@ -132,8 +132,10 @@ func (s *Store) CreateDeployMarker(ctx context.Context, in DeployMarkerInput, no
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_markers WHERE team_id = ? AND id NOT IN
-		(SELECT id FROM deploy_markers WHERE team_id = ? ORDER BY at DESC, id DESC LIMIT ?)`, in.TeamID, in.TeamID, MaxDeployMarkersPerTeam); err != nil {
+	// The bound counts the markers by their team as read (deployTeam), so
+	// a team never drops the markers of a job or host that left it.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_markers WHERE id IN (SELECT m.id`+deployFrom+` WHERE `+deployTeam+` = ?
+		ORDER BY m.at DESC, m.id DESC LIMIT -1 OFFSET ?)`, in.TeamID, MaxDeployMarkersPerTeam); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
