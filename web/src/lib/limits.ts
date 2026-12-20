@@ -1,6 +1,9 @@
 // Limits shared by forms; the server checks the same ones (docs/api.md).
 export const MIN_PASSWORD = 10
 export const RETENTION = { min: 1, max: 3650 }
+/** Output kept per run by a retention rule (1.0): the choices offered, 1 KiB to 10 MiB on the server. */
+export const RETENTION_OUTPUT_CHOICES = [4096, 16_384, 65_536, 262_144, 1_048_576, 4_194_304, 10_485_760]
+export const RETENTION_OUTPUT = { min: 1024, max: 10_485_760 }
 export const GRACE = { min: 1, max: 1440 }
 export const AUDIT_RETENTION = { min: 1, max: 3650 }
 /** The longest note on a run or an incident, in characters. */

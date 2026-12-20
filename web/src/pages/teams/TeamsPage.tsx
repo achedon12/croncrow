@@ -21,6 +21,7 @@ import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { useToast } from '../../components/ui/toast-context'
 import { TagRunbooksPanel } from './TagRunbooksPanel'
 import { ApprovalPanel } from './ApprovalPanel'
+import { RetentionPanel } from './RetentionPanel'
 
 const ROLES: TeamRole[] = ['viewer', 'editor', 'admin']
 const NAME_MAX = 60
@@ -382,6 +383,7 @@ export function TeamsPage() {
         </Panel>
         {current ? <MembersPanel key={current.id} team={current} /> : null}
         {current ? <ApprovalPanel key={`approval-${current.id}`} team={current} /> : null}
+        {current ? <RetentionPanel key={`retention-${current.id}`} team={current} /> : null}
         <TagOwnersPanel teams={list} />
         <TagRunbooksPanel />
         <Callout>{t('teams.rolesNote')}</Callout>

@@ -158,6 +158,8 @@ export function initialRetentionRules(now: Date): Omit<RetentionRule, 'job'>[] {
   return [
     { id: 1, scope: 'tag', job_id: null, tag: 'backups', days: 365, created_at: ago(30) },
     { id: 2, scope: 'job', job_id: 1, tag: '', days: 7, created_at: ago(12) },
+    // The Data team's own rule (1.0): three weeks, 64 KiB of output per run.
+    { id: 3, scope: 'team', job_id: null, tag: '', team_id: 2, days: 21, max_output_bytes: 65_536, created_at: ago(3) },
   ]
 }
 

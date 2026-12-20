@@ -1704,15 +1704,50 @@ export interface StorageUsage {
 
 export interface RetentionRule {
   id: number
-  scope: 'job' | 'tag'
+  scope: 'job' | 'tag' | 'team'
   job_id: number | null
   job?: JobRef
   tag: string
+  /** Team rules (1.0): the team, followed live by its jobs. */
+  team_id?: number | null
+  team?: { id: number; name: string }
+  /** 0: the rule leaves the days to the rules below it (1.0). */
   days: number
+  /** Output kept per run, the rest cut at cleanup; 0: no limit (1.0). */
+  max_output_bytes?: number
   created_at: string
 }
 
-export type RetentionRuleInput = { scope: 'job'; job_id: number; days: number } | { scope: 'tag'; tag: string; days: number }
+export type RetentionRuleInput = ({ scope: 'job'; job_id: number } | { scope: 'tag'; tag: string } | { scope: 'team'; team_id: number }) & {
+  days?: number
+  max_output_bytes?: number
+}
+
+/** What a cleanup removes, in all or for one team (1.0). */
+export interface RetentionImpact {
+  team_id?: number
+  team_name?: string
+  runs: number
+  output_bytes: number
+  trimmed_runs: number
+  trimmed_bytes: number
+  freed_bytes: number
+}
+
+export interface RetentionPreview extends RetentionImpact {
+  retention_days: number
+  teams: RetentionImpact[]
+}
+
+export interface TeamRetention {
+  retention_days: number
+  rule: RetentionRule | null
+}
+
+export interface TeamRetentionInput {
+  days?: number
+  max_output_bytes?: number
+}
 
 export interface Storage {
   database_bytes: number
@@ -1736,6 +1771,8 @@ export interface Storage {
 
 export interface CleanResult {
   deleted_runs: number
+  /** Runs whose output was cut to their rule's limit (1.0). */
+  trimmed_runs?: number
   vacuumed: boolean
 }
 

@@ -183,7 +183,8 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
 
   const ruleView = (rule: Omit<RetentionRule, 'job'>): RetentionRule => {
     const job = rule.job_id ? db.jobs().find((j) => j.id === rule.job_id) : undefined
-    return { ...rule, ...(job ? { job: ref(job) } : {}) }
+    const team = rule.team_id ? db.state.teams.find((t) => t.id === rule.team_id) : undefined
+    return { ...rule, ...(job ? { job: ref(job) } : {}), ...(team ? { team: { id: team.id, name: team.name } } : {}) }
   }
 
   // Status pages
@@ -460,33 +461,7 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
       adminOnly(async ({ request }) => {
         const body = ((await request.json().catch(() => ({}))) ?? {}) as { vacuum?: boolean }
         db.record('storage.clean', 'storage', null, '', body.vacuum ? 'vacuum' : '')
-        return HttpResponse.json({ deleted_runs: 0, vacuumed: Boolean(body.vacuum) })
-      }),
-    ),
-    http.post(
-      '/api/retention-rules',
-      adminOnly(async ({ request }) => {
-        const body = (await request.json()) as { scope?: string; job_id?: number; tag?: string; days?: number }
-        const days = Number(body.days)
-        if (!Number.isInteger(days) || days < 1 || days > 3650) return error(400, 'days must be between 1 and 3650')
-        let rule: Omit<RetentionRule, 'job'>
-        if (body.scope === 'job') {
-          const job = body.job_id ? db.job(body.job_id) : null
-          if (!job) return error(400, 'job not found')
-          db.state.retentionRules = db.state.retentionRules.filter((r) => !(r.scope === 'job' && r.job_id === job.id))
-          rule = { id: db.nextId(), scope: 'job', job_id: job.id, tag: '', days, created_at: db.now().toISOString() }
-          db.record('retention_rule.create', 'retention_rule', rule.id, jobName(job), `${days} days`)
-        } else if (body.scope === 'tag') {
-          const tag = (body.tag ?? '').trim().toLowerCase()
-          if (!isValidTag(tag)) return error(400, 'invalid tag')
-          db.state.retentionRules = db.state.retentionRules.filter((r) => !(r.scope === 'tag' && r.tag === tag))
-          rule = { id: db.nextId(), scope: 'tag', job_id: null, tag, days, created_at: db.now().toISOString() }
-          db.record('retention_rule.create', 'retention_rule', rule.id, tag, `${days} days`)
-        } else return error(400, 'scope must be job or tag')
-        if (db.state.retentionRules.length >= 500) return error(400, 'at most 500 rules')
-        db.state.retentionRules.push(rule)
-        db.save()
-        return HttpResponse.json(ruleView(rule), { status: 201 })
+        return HttpResponse.json({ deleted_runs: 0, trimmed_runs: 0, vacuumed: Boolean(body.vacuum) })
       }),
     ),
     http.delete(
@@ -495,7 +470,7 @@ export function v04Handlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         const rule = db.state.retentionRules.find((r) => r.id === id(params))
         if (!rule) return error(404, 'rule not found')
         db.state.retentionRules = db.state.retentionRules.filter((r) => r !== rule)
-        db.record('retention_rule.delete', 'retention_rule', rule.id, rule.tag || ruleView(rule).job?.label || '')
+        db.record('retention_rule.delete', 'retention_rule', rule.id, rule.tag || ruleView(rule).job?.label || ruleView(rule).team?.name || '')
         return new HttpResponse(null, { status: 204 })
       }),
     ),

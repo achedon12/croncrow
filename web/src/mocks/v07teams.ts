@@ -174,6 +174,7 @@ export function teamHandlers(db: MockDb, authed: Wrap, adminOnly: Wrap) {
         if (v.hosts || v.jobs) return error(409, 'the team still has hosts or jobs: move them first')
         db.state.teams = db.state.teams.filter((t) => t.id !== team.id)
         db.state.memberships = db.state.memberships.filter((m) => m.team_id !== team.id)
+        db.state.retentionRules = db.state.retentionRules.filter((r) => r.team_id !== team.id)
         db.record('team.delete', 'team', team.id, team.name)
         db.save()
         return new HttpResponse(null, { status: 204 })

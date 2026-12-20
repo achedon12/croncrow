@@ -57,6 +57,7 @@ export const keys = {
   users: ['users'] as const,
   teams: ['teams'] as const,
   teamMembers: (id: number) => ['teams', id, 'members'] as const,
+  teamRetention: (id: number) => ['teams', id, 'retention'] as const,
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
   duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
@@ -201,6 +202,7 @@ export const useICalFeeds = () => useQuery({ queryKey: keys.icalFeeds, queryFn: 
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
 export const useTeams = () => useQuery({ queryKey: keys.teams, queryFn: api.teams })
+export const useTeamRetention = (id: number) => useQuery({ queryKey: keys.teamRetention(id), queryFn: () => api.teamRetention(id) })
 export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKey: keys.teamMembers(id), queryFn: () => api.teamMembers(id), enabled })
 export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
 export const useJobRunbooks = (id: number, enabled = true) => useQuery({ queryKey: keys.jobRunbooks(id), queryFn: () => api.jobRunbooks(id), enabled })
