@@ -65,6 +65,9 @@ to touch a single job:
   runs from journald; start times of cron jobs from the system log. A log
   viewer with ANSI colours and search, and a search through every run's
   output by words or regular expression, by job, host, tag, status and period.
+  How long runs and how much of their output are kept is set per job, tag or
+  [team](https://achedon12.github.io/croncrow/storage#retention-per-job-per-tag-and-per-team),
+  with a preview of the space freed.
 - ⏰ **Missed runs.** The server knows every schedule and flags a run that
   should have happened and didn't.
 - 🧹 **Crontab hygiene.** The usual mistakes of your crontab lines, found for

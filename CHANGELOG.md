@@ -99,6 +99,15 @@ always run on their own at startup; back up the data folder first all the same.
   recorded. See
   [audit log](https://achedon12.github.io/croncrow/audit-log#stream-to-a-webhook).
 
+- **Retention per team and output limits**: a retention rule can now be set
+  for a team, by the team's own admins under **Teams**, and any rule (job,
+  tag or team) can limit the output kept per run, cut at cleanup once the
+  run is over, keeping its beginning. Each job takes its days and its limit
+  from its own rule, then its tags', then its team's (the team it is in
+  now), then the global retention. Before saving, a preview shows how many
+  runs and how much output the next cleanup would remove, per team. See
+  [storage and retention](https://achedon12.github.io/croncrow/storage#retention-per-job-per-tag-and-per-team).
+
 ### Upgrading
 
 - Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
@@ -149,6 +158,12 @@ always run on their own at startup; back up the data folder first all the same.
   changes no existing data and the stream stays off until an admin sets it;
   once set, it starts with the entries recorded from then on, the history
   is not sent. Its signing secret needs `CRONCROW_SECRET_KEY`.
+- Migration 059 adds two columns to `retention_rules` (`team_id`, for the
+  new team rules, and `max_output_bytes`, `0`: no limit). Existing rules keep
+  their days and get no output limit, so the cleanup removes exactly what it
+  did before. The response of `POST /api/storage/clean` gains
+  `trimmed_runs`, and the rules gain `team_id`, `team` and
+  `max_output_bytes`; `days` is `0` on a rule that only limits the output.
 
 ## [0.9.0] - 2026-12-20
 

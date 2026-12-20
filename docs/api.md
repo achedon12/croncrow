@@ -1983,9 +1983,14 @@ runs first:
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/storage` | | `Storage` |
-| POST | `/api/storage/clean` | `{"vacuum": false}` | admin: `{"deleted_runs": 120, "vacuumed": false}`; `409` while another runs |
-| POST | `/api/retention-rules` | `{"scope":"job","job_id":12,"days":365}` or `{"scope":"tag","tag":"prod","days":90}` | admin: `201` the rule (replaces the job's or tag's rule; at most 500) |
+| POST | `/api/storage/clean` | `{"vacuum": false}` | admin: `{"deleted_runs": 120, "trimmed_runs": 4, "vacuumed": false}`; `409` while another runs |
+| POST | `/api/retention-rules` | `{"scope":"job","job_id":12,"days":365}`, `{"scope":"tag","tag":"prod","days":90,"max_output_bytes":65536}` or `{"scope":"team","team_id":3,"max_output_bytes":16384}` | admin: `201` the rule (replaces the job's, tag's or team's rule; at most 500) |
 | DELETE | `/api/retention-rules/{id}` | | admin: `204` |
+| POST | `/api/retention-rules/preview` | `{}`, or a rule as for `POST /api/retention-rules` | admin: `RetentionPreview`; `429` when two previews are being computed |
+| GET | `/api/teams/{id}/retention` | | the team's members: `{"retention_days": 30, "rule": RetentionRule or null}` |
+| PUT | `/api/teams/{id}/retention` | `{"days": 14, "max_output_bytes": 65536}` | the team's admins: `201` the rule |
+| DELETE | `/api/teams/{id}/retention` | | the team's admins: `204`; `404` without a rule |
+| POST | `/api/teams/{id}/retention/preview` | `{}`, or `{"days": 7, "max_output_bytes": 4096}` | the team's admins: `RetentionPreview` of the team |
 
 `Storage`: `database_bytes`, `free_bytes` (reusable pages), `wal_bytes`,
 `backups` and `backups_bytes`, `runs`, `output_bytes`, `oldest_run_at`,
@@ -1993,14 +1998,36 @@ runs first:
 `oldest_audit_at`, `retention_days` (the global one), `hosts` (per host:
 `host_id`, `hostname`, `runs`, `output_bytes`, `oldest_run_at`), `jobs` (the
 50 jobs with the most output, same fields plus `job_id` and `label`) and
-`rules` (`id`, `scope`, `job_id`, `job` (JobRef), `tag`, `days`,
-`created_at`).
+`rules` (`RetentionRule`: `id`, `scope` (`job`, `tag` or `team`), `job_id`,
+`job` (JobRef), `tag`, `team_id`, `team` (`{"id", "name"}`), `days`,
+`max_output_bytes`, `created_at`).
 
-A job's runs are kept for its own rule's days, else the longest of its tags'
-rules, else the global retention. The cleanup runs every hour; `clean`
-runs it now, then checkpoints the write-ahead log, or with `vacuum: true`
-rebuilds the database file to give the space back (it locks the database
-while it runs).
+A rule has `days` from 1 to 3650, or `0` (left out) when it sets
+`max_output_bytes`: the days then come from the rules below it.
+`max_output_bytes` is `0` (no limit) or from 1024 to 10485760; left out when
+a rule is changed, the rule keeps its limit (so a client of 0.9 that only
+sends `days` never removes one). A team rule needs `team_id`.
+
+For each job, `days` and `max_output_bytes` each come from its own rule,
+else the largest value among its tags' rules, else its team's rule (the team
+it is in at cleanup), else the global retention and no limit. The cleanup
+runs every hour: it deletes the runs past their days, then cuts the output
+of the finished runs (ended 15 minutes ago or more) longer than their limit,
+keeping its beginning and ending it with a marker line. `clean` runs it now,
+then checkpoints the write-ahead log, or with `vacuum: true` rebuilds the
+database file to give the space back (it locks the database while it runs).
+Output is counted in characters, as `output_bytes` counts it.
+
+`RetentionPreview`: what the next cleanup would remove, under the current
+rules or with the rule of the body in place of the one of the same job, tag
+or team: `retention_days`, `runs` and `output_bytes` (runs deleted and their
+output), `trimmed_runs` and `trimmed_bytes` (outputs cut and what is
+removed), `freed_bytes` (the sum), and `teams`, the same per team with
+`team_id` and `team_name`, the most freed first. The administrators' preview
+covers every team and its totals the whole server; a team's preview covers
+that team. Nothing is saved. Rule changes are audited as
+`retention_rule.save` and `retention_rule.delete`, with the job, tag or
+team.
 
 ### Backups
 

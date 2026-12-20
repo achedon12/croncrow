@@ -11,7 +11,8 @@ The file covers:
 - **escalation** rules;
 - **silences** (current and upcoming ones);
 - **tags** of hosts and jobs;
-- **retention** rules;
+- **retention** rules, for a job, a tag or a team, with their days and
+  output limit per run (`max_output_bytes`, left out for none);
 - **status pages**;
 - **runbooks** of jobs and tags;
 - the server **settings** of **Settings → Server** (retention, grace, public
@@ -80,6 +81,9 @@ retention:
     days: 365
   - tag: staging
     days: 7
+    max_output_bytes: 65536
+  - team: Data
+    days: 14
 status_pages:
   - title: Public status
     items:
@@ -133,6 +137,7 @@ an id, so a file works on any server:
 | `tags.hosts` | the hostname |
 | `tags.jobs`, `retention` (`job:`) | the job reference, `host/label` |
 | `retention` (`tag:`) | the tag |
+| `retention` (`team:`) | the team's name |
 | `runbooks.jobs`, `runbooks.tags` | the job reference, the tag |
 | `silences` | everything the silence says: what it covers, its reason, and its window (weekly days, start, duration and time zone, or its end and a future start). A silence that differs in any of them is a different silence. |
 

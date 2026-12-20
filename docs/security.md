@@ -627,6 +627,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Limit | Default | Setting |
 |---|---|---|
 | Output kept per run | 256 KB | `CRONCROW_OUTPUT_LIMIT_KB` |
+| Retention rules (1.0.0) | 500 rules (one per job, tag and team), 1 to 3650 days, an output limit of 1 KB to 10 MB per run; runs ended less than 15 minutes ago never cut; 2 previews computed at once (`429` beyond) | fixed |
 | Runs one job may start per clock hour | 240 | `CRONCROW_MAX_RUNS_PER_JOB_HOUR` (`0`: none) |
 | New runs one host may create per 24 hours | 20000 | `CRONCROW_MAX_RUNS_PER_HOST_DAY` (`0`: none) |
 | Output one host may store per 24 hours | 512 MB | `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` (`0`: none) |

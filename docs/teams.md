@@ -74,6 +74,12 @@ members on the **Teams** page, by email: the account must exist.
   channel only gets that team's alerts.
 - **Incidents** and **alerts** follow their job's team. Reports, the
   calendar and search only count what you can see.
+- **Retention** (1.0.0): a team may have a retention rule, the days and the
+  output kept per run for its jobs' runs, below their job and tag rules. The
+  team's admins set it under **Teams**, after a preview of what the next
+  cleanup would remove; its members see it. It applies to the jobs in the
+  team at each cleanup and goes with the team. See
+  [storage and retention](./storage.md#retention-per-job-per-tag-and-per-team).
 
 A host's job counts (and its failing and missed counts) only include the
 jobs of its own team: a job moved to another team counts in that team.
