@@ -42,6 +42,7 @@ import { postmortemHandlers } from './v10postmortems'
 import { announcementHandlers } from './v10announcements'
 import { deployHandlers } from './v10deploys'
 import { approvalHandlers } from './v10approvals'
+import { scimHandlers, scimManaged } from './v10scim'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
@@ -140,6 +141,8 @@ export function createHandlers(db: MockDb) {
       has_password: passwordHash !== '',
       self,
       two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor),
+      disabled: Boolean(u.disabled),
+      scim: scimManaged(db, u.id),
       ...(u.role === 'admin' ? {} : { teams: userTeams(db.state, u.id) }),
     }
   }
@@ -226,6 +229,7 @@ export function createHandlers(db: MockDb) {
     ...postmortemHandlers(db, authed),
     ...announcementHandlers(db, authed),
     ...deployHandlers(db, authed),
+    ...scimHandlers(db, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -341,7 +345,16 @@ export function createHandlers(db: MockDb) {
         const user = db.state.users.find((u) => u.id === id(params))
         if (!user) return error(404, 'not found')
         if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
-        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: unknown }
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: unknown; disabled?: boolean }
+        if (body.disabled !== undefined) {
+          if (user.owner && body.disabled) return error(409, 'the account created at setup cannot be disabled')
+          // An admin's lock is always the admin's: the identity provider never lifts it.
+          if (body.disabled) Object.assign(user, { disabled: true, disabled_by: 'admin' })
+          else {
+            delete user.disabled
+            delete user.disabled_by
+          }
+        }
         if (body.ldap_link !== undefined) {
           if (!db.state.auth.ldap) return error(400, 'LDAP sign-in is not configured')
           if (!body.ldap_link && user.passwordHash === '' && body.password === undefined) {

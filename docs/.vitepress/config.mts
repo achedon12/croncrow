@@ -95,7 +95,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|ical|deploy-markers|cli|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|two-factor|metrics|opentelemetry|security|upgrading)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|scim|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
@@ -165,6 +165,7 @@ export default defineConfig({
           { text: 'Reverse proxy', link: '/reverse-proxy' },
           { text: 'Single sign-on', link: '/sso' },
           { text: 'LDAP and Active Directory', link: '/ldap' },
+          { text: 'Provisioning (SCIM)', link: '/scim' },
           { text: 'Two-factor authentication', link: '/two-factor' },
           { text: 'Backups and restore', link: '/backups' },
           { text: 'Storage and retention', link: '/storage' },

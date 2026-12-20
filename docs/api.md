@@ -200,7 +200,7 @@ handler.
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
 | POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on or LDAP: the account then links at its first single sign-on or LDAP sign-in with that email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off) |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?,"disabled"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off). `disabled: true` disables the account (not the owner's: `409`): no sign-in, its sessions end, its API tokens and calendar subscriptions stop; `false` enables it again, also after SCIM |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
@@ -1004,6 +1004,24 @@ and `host_id` (one the caller sees, `404` otherwise), `tag`, `runs`,
 (1 to 31, 14 by default). The routes need a session (API tokens can't call
 them); creating and revoking are in the audit log (`ical_feed.create`,
 `ical_feed.revoke`), never with the token.
+
+#### Provisioning (SCIM)
+
+Since 1.0.0, server admins manage [SCIM provisioning](./scim.md); the
+identity provider itself calls `/scim/v2` with a SCIM token, described there.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/scim` | | `{"enabled","active","base_url","env_token","admin_group","admin_group_from_env","mappings":[{"group","team_id","team_name","role"}]}` |
+| PUT | `/api/scim/mappings` | `{"mappings":[{"group","team_id","role"}],"admin_group"?}` (100 mappings, groups of 256 characters) | the same as `GET`; `409` to change an admin group set by `CRONCROW_SCIM_ADMIN_GROUP`. Applied at once |
+| GET | `/api/scim/tokens` | | `[{"id","name","prefix","created_at","last_used_at","created_by"}]` |
+| POST | `/api/scim/tokens` | `{"name"}` | `201`, the same plus `token`, returned only this once; `409` past 5 |
+| DELETE | `/api/scim/tokens/{id}` | | `204` |
+| GET | `/api/scim/users` | | `[{"id","email","role","user_name","external_id","display_name","active","created","groups"}]` |
+| GET | `/api/scim/groups` | | `[{"id","display_name","external_id","members","admin","teams"}]` |
+
+`User` carries `disabled`, `disabled_by` (`scim` or `admin`) and `scim`;
+a team member's `source` is `ldap`, `scim` or absent for a manual one.
 
 ### Push checks
 

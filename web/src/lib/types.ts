@@ -181,6 +181,8 @@ export interface TeamMember {
   role: TeamRole
   since: string
   team_name: string
+  /** Where the membership comes from: the directory (LDAP) or the identity provider (SCIM); absent when an admin set it. */
+  source?: 'ldap' | 'scim'
 }
 
 /** Who answers for a job: an account or a team (set from the job, or from one of its tags). */
@@ -212,10 +214,10 @@ export interface AuthMethods {
 }
 
 /** Why the directory checked the password but the sign-in was refused. */
-export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email'
+export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email' | 'disabled'
 
 /** Why a single sign-on came back to the login page (`/login?sso_error=`). */
-export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited'
+export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited' | 'disabled'
 
 export interface Session {
   id: number
@@ -320,6 +322,12 @@ export interface User {
   two_factor?: boolean
   /** A member's teams and roles (none for a server admin, who sees every team). */
   teams?: TeamMember[]
+  /** The account is disabled: no sign-in, no session, no API token or calendar subscription. */
+  disabled?: boolean
+  /** Who disabled it: an admin, or the identity provider through SCIM. */
+  disabled_by?: 'admin' | 'scim'
+  /** The identity provider manages the account through SCIM. */
+  scim?: boolean
 }
 
 /** A membership, as an account's teams are set. */
@@ -2103,4 +2111,62 @@ export interface ApprovalFilters {
   job?: number
   host?: number
   team?: number
+}
+
+/** SCIM provisioning (1.0, docs/scim.md): what an identity provider's group gives its members. */
+export interface ScimMapping {
+  /** A group's displayName (any case), externalId or id. */
+  group: string
+  team_id: number
+  team_name?: string
+  role: TeamRole
+}
+
+export interface ScimStatus {
+  /** The operator did not turn SCIM off (CRONCROW_SCIM_ENABLED). */
+  enabled: boolean
+  /** SCIM answers: a SCIM token exists. */
+  active: boolean
+  base_url: string
+  /** CRONCROW_SCIM_TOKEN is set. */
+  env_token: boolean
+  /** Its members are server administrators; empty: SCIM never changes a role. */
+  admin_group: string
+  /** Set by CRONCROW_SCIM_ADMIN_GROUP: read-only here. */
+  admin_group_from_env: boolean
+  mappings: ScimMapping[]
+}
+
+export interface ScimToken {
+  id: number
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+  created_by: string
+  /** Only when just created. */
+  token?: string
+}
+
+export interface ScimProvisionedUser {
+  id: number
+  email: string
+  role: Role
+  user_name: string
+  external_id: string
+  display_name: string
+  active: boolean
+  /** SCIM created the account (else it linked the account that had the email). */
+  created: boolean
+  groups: string[]
+}
+
+export interface ScimProvisionedGroup {
+  id: number
+  display_name: string
+  external_id: string
+  members: number
+  /** The admin group. */
+  admin: boolean
+  teams: ScimMapping[]
 }

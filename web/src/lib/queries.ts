@@ -46,6 +46,10 @@ export const keys = {
   calendar: (hours: number, tag = '') => ['calendar', hours, tag] as const,
   tags: ['tags'] as const,
   apiTokens: ['api-tokens'] as const,
+  scim: ['scim'] as const,
+  scimTokens: ['scim', 'tokens'] as const,
+  scimUsers: ['scim', 'users'] as const,
+  scimGroups: ['scim', 'groups'] as const,
   icalFeeds: ['ical-feeds'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
@@ -182,6 +186,10 @@ export const useCalendar = (hours: 24 | 168, tag?: string) =>
 /** The tags in use, with their counts. */
 export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, queryFn: api.tags, staleTime: 30_000, enabled })
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
+export const useScim = () => useQuery({ queryKey: keys.scim, queryFn: api.scim })
+export const useScimTokens = () => useQuery({ queryKey: keys.scimTokens, queryFn: api.scimTokens })
+export const useScimUsers = () => useQuery({ queryKey: keys.scimUsers, queryFn: api.scimUsers })
+export const useScimGroups = () => useQuery({ queryKey: keys.scimGroups, queryFn: api.scimGroups })
 export const useICalFeeds = () => useQuery({ queryKey: keys.icalFeeds, queryFn: api.icalFeeds })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })

@@ -88,6 +88,7 @@ import type { MockPostmortem } from './v10postmortems'
 import type { MockAnnouncement } from './v10announcements'
 import type { MockDeploy } from './v10deploys'
 import type { MockApproval } from './v10approvals'
+import type { MockScim } from './v10scim'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -204,6 +205,8 @@ export interface MockState {
   deploys?: MockDeploy[]
   /** Four-eyes approval requests (1.0, mocks/v10approvals.ts); seeded on first use. */
   approvals?: MockApproval[]
+  /** SCIM provisioning (1.0, mocks/v10scim.ts); seeded on first use. */
+  scim?: MockScim
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */

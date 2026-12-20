@@ -272,6 +272,30 @@ against the directory:
   password is only sent in the bind. Answers from the directory are read with
   bounded sizes by Croncrow's own LDAP client, fuzz-tested.
 
+### Provisioning (SCIM)
+
+[SCIM provisioning](./scim.md) is off until an admin creates a SCIM token:
+
+- A SCIM token (`ccscim_…`) is shown once, kept as a SHA-256 hash, found by
+  that hash, revocable, and managed by server admins only. The `/scim/v2`
+  routes accept nothing else: a session cookie or an API token is `401`, and
+  a SCIM token opens no other route. They are limited per address (`429`),
+  bodies to 1 MB, filters to 256 characters and a small documented subset.
+- SCIM never makes a server admin unless an **admin group** is configured;
+  without one it changes no server role and cannot disable, delete or change
+  the email of an admin. The owner stays an admin and is never disabled,
+  deleted or given another email through SCIM.
+- Memberships SCIM gives are marked `scim`; those an admin set by hand or
+  LDAP gave are never changed or removed by it.
+- A SCIM account has no password. A **disabled** account (by SCIM or by an
+  admin) cannot sign in by any method, its sessions end at once, its API
+  tokens answer `401`, its calendar subscriptions `404`, and it gets no
+  notification nor web push. An account an admin disabled is only enabled
+  again by an admin, never by SCIM.
+- An account is linked by its email: the provider is trusted for the emails
+  it provisions, as for the domains given to single sign-on.
+- Every SCIM change is in the audit log, made by **SCIM**.
+
 ## TLS
 
 The server speaks plain HTTP on port 8080 and expects a reverse proxy in front

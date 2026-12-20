@@ -55,6 +55,19 @@ always run on their own at startup; back up the data folder first all the same.
   by default. See
   [four-eyes approval](https://achedon12.github.io/croncrow/teams#four-eyes-approval).
 
+- **Provisioning (SCIM)**: Okta, Microsoft Entra ID, Authentik or Keycloak
+  create, update and disable Croncrow accounts through SCIM 2.0, and their
+  groups give team memberships through group mappings (group → team and
+  role), next to those set by hand or by LDAP, which SCIM never touches. Off
+  until an admin creates a SCIM token in **Settings → Provisioning**, which
+  also lists what was provisioned. SCIM never makes a server admin unless an
+  admin group is configured. See
+  [provisioning](https://achedon12.github.io/croncrow/scim).
+- **Disabled accounts**: an admin can disable an account from
+  **Settings → Users**, as SCIM does: it can no longer sign in by any method,
+  its sessions end, and its API tokens, calendar subscriptions and
+  notifications stop until it is enabled again.
+
 ### Upgrading
 
 - Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
@@ -78,6 +91,13 @@ always run on their own at startup; back up the data folder first all the same.
   `DELETE /api/jobs/{id}` then answer `202` with a pending request
   (`"state": "approval_required"`) instead of acting; scripts that call them
   for such a team must expect it.
+- Migration 055 adds the SCIM tables (`scim_tokens`, `scim_users`,
+  `scim_groups`, `scim_group_members`, `scim_group_mappings`) and two
+  columns to `users` (`disabled_at`, `disabled_by`). It changes no existing
+  data and SCIM stays off until a SCIM token is created. Behind a reverse
+  proxy that filters paths, pass `/scim/v2/` through to use it. Sign-in
+  through single sign-on or LDAP now answers `disabled` for a disabled
+  account.
 
 ## [0.9.0] - 2026-12-20
 

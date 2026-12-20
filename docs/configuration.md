@@ -110,6 +110,19 @@ is in [LDAP and Active Directory](./ldap.md#all-the-variables):
 | `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then each operation. |
 | `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine. Private networks are always allowed; link-local and metadata addresses never. |
 
+## Provisioning (SCIM)
+
+Okta, Microsoft Entra ID, Authentik or Keycloak can create, update and
+disable accounts and give team memberships through SCIM 2.0, off until an
+admin creates a SCIM token in **Settings → Provisioning**. Setups and the
+exact rules are in [Provisioning (SCIM)](./scim.md):
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_SCIM_ENABLED` | `true` | `false` turns SCIM off: every `/scim/v2` route answers `404`. |
+| `CRONCROW_SCIM_TOKEN` | | A SCIM token set on the server (32 to 128 characters, no spaces), next to those created in the interface; turns SCIM on. |
+| `CRONCROW_SCIM_ADMIN_GROUP` | | The group whose members are server admins; without it SCIM never changes a server role. |
+
 ## SSH hosts
 
 | Variable | Default | |
