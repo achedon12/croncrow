@@ -44,6 +44,7 @@ import { deployHandlers } from './v10deploys'
 import { approvalHandlers } from './v10approvals'
 import { scimHandlers, scimManaged } from './v10scim'
 import { exportHandlers } from './v10export'
+import { auditStreamHandlers } from './v10auditstream'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
@@ -232,6 +233,7 @@ export function createHandlers(db: MockDb) {
     ...deployHandlers(db, authed),
     ...scimHandlers(db, adminOnly),
     ...exportHandlers(db, adminOnly),
+    ...auditStreamHandlers(db, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

@@ -2251,3 +2251,40 @@ export interface ExportTestResult {
   ok: boolean
   error?: string
 }
+
+// Audit log stream and export (1.0, docs/audit-log.md)
+
+/** The audit log stream: every audit entry posted, signed, to a webhook (server admins). */
+export interface AuditWebhook {
+  enabled: boolean
+  url: string
+  /** A signing secret is stored; it is never shown again. */
+  secret_set: boolean
+  /** A generated secret, only in the answer of the save that generated it. */
+  secret?: string
+  status: 'off' | 'new' | 'ok' | 'error'
+  /** Entries not delivered yet. */
+  pending: number
+  last_delivered_id: number | null
+  last_delivered_at: string | null
+  last_error: string
+  last_error_at: string | null
+}
+
+export interface AuditWebhookInput {
+  enabled?: boolean
+  url?: string
+  secret?: string
+  generate_secret?: boolean
+}
+
+export type AuditExportFormat = 'csv' | 'json'
+
+/** An export of the audit log: a period (RFC 3339, to excluded) and the list's filters. */
+export interface AuditExportQuery {
+  format: AuditExportFormat
+  from: string
+  to: string
+  q?: string
+  action?: string
+}

@@ -52,6 +52,7 @@ export const keys = {
   scimGroups: ['scim', 'groups'] as const,
   icalFeeds: ['ical-feeds'] as const,
   exportDestinations: ['export-destinations'] as const,
+  auditWebhook: ['audit-webhook'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
   teams: ['teams'] as const,
@@ -194,6 +195,8 @@ export const useScimGroups = () => useQuery({ queryKey: keys.scimGroups, queryFn
 /** Export destinations (admins), with their delivery status, kept fresh. */
 export const useExportDestinations = () =>
   useQuery({ queryKey: keys.exportDestinations, queryFn: api.exportDestinations, select: (page) => page.items, refetchInterval: 15_000 })
+/** The audit log stream (admins), with its delivery status, kept fresh. */
+export const useAuditWebhook = () => useQuery({ queryKey: keys.auditWebhook, queryFn: api.auditWebhook, refetchInterval: 15_000 })
 export const useICalFeeds = () => useQuery({ queryKey: keys.icalFeeds, queryFn: api.icalFeeds })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })

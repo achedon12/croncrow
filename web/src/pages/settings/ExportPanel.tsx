@@ -18,6 +18,7 @@ import { Callout, EmptyState, ErrorState, InlineError } from '../../components/u
 import { LoadingRegion, SkeletonRows } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { useToast } from '../../components/ui/toast-context'
+import { AuditStreamPanel } from './AuditStreamPanel'
 
 /** Limits of the server (docs/export.md). */
 const NAME_MAX = 100
@@ -433,6 +434,7 @@ export function ExportPanel() {
         )}
       </Panel>
       <Callout>{t('export.rules')}</Callout>
+      <AuditStreamPanel />
       {editing ? <DestinationDialog destination={editing === 'new' ? null : editing} onClose={() => setEditing(null)} /> : null}
       <ConfirmDialog
         open={deleting !== null}

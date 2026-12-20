@@ -57,6 +57,9 @@ import type {
   ExportDestination,
   ExportDestinationInput,
   ExportTestResult,
+  AuditWebhook,
+  AuditWebhookInput,
+  AuditExportQuery,
   ScimProvisionedGroup,
   ScimProvisionedUser,
   ScimStatus,
@@ -487,6 +490,17 @@ export const api = {
     request<ExportDestination>('PATCH', `/api/export/destinations/${id}`, input),
   deleteExportDestination: (id: number) => request<undefined>('DELETE', `/api/export/destinations/${id}`),
   testExportDestination: (id: number) => request<ExportTestResult>('POST', `/api/export/destinations/${id}/test`),
+  auditWebhook: () => request<AuditWebhook>('GET', '/api/audit/webhook'),
+  saveAuditWebhook: (input: AuditWebhookInput) => request<AuditWebhook>('PUT', '/api/audit/webhook', input),
+  deleteAuditWebhook: () => request<undefined>('DELETE', '/api/audit/webhook'),
+  testAuditWebhook: () => request<ExportTestResult>('POST', '/api/audit/webhook/test'),
+  /** The download address of an export of the audit log. */
+  auditExportUrl: (query: AuditExportQuery) => {
+    const params = new URLSearchParams({ format: query.format, from: query.from, to: query.to })
+    if (query.q) params.set('q', query.q)
+    if (query.action) params.set('action', query.action)
+    return `/api/audit/export?${params.toString()}`
+  },
   icalFeeds: () => request<ICalFeed[]>('GET', '/api/account/ical-feeds'),
   createICalFeed: (input: ICalFeedInput) => request<ICalFeed>('POST', '/api/account/ical-feeds', input),
   deleteICalFeed: (id: number) => request<undefined>('DELETE', `/api/account/ical-feeds/${id}`),
