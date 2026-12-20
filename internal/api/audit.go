@@ -141,6 +141,9 @@ var auditActions = map[string]string{
 	"PATCH /api/export/destinations/{id}":       "export_destination.update",
 	"DELETE /api/export/destinations/{id}":      "export_destination.delete",
 	"POST /api/export/destinations/{id}/test":   "export_destination.test",
+	"PUT /api/audit/webhook":                    "audit_webhook.update",
+	"DELETE /api/audit/webhook":                 "audit_webhook.delete",
+	"POST /api/audit/webhook/test":              "audit_webhook.test",
 
 	// Teams and owners.
 	"POST /api/teams":                                    "team.create",
@@ -322,17 +325,32 @@ func (s *Server) audit(r *http.Request, action, actor string, note auditNote) {
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	limit, offset := page(r)
-	q := r.URL.Query()
-	f := store.AuditFilter{Q: q.Get("q"), Action: q.Get("action"), Limit: limit, Offset: offset}
-	if len(f.Q) > 200 || len(f.Action) > 64 {
-		writeError(w, http.StatusBadRequest, "search too long")
+	f, msg := auditFilterOf(r)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
+	}
+	f.Limit, f.Offset = limit, offset
+	items, total, err := s.Store.Audit(r.Context(), f)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, paged[store.AuditEntry]{Items: items, Total: total})
+}
+
+// auditFilterOf reads the filters of the audit log (q, action, user, from,
+// to); msg says what is wrong with them.
+func auditFilterOf(r *http.Request) (f store.AuditFilter, msg string) {
+	q := r.URL.Query()
+	f = store.AuditFilter{Q: q.Get("q"), Action: q.Get("action")}
+	if len(f.Q) > 200 || len(f.Action) > 64 {
+		return f, "search too long"
 	}
 	if v := q.Get("user"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "user must be an account id")
-			return
+			return f, "user must be an account id"
 		}
 		f.UserID = id
 	}
@@ -343,16 +361,10 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 		if v := q.Get(p.name); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, p.name+" must be an RFC 3339 time")
-				return
+				return f, p.name + " must be an RFC 3339 time"
 			}
 			*p.dest = t
 		}
 	}
-	items, total, err := s.Store.Audit(r.Context(), f)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, paged[store.AuditEntry]{Items: items, Total: total})
+	return f, ""
 }

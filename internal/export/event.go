@@ -9,6 +9,9 @@
 // oldest events are dropped and counted. A run's output only leaves the
 // server for a destination that asks for it, capped and with
 // secret-looking values masked.
+//
+// The audit log stream (auditstream.go) posts every audit entry, in order
+// and signed, to a webhook, from a cursor moved only once it was taken.
 package export
 
 import (

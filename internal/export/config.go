@@ -244,10 +244,16 @@ func SealSecret(sealer *sshpoll.Sealer, rawURL, secret string) ([]byte, error) {
 // OpenSecret opens a destination's sealed password or token, if it was
 // given for the destination's URL (netguard.SameTarget).
 func OpenSecret(sealer *sshpoll.Sealer, d *store.ExportDestination) (string, error) {
+	return OpenSealed(sealer, d.Secret, d.URL)
+}
+
+// OpenSealed opens a secret sealed by SealSecret, if it was given for
+// rawURL (netguard.SameTarget).
+func OpenSealed(sealer *sshpoll.Sealer, sealed []byte, rawURL string) (string, error) {
 	if sealer == nil {
 		return "", errors.New("the credential cannot be read without CRONCROW_SECRET_KEY")
 	}
-	b, err := sealer.Open(d.Secret)
+	b, err := sealer.Open(sealed)
 	if errors.Is(err, sshpoll.ErrWrongKey) {
 		return "", errors.New("the credential was sealed with another CRONCROW_SECRET_KEY: enter it again")
 	}
@@ -258,7 +264,7 @@ func OpenSecret(sealer *sshpoll.Sealer, d *store.ExportDestination) (string, err
 	if !ok || secret == "" {
 		return "", errors.New("the stored credential is damaged: enter it again")
 	}
-	if !netguard.SameTarget(u, d.URL) {
+	if !netguard.SameTarget(u, rawURL) {
 		return "", errors.New("the credential was given for another URL: enter it again")
 	}
 	return secret, nil

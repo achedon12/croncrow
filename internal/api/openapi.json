@@ -8280,6 +8280,279 @@
         ]
       }
     },
+    "/api/audit/export": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Export the audit log of a period",
+        "description": "The entries of the period, oldest first, as CSV or a JSON array, streamed as a download (`Content-Disposition: attachment`). `from` and `to` are required and at most 366 days apart; `q`, `action` and `user` filter as in the audit log. At most 100,000 entries: `X-Croncrow-Total` is how many the period holds, and `X-Croncrow-Truncated: true` says the export stops at the first 100,000. CSV cells starting with `=`, `+`, `-`, `@`, a tab or a carriage return get a leading `'`. Each export is recorded in the audit log as `audit.export`, with its period and filters.\n\nAccess: A server admin.",
+        "operationId": "exportAuditLog",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "`csv` or `json`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "json"
+              ]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "RFC 3339, included.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "RFC 3339, excluded; at most 366 days after `from`.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Searches the actor, target and details.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "description": "An action, or a prefix ending with `.`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Only this account's changes.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The export.",
+            "headers": {
+              "X-Croncrow-Total": {
+                "description": "The entries of the period and filters.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-Croncrow-Truncated": {
+                "description": "`true` when the period holds more than 100,000 entries.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      }
+    },
+    "/api/audit/webhook": {
+      "get": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "The audit log stream",
+        "description": "Its settings and delivery status. The signing secret is never shown.\n\nAccess: A server admin.",
+        "operationId": "getAuditWebhook",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditWebhook"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Set the audit log stream",
+        "description": "Every audit entry is posted to `url`, in order, one per request, signed with `X-Croncrow-Signature` and `X-Croncrow-Timestamp` (see the audit log page of the documentation). `url` is https and public unless `CRONCROW_EXPORT_ALLOW_PRIVATE` is set. A signing secret is required: `generate_secret` makes one, returned once in `secret`; or give `secret` (16 to 1024 characters). Changing `url` to another target needs the secret again.\n\nAccess: A server admin.",
+        "operationId": "putAuditWebhook",
+        "x-croncrow-access": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditWebhookInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved; `secret` holds a generated secret, only in this answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditWebhook"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "A secret needs `CRONCROW_SECRET_KEY`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Remove the audit log stream",
+        "description": "Forgets the URL, the secret, the status and the stream's place in the audit log.\n\nAccess: A server admin.",
+        "operationId": "deleteAuditWebhook",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "204": {
+            "description": "Removed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/audit/webhook/test": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Send a test entry to the audit log stream",
+        "description": "Posts a signed entry with id 0 and action `audit.webhook_test` with the saved settings, past the stream; the answer says what failed.\n\nAccess: A server admin.",
+        "operationId": "testAuditWebhook",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
     "/api/search": {
       "get": {
         "tags": [
@@ -27948,6 +28221,83 @@
           },
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "AuditWebhook": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          },
+          "secret_set": {
+            "type": "boolean",
+            "description": "A signing secret is stored."
+          },
+          "secret": {
+            "type": "string",
+            "description": "A generated secret, only in the answer of the request that generated it."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "off",
+              "new",
+              "ok",
+              "error"
+            ]
+          },
+          "pending": {
+            "type": "integer",
+            "description": "Entries not delivered yet."
+          },
+          "last_delivered_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_delivered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_error_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AuditWebhookInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 1024,
+            "description": "Write only."
+          },
+          "generate_secret": {
+            "type": "boolean"
           }
         }
       }

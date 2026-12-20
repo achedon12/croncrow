@@ -443,3 +443,70 @@ func TestUpgradeFrom090Export(t *testing.T) {
 		t.Fatalf("backlog left: %d", n)
 	}
 }
+
+// TestUpgradeFrom090AuditWebhook checks a 0.9 database starts without an
+// audit log stream, that one can then be set, and that the export of the
+// audit log reads its entries of 0.9 in order.
+func TestUpgradeFrom090AuditWebhook(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO audit_log (id, at, actor, action, target_type, target, details, ip) VALUES (3, 100, 'admin@example.com', 'user.create', 'user', 'member@example.com', '', '')`,
+		`INSERT INTO audit_log (id, at, actor, action, target_type, target, details, ip) VALUES (4, 200, 'admin@example.com', 'job.update', 'job', 'vacuum', '', '')`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w, err := s.AuditWebhook(ctx)
+	if err != nil || w.Enabled || w.URL != "" || len(w.Secret) != 0 || w.LastDeliveredID != nil {
+		t.Fatalf("stream after the upgrade %+v %v", w, err)
+	}
+	now := time.Now()
+	if err := s.SaveAuditWebhook(ctx, &AuditWebhook{Enabled: true, URL: "https://siem.example.com/hook", Secret: []byte("sealed")}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAuditWebhookDelivery(ctx, 4, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordAuditWebhookError(ctx, "the webhook answered 503", now); err != nil {
+		t.Fatal(err)
+	}
+	// Saving again keeps the status.
+	if err := s.SaveAuditWebhook(ctx, &AuditWebhook{Enabled: false, URL: "https://siem.example.com/hook", Secret: []byte("sealed")}, now); err != nil {
+		t.Fatal(err)
+	}
+	w, err = s.AuditWebhook(ctx)
+	if err != nil || w.Enabled || string(w.Secret) != "sealed" || w.LastDeliveredID == nil || *w.LastDeliveredID != 4 || w.LastError == "" {
+		t.Fatalf("stream %+v %v", w, err)
+	}
+	if err := s.SetEventCursor(ctx, "audit.webhook", 3); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.CountAuditAfter(ctx, 3); err != nil || n != 1 {
+		t.Fatalf("pending %d %v", n, err)
+	}
+	if err := s.DeleteAuditWebhook(ctx, "audit.webhook"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.EventCursor(ctx, "audit.webhook"); ok {
+		t.Fatal("cursor kept after the deletion")
+	}
+	var ids []int64
+	f := AuditFilter{From: time.Unix(0, 0), To: time.Unix(1000, 0)}
+	if err := s.EachAudit(ctx, f, 10, func(e *AuditEntry) error { ids = append(ids, e.ID); return nil }); err != nil || len(ids) != 2 || ids[0] != 3 {
+		t.Fatalf("export %v %v", ids, err)
+	}
+	if n, err := s.CountAudit(ctx, AuditFilter{Action: "job."}); err != nil || n != 1 {
+		t.Fatalf("count %d %v", n, err)
+	}
+}

@@ -50,9 +50,17 @@ func (s *Server) exportPolicy() netguard.Policy {
 // Exporter is the export, which the monitor tells about the runs.
 func (s *Server) Exporter() *export.Manager { return s.exportManager() }
 
-// RunExport delivers the events to the destinations until ctx is done,
-// then flushes what it can.
-func (s *Server) RunExport(ctx context.Context) { s.exportManager().Run(ctx) }
+// RunExport delivers the events to the destinations and the audit log to
+// its stream until ctx is done, then flushes what it can.
+func (s *Server) RunExport(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.auditStream().Run(ctx)
+	}()
+	s.exportManager().Run(ctx)
+	<-done
+}
 
 type exportDestinationDTO struct {
 	store.ExportDestination

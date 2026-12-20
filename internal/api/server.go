@@ -127,6 +127,9 @@ type Server struct {
 	// export sends events to Loki and syslog (export.go).
 	exportOnce sync.Once
 	export     *export.Manager
+	// auditStreamer posts the audit log to a webhook (auditstream.go).
+	auditStreamOnce sync.Once
+	auditStreamer   *export.AuditStream
 }
 
 // New returns a server.
@@ -420,6 +423,11 @@ func (s *Server) routes() []route {
 		{"GET /api/reports", accessRead, s.report},
 		{"GET /api/reports.csv", accessRead, s.reportCSV},
 		{"GET /api/audit", accessAdmin, s.listAudit},
+		{"GET /api/audit/export", accessAdmin, s.exportAuditLog},
+		{"GET /api/audit/webhook", accessAdmin, s.getAuditWebhook},
+		{"PUT /api/audit/webhook", accessAdmin, s.putAuditWebhook},
+		{"DELETE /api/audit/webhook", accessAdmin, s.deleteAuditWebhook},
+		{"POST /api/audit/webhook/test", accessAdmin, s.testAuditWebhook},
 		{"GET /api/search", accessUser, s.search},
 		{"GET /api/search/output", accessUser, s.searchOutput},
 		{"GET /api/storage", accessAdmin, s.storage},
