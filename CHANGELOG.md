@@ -10,6 +10,8 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-20
+
 Croncrow 1.0: the REST API, the agent protocol, the configuration and the
 public addresses are now stable for all of 1.x, with a deprecation policy
 for what will one day change: see [API stability](https://achedon12.github.io/croncrow/api-stability).
@@ -1072,7 +1074,8 @@ The first release.
 - **Secrets stay hidden**: channel URLs are returned with their tokens masked,
   and the agent never follows a redirect away from its server.
 
-[Unreleased]: https://github.com/achedon12/croncrow/compare/v0.9.0...develop
+[Unreleased]: https://github.com/achedon12/croncrow/compare/v1.0.0...develop
+[1.0.0]: https://github.com/achedon12/croncrow/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/achedon12/croncrow/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/achedon12/croncrow/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/achedon12/croncrow/compare/v0.6.0...v0.7.0

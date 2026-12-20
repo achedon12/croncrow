@@ -4,8 +4,8 @@ description: Every scheduled job on every server, on one screen. The Croncrow se
 type: application
 # The chart is released with the server: version and appVersion follow the
 # release (X.Y.Z) and are bumped in the release commit.
-version: 0.9.0
-appVersion: "0.9.0"
+version: 1.0.0
+appVersion: "1.0.0"
 kubeVersion: ">=1.25.0-0"
 home: https://achedon12.github.io/croncrow/
 icon: https://achedon12.github.io/croncrow/logo.svg

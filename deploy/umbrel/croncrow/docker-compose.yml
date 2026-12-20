@@ -10,7 +10,7 @@ services:
       PROXY_AUTH_ADD: "false"
 
   server:
-    image: achedon12/croncrow:0.9.0
+    image: achedon12/croncrow:1.0.0
     # Umbrel's app data belongs to 1000:1000; the server only writes /data.
     user: "1000:1000"
     restart: on-failure
