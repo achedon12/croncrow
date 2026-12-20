@@ -1031,7 +1031,7 @@ a team member's `source` is `ldap`, `scim` or absent for a manual one.
 | POST | `/api/checks` | `{"name","period_seconds"}` or `{"name","schedule","timezone"?}`, plus `"grace_minutes"?` | `201` `Job` |
 | PATCH | `/api/checks/{id}` | the same fields, each optional | `Job` |
 | POST | `/api/checks/{id}/rotate` | | `Job` with a new ping URL; the old one stops working |
-| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts |
+| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts; held for [approval](#four-eyes-approval) when its team requires it |
 
 A push check is a `Job` of type `push`, whose `label` is its name, `schedule`
 its cron expression (empty with a period), and whose runs have the source
@@ -1459,13 +1459,21 @@ next one (`null` once `ended`).
 
 When a team turns on `require_approval` (`PATCH /api/teams/{id}`, see
 [four-eyes approval](./teams.md#four-eyes-approval); since 1.0.0), these
-routes no longer act on its jobs and hosts: `POST /api/jobs/{id}/run`,
-`POST /api/jobs/{id}/full-tracking`, `DELETE /api/jobs/{id}` and
-`DELETE /api/hosts/{id}` (when the host's team or a team of one of its jobs
-requires it). After their usual checks (role, `409` when the action could
+routes no longer act on its jobs, hosts and sources, whichever route is
+used:
+
+| Action (`action`) | Routes |
+|---|---|
+| `run_now` | `POST /api/jobs/{id}/run` |
+| `full_tracking` | `POST /api/jobs/{id}/full-tracking` |
+| `delete_job` | `DELETE /api/jobs/{id}`, `DELETE /api/checks/{id}` (a push check) |
+| `delete_host` | `DELETE /api/hosts/{id}`, `DELETE /api/ssh-hosts/{id}` (when the host's team or a team of one of its jobs requires it) |
+| `delete_source` | `DELETE /api/github/repos/{id}`, `DELETE /api/gitlab/projects/{id}`, `DELETE /api/gitea/repos/{id}` (with the jobs of the source) |
+
+After their usual checks (role, `409` when the action could
 not run) they answer `202` `{"state":"approval_required","approval":
 ApprovalRequest}` and change nothing else; `409` when the same action on the
-same job or host already waits, or the team has 50 requests waiting. This
+same job, host or source already waits, or the team has 50 requests waiting. This
 is the only change of behaviour, and only for the teams that turn it on:
 with the setting off (the default) every route answers as before.
 
@@ -1482,16 +1490,19 @@ team (for a host, of every team of its jobs that requires approval) who is
 not the requester, never an API token: `403` otherwise, `404` for a request
 of a team the caller does not see. `409` when the request was already
 answered, or when its action cannot run now (the requester lost the rights,
-the job or host is gone or cannot run: the request stays pending); `410`
+the job, host or source is gone or cannot run: the request stays pending); `410`
 when it expired. A note has at most 500 characters on one line.
 
 `ApprovalRequest`: `{"id","team_id","team_name","action","job_id"|null,
-"host_id"|null,"target","enabled"?,"status","requested_by_id"|null,
+"host_id"|null,"source_type"?,"source_id"?,"target","enabled"?,"status","requested_by_id"|null,
 "requested_by","created_at","expires_at","decided_by_id"|null,"decided_by",
 "decided_at"|null,"note","result","mine"}`. `action` is `run_now`,
-`full_tracking` (with `enabled`), `delete_job` or `delete_host`; `status`
-`pending`, `approved`, `failed`, `rejected`, `cancelled` or `expired`.
-`team_id` is the team of the job or host as it is now. `requested_by` and
+`full_tracking` (with `enabled`), `delete_job`, `delete_host` or
+`delete_source` (with `source_type`: `github_repo`, `gitlab_project` or
+`gitea_repo`, and `source_id`, `null` once the source is deleted; both
+absent for the other actions); `status` `pending`, `approved`, `failed`,
+`rejected`, `cancelled` or `expired`. `team_id` is the team of the job, host
+or source as it is now. `requested_by` and
 `decided_by` are emails only while those accounts are members of the team
 (`""` otherwise); `mine` says whether the caller asked.
 
@@ -2048,7 +2059,7 @@ it too.
 | POST | `/api/ssh-hosts` | `{"address","port"?,"username","private_key"?,"generate_key"?,"interval_seconds"?}` | admin: `201` `SSHHost`; `409` past 200 SSH hosts |
 | GET | `/api/ssh-hosts/{id}` | | `SSHHost` |
 | PATCH | `/api/ssh-hosts/{id}` | any of the fields of `POST` | admin: `SSHHost` |
-| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs |
+| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs; held for [approval](#four-eyes-approval) when its team, or the team of one of its jobs, requires it |
 | POST | `/api/ssh-hosts/{id}/confirm-host-key` | `{"fingerprint":"SHA256:…"}` | admin: `SSHHost`; `409` unless it is the pending host key |
 | POST | `/api/ssh-hosts/{id}/test` | | admin: `{"ok","error"?,"host":SSHHost}`; `409` while the host is being polled |
 
@@ -2097,7 +2108,7 @@ team, `403` below admin), each one recorded in the audit log
 | POST | `/api/github/repos` | `{"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitHubRepo`; `409` if already monitored, or past 100 repositories |
 | GET | `/api/github/repos/{id}` | | `GitHubRepo` |
 | PATCH | `/api/github/repos/{id}` | any of the fields of `POST` | team admin: `GitHubRepo` |
-| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/github/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GitHubRepo}`; `409` while the repository is being polled |
 
 The body: `owner` a GitHub user or organization (1 to 39 letters, digits,
@@ -2149,7 +2160,7 @@ outside the team, `403` below admin), each one recorded in the audit log
 | POST | `/api/gitlab/projects` | `{"base_url"?,"path","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitLabProject`; `409` if already monitored, or past 100 projects |
 | GET | `/api/gitlab/projects/{id}` | | `GitLabProject` |
 | PATCH | `/api/gitlab/projects/{id}` | any of the fields of `POST` | team admin: `GitLabProject` |
-| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs |
+| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/gitlab/projects/{id}/test` | | team admin: `{"ok","error"?,"project":GitLabProject}`; `409` while the project is being polled |
 
 The body: `base_url` the GitLab (`https://gitlab.com` by default; an
@@ -2206,7 +2217,7 @@ log (`gitea_repo.create`, `gitea_repo.update`, `gitea_repo.delete`,
 | POST | `/api/gitea/repos` | `{"base_url","flavour"?,"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GiteaRepo`; `409` if already monitored, or past 100 repositories |
 | GET | `/api/gitea/repos/{id}` | | `GiteaRepo` |
 | PATCH | `/api/gitea/repos/{id}` | any of the fields of `POST` | team admin: `GiteaRepo` |
-| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/gitea/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GiteaRepo}`; `409` while the repository is being polled |
 
 The body: `base_url` the forge (an `https` URL of at most 200 characters,

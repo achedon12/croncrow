@@ -8,7 +8,7 @@ import { keys } from '../../lib/queries'
 import { useCan } from '../../lib/session'
 import { useApprovalText } from '../../lib/approvals'
 import { useI18n } from '../../i18n/useI18n'
-import type { ApprovalRequest, ApprovalStatus } from '../../lib/types'
+import type { ApprovalRequest, ApprovalSource, ApprovalStatus } from '../../lib/types'
 import type { Tone } from '../ui/status'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -99,7 +99,7 @@ function Actions({ request }: { request: ApprovalRequest }) {
       ) : null}
       <ConfirmDialog
         open={answering !== null}
-        danger={answering === 'approve' && (request.action === 'delete_job' || request.action === 'delete_host')}
+        danger={answering === 'approve' && request.action.startsWith('delete_')}
         title={answering === 'approve' ? t('approvals.approveTitle') : t('approvals.rejectTitle')}
         body={text(request)}
         confirmLabel={answering === 'approve' ? t('approvals.approve') : t('approvals.reject')}
@@ -145,12 +145,16 @@ function Facts({ request }: { request: ApprovalRequest }) {
 }
 
 /** Requests, one per row, with what the signed-in user may do of each. */
+/** The page listing each kind of source a request may delete. */
+const SOURCE_PAGES: Record<ApprovalSource, string> = { github_repo: '/github', gitlab_project: '/gitlab', gitea_repo: '/gitea' }
+
 export function ApprovalList({ requests, showTarget = true }: { requests: ApprovalRequest[]; showTarget?: boolean }) {
   const text = useApprovalText()
   return (
     <ul className="divide-y divide-border">
       {requests.map((request) => {
-        const link = request.job_id ? `/jobs/${request.job_id}` : request.host_id ? `/hosts/${request.host_id}` : null
+        const source = request.source_id != null && request.source_type ? SOURCE_PAGES[request.source_type] : null
+        const link = request.job_id ? `/jobs/${request.job_id}` : request.host_id ? `/hosts/${request.host_id}` : source
         return (
           <li key={request.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
             <div className="min-w-0 flex-1 basis-64">

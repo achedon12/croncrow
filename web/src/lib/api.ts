@@ -449,7 +449,8 @@ export const api = {
   createCheck: (body: PushCheckInput & { name: string }) => request<JobDetail>('POST', '/api/checks', body),
   updateCheck: (id: number, body: PushCheckInput) => request<JobDetail>('PATCH', `/api/checks/${id}`, body),
   rotateCheck: (id: number) => request<JobDetail>('POST', `/api/checks/${id}/rotate`),
-  deleteCheck: (id: number) => request<undefined>('DELETE', `/api/checks/${id}`),
+  /** Deletes a push check, or answers the approval request its team requires. */
+  deleteCheck: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/checks/${id}`),
   scheduleWarnings: (schedule: string, timezone: string) =>
     request<{ schedule_warnings: ScheduleWarning[] }>('GET', '/api/schedule-warnings', undefined, { schedule, timezone }),
 

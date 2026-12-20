@@ -16,9 +16,10 @@ import (
 
 // Four-eyes approval (1.0.0). A team's admin turns it on for the team;
 // from then on running one of its jobs now, turning full tracking on or
-// off, deleting one of its jobs, and deleting a host of the team or one
-// running jobs of the team answer 202 with a pending request instead of
-// acting. Another editor or admin of the team, signed in (never an API
+// off, deleting one of its jobs or push checks, deleting a host (agent or
+// SSH) of the team or one running jobs of the team, and deleting one of
+// its GitHub repositories, GitLab projects or Gitea repositories answer
+// 202 with a pending request instead of acting, whatever the route. Another editor or admin of the team, signed in (never an API
 // token, never the requester), approves it: the action then runs once, as
 // the requester, with both recorded in the audit log. Teams that keep it
 // off see no change at all.
@@ -138,6 +139,15 @@ func approvalText(a *store.ApprovalRequest) string {
 		return "delete the job"
 	case store.ApprovalDeleteHost:
 		return "delete the host"
+	case store.ApprovalDeleteSource:
+		switch a.SourceType {
+		case store.SourceGitHubRepo:
+			return "delete the GitHub repository"
+		case store.SourceGitLabProject:
+			return "delete the GitLab project"
+		case store.SourceGiteaRepo:
+			return "delete the Gitea repository"
+		}
 	}
 	return a.Action
 }
@@ -172,6 +182,9 @@ func (s *Server) prepareApproved(ctx context.Context, a *store.ApprovalRequest) 
 		return nil, err
 	}
 	lost := conflict("the account that asked for it no longer has the rights for it")
+	if a.Action == store.ApprovalDeleteSource {
+		return s.approvedSourceDeletion(ctx, a, requester, lost)
+	}
 	if a.HostID != nil {
 		h, err := s.Store.HostByID(ctx, *a.HostID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -189,13 +202,22 @@ func (s *Server) prepareApproved(ctx context.Context, a *store.ApprovalRequest) 
 				return nil, lost
 			}
 		}
-		return &approvedAction{audit: "host.delete", targetType: "host", targetID: h.ID, target: h.Hostname, run: func(ctx context.Context) error {
+		act := &approvedAction{audit: "host.delete", targetType: "host", targetID: h.ID, target: h.Hostname}
+		if h.SSH {
+			// Audited as the SSH host route does.
+			act.audit, act.targetType, act.target = "ssh_host.delete", "ssh_host", a.Target
+			if sh, err := s.Store.SSHHostByID(ctx, h.ID); err == nil {
+				act.target = sh.Address
+			}
+		}
+		act.run = func(ctx context.Context) error {
 			if err := s.Store.DeleteHost(ctx, h.ID); err != nil {
 				return err
 			}
 			s.budgets.forget(h.ID)
 			return nil
-		}}, nil
+		}
+		return act, nil
 	}
 	if a.JobID == nil {
 		return nil, conflict("the job no longer exists")
@@ -239,6 +261,17 @@ func (s *Server) prepareApproved(ctx context.Context, a *store.ApprovalRequest) 
 			return s.Store.QueueTrackingInstruction(ctx, j.HostID, j.ID, j.Key, enabled)
 		}
 	case store.ApprovalDeleteJob:
+		if j.IsPush() {
+			// A push check: what DELETE /api/checks/{id} requires.
+			if !requester.can(j.TeamID, store.TeamEditor) {
+				return nil, lost
+			}
+			act.audit, act.targetType, act.target = "check.delete", "check", j.Label()
+			act.run = func(ctx context.Context) error {
+				return goneAs(s.Store.DeletePushCheck(ctx, j.ID), conflict("the job no longer exists"))
+			}
+			break
+		}
 		if !requester.can(j.TeamID, store.TeamAdmin) {
 			return nil, lost
 		}
@@ -257,6 +290,63 @@ func (s *Server) prepareApproved(ctx context.Context, a *store.ApprovalRequest) 
 		return nil, conflict("unknown action")
 	}
 	return act, nil
+}
+
+// goneAs turns store.ErrNotFound into gone.
+func goneAs(err, gone error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return gone
+	}
+	return err
+}
+
+// approvedSourceDeletion checks a delete_source request can still run: the
+// source exists and the requester still administers its team, as the
+// routes that delete sources require.
+func (s *Server) approvedSourceDeletion(ctx context.Context, a *store.ApprovalRequest, requester *caller, lost error) (*approvedAction, error) {
+	gone := conflict("the source no longer exists")
+	if a.SourceID == nil {
+		return nil, gone
+	}
+	id := *a.SourceID
+	act := &approvedAction{audit: a.SourceType + ".delete", targetType: a.SourceType, targetID: id}
+	var team int64
+	switch a.SourceType {
+	case store.SourceGitHubRepo:
+		g, err := s.Store.GitHubRepoByID(ctx, id)
+		if err != nil {
+			return nil, goneAs(err, gone)
+		}
+		team, act.target = g.TeamID, g.FullName()
+		act.run = func(ctx context.Context) error { return goneAs(s.Store.DeleteGitHubRepo(ctx, id), gone) }
+	case store.SourceGitLabProject:
+		p, err := s.Store.GitLabProjectByID(ctx, id)
+		if err != nil {
+			return nil, goneAs(err, gone)
+		}
+		team, act.target = p.TeamID, p.Name()
+		act.run = func(ctx context.Context) error { return goneAs(s.Store.DeleteGitLabProject(ctx, id), gone) }
+	case store.SourceGiteaRepo:
+		g, err := s.Store.GiteaRepoByID(ctx, id)
+		if err != nil {
+			return nil, goneAs(err, gone)
+		}
+		team, act.target = g.TeamID, g.Label()
+		act.run = func(ctx context.Context) error { return goneAs(s.Store.DeleteGiteaRepo(ctx, id), gone) }
+	default:
+		return nil, conflict("unknown source")
+	}
+	if !requester.can(team, store.TeamAdmin) {
+		return nil, lost
+	}
+	return act, nil
+}
+
+// heldSourceDeletion holds the deletion of a GitHub repository, GitLab
+// project or Gitea repository of team when the team requires an approval
+// (see heldForApproval).
+func (s *Server) heldSourceDeletion(w http.ResponseWriter, r *http.Request, sourceType string, id, team int64, target string) bool {
+	return s.heldForApproval(w, r, store.ApprovalInput{TeamID: team, Action: store.ApprovalDeleteSource, SourceType: sourceType, SourceID: &id, Target: target}, []int64{team})
 }
 
 // --- routes -------------------------------------------------------------------

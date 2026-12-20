@@ -9,7 +9,7 @@ export function isHeld(answer: unknown): answer is ApprovalHeld {
   return typeof answer === 'object' && answer !== null && (answer as { state?: unknown }).state === 'approval_required'
 }
 
-/** Whether a team requires a second person for running jobs now, full tracking and deletions. */
+/** Whether a team requires a second person for running jobs now, full tracking and deletions (jobs, push checks, hosts, sources). */
 export function useRequiresApproval(team: number | null | undefined): boolean {
   const teams = useTeams()
   return team != null && Boolean(teams.data?.find((t) => t.id === team)?.require_approval)
@@ -39,6 +39,10 @@ export function useApprovalText() {
         return t('approvals.action.deleteJob', { target: a.target })
       case 'delete_host':
         return t('approvals.action.deleteHost', { target: a.target })
+      case 'delete_source':
+        if (a.source_type === 'gitlab_project') return t('approvals.action.deleteGitLabProject', { target: a.target })
+        if (a.source_type === 'gitea_repo') return t('approvals.action.deleteGiteaRepo', { target: a.target })
+        return t('approvals.action.deleteGitHubRepo', { target: a.target })
     }
   }
 }

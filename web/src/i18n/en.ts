@@ -3119,6 +3119,10 @@ export const en = {
 
   'scim.disabledByScim': 'Disabled by SCIM',
   'scim.disabledByAdmin': 'Disabled by an admin',
+
+  'approvals.action.deleteGitHubRepo': 'Stop monitoring the GitHub repository {target} and delete its jobs',
+  'approvals.action.deleteGitLabProject': 'Stop monitoring the GitLab project {target} and delete its jobs',
+  'approvals.action.deleteGiteaRepo': 'Stop monitoring the Gitea repository {target} and delete its jobs',
 } as const
 
 export type MessageKey = keyof typeof en

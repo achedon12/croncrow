@@ -318,14 +318,17 @@ func (s *Server) deleteSSHHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h, ok := s.sshHost(w, r, store.TeamAdmin)
-	if !ok || !s.mayDeleteHost(w, r, h.ID) {
+	if !ok {
 		return
 	}
-	if err := s.Store.DeleteHost(r.Context(), h.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+	done, err := s.removeHost(w, r, &store.Host{ID: h.ID, TeamID: h.TeamID, Hostname: h.Hostname, SSH: true}, h.Address)
+	if !done {
+		return
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.budgets.forget(h.ID)
 	auditTarget(r, "ssh_host", h.ID, h.Address)
 	w.WriteHeader(http.StatusNoContent)
 }

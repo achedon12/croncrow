@@ -10,7 +10,8 @@ import (
 
 // Four-eyes approval (1.0.0): when a team requires it, running one of its
 // jobs now, turning full tracking on or off, and deleting one of its jobs
-// or hosts wait for another editor or admin of the team. A request is
+// (push checks included), hosts or GitHub, GitLab or Gitea sources wait
+// for another editor or admin of the team. A request is
 // pending until approved (its action then runs once, as the requester),
 // rejected, cancelled by its requester, or expired.
 
@@ -20,6 +21,16 @@ const (
 	ApprovalFullTracking = "full_tracking"
 	ApprovalDeleteJob    = "delete_job"
 	ApprovalDeleteHost   = "delete_host"
+	// ApprovalDeleteSource deletes a GitHub repository, GitLab project or
+	// Gitea repository with its jobs.
+	ApprovalDeleteSource = "delete_source"
+)
+
+// Sources a delete_source request is about.
+const (
+	SourceGitHubRepo    = "github_repo"
+	SourceGitLabProject = "gitlab_project"
+	SourceGiteaRepo     = "gitea_repo"
 )
 
 // States of a request. Approved: the action ran; failed: it was approved
@@ -65,7 +76,11 @@ type ApprovalRequest struct {
 	Action   string `json:"action"`
 	JobID    *int64 `json:"job_id"`
 	HostID   *int64 `json:"host_id"`
-	// Target names the job or host, as when requested.
+	// SourceType and SourceID: the source of a delete_source request
+	// (SourceID is nil once it is deleted).
+	SourceType string `json:"source_type,omitempty"`
+	SourceID   *int64 `json:"source_id,omitempty"`
+	// Target names the job, host or source, as when requested.
 	Target string `json:"target"`
 	// Enabled: for full tracking, whether it is turned on or off.
 	Enabled *bool  `json:"enabled,omitempty"`
@@ -86,12 +101,15 @@ type ApprovalRequest struct {
 	Result string `json:"result"`
 }
 
-// ApprovalInput is a new request: one of JobID and HostID.
+// ApprovalInput is a new request: one of JobID, HostID and SourceID
+// (with SourceType).
 type ApprovalInput struct {
 	TeamID      int64
 	Action      string
 	JobID       *int64
 	HostID      *int64
+	SourceType  string
+	SourceID    *int64
 	Target      string
 	Enabled     *bool
 	RequestedBy int64
@@ -116,7 +134,7 @@ func memberEmail(col string) string {
 		THEN (SELECT email FROM users WHERE id = ` + col + `) ELSE '' END`
 }
 
-var approvalCols = `a.id, a.team_id, COALESCE(t.name, ''), a.action, a.job_id, a.host_id, a.target, a.enabled, a.status,
+var approvalCols = `a.id, a.team_id, COALESCE(t.name, ''), a.action, a.job_id, a.host_id, COALESCE(a.source_type, ''), a.source_id, a.target, a.enabled, a.status,
 	a.requested_by, ` + memberEmail("a.requested_by") + `, a.created_at, a.expires_at,
 	a.decided_by, ` + memberEmail("a.decided_by") + `, a.decided_at, a.note, a.result`
 
@@ -124,17 +142,17 @@ const approvalFrom = ` FROM approval_requests a LEFT JOIN teams t ON t.id = a.te
 
 func scanApproval(sc interface{ Scan(...any) error }) (*ApprovalRequest, error) {
 	var a ApprovalRequest
-	var job, host, enabled, requester, decider, decided sql.NullInt64
+	var job, host, source, enabled, requester, decider, decided sql.NullInt64
 	var created, expires int64
 	var requestedBy, decidedBy sql.NullString
-	if err := sc.Scan(&a.ID, &a.TeamID, &a.TeamName, &a.Action, &job, &host, &a.Target, &enabled, &a.Status,
+	if err := sc.Scan(&a.ID, &a.TeamID, &a.TeamName, &a.Action, &job, &host, &a.SourceType, &source, &a.Target, &enabled, &a.Status,
 		&requester, &requestedBy, &created, &expires, &decider, &decidedBy, &decided, &a.Note, &a.Result); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	a.JobID, a.HostID, a.Enabled = int64Ptr(job), int64Ptr(host), boolPtr(enabled)
+	a.JobID, a.HostID, a.SourceID, a.Enabled = int64Ptr(job), int64Ptr(host), int64Ptr(source), boolPtr(enabled)
 	a.RequestedByID, a.DecidedByID, a.DecidedAt = int64Ptr(requester), int64Ptr(decider), timePtr(decided)
 	a.RequestedBy, a.DecidedBy = requestedBy.String, decidedBy.String
 	a.CreatedAt, a.ExpiresAt = time.Unix(created, 0).UTC(), time.Unix(expires, 0).UTC()
@@ -146,8 +164,14 @@ func scanApproval(sc interface{ Scan(...any) error }) (*ApprovalRequest, error) 
 // MaxPendingApprovalsPerTeam; the team's oldest answered requests past
 // MaxApprovalsKeptPerTeam are dropped.
 func (s *Store) CreateApproval(ctx context.Context, in ApprovalInput, now time.Time) (*ApprovalRequest, error) {
-	if (in.JobID == nil) == (in.HostID == nil) {
-		return nil, errors.New("a request is about one job or one host")
+	targets := 0
+	for _, id := range []*int64{in.JobID, in.HostID, in.SourceID} {
+		if id != nil {
+			targets++
+		}
+	}
+	if targets != 1 || (in.SourceID == nil) != (in.SourceType == "") {
+		return nil, errors.New("a request is about one job, one host or one source")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -166,8 +190,12 @@ func (s *Store) CreateApproval(ctx context.Context, in ApprovalInput, now time.T
 	if in.Enabled != nil {
 		enabled = b2i(*in.Enabled)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO approval_requests (team_id, action, job_id, host_id, target, enabled, requested_by, created_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.TeamID, in.Action, nullInt64(in.JobID), nullInt64(in.HostID), in.Target, enabled,
+	var sourceType any
+	if in.SourceType != "" {
+		sourceType = in.SourceType
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO approval_requests (team_id, action, job_id, host_id, source_type, source_id, target, enabled, requested_by, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.TeamID, in.Action, nullInt64(in.JobID), nullInt64(in.HostID), sourceType, nullInt64(in.SourceID), in.Target, enabled,
 		nullID(in.RequestedBy), now.Unix(), now.Add(in.TTL).Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {

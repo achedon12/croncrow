@@ -2,6 +2,7 @@
 // (docs/api.md#gitlab-projects, docs/gitlab-ci.md).
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, request } from './api'
+import type { ApprovalHeld } from './types'
 
 export type GitLabProjectStatus = 'new' | 'ok' | 'error'
 
@@ -119,7 +120,8 @@ export const gitlabApi = {
   get: (id: number) => request<GitLabProject>('GET', `/api/gitlab/projects/${id}`),
   create: (body: GitLabProjectInput) => request<GitLabProject>('POST', '/api/gitlab/projects', body),
   update: (id: number, body: GitLabProjectInput) => request<GitLabProject>('PATCH', `/api/gitlab/projects/${id}`, body),
-  remove: (id: number) => request<undefined>('DELETE', `/api/gitlab/projects/${id}`),
+  /** Deletes it, or answers the approval request its team requires. */
+  remove: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/gitlab/projects/${id}`),
   test: (id: number) => request<GitLabTestResult>('POST', `/api/gitlab/projects/${id}/test`),
 }
 

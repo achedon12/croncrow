@@ -3371,4 +3371,8 @@ export const pl: Messages = {
 
   'scim.disabledByScim': 'Wyłączone przez SCIM',
   'scim.disabledByAdmin': 'Wyłączone przez administratora',
+
+  'approvals.action.deleteGitHubRepo': 'Przestać monitorować repozytorium GitHub {target} i usunąć jego zadania',
+  'approvals.action.deleteGitLabProject': 'Przestać monitorować projekt GitLab {target} i usunąć jego zadania',
+  'approvals.action.deleteGiteaRepo': 'Przestać monitorować repozytorium Gitea {target} i usunąć jego zadania',
 }

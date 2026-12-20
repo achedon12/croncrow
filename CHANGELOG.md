@@ -46,8 +46,9 @@ always run on their own at startup; back up the data folder first all the same.
   [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
 - **Four-eyes approval**: a team's admin can require a second person before
   a job of the team runs now, its full tracking is turned on or off, or one
-  of its jobs (no longer reported by its host, now deletable from its page)
-  or hosts is deleted. The action then waits as a request, shown on the new
+  of its jobs (no longer reported by its host, now deletable from its page),
+  push checks, hosts (agent or SSH) or GitHub, GitLab or Gitea sources is
+  deleted, through whichever route. The action then waits as a request, shown on the new
   **Approvals** page and on the job's or host's page, until another editor
   or admin of the team approves it (it runs once, as the requester) or
   rejects it; requests expire after an hour by default (at most a day), can
@@ -87,7 +88,9 @@ always run on their own at startup; back up the data folder first all the same.
   `teams` (`require_approval`, off, and `approval_ttl_minutes`). It changes
   no existing data and no team requires approval after the upgrade. Only a
   team that turns it on sees a change in the API: `POST /api/jobs/{id}/run`,
-  `POST /api/jobs/{id}/full-tracking`, `DELETE /api/hosts/{id}` and the new
+  `POST /api/jobs/{id}/full-tracking`, `DELETE /api/hosts/{id}`,
+  `DELETE /api/ssh-hosts/{id}`, `DELETE /api/checks/{id}`, the `DELETE` of
+  GitHub repositories, GitLab projects and Gitea repositories, and the new
   `DELETE /api/jobs/{id}` then answer `202` with a pending request
   (`"state": "approval_required"`) instead of acting; scripts that call them
   for such a team must expect it.

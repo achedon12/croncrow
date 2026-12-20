@@ -347,3 +347,121 @@ func (f *teamFixture) audit(action string) []store.AuditEntry {
 	}
 	return list
 }
+
+// TestApprovalEveryDeletionRoute deletes through every route that deletes
+// jobs or hosts: with the setting off each deletes at once as before;
+// with it on each is held, deletes nothing, and runs once when another
+// person approves, audited as the route.
+func TestApprovalEveryDeletionRoute(t *testing.T) {
+	f := approvalFixture(t)
+	editor, admin := f.as[store.TeamEditor], f.as[store.TeamAdmin]
+	type target struct {
+		path, table string
+		id          int64
+	}
+	routes := []struct {
+		name, audit, action, source string
+		who                         *testEnv
+		make                        func() target
+	}{
+		{"agent host", "host.delete", store.ApprovalDeleteHost, "", admin, func() target {
+			_, id := f.newHost()
+			return target{"/api/hosts/", "hosts", id}
+		}},
+		{"SSH host", "ssh_host.delete", store.ApprovalDeleteHost, "", admin, func() target {
+			id := f.newSSHHost()
+			return target{"/api/ssh-hosts/", "hosts", id}
+		}},
+		{"push check", "check.delete", store.ApprovalDeleteJob, "", editor, func() target {
+			id, _ := f.newCheck()
+			return target{"/api/checks/", "jobs", id}
+		}},
+		{"removed job", "job.delete", store.ApprovalDeleteJob, "", admin, func() target {
+			return target{"/api/jobs/", "jobs", f.newRemovedJob()}
+		}},
+		{"GitHub repository", "github_repo.delete", store.ApprovalDeleteSource, store.SourceGitHubRepo, admin, func() target {
+			return target{"/api/github/repos/", "github_repos", f.newGitHubRepo()}
+		}},
+		{"GitLab project", "gitlab_project.delete", store.ApprovalDeleteSource, store.SourceGitLabProject, admin, func() target {
+			return target{"/api/gitlab/projects/", "gitlab_projects", f.newGitLabProject()}
+		}},
+		{"Gitea repository", "gitea_repo.delete", store.ApprovalDeleteSource, store.SourceGiteaRepo, admin, func() target {
+			return target{"/api/gitea/repos/", "gitea_repos", f.newGiteaRepo()}
+		}},
+	}
+	exists := func(tg target) bool {
+		return f.count(`SELECT COUNT(*) FROM `+tg.table+` WHERE id = ?`, tg.id) == 1
+	}
+	for _, rt := range routes {
+		f.setApproval(false)
+		tg := rt.make()
+		expect(t, rt.who.do("DELETE", tg.path+itoa(tg.id), nil), http.StatusNoContent)
+		if exists(tg) {
+			t.Fatalf("%s: not deleted with the setting off", rt.name)
+		}
+		before := len(f.audit(rt.audit))
+
+		f.setApproval(true)
+		tg = rt.make()
+		a := held(t, rt.who.do("DELETE", tg.path+itoa(tg.id), nil))
+		if a.Action != rt.action || a.SourceType != rt.source || a.TeamID != f.a {
+			t.Fatalf("%s: request = %+v", rt.name, a)
+		}
+		if rt.source != "" && (a.SourceID == nil || *a.SourceID != tg.id || a.JobID != nil || a.HostID != nil) {
+			t.Fatalf("%s: request = %+v", rt.name, a)
+		}
+		expect(t, rt.who.do("DELETE", tg.path+itoa(tg.id), nil), http.StatusConflict)
+		if !exists(tg) || len(f.audit(rt.audit)) != before {
+			t.Fatalf("%s: deleted before the approval", rt.name)
+		}
+		ap := "/api/approvals/" + itoa(a.ID)
+		expect(t, rt.who.do("POST", ap+"/approve", nil), http.StatusForbidden)
+		r := f.admin.do("POST", ap+"/approve", nil)
+		expect(t, r, http.StatusOK)
+		var done approvalDTO
+		r.json(t, &done)
+		if done.Status != store.ApprovalApproved || exists(tg) {
+			t.Fatalf("%s: after the approval %+v", rt.name, done)
+		}
+		expect(t, f.admin.do("POST", ap+"/approve", nil), http.StatusConflict)
+		got := f.audit(rt.audit)
+		if len(got) != before+1 || got[0].TargetID == nil || *got[0].TargetID != tg.id || !strings.Contains(got[0].Details, "approved by") {
+			t.Fatalf("%s: audit = %+v", rt.name, got)
+		}
+	}
+}
+
+// TestApprovalFollowsTheSource moves a repository with a pending deletion
+// to another team: the request goes with it; once the repository is gone
+// it cannot run.
+func TestApprovalFollowsTheSource(t *testing.T) {
+	f := approvalFixture(t)
+	f.setApproval(true)
+	repo := f.newGitHubRepo()
+	a := held(t, f.as[store.TeamAdmin].do("DELETE", "/api/github/repos/"+itoa(repo), nil))
+	if _, err := f.admin.server.Store.DB.Exec(`UPDATE github_repos SET team_id = ? WHERE id = ?`, f.b, repo); err != nil {
+		t.Fatal(err)
+	}
+	ap := "/api/approvals/" + itoa(a.ID)
+	expect(t, f.as[store.TeamEditor].do("GET", ap, nil), http.StatusNotFound)
+	var got approvalDTO
+	f.as["outsider"].do("GET", ap, nil).json(t, &got)
+	if got.TeamID != f.b {
+		t.Fatalf("request = %+v", got)
+	}
+	// The requester does not administer the new team.
+	expect(t, f.as["outsider"].do("POST", ap+"/approve", nil), http.StatusConflict)
+	if f.count(`SELECT COUNT(*) FROM github_repos WHERE id = ?`, repo) != 1 {
+		t.Fatal("repository deleted")
+	}
+	// Gone another way: the request no longer points at it.
+	if err := f.admin.server.Store.DeleteGitHubRepo(t.Context(), repo); err != nil {
+		t.Fatal(err)
+	}
+	var after approvalDTO
+	f.as["outsider"].do("GET", ap, nil).json(t, &after)
+	if after.SourceID != nil || after.SourceType != store.SourceGitHubRepo {
+		t.Fatalf("request = %+v", after)
+	}
+	expect(t, f.admin.do("POST", ap+"/approve", nil), http.StatusConflict)
+}

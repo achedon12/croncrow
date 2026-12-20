@@ -3121,4 +3121,8 @@ export const nl: Messages = {
 
   'scim.disabledByScim': 'Uitgeschakeld door SCIM',
   'scim.disabledByAdmin': 'Uitgeschakeld door een beheerder',
+
+  'approvals.action.deleteGitHubRepo': 'GitHub-repository {target} niet meer bewaken en de jobs ervan verwijderen',
+  'approvals.action.deleteGitLabProject': 'GitLab-project {target} niet meer bewaken en de jobs ervan verwijderen',
+  'approvals.action.deleteGiteaRepo': 'Gitea-repository {target} niet meer bewaken en de jobs ervan verwijderen',
 }

@@ -2069,7 +2069,9 @@ export interface DeployFilters {
 }
 
 /** What a four-eyes approval request asks for (1.0, docs/teams.md). */
-export type ApprovalAction = 'run_now' | 'full_tracking' | 'delete_job' | 'delete_host'
+export type ApprovalAction = 'run_now' | 'full_tracking' | 'delete_job' | 'delete_host' | 'delete_source'
+/** The source a delete_source request is about. */
+export type ApprovalSource = 'github_repo' | 'gitlab_project' | 'gitea_repo'
 export type ApprovalStatus = 'pending' | 'approved' | 'failed' | 'rejected' | 'cancelled' | 'expired'
 
 /** A request waiting for, or given, a second person's approval. */
@@ -2080,7 +2082,10 @@ export interface ApprovalRequest {
   action: ApprovalAction
   job_id: number | null
   host_id: number | null
-  /** The job or host, as named when requested. */
+  /** For delete_source: the kind of source and its id (null once deleted). */
+  source_type?: ApprovalSource
+  source_id?: number | null
+  /** The job, host or source, as named when requested. */
   target: string
   /** For full tracking: turned on or off. */
   enabled?: boolean

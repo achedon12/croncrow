@@ -2996,4 +2996,8 @@ export const ja: Messages = {
 
   'scim.disabledByScim': 'SCIM により無効',
   'scim.disabledByAdmin': '管理者により無効',
+
+  'approvals.action.deleteGitHubRepo': 'GitHub リポジトリ {target} の監視をやめ、そのジョブを削除',
+  'approvals.action.deleteGitLabProject': 'GitLab プロジェクト {target} の監視をやめ、そのジョブを削除',
+  'approvals.action.deleteGiteaRepo': 'Gitea リポジトリ {target} の監視をやめ、そのジョブを削除',
 }

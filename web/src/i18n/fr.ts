@@ -3121,4 +3121,8 @@ export const fr: Messages = {
 
   'scim.disabledByScim': 'Désactivé par SCIM',
   'scim.disabledByAdmin': 'Désactivé par un administrateur',
+
+  'approvals.action.deleteGitHubRepo': 'Retirer le dépôt GitHub {target} et supprimer ses tâches',
+  'approvals.action.deleteGitLabProject': 'Retirer le projet GitLab {target} et supprimer ses tâches',
+  'approvals.action.deleteGiteaRepo': 'Retirer le dépôt Gitea {target} et supprimer ses tâches',
 }

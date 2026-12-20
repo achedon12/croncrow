@@ -43,7 +43,7 @@
     },
     {
       "name": "Approvals",
-      "description": "Four-eyes approval: requests waiting for a second person of the team before running a job now, changing full tracking or deleting a job or a host."
+      "description": "Four-eyes approval: requests waiting for a second person of the team before running a job now, changing full tracking, or deleting a job, a push check, a host (agent or SSH) or a GitHub, GitLab or Gitea source."
     },
     {
       "name": "Overview",
@@ -6352,7 +6352,7 @@
           "Push checks"
         ],
         "summary": "Delete a push check",
-        "description": "Deletes the check, its runs and alerts.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the check, its runs and alerts.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteCheck",
         "x-croncrow-access": "team",
         "parameters": [
@@ -6368,6 +6368,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -6379,6 +6389,16 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The same request already waits for approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -10052,7 +10072,7 @@
           "SSH hosts"
         ],
         "summary": "Forget an SSH host",
-        "description": "Deletes the host, its jobs and runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the host, its jobs and runs.\n\nWhen the host's team, or a team of its jobs, requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteSSHHost",
         "x-croncrow-access": "team",
         "parameters": [
@@ -10068,6 +10088,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -10081,7 +10111,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "SSH hosts are off.",
+            "description": "The same request already waits for approval, or SSH hosts are off.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13213,7 +13243,7 @@
           "GitHub Actions"
         ],
         "summary": "Stop monitoring a GitHub repository",
-        "description": "Deletes the jobs of its workflows and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the jobs of its workflows and their runs.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteGitHubRepo",
         "x-croncrow-access": "team",
         "parameters": [
@@ -13229,6 +13259,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -13242,7 +13282,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "GitHub repositories are off.",
+            "description": "The same request already waits for approval, or GitHub repositories are off.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13567,7 +13607,7 @@
           "GitLab CI"
         ],
         "summary": "Stop monitoring a GitLab project",
-        "description": "Deletes the jobs of its pipeline schedules and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the jobs of its pipeline schedules and their runs.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteGitLabProject",
         "x-croncrow-access": "team",
         "parameters": [
@@ -13583,6 +13623,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -13596,7 +13646,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "GitLab projects are off.",
+            "description": "The same request already waits for approval, or GitLab projects are off.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13921,7 +13971,7 @@
           "Gitea and Forgejo Actions"
         ],
         "summary": "Stop monitoring a Gitea or Forgejo repository",
-        "description": "Deletes the jobs of its workflows and their runs.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "description": "Deletes the jobs of its workflows and their runs.\n\nWhen the team requires four-eyes approval, answers `202` with a pending approval request instead (`state`: `approval_required`).\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
         "operationId": "deleteGiteaRepo",
         "x-croncrow-access": "team",
         "parameters": [
@@ -13937,6 +13987,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "The team requires an approval: nothing was done, a pending request was made (only when the team turned four-eyes approval on).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHeld"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Done; no body."
           },
@@ -13950,7 +14010,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "Gitea repositories are off.",
+            "description": "The same request already waits for approval, or Gitea repositories are off.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26882,7 +26942,7 @@
           "team_id": {
             "type": "integer",
             "format": "int64",
-            "description": "The team of its job or host, as it is now."
+            "description": "The team of its job, host or source, as it is now."
           },
           "team_name": {
             "type": "string"
@@ -26893,7 +26953,8 @@
               "run_now",
               "full_tracking",
               "delete_job",
-              "delete_host"
+              "delete_host",
+              "delete_source"
             ]
           },
           "job_id": {
@@ -26910,9 +26971,26 @@
             ],
             "format": "int64"
           },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "github_repo",
+              "gitlab_project",
+              "gitea_repo"
+            ],
+            "description": "For `delete_source`: the kind of source (a GitHub repository, GitLab project or Gitea repository). Absent otherwise."
+          },
+          "source_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For `delete_source`: the source's id, null once it is deleted. Absent otherwise."
+          },
           "target": {
             "type": "string",
-            "description": "The job or host, as named when requested."
+            "description": "The job, host or source, as named when requested."
           },
           "enabled": {
             "type": "boolean",

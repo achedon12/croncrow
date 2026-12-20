@@ -642,20 +642,14 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	h, ok := s.hostFor(w, r, store.TeamAdmin)
-	if !ok || !s.mayDeleteHost(w, r, h.ID) {
+	if !ok {
 		return
 	}
-	teams, err := s.hostTeams(r.Context(), h)
+	done, err := s.removeHost(w, r, h, h.Hostname)
+	if !done {
+		return
+	}
 	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: h.TeamID, Action: store.ApprovalDeleteHost, HostID: &h.ID, Target: h.Hostname}, teams) {
-		return
-	}
-	id := h.ID
-	auditTarget(r, "host", id, h.Hostname)
-	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "host not found")
 			return
@@ -663,8 +657,34 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.budgets.forget(id)
+	auditTarget(r, "host", h.ID, h.Hostname)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeHost deletes a host, for every route that does (agent and SSH
+// hosts): the caller must administer every team with a job on it, and
+// when one of those teams requires an approval the deletion is held (202
+// with the pending request). It returns false when it answered the
+// request itself; otherwise the deletion ran and err is what it returned
+// (store.ErrNotFound when the host was already gone), for the route to
+// answer. target names the host in the request.
+func (s *Server) removeHost(w http.ResponseWriter, r *http.Request, h *store.Host, target string) (bool, error) {
+	if !s.mayDeleteHost(w, r, h.ID) {
+		return false, nil
+	}
+	teams, err := s.hostTeams(r.Context(), h)
+	if err != nil {
+		s.internalError(w, r, err)
+		return false, nil
+	}
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: h.TeamID, Action: store.ApprovalDeleteHost, HostID: &h.ID, Target: target}, teams) {
+		return false, nil
+	}
+	err = s.Store.DeleteHost(r.Context(), h.ID)
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		s.budgets.forget(h.ID)
+	}
+	return true, err
 }
 
 func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {

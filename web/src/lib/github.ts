@@ -2,6 +2,7 @@
 // (docs/api.md#github-repositories, docs/github-actions.md).
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, request } from './api'
+import type { ApprovalHeld } from './types'
 
 export type GitHubRepoStatus = 'new' | 'ok' | 'error'
 
@@ -82,7 +83,8 @@ export const githubApi = {
   get: (id: number) => request<GitHubRepo>('GET', `/api/github/repos/${id}`),
   create: (body: GitHubRepoInput) => request<GitHubRepo>('POST', '/api/github/repos', body),
   update: (id: number, body: GitHubRepoInput) => request<GitHubRepo>('PATCH', `/api/github/repos/${id}`, body),
-  remove: (id: number) => request<undefined>('DELETE', `/api/github/repos/${id}`),
+  /** Deletes it, or answers the approval request its team requires. */
+  remove: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/github/repos/${id}`),
   test: (id: number) => request<GitHubTestResult>('POST', `/api/github/repos/${id}/test`),
 }
 

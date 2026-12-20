@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { renderApp } from '../../test/render'
 import { db } from '../../test/server'
 import { approvalsOf } from '../../mocks/v10approvals'
+import { githubRepoSeed } from '../../mocks/github'
+import { sshHostSeed } from '../../mocks/sshHosts'
 
 /** A call of the API, as the interface makes it. */
 const send = (method: string, path: string, body?: unknown) =>
@@ -71,6 +73,34 @@ describe('four-eyes approval', () => {
     answer = await send('POST', '/api/jobs/10/run')
     expect(answer.status).toBe(202)
     expect(await answer.json()).toMatchObject({ state: 'pending' })
+  })
+
+  it('holds the deletion of a GitHub repository of a team that requires approval, and every other deleting route', async () => {
+    const user = userEvent.setup()
+    const repo = githubRepoSeed(db.now())[0]!
+    db.state.githubRepos = [{ ...repo, team_id: 2 }]
+    renderApp('/github')
+    const row = (await screen.findByText('acme/backups')).closest('li')!
+    await user.click(within(row).getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Remove acme/backups?' })
+    expect(within(dialog).getByText(/This team requires approval/)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Approval requested/)).toBeInTheDocument()
+    expect(db.state.githubRepos).toHaveLength(1)
+    expect(approvalsOf(db).at(-1)).toMatchObject({ action: 'delete_source', source_type: 'github_repo', source_id: repo.id, status: 'pending' })
+    expect((await send('DELETE', `/api/github/repos/${repo.id}`)).status).toBe(409)
+    // An SSH host, by either route, and a push check of the team.
+    const ssh = sshHostSeed(db.now())[0]!
+    db.state.sshHosts = [{ ...ssh, team_id: 2 }]
+    expect((await send('DELETE', `/api/ssh-hosts/${ssh.id}`)).status).toBe(202)
+    expect((await send('DELETE', `/api/hosts/${ssh.id}`)).status).toBe(409)
+    expect(db.state.sshHosts).toHaveLength(1)
+    const check = db.state.checks[0]!
+    db.state.jobPatches[check.id] = { team_id: 2 }
+    const answer = await send('DELETE', `/api/checks/${check.id}`)
+    expect(answer.status).toBe(202)
+    expect(await answer.json()).toMatchObject({ approval: { action: 'delete_job', job_id: check.id } })
+    expect(db.state.checks.some((c) => c.id === check.id)).toBe(true)
   })
 
   it('refuses an expired request and lists it as expired', async () => {
