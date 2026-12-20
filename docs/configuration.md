@@ -245,6 +245,21 @@ collector over OTLP/HTTP. See [OpenTelemetry](./opentelemetry.md).
 | `CRONCROW_OTEL_SERVICE_NAME` | `croncrow` | The `service.name` of the spans and metrics. |
 | `CRONCROW_OTEL_INTERVAL` | `30` | Seconds between two exports, 5 to 3600. |
 
+## Export to Loki and syslog
+
+Destinations are added by admins in **Settings → Export**, not here. See
+[Export to Loki and syslog](./export.md).
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_EXPORT_ALLOW_PRIVATE` | `false` | `true` lets export destinations be at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`) and Loki be reached over `http`. Syslog collectors usually are on a private network, so most setups that export to syslog need it. Loopback, link-local and cloud metadata addresses are always refused. |
+
+A Loki password or token is encrypted with `CRONCROW_SECRET_KEY` together
+with Loki's URL, and only ever sent there; without the key, destinations
+without credentials still work. Changing the key makes stored credentials
+unreadable: the destination then shows an error until they are entered
+again.
+
 ## Web push
 
 Push notifications to the installed app need no setting, only HTTPS. One

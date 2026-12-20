@@ -2268,6 +2268,47 @@ their runs have `source` `gitea` and `external_url`, the run's page on the
 forge. Alerts and incidents about them have `"gitea":true`, the calendar
 groups them under a host with `"gitea":true`.
 
+### Export destinations
+
+Where runs, incident events and the audit log are sent: Grafana Loki or a
+syslog collector (see [Export to Loki and syslog](./export.md), 1.0.0). For
+server admins only (`403` otherwise), each change recorded in the audit log
+(`export_destination.create`, `export_destination.update`,
+`export_destination.delete`, `export_destination.test`; a new password or
+token is written as `basic: set` or `bearer: replaced`, never its value).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/export/destinations` | | `{"items":[ExportDestination],"total"}`, by name |
+| POST | `/api/export/destinations` | `ExportDestinationInput` with `name` and `type` | `201` `ExportDestination`; `409` if the name is taken, past 20 destinations, or a `secret` is given without `CRONCROW_SECRET_KEY` |
+| GET | `/api/export/destinations/{id}` | | `ExportDestination` |
+| PATCH | `/api/export/destinations/{id}` | any field of `ExportDestinationInput` but `type` | `ExportDestination` |
+| DELETE | `/api/export/destinations/{id}` | | `204`, with its backlog |
+| POST | `/api/export/destinations/{id}/test` | | `{"ok","error"?}`: one `test` event sent at once |
+
+`ExportDestinationInput`: `{"name","type","enabled"?,"url"?,"tenant"?,"auth"?,"username"?,"secret"?,
+"address"?,"transport"?,"ca_pem"?,"server_name"?,"facility"?,"kinds"?,"statuses"?,"tags"?,"team_filter"?,
+"teams"?,"include_output"?}`. `name` 1 to 100 characters, unique (any case); `type` `loki` or `syslog`.
+Loki: `url` an `https` URL of at most 500 characters without user, query or fragment (its base URL or its
+push URL), `http` and private addresses only with `CRONCROW_EXPORT_ALLOW_PRIVATE` (`400` otherwise);
+`tenant` sent as `X-Scope-OrgID` (letters, digits and `!._*'()|-`, 150 at most); `auth` `""`/`none`,
+`basic` (with `username`, 200 characters without `:`) or `bearer`; `secret` the password or token, 1 to
+1024 characters without control characters, write only. A `PATCH` that changes `url` to another target
+(scheme, host, port or path) or `auth` must give `secret` again (`400`). Syslog: `address` `host:port`
+(an IP address or a name; a private one only with `CRONCROW_EXPORT_ALLOW_PRIVATE`), `transport` `tcp`
+(the default), `tls` or `udp`, `facility` 0 to 23 (16 by default), and for `tls` `ca_pem` (PEM, 64 KB
+at most, with at least one certificate) and `server_name`. Filters: `kinds` among `run`, `incident`,
+`audit`, `statuses` among `success`, `failed`, `missed`, `unknown`, `tags` (10 at most), each empty for
+all; `team_filter` with `teams` (1 to 100 existing teams) limits runs and incidents to those teams and
+leaves the audit log out; `include_output` adds the runs' output (its last 64 KB, secrets masked).
+
+`ExportDestination`: the fields above but `secret`, and `{"id","secret_set","status","queued","sent",
+"dropped","last_success_at","last_error_at","last_error","created_at","updated_at"}`. `status` is `new`
+(nothing sent yet), `ok` or `error` (the last delivery failed: `last_error` says why); `queued` counts
+the events waiting, in memory and in the backlog; `dropped` those dropped past the backlog's 10,000 or
+refused by Loki with `400`. A deleted team leaves `teams`: with `team_filter` and no team left, nothing
+is sent.
+
 ### Settings
 
 `GET /api/settings` and `PUT /api/settings` with

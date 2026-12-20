@@ -78,6 +78,17 @@ always run on their own at startup; back up the data folder first all the same.
   notification works, once, for 12 hours, after a confirmation page. See
   [acknowledge or snooze from the notification](https://achedon12.github.io/croncrow/incidents#acknowledge-or-snooze-from-the-notification).
 
+- **Export to Loki and syslog**: server admins send finished runs (and,
+  if a destination asks, their output, capped and with secrets masked),
+  incident events and the audit log to Grafana Loki or a syslog collector
+  (RFC 5424 over TCP, TLS or UDP) from **Settings → Export**, each
+  destination filtered by kind, team, tag and run result. Undelivered events
+  wait in a bounded backlog that survives restarts and are retried; each
+  destination shows what waits, was sent and was dropped, its last success
+  and last error, and has a test button. Private addresses need
+  `CRONCROW_EXPORT_ALLOW_PRIVATE`, Loki credentials `CRONCROW_SECRET_KEY`.
+  See [export to Loki and syslog](https://achedon12.github.io/croncrow/export).
+
 ### Upgrading
 
 - Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
@@ -118,6 +129,12 @@ always run on their own at startup; back up the data folder first all the same.
   `ack_url` field is unchanged, and links in a notification's text now end
   with three `Snooze …` lines: a script that parses the text should expect
   them.
+- Migration 057 rebuilds the `teams` table with `AUTOINCREMENT`, keeping
+  its rows and the foreign keys that point to it: a team made after another
+  was deleted no longer takes its id. It adds the `export_destinations`,
+  `export_destination_teams`, `export_backlog` and `event_cursors` tables;
+  nothing is exported until an admin adds a destination. Collectors on a
+  private network need `CRONCROW_EXPORT_ALLOW_PRIVATE=true`.
 
 ## [0.9.0] - 2026-12-20
 

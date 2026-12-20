@@ -667,6 +667,7 @@ Every limit that protects the server and the agents, and how to change it:
 | GitLab projects | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when 10 API requests or fewer are left or GitLab asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, project path 255 characters and 21 segments, token 20 to 255 characters; 100 schedules per project, 4 MiB per API answer (1 MiB for the project), 5 pages of 100 pipelines; 4 MiB of cached answers per project | per project: `interval_seconds`; the rest fixed |
 | Reliability objectives (0.9.0) | 500 per server, name 100 characters, description 1000; checked every 5 minutes, one query per objective over its window (7, 30 or 90 days); history of one point per day | fixed |
 | Gitea and Forgejo repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and as long as the forge asks with a `429` (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, owner and name 100 characters each, token 20 to 255 characters; 100 workflow files and 100 crons per repository, 512 KiB per workflow file, 4 MiB per API answer (1 MiB for the repository), 5 pages of 50 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
+| Export destinations (1.0.0) | 20 per server, admins only; name 100 characters, URL 500, tenant 150, user name 200, password or token 1024, CA 64 KB; 1,000 events in memory and 10,000 in the database per destination (the oldest dropped and counted), batches of 100, 10 s per delivery, retried after 1 s doubling to 5 minutes with jitter, 5 s of last delivery when the server stops; a run's output 64 KB (its end, secrets masked) and only when asked; a syslog message 128 KB over TCP, 8 KB over UDP; https and public addresses only, never loopback, link-local nor metadata | private networks and `http`: `CRONCROW_EXPORT_ALLOW_PRIVATE` |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -678,9 +679,10 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
 (which encrypts the private keys of [SSH hosts](./ssh.md) and the tokens of
 [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and
-[Gitea and Forgejo repositories](./gitea-actions.md)), `CRONCROW_GITHUB_API_URL`,
+[Gitea and Forgejo repositories](./gitea-actions.md), and the Loki credentials of
+[export destinations](./export.md)), `CRONCROW_GITHUB_API_URL`,
 `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`,
-`CRONCROW_GITEA_ALLOW_PRIVATE` and `CRONCROW_JIRA_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
+`CRONCROW_GITEA_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` and `CRONCROW_EXPORT_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to
 (the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the
