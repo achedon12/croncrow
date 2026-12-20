@@ -49,7 +49,8 @@ func (t *ConfigTx) CreateSilence(ctx context.Context, si *Silence) error {
 	return createSilence(ctx, t.tx, si)
 }
 
-// SaveRetentionRule creates a retention rule or changes its days.
+// SaveRetentionRule creates a retention rule or changes the one of the
+// same job, tag or team.
 func (t *ConfigTx) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
 	return saveRetentionRule(ctx, t.tx, r)
 }

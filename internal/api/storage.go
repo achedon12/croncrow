@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -49,19 +50,31 @@ type storageDTO struct {
 }
 
 type retentionDTO struct {
-	ID        int64     `json:"id"`
-	Scope     string    `json:"scope"`
-	JobID     *int64    `json:"job_id"`
-	Job       *jobRef   `json:"job,omitempty"`
-	Tag       string    `json:"tag"`
-	Days      int       `json:"days"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             int64      `json:"id"`
+	Scope          string     `json:"scope"`
+	JobID          *int64     `json:"job_id"`
+	Job            *jobRef    `json:"job,omitempty"`
+	Tag            string     `json:"tag"`
+	TeamID         *int64     `json:"team_id"`
+	Team           *teamNames `json:"team,omitempty"`
+	Days           int        `json:"days"`
+	MaxOutputBytes int64      `json:"max_output_bytes"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// teamNames is a team as a rule shows it.
+type teamNames struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func retentionOut(r *store.RetentionRule) retentionDTO {
-	d := retentionDTO{ID: r.ID, Scope: r.Scope, JobID: r.JobID, Tag: r.Tag, Days: r.Days, CreatedAt: r.CreatedAt}
+	d := retentionDTO{ID: r.ID, Scope: r.Scope, JobID: r.JobID, Tag: r.Tag, TeamID: r.TeamID, Days: r.Days, MaxOutputBytes: r.MaxOutputBytes, CreatedAt: r.CreatedAt}
 	if r.JobID != nil {
 		d.Job = &jobRef{ID: *r.JobID, Hostname: r.Hostname, Label: r.JobLabel(), Type: r.JobType}
+	}
+	if r.TeamID != nil {
+		d.Team = &teamNames{ID: *r.TeamID, Name: r.TeamName}
 	}
 	return d
 }
@@ -133,7 +146,7 @@ func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cleanMu.Unlock()
 	ctx := r.Context()
-	n, err := s.Monitor.PruneNow(ctx)
+	n, trimmed, err := s.Monitor.Clean(ctx)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
@@ -147,25 +160,48 @@ func (s *Server) cleanStorage(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	auditDetail(r, "runs deleted: %d, vacuum: %t", n, b.Vacuum)
-	writeJSON(w, http.StatusOK, map[string]any{"deleted_runs": n, "vacuumed": b.Vacuum})
+	auditDetail(r, "runs deleted: %d, outputs cut: %d, vacuum: %t", n, trimmed, b.Vacuum)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted_runs": n, "trimmed_runs": trimmed, "vacuumed": b.Vacuum})
 }
 
-// retentionBody is a retention rule as the API takes it.
+// retentionBody is a retention rule as the API takes it. MaxOutputBytes
+// left out keeps the limit of the rule being changed.
 type retentionBody struct {
-	Scope string `json:"scope"`
-	JobID *int64 `json:"job_id"`
-	Tag   string `json:"tag"`
-	Days  int    `json:"days"`
+	Scope          string `json:"scope"`
+	JobID          *int64 `json:"job_id"`
+	Tag            string `json:"tag"`
+	TeamID         *int64 `json:"team_id"`
+	Days           int    `json:"days"`
+	MaxOutputBytes *int64 `json:"max_output_bytes"`
+	// newTeam: TeamID is a team a configuration import is about to make.
+	newTeam bool
+}
+
+// retentionLimits checks a rule's days and output limit: days from 1 to
+// 3650, or 0 when the rule sets an output limit, from 1 KiB to 10 MiB (0:
+// none). The limit is -1 when the body leaves it out.
+func retentionLimits(b *retentionBody) (int, int64, error) {
+	size := int64(-1)
+	if b.MaxOutputBytes != nil {
+		size = *b.MaxOutputBytes
+		if size != 0 && (size < store.MinRetentionOutput || size > store.MaxRetentionOutput) {
+			return 0, 0, fmt.Errorf("max_output_bytes must be 0 or from %d to %d", store.MinRetentionOutput, store.MaxRetentionOutput)
+		}
+	}
+	if (b.Days != 0 || size <= 0) && (b.Days < 1 || b.Days > 3650) {
+		return 0, 0, errors.New("days must be between 1 and 3650")
+	}
+	return b.Days, size, nil
 }
 
 // retentionRuleFrom validates a rule. The API and configuration imports
 // share it; a storeError is not the client's fault.
 func (s *Server) retentionRuleFrom(ctx context.Context, b *retentionBody) (*store.RetentionRule, *store.Job, error) {
-	if b.Days < 1 || b.Days > 3650 {
-		return nil, nil, errors.New("days must be between 1 and 3650")
+	days, size, err := retentionLimits(b)
+	if err != nil {
+		return nil, nil, err
 	}
-	rule := &store.RetentionRule{Scope: b.Scope, Days: b.Days}
+	rule := &store.RetentionRule{Scope: b.Scope, Days: days, MaxOutputBytes: size}
 	switch b.Scope {
 	case store.RetentionJob:
 		if b.JobID == nil {
@@ -187,8 +223,51 @@ func (s *Server) retentionRuleFrom(ctx context.Context, b *retentionBody) (*stor
 		}
 		rule.Tag = tag
 		return rule, nil, nil
+	case store.RetentionTeam:
+		if b.TeamID == nil {
+			return nil, nil, errors.New("team_id is required")
+		}
+		rule.TeamID = b.TeamID
+		if b.newTeam {
+			return rule, nil, nil
+		}
+		t, err := s.Store.TeamByID(ctx, *b.TeamID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, errors.New("team_id must name a team")
+		}
+		if err != nil {
+			return nil, nil, storeError{err}
+		}
+		rule.TeamName = t.Name
+		return rule, nil, nil
 	}
-	return nil, nil, errors.New("scope must be job or tag")
+	return nil, nil, errors.New("scope must be job, tag or team")
+}
+
+// retentionDetail says what a rule keeps, for the audit log.
+func retentionDetail(r *store.RetentionRule) string {
+	var parts []string
+	if r.Days > 0 {
+		parts = append(parts, fmt.Sprintf("keep runs %d days", r.Days))
+	}
+	if r.MaxOutputBytes > 0 {
+		parts = append(parts, fmt.Sprintf("keep %d bytes of output per run", r.MaxOutputBytes))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// auditRule names a rule's job, tag or team in the audit log.
+func auditRule(r *http.Request, rule *store.RetentionRule, j *store.Job) {
+	switch {
+	case j != nil:
+		auditTarget(r, "job", j.ID, j.Label()+where(j))
+	case rule.JobID != nil:
+		auditTarget(r, "job", *rule.JobID, rule.JobLabel())
+	case rule.TeamID != nil:
+		auditTarget(r, "team", *rule.TeamID, rule.TeamName)
+	default:
+		auditTarget(r, "tag", 0, rule.Tag)
+	}
 }
 
 func (s *Server) createRetentionRule(w http.ResponseWriter, r *http.Request) {
@@ -206,21 +285,22 @@ func (s *Server) createRetentionRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if j != nil {
-		auditTarget(r, "job", j.ID, j.Label()+where(j))
-	} else {
-		auditTarget(r, "tag", 0, rule.Tag)
-	}
-	err = s.Store.SaveRetentionRule(r.Context(), rule)
+	s.saveRetentionRule(w, r, rule, j)
+}
+
+// saveRetentionRule saves a validated rule and answers with it.
+func (s *Server) saveRetentionRule(w http.ResponseWriter, r *http.Request, rule *store.RetentionRule, j *store.Job) {
+	auditRule(r, rule, j)
+	err := s.Store.SaveRetentionRule(r.Context(), rule)
 	if errors.Is(err, store.ErrConflict) {
-		writeError(w, http.StatusConflict, "too many retention rules (at most 500)")
+		writeError(w, http.StatusConflict, fmt.Sprintf("too many retention rules (at most %d)", store.MaxRetentionRules))
 		return
 	}
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
-	auditDetail(r, "keep runs %d days", rule.Days)
+	auditDetail(r, "%s", retentionDetail(rule))
 	saved, err := s.Store.RetentionRuleByID(r.Context(), rule.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -246,11 +326,7 @@ func (s *Server) deleteRetentionRule(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	if rule.JobID != nil {
-		auditTarget(r, "job", *rule.JobID, rule.JobLabel())
-	} else {
-		auditTarget(r, "tag", 0, rule.Tag)
-	}
+	auditRule(r, rule, nil)
 	w.WriteHeader(http.StatusNoContent)
 }
 

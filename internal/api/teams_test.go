@@ -33,6 +33,10 @@ var teamRoutes = map[string]bool{
 	"GET /api/teams/{id}/members":                        true,
 	"PUT /api/teams/{id}/members":                        true,
 	"DELETE /api/teams/{id}/members/{user}":              true,
+	"GET /api/teams/{id}/retention":                      true,
+	"PUT /api/teams/{id}/retention":                      true,
+	"DELETE /api/teams/{id}/retention":                   true,
+	"POST /api/teams/{id}/retention/preview":             true,
 	"PATCH /api/hosts/{id}":                              true,
 	"DELETE /api/hosts/{id}":                             true,
 	"POST /api/hosts/{id}/agent-update":                  true,
@@ -470,6 +474,15 @@ func teamCases() map[string]teamCase {
 		}},
 		"DELETE /api/teams/{id}/members/{user}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/teams/" + itoa(f.a) + "/members/" + itoa(f.newMember()), nil
+		}},
+		"GET /api/teams/{id}/retention":          {need: store.TeamViewer, make: id("/api/teams/{a}/retention", nil)},
+		"PUT /api/teams/{id}/retention":          {need: store.TeamAdmin, make: id("/api/teams/{a}/retention", map[string]any{"days": 90})},
+		"POST /api/teams/{id}/retention/preview": {need: store.TeamAdmin, make: id("/api/teams/{a}/retention/preview", map[string]any{"days": 90})},
+		"DELETE /api/teams/{id}/retention": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			if err := f.admin.server.Store.SaveRetentionRule(f.t.Context(), &store.RetentionRule{Scope: store.RetentionTeam, TeamID: &f.a, Days: 90}); err != nil {
+				f.t.Fatal(err)
+			}
+			return "/api/teams/" + itoa(f.a) + "/retention", nil
 		}},
 		"POST /api/chains": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			up, _ := f.newCheck()

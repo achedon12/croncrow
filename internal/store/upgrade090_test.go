@@ -510,3 +510,43 @@ func TestUpgradeFrom090AuditWebhook(t *testing.T) {
 		t.Fatalf("count %d %v", n, err)
 	}
 }
+
+// TestUpgradeFrom090RetentionPolicies checks the retention rules of a 0.9
+// database keep their meaning (days, no output limit, no team), and that
+// a team rule can then be added under them.
+func TestUpgradeFrom090RetentionPolicies(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO job_tags (job_id, tag) VALUES (1, 'db')`,
+		`INSERT INTO retention_rules (id, scope, job_id, tag, days, created_at) VALUES (1, 'tag', NULL, 'db', 365, 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rules, err := s.RetentionRules(ctx)
+	if err != nil || len(rules) != 1 || rules[0].Days != 365 || rules[0].MaxOutputBytes != 0 || rules[0].TeamID != nil {
+		t.Fatalf("rules after the upgrade %+v %v", rules, err)
+	}
+	team := int64(DefaultTeamID)
+	if err := s.SaveRetentionRule(ctx, &RetentionRule{Scope: RetentionTeam, TeamID: &team, Days: 7, MaxOutputBytes: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, _ = s.RetentionRules(ctx); len(rules) != 2 {
+		t.Fatalf("rules %+v", rules)
+	}
+	p, err := s.RetentionPolicies(ctx, rules)
+	if err != nil || p[1].Days != 365 || p[1].MaxOutputBytes != 4096 || p[1].TeamID != DefaultTeamID {
+		t.Fatalf("policy of the job %+v %v", p[1], err)
+	}
+}

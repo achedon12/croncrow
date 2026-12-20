@@ -3960,7 +3960,7 @@
           "Jobs"
         ],
         "summary": "A job's schedule changes",
-        "description": "The history of the job's definition, newest first: what inventories showed changed (schedule, time zone, command, user, unit…), when it appeared, was removed or came back. An edited crontab line is a new job that replaces the previous one: the list follows it through the jobs it replaced (up to 20).\n\nAccess: Any signed-in user, or any API token.",
+        "description": "The history of the job's definition, newest first: what inventories showed changed (schedule, time zone, command, user, unit\u2026), when it appeared, was removed or came back. An edited crontab line is a new job that replaces the previous one: the list follows it through the jobs it replaced (up to 20).\n\nAccess: Any signed-in user, or any API token.",
         "operationId": "jobChanges",
         "x-croncrow-access": "read",
         "x-croncrow-scopes": [
@@ -8880,6 +8880,11 @@
                       "type": "integer",
                       "format": "int64"
                     },
+                    "trimmed_runs": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Runs whose output was cut to their rule's limit."
+                    },
                     "vacuumed": {
                       "type": "boolean"
                     }
@@ -8922,7 +8927,7 @@
           "Administration"
         ],
         "summary": "Set a retention rule",
-        "description": "Replaces the job's or tag's rule; at most 500.\n\nAccess: A server admin.",
+        "description": "Replaces the rule of the same job, tag or team; at most 500. Precedence for each job: its own rule, then its tags' rules (the longest days, the largest output), then its team's, then the global retention.\n\nAccess: A server admin.",
         "operationId": "createRetentionRule",
         "x-croncrow-access": "admin",
         "requestBody": {
@@ -10439,7 +10444,7 @@
                 "properties": {
                   "fingerprint": {
                     "type": "string",
-                    "description": "`SHA256:…`"
+                    "description": "`SHA256:\u2026`"
                   }
                 }
               }
@@ -11600,7 +11605,7 @@
             "name": "file",
             "in": "path",
             "required": true,
-            "description": "`<token>.ics`: the subscription's secret token (`ccal_…`).",
+            "description": "`<token>.ics`: the subscription's secret token (`ccal_\u2026`).",
             "schema": {
               "type": "string"
             }
@@ -15496,7 +15501,7 @@
           "Provisioning (SCIM)"
         ],
         "summary": "Set the SCIM group mappings",
-        "description": "Replaces the mappings (group → team and role) and, unless `CRONCROW_SCIM_ADMIN_GROUP` is set, the admin group. Every provisioned account then gets what its groups give it now.\n\nAccess: A server admin.",
+        "description": "Replaces the mappings (group \u2192 team and role) and, unless `CRONCROW_SCIM_ADMIN_GROUP` is set, the admin group. Every provisioned account then gets what its groups give it now.\n\nAccess: A server admin.",
         "operationId": "putSCIMMappings",
         "x-croncrow-access": "admin",
         "requestBody": {
@@ -15772,7 +15777,7 @@
           "Provisioning (SCIM)"
         ],
         "summary": "SCIM service provider configuration",
-        "description": "What the SCIM server supports (RFC 7643 §5): PATCH and filters, no bulk, sort, ETag or password change.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
+        "description": "What the SCIM server supports (RFC 7643 \u00a75): PATCH and filters, no bulk, sort, ETag or password change.\n\nAccess: Anyone: the route checks the SCIM token itself (never a session cookie nor an API token).",
         "operationId": "scimServiceProviderConfig",
         "x-croncrow-access": "public",
         "responses": {
@@ -17337,6 +17342,298 @@
           }
         ]
       }
+    },
+    "/api/retention-rules/preview": {
+      "post": {
+        "tags": [
+          "Administration"
+        ],
+        "summary": "Preview a cleanup",
+        "description": "What the next cleanup would remove: under the current rules (body `{}`), or with the rule of the body in place of the one of the same job, tag or team. Totals for the whole server and per team, counted in the database without reading the output.\n\nAccess: A server admin.",
+        "operationId": "previewRetentionRules",
+        "x-croncrow-access": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionRuleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "description": "Two previews are already being computed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/teams/{id}/retention": {
+      "get": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Show a team's retention rule",
+        "description": "The team's members. `rule` is null when the team has none.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "teamRetention",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamRetention"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Set a team's retention rule",
+        "description": "The team's admins. Days and output limit of the team's jobs (their own team, else their host's, as it is at cleanup), below their job and tag rules.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "putTeamRetention",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamRetentionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionRule"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Too many rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Delete a team's retention rule",
+        "description": "The team's admins.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "deleteTeamRetention",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/teams/{id}/retention/preview": {
+      "post": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Preview a cleanup of a team",
+        "description": "The team's admins. What the next cleanup would remove from the team's runs: under the current rules (body `{}`), or with the team's rule set as in the body.\n\nAccess: Any signed-in user; the route checks the caller's role in the team of what it is about.",
+        "operationId": "previewTeamRetention",
+        "x-croncrow-access": "team",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamRetentionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "description": "Two previews are already being computed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -17412,7 +17709,7 @@
         "properties": {
           "username": {
             "type": "string",
-            "description": "The directory name (uid, sAMAccountName…), as the user filter expects it."
+            "description": "The directory name (uid, sAMAccountName\u2026), as the user filter expects it."
           },
           "password": {
             "type": "string",
@@ -17550,7 +17847,7 @@
           },
           "two_factor_setup_required": {
             "type": "boolean",
-            "description": "The server requires a second factor and the account has none: every route but `/api/account/2fa…`, `/api/session` and `/api/logout` answers `403`."
+            "description": "The server requires a second factor and the account has none: every route but `/api/account/2fa\u2026`, `/api/session` and `/api/logout` answers `403`."
           },
           "teams": {
             "type": "array",
@@ -18100,7 +18397,7 @@
             "properties": {
               "url": {
                 "type": "string",
-                "description": "`…/ical/ccal_….ics`, shown this once: it carries the secret token."
+                "description": "`\u2026/ical/ccal_\u2026.ics`, shown this once: it carries the secret token."
               }
             }
           }
@@ -19368,7 +19665,7 @@
       },
       "Job": {
         "type": "object",
-        "description": "A scheduled job: a crontab line, a timer, a CronJob, a push check…",
+        "description": "A scheduled job: a crontab line, a timer, a CronJob, a push check\u2026",
         "required": [
           "id",
           "host_id",
@@ -20433,7 +20730,7 @@
           },
           "config": {
             "type": "object",
-            "description": "Settings by type; secrets are returned masked (`••••`).",
+            "description": "Settings by type; secrets are returned masked (`\u2022\u2022\u2022\u2022`).",
             "properties": {},
             "additionalProperties": {
               "type": "string"
@@ -20679,7 +20976,7 @@
             "type": "array",
             "items": {
               "type": "integer",
-              "description": "0 = Sunday … 6 = Saturday."
+              "description": "0 = Sunday \u2026 6 = Saturday."
             }
           },
           "start": {
@@ -21094,7 +21391,7 @@
             "properties": {
               "token": {
                 "type": "string",
-                "description": "`ccro_…`, shown this once."
+                "description": "`ccro_\u2026`, shown this once."
               }
             }
           }
@@ -22739,7 +23036,8 @@
             "type": "string",
             "enum": [
               "job",
-              "tag"
+              "tag",
+              "team"
             ]
           },
           "job_id": {
@@ -22755,8 +23053,25 @@
           "tag": {
             "type": "string"
           },
+          "team_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The team of a team rule."
+          },
+          "team": {
+            "$ref": "#/components/schemas/RetentionTeam"
+          },
           "days": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Days the runs are kept; 0: the rule leaves the days to the rules below it."
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output kept per run, in characters (bytes for ASCII output); longer output is cut at cleanup, keeping its beginning. 0: no limit."
           },
           "created_at": {
             "type": "string",
@@ -22767,15 +23082,15 @@
       "RetentionRuleInput": {
         "type": "object",
         "required": [
-          "scope",
-          "days"
+          "scope"
         ],
         "properties": {
           "scope": {
             "type": "string",
             "enum": [
               "job",
-              "tag"
+              "tag",
+              "team"
             ]
           },
           "job_id": {
@@ -22785,10 +23100,22 @@
           "tag": {
             "type": "string"
           },
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
           "days": {
             "type": "integer"
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 10485760,
+            "description": "0 or from 1024 to 10485760. Left out, a rule being changed keeps its limit."
           }
-        }
+        },
+        "description": "days from 1 to 3650, or 0 (left out) when max_output_bytes is given."
       },
       "Storage": {
         "type": "object",
@@ -24470,7 +24797,7 @@
           },
           "token_hint": {
             "type": "string",
-            "description": "The token's kind and last 4 characters, like `github_pat_…x7Qe`."
+            "description": "The token's kind and last 4 characters, like `github_pat_\u2026x7Qe`."
           },
           "interval_seconds": {
             "type": "integer",
@@ -24668,7 +24995,7 @@
           },
           "token_hint": {
             "type": "string",
-            "description": "The token's kind and last 4 characters, like `glpat-…x7Qe`."
+            "description": "The token's kind and last 4 characters, like `glpat-\u2026x7Qe`."
           },
           "interval_seconds": {
             "type": "integer",
@@ -24914,7 +25241,7 @@
           },
           "token_hint": {
             "type": "string",
-            "description": "The token's last 4 characters, like `…x7Qe`."
+            "description": "The token's last 4 characters, like `\u2026x7Qe`."
           },
           "interval_seconds": {
             "type": "integer",
@@ -25995,7 +26322,7 @@
           },
           "job_type": {
             "type": "string",
-            "description": "The job's type (`cron`, `systemd`, `push`…)."
+            "description": "The job's type (`cron`, `systemd`, `push`\u2026)."
           },
           "host_id": {
             "type": "integer",
@@ -26856,7 +27183,7 @@
           },
           "allowed_failures": {
             "type": "number",
-            "description": "The error budget: (1 - objective) × total."
+            "description": "The error budget: (1 - objective) \u00d7 total."
           },
           "consumed_percent": {
             "type": "number",
@@ -27039,7 +27366,7 @@
           "params": {
             "type": "object",
             "additionalProperties": true,
-            "description": "What the explanation needs (the programs, the user, the durations…)."
+            "description": "What the explanation needs (the programs, the user, the durations\u2026)."
           },
           "fix": {
             "type": "string",
@@ -27712,7 +28039,7 @@
           },
           "base_url": {
             "type": "string",
-            "description": "The SCIM base URL to give the identity provider (`…/scim/v2`)."
+            "description": "The SCIM base URL to give the identity provider (`\u2026/scim/v2`)."
           },
           "env_token": {
             "type": "boolean",
@@ -28300,6 +28627,153 @@
             "type": "boolean"
           }
         }
+      },
+      "RetentionTeam": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "RetentionImpact": {
+        "type": "object",
+        "required": [
+          "runs",
+          "output_bytes",
+          "trimmed_runs",
+          "trimmed_bytes",
+          "freed_bytes"
+        ],
+        "properties": {
+          "team_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "team_name": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs deleted."
+          },
+          "output_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output of the runs deleted."
+          },
+          "trimmed_runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs whose output is cut."
+          },
+          "trimmed_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output removed from them."
+          },
+          "freed_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "output_bytes + trimmed_bytes."
+          }
+        }
+      },
+      "RetentionPreview": {
+        "type": "object",
+        "required": [
+          "retention_days",
+          "runs",
+          "output_bytes",
+          "trimmed_runs",
+          "trimmed_bytes",
+          "freed_bytes",
+          "teams"
+        ],
+        "properties": {
+          "retention_days": {
+            "type": "integer"
+          },
+          "runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs deleted."
+          },
+          "output_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output of the runs deleted."
+          },
+          "trimmed_runs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Runs whose output is cut."
+          },
+          "trimmed_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output removed from them."
+          },
+          "freed_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "output_bytes + trimmed_bytes."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetentionImpact"
+            }
+          }
+        }
+      },
+      "TeamRetentionInput": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "From 1 to 3650, or 0 (left out) when max_output_bytes is given."
+          },
+          "max_output_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 10485760,
+            "description": "0 or from 1024 to 10485760. Left out, the rule keeps its limit."
+          }
+        }
+      },
+      "TeamRetention": {
+        "type": "object",
+        "required": [
+          "retention_days",
+          "rule"
+        ],
+        "properties": {
+          "retention_days": {
+            "type": "integer",
+            "description": "The global retention."
+          },
+          "rule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetentionRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       }
     },
     "parameters": {
@@ -28435,8 +28909,8 @@
       "apiToken": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "ccro_…",
-        "description": "An API token, `Authorization: Bearer ccro_…`. Every token reads (`read`); scopes beyond it (`runs:output`, `incidents:ack`, `config:write`, `checks:import`, `deploys:write`) each open a fixed list of routes, while the account that created the token is an admin. Tokens need no CSRF token."
+        "bearerFormat": "ccro_\u2026",
+        "description": "An API token, `Authorization: Bearer ccro_\u2026`. Every token reads (`read`); scopes beyond it (`runs:output`, `incidents:ack`, `config:write`, `checks:import`, `deploys:write`) each open a fixed list of routes, while the account that created the token is an admin. Tokens need no CSRF token."
       },
       "agentKey": {
         "type": "http",
@@ -28451,8 +28925,8 @@
       "scimToken": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "ccscim_…",
-        "description": "A SCIM token created in Settings → Provisioning (`ccscim_…`), or the `CRONCROW_SCIM_TOKEN` of the server. Session cookies and API tokens are refused on /scim/v2."
+        "bearerFormat": "ccscim_\u2026",
+        "description": "A SCIM token created in Settings \u2192 Provisioning (`ccscim_\u2026`), or the `CRONCROW_SCIM_TOKEN` of the server. Session cookies and API tokens are refused on /scim/v2."
       }
     }
   }
