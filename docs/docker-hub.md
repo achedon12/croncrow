@@ -85,9 +85,9 @@ given cron job, which is backed up and reversible in one click.
 
 | Tag | Follows |
 |---|---|
-| `X.Y.Z` (e.g. `0.1.2`) | That exact release |
-| `X.Y` (e.g. `0.1`) | The latest patch release of that minor version |
-| `X` (e.g. `0`) | The latest release of that major version |
+| `X.Y.Z` (e.g. `1.0.0`) | That exact release |
+| `X.Y` (e.g. `1.0`) | The latest patch release of that minor version |
+| `X` (e.g. `1`) | The latest release of that major version: nothing it promised removed |
 | `latest` | The latest release |
 
 Every setting: [configuration reference](https://achedon12.github.io/croncrow/api).

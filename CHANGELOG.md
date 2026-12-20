@@ -10,6 +10,12 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+Croncrow 1.0: the REST API, the agent protocol, the configuration and the
+public addresses are now stable for all of 1.x, with a deprecation policy
+for what will one day change: see [API stability](https://achedon12.github.io/croncrow/api-stability).
+Every database since 0.1.0 upgrades in place in one start, and agents of
+any version keep working with it.
+
 ### Added
 
 - **Calendar subscriptions**: each account can subscribe Google Calendar,
@@ -108,8 +114,19 @@ always run on their own at startup; back up the data folder first all the same.
   runs and how much output the next cleanup would remove, per team. See
   [storage and retention](https://achedon12.github.io/croncrow/storage#retention-per-job-per-tag-and-per-team).
 
+### Security
+
+- Every byte of an alert email now comes from a fixed table: control
+  characters can never reach a header, and the body keeps only its line
+  breaks and tabs (terminal escapes of a job's output and lone carriage
+  returns become spaces).
+
 ### Upgrading
 
+- **1.0 needs nothing special**: back up the data folder and upgrade as
+  usual, from any version since 0.1.0; [Upgrading to 1.0](https://achedon12.github.io/croncrow/upgrading#upgrading-to-1-0)
+  lists what to check. To stay on 1.x, follow the `1` image tag rather than
+  `latest`.
 - Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
   changes no existing data.
 - Migration 051 adds the `postmortems` and `postmortem_actions` tables. It

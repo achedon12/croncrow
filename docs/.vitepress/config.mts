@@ -96,7 +96,7 @@ export default defineConfig({
     nav: [
       { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|ical|deploy-markers|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|scim|two-factor|metrics|opentelemetry|export|security|upgrading)' },
-      { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
+      { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|api-stability|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
         text: 'Links',
@@ -184,6 +184,7 @@ export default defineConfig({
         items: [
           { text: 'Configuration and API', link: '/api' },
           { text: 'API reference', link: '/api-reference' },
+          { text: 'API stability', link: '/api-stability' },
           { text: 'Architecture', link: '/architecture' },
           { text: 'Contributing', link: '/contributing' },
           { text: "What's new", link: '/versions' },
