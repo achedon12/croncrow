@@ -94,7 +94,7 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|ical|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|ical|deploy-markers|cli|home-assistant|pwa|faq|comparison)' },
       { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|two-factor|metrics|opentelemetry|security|upgrading)' },
       { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
@@ -146,6 +146,7 @@ export default defineConfig({
           { text: 'Reliability objectives', link: '/slo' },
           { text: 'Holidays and freeze periods', link: '/holidays' },
           { text: 'Calendar subscriptions', link: '/ical' },
+          { text: 'Deployment markers', link: '/deploy-markers' },
           { text: 'Search', link: '/search' },
           { text: 'Cron expression helper', link: '/cron-helper' },
           { text: 'Status pages', link: '/status-pages' },

@@ -77,6 +77,8 @@ type Server struct {
 	outputScan    store.ScanLimits
 	// noteLimiter: notes written per account.
 	noteLimiter *bucketLimiter
+	// deployLimiter: deployment markers made per API token or account.
+	deployLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
 	// makes their requests, to importDefaultURL unless an admin gives
 	// another address.
@@ -164,6 +166,9 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		outputScan:   store.DefaultScanLimits,
 		// Notes: 30 at once then 1 every 2 seconds per account.
 		noteLimiter: newBucketLimiter(0.5, 30, 10000),
+		// Deployment markers: 60 at once then 1 per second per API token
+		// or account.
+		deployLimiter: newBucketLimiter(1, 60, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
 		// per account.
 		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
@@ -383,6 +388,9 @@ func (s *Server) routes() []route {
 		{"POST /api/postmortems/{id}/actions", accessTeam, s.addPostmortemAction},
 		{"PATCH /api/postmortems/{id}/actions/{action}", accessTeam, s.patchPostmortemAction},
 		{"DELETE /api/postmortems/{id}/actions/{action}", accessTeam, s.deletePostmortemAction},
+		{"GET /api/deploys", accessRead, s.listDeploys},
+		{"POST /api/deploys", accessTeam, s.createDeploy},
+		{"DELETE /api/deploys/{id}", accessTeam, s.deleteDeploy},
 		{"GET /api/escalations", accessUser, s.listEscalations},
 		{"POST /api/escalations", accessAdmin, s.createEscalation},
 		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},

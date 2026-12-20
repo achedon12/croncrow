@@ -40,6 +40,7 @@ import { importerHandlers } from './importers'
 import { icalFeedHandlers } from './v10icalfeeds'
 import { postmortemHandlers } from './v10postmortems'
 import { announcementHandlers } from './v10announcements'
+import { deployHandlers } from './v10deploys'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
@@ -221,6 +222,7 @@ export function createHandlers(db: MockDb) {
     ...icalFeedHandlers(db, authed),
     ...postmortemHandlers(db, authed),
     ...announcementHandlers(db, authed),
+    ...deployHandlers(db, authed),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),

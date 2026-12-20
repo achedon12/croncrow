@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { AuditFilters, DeployFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -77,6 +77,7 @@ export const keys = {
   postmortems: ['postmortems'] as const,
   postmortemList: (filters: PostmortemFilters) => ['postmortems', 'list', filters] as const,
   postmortem: (id: number) => ['postmortems', id] as const,
+  deploys: ['deploys'] as const,
   escalations: ['escalations'] as const,
   report: (filters: ReportFilters) => ['reports', filters] as const,
   audit: (filters: AuditFilters) => ['audit', filters] as const,
@@ -236,6 +237,17 @@ export const useIncident = (id: number) => useQuery({ queryKey: keys.incident(id
 export const usePostmortems = (filters: PostmortemFilters) =>
   useQuery({ queryKey: keys.postmortemList(filters), queryFn: () => api.postmortems(filters, POSTMORTEMS_PER_PAGE), placeholderData: keepPreviousData })
 export const usePostmortem = (id: number) => useQuery({ queryKey: keys.postmortem(id), queryFn: () => api.postmortem(id) })
+/** The deployment markers of a job (those that apply to it) or of a host (its own and its jobs'), over the last `hours` hours. */
+export const useRecentDeploys = (target: { job: number } | { host: number }, hours: number, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.deploys, 'recent', target, hours],
+    queryFn: () => api.deploys({ ...target, from: new Date(Date.now() - hours * HOUR).toISOString() }),
+    staleTime: 60_000,
+    enabled,
+  })
+/** Deployment markers selected by fixed filters. */
+export const useDeploys = (filters: DeployFilters, enabled = true) =>
+  useQuery({ queryKey: [...keys.deploys, filters], queryFn: () => api.deploys(filters), enabled })
 export const useEscalations = () => useQuery({ queryKey: keys.escalations, queryFn: api.escalations })
 export const useReport = (filters: ReportFilters) =>
   useQuery({ queryKey: keys.report(filters), queryFn: () => api.report(filters), placeholderData: keepPreviousData, staleTime: 60_000 })

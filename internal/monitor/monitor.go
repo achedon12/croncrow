@@ -266,6 +266,10 @@ func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
 	if _, err := m.Store.PruneHostHealth(ctx, m.now().AddDate(0, 0, -days)); err != nil {
 		return n, err
 	}
+	// So are the deployment markers.
+	if _, err := m.Store.PruneDeployMarkers(ctx, m.now().AddDate(0, 0, -days)); err != nil {
+		return n, err
+	}
 	if n > 0 {
 		m.log().Info("retention: old runs deleted", "runs", n)
 	}

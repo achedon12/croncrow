@@ -44,6 +44,9 @@ What is recorded, when it succeeds:
   `status_announcement.edit`, `status_announcement.post_update`,
   `status_announcement.delete`, on the status page, with the kind, the
   title, the state or the window, never the text);
+- [deployment markers](./deploy-markers.md) made or deleted
+  (`deploy.create`, `deploy.delete`, with the title and what the marker is
+  on, never the link), with the API token's name when made by one;
 - [calendar subscriptions](./ical.md) made or revoked (`ical_feed.create`,
   `ical_feed.revoke`, with the name and the filters, never the URL);
 - [post-mortems](./incidents.md#post-mortems) written, changed, published,

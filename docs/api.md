@@ -28,7 +28,7 @@ curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?s
 
 A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
 `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
-`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences` and `/api/tags`,
+`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences`, `/api/deploys` and `/api/tags`,
 and nothing else: never a route that changes something, nor run output,
 settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
@@ -45,6 +45,7 @@ routes, and only while the account that created the token is an admin
 | `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
 | `checks:import` | `POST /api/import/healthchecks` and `POST /api/import/cronitor` ([importing push checks](#importing-push-checks)) |
+| `deploys:write` | `POST /api/deploys` ([deployment markers](#deployment-markers)) |
 
 Requests with a token carry no cookie and need no CSRF token. Changes made
 with a token are recorded in the audit log as made by the token's creator,
@@ -53,7 +54,7 @@ with `api_token` naming the token. See [API token scopes](./security.md#api-toke
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
-| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`) | `201`, the same plus `token`, returned only this once |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`, `deploys:write`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
 These three routes need an admin's session. `scopes` always holds `read`;
@@ -1431,6 +1432,43 @@ silences (`409`).
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
 "created_at"}`: `window_start` and `window_end` are the window open now, or the
 next one (`null` once `ended`).
+
+### Deployment markers
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/deploys` | | `[DeployMarker]`, newest first |
+| POST | `/api/deploys` | see below | `201` `DeployMarker` |
+| DELETE | `/api/deploys/{id}` | | `204` |
+
+Deploys and releases recorded on a job, a host or a tag (1.0.0, see
+[deployment markers](./deploy-markers.md)). The list holds the markers of
+the teams the caller sees: `?job=` those that apply to a job (its own, its
+host's, and its team's on one of its or its host's tags), `?host=` those of
+a host and of its jobs, `?tag=` those on a tag, `?team=` a team's, `?from=`
+and `?to=` (RFC 3339) the period, the last 90 days to 7 days ahead by
+default, `?limit=` at most how many (500 by default, 1 to 1000). A job or
+host the caller does not see answers `404`. Read-only API tokens read it.
+
+Body: `{"title","description"?,"url"?,"at"?}` and exactly one of
+`"job_id"`, `"host_id"` or `"tag"`, plus `"team_id"` for a tag. `title` is
+1 to 200 characters, `description` at most 1000, `url` an `http` or
+`https` address of at most 2048 characters without credentials (shown as a
+link, never fetched), `at` within 7 days of now (now by default). A job's
+or host's marker is in its team; a tag marker in `team_id`, which can be
+left out with a token limited to a team (its team) or by a member editing a
+single team. The team's editors, or an API token with the `deploys:write`
+scope (only in its team when it is limited to one); `404` for a job, host
+or team out of reach, `403` for a viewer or a token without the scope. 60
+at once, then one a second, per token or account (`429`); request 16 KB. A
+team keeps its 10,000 newest markers, and markers are kept as long as the
+runs. Deleting: the team's editors, with a session.
+
+`DeployMarker`: `{"id","team_id","job_id"|null,"job_label"?,"host_id"|null,
+"hostname"?,"tag"?,"title","description","url","at","created_at","author",
+"token_name"}`: `author` is the email of who made it while they are a
+member of the team (`""` otherwise), `token_name` the API token it was made
+with (`""` for a session).
 
 ### Agents and enrollment
 

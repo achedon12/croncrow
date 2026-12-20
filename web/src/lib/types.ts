@@ -1200,7 +1200,7 @@ export interface ApiToken {
   team_id?: number | null
 }
 
-export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import'
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import' | 'deploys:write'
 
 // Calendar subscriptions (1.0.0, docs/ical.md)
 
@@ -2010,4 +2010,48 @@ export interface SLOHistoryPoint {
 
 export interface SLOHistory {
   points: SLOHistoryPoint[]
+}
+
+/** A deploy or release recorded on a job, a host or a tag (1.0, docs/deploy-markers.md). */
+export interface DeployMarker {
+  id: number
+  team_id: number
+  job_id: number | null
+  job_label?: string
+  host_id: number | null
+  hostname?: string
+  tag?: string
+  title: string
+  description: string
+  /** An http or https link, shown and never fetched; empty for none. */
+  url: string
+  at: string
+  created_at: string
+  /** The email of who made it while they are a member of the team; empty otherwise. */
+  author: string
+  /** The API token it was made with; empty for a session. */
+  token_name: string
+}
+
+/** A new marker: exactly one of job_id, host_id and tag. */
+export interface DeployMarkerInput {
+  title: string
+  description?: string
+  url?: string
+  at?: string
+  job_id?: number
+  host_id?: number
+  tag?: string
+  team_id?: number
+}
+
+/** What markers to list: those that apply to a job, or those of a host and its jobs, in a period. */
+export interface DeployFilters {
+  job?: number
+  host?: number
+  tag?: string
+  team?: number
+  from?: string
+  to?: string
+  limit?: number
 }

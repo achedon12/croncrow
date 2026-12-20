@@ -36,6 +36,7 @@ import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
 import { LiveOutputPanel } from './LiveOutput'
 import { UsagePanel } from './UsagePanel'
+import { DeploysPanel } from './DeploysPanel'
 import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
 import { CronHelperButton } from './CronHelperButton'
 import { hasCronSchedule } from '../../lib/cron'
@@ -436,6 +437,7 @@ export function JobDetailPage() {
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
         {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
+        <DeploysPanel key={`deploys-${data.id}`} job={data} />
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             {push || github || gitlab || gitea ? null : <TrackingCard job={data} host={host} />}

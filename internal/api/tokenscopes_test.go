@@ -26,6 +26,7 @@ func TestTokenScopeRoutes(t *testing.T) {
 		store.ScopeIncidentsAck: {"POST /api/incidents/{id}/ack", "POST /api/incidents/{id}/notes"},
 		store.ScopeConfigWrite:  {"GET /api/config/export", "POST /api/config/import"},
 		store.ScopeChecksImport: {"POST /api/import/cronitor", "POST /api/import/healthchecks"},
+		store.ScopeDeploysWrite: {"POST /api/deploys"},
 	}
 	got := map[string][]string{}
 	for pattern, scope := range tokenScopes {
@@ -69,7 +70,7 @@ func TestScopedTokensCanDoNothingElse(t *testing.T) {
 	e := newEnv(t)
 	e.setup()
 	tokens := map[string]string{store.ScopeRead: e.createToken("read").Token}
-	for _, scope := range []string{store.ScopeRunOutput, store.ScopeIncidentsAck, store.ScopeConfigWrite, store.ScopeChecksImport} {
+	for _, scope := range []string{store.ScopeRunOutput, store.ScopeIncidentsAck, store.ScopeConfigWrite, store.ScopeChecksImport, store.ScopeDeploysWrite} {
 		tokens[scope] = e.createToken(scope, scope).Token
 	}
 	refused := func(status int) bool {

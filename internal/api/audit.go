@@ -104,6 +104,10 @@ var auditActions = map[string]string{
 	"PATCH /api/postmortems/{id}/actions/{action}":  "postmortem.action_update",
 	"DELETE /api/postmortems/{id}/actions/{action}": "postmortem.action_delete",
 
+	// Deployment markers.
+	"POST /api/deploys":        "deploy.create",
+	"DELETE /api/deploys/{id}": "deploy.delete",
+
 	// SSH hosts.
 	"POST /api/ssh-hosts":                       "ssh_host.create",
 	"PATCH /api/ssh-hosts/{id}":                 "ssh_host.update",

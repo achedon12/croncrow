@@ -22,10 +22,12 @@ const (
 	// ScopeChecksImport: import push checks from Healthchecks.io and
 	// Cronitor.
 	ScopeChecksImport = "checks:import"
+	// ScopeDeploysWrite: record deployment markers.
+	ScopeDeploysWrite = "deploys:write"
 )
 
 // Scopes lists every scope, in the order they are shown.
-var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite, ScopeChecksImport}
+var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite, ScopeChecksImport, ScopeDeploysWrite}
 
 // APIToken is an API token; the token itself is never stored.
 type APIToken struct {

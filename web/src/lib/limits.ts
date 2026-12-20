@@ -14,3 +14,7 @@ export const POSTMORTEM_ACTIONS_MAX = 50
 export const ANNOUNCEMENT_TITLE_MAX = 150
 export const ANNOUNCEMENT_TEXT_MAX = 5000
 export const MAINTENANCE_MAX_DAYS = 31
+/** Deployment markers: the longest title, description and link, in characters. */
+export const DEPLOY_TITLE_MAX = 200
+export const DEPLOY_DESCRIPTION_MAX = 1000
+export const DEPLOY_URL_MAX = 2048

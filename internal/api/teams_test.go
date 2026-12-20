@@ -102,6 +102,9 @@ var teamRoutes = map[string]bool{
 	"PATCH /api/status-pages/{id}/announcements/{ann}":        true,
 	"DELETE /api/status-pages/{id}/announcements/{ann}":       true,
 	"POST /api/status-pages/{id}/announcements/{ann}/updates": true,
+
+	"POST /api/deploys":        true,
+	"DELETE /api/deploys/{id}": true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -309,6 +312,11 @@ func (f *teamFixture) newPage() int64 {
 func (f *teamFixture) newAnnouncement() string {
 	path := "/api/status-pages/" + itoa(f.newPage()) + "/announcements"
 	return path + "/" + itoa(f.created(path, map[string]any{"kind": "incident", "title": "Backups " + marker, "body": "Looking"}))
+}
+
+// newDeploy marks the job of team A: the marker's id.
+func (f *teamFixture) newDeploy() int64 {
+	return f.created("/api/deploys", map[string]any{"job_id": f.job, "title": "Deploy " + f.unique()})
 }
 
 func (f *teamFixture) newSSHHost() int64 {
@@ -599,6 +607,12 @@ func teamCases() map[string]teamCase {
 		"POST /api/status-pages/{id}/announcements/{ann}/updates": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return f.newAnnouncement() + "/updates", map[string]any{"state": "identified", "body": "Found it"}
 		}},
+		"POST /api/deploys": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/deploys", map[string]any{"job_id": f.job, "title": f.unique()}
+		}},
+		"DELETE /api/deploys/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/deploys/" + itoa(f.newDeploy()), nil
+		}},
 		"POST /api/ssh-hosts": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/ssh-hosts", map[string]any{"address": "127.0.0.1", "port": 1, "username": "u", "generate_key": true, "team_id": f.a}
 		}},
@@ -748,6 +762,8 @@ func TestTeamReadIsolation(t *testing.T) {
 	pm, _ := f.newPostmortem()
 	f.newSilence()
 	statusPage := f.newPage()
+	f.newDeploy()
+	f.created("/api/deploys", map[string]any{"tag": marker, "team_id": f.a, "title": "Release"})
 	f.newChain()
 	slo := f.newSLO()
 	holidays, _ := f.newHolidayCalendar()
@@ -769,6 +785,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/jobs/" + itoa(f.job) + "/hygiene",
 		"/api/postmortems/" + itoa(pm), "/api/postmortems/" + itoa(pm) + "/export", "/api/postmortems/" + itoa(pm) + "/template",
 		"/api/status-pages/" + itoa(statusPage) + "/announcements",
+		"/api/deploys?job=" + itoa(f.job), "/api/deploys?host=" + itoa(f.host),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)
@@ -785,6 +802,7 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
 		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars", "/api/postmortems",
+		"/api/deploys", "/api/deploys?tag=" + marker,
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker, "/api/search/output?q=" + marker, "/api/search/output?mode=regex&q=" + marker}
 	for _, path := range lists {

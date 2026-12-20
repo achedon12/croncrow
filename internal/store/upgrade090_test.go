@@ -144,3 +144,26 @@ func TestUpgradeFrom090StatusAnnouncements(t *testing.T) {
 		t.Fatalf("announcement = %+v %v", got, err)
 	}
 }
+
+// TestUpgradeFrom090DeployMarkers checks a 0.9 database starts without
+// deployment markers, and that its job can then get one.
+func TestUpgradeFrom090DeployMarkers(t *testing.T) {
+	s, err := Open(openV090(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	f := DeployFilter{Scope: AllTeams(), JobID: 1, From: now.AddDate(0, 0, -1), To: now.AddDate(0, 0, 1), Limit: 10}
+	if list, err := s.DeployMarkers(ctx, f); err != nil || len(list) != 0 {
+		t.Fatalf("markers after the upgrade: %+v %v", list, err)
+	}
+	job := int64(1)
+	id, err := s.CreateDeployMarker(ctx, DeployMarkerInput{TeamID: DefaultTeamID, JobID: &job, Title: "v1.0", At: now}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.DeployMarkerByID(ctx, id); err != nil || d.TeamID != DefaultTeamID || d.Hostname != "db-1" || d.JobLabel == "" {
+		t.Fatalf("marker = %+v %v", d, err)
+	}
+}

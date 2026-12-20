@@ -36,6 +36,14 @@ always run on their own at startup; back up the data folder first all the same.
   lists the last 90 days, and Atom and RSS feeds follow the page's secret
   address. The public pages also speak Polish and Japanese. See
   [status pages](https://achedon12.github.io/croncrow/status-pages#announcements).
+- **Deployment markers**: your CI records each deploy on a job, a host or a
+  tag of a team's jobs with an API token of the new `deploys:write` scope
+  (limited to a team, it only marks that team's), and Croncrow draws them as
+  vertical lines on the job's trend and resource charts, the host's health
+  charts and the incident timeline, with their title and link. The job's
+  page lists them and lets editors add or delete one. A team keeps its
+  10,000 newest. See
+  [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
 
 ### Upgrading
 
@@ -49,6 +57,9 @@ always run on their own at startup; back up the data folder first all the same.
   pages now link to their history and feeds: a reverse proxy that only lets
   `/status/<id>` through should also pass `/status/<id>/history`,
   `/status/<id>/feed.atom` and `/status/<id>/feed.rss`.
+- Migration 053 adds the `deploy_markers` table. It changes no existing
+  data. Existing API tokens keep their scopes; give a CI token the new
+  `deploys:write` scope to record markers.
 
 ## [0.9.0] - 2026-12-20
 

@@ -26,7 +26,8 @@ that runs every minute). Retention rules change it:
 A job's own rule wins; otherwise, the longest of its tags' rules; otherwise,
 the global retention. Rules go from 1 to 3650 days. Alerts, incidents and the
 audit log keep their own retention; a resolved incident with a
-[post-mortem](./incidents.md#post-mortems) is kept.
+[post-mortem](./incidents.md#post-mortems) is kept. Host health samples and
+[deployment markers](./deploy-markers.md) follow the global retention.
 
 ## Cleaning up now
 

@@ -97,6 +97,11 @@ to touch a single job:
   [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
   GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
+- 🚀 **Deployment markers.** Your CI records each deploy with a scoped API
+  token (a `curl` in GitHub Actions or GitLab CI), and Croncrow draws it on
+  the job's trend charts, the host's health charts and the incident
+  timeline. See
+  [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
 - 📝 **Post-mortems.** Write the post-mortem of a resolved incident from its
   timeline, runs, alerts and notes, follow up on its actions with owners and
   due dates, publish it and download it as

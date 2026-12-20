@@ -10,6 +10,7 @@ import { Segmented } from '../../components/ui/Form'
 import { ErrorState } from '../../components/ui/States'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { TrendChart } from '../../components/trends/TrendsPanel'
+import { useRecentDeploys } from '../../lib/queries'
 
 const RANGES = ['7', '30', '90'] as const
 type Range = (typeof RANGES)[number]
@@ -23,6 +24,7 @@ export function UsagePanel({ jobId }: { jobId: number }) {
   const [range, setRange] = useState<Range>('30')
   // The same data as the trends: one request for both panels.
   const trend = useQuery({ queryKey: ['trends', jobId, range], queryFn: () => api.jobTrends(jobId, Number(range)) })
+  const markers = useRecentDeploys({ job: jobId }, Number(range) * 24).data
   const points = trend.data?.points ?? []
   const measured = points.filter(has).length
   const empty = t('usage.notAvailable')
@@ -53,10 +55,10 @@ export function UsagePanel({ jobId }: { jobId: number }) {
         </div>
       ) : (
         <div className="grid gap-5 md:grid-cols-2" data-testid="usage-charts">
-          <TrendChart title={t('usage.cpu')} points={points} value={(p) => p.cpu_ms ?? null} format={(v) => f.duration(v)} empty={empty} />
-          <TrendChart title={t('usage.memory')} points={points} value={(p) => p.max_rss_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} />
-          <TrendChart title={t('usage.ioRead')} points={points} value={(p) => p.io_read_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} />
-          <TrendChart title={t('usage.ioWrite')} points={points} value={(p) => p.io_write_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} />
+          <TrendChart title={t('usage.cpu')} points={points} value={(p) => p.cpu_ms ?? null} format={(v) => f.duration(v)} empty={empty} markers={markers} />
+          <TrendChart title={t('usage.memory')} points={points} value={(p) => p.max_rss_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} markers={markers} />
+          <TrendChart title={t('usage.ioRead')} points={points} value={(p) => p.io_read_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} markers={markers} />
+          <TrendChart title={t('usage.ioWrite')} points={points} value={(p) => p.io_write_bytes ?? null} format={(v) => f.bytes(v)} empty={empty} markers={markers} />
         </div>
       )}
     </Panel>
