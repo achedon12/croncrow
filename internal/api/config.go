@@ -111,6 +111,15 @@ type Config struct {
 	// fake forge's certificate.
 	giteaLoopback bool
 	giteaTLS      *tls.Config
+	// ExportAllowPrivate lets the export destinations reach private
+	// addresses, and Loki over http (CRONCROW_EXPORT_ALLOW_PRIVATE): a
+	// Loki or a syslog collector on a private network, the usual case
+	// for syslog. Link-local and metadata addresses are never reached.
+	ExportAllowPrivate bool
+	// Tests only: the export reaches this machine, and trusts the fake
+	// Loki's certificate.
+	exportLoopback bool
+	exportTLS      *tls.Config
 	// SCIM is the SCIM provisioning configuration (CRONCROW_SCIM_*).
 	SCIM SCIMConfig
 }
@@ -192,6 +201,7 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		{"CRONCROW_GITLAB_ALLOW_PRIVATE", &c.GitLabAllowPrivate},
 		{"CRONCROW_GITEA_ALLOW_PRIVATE", &c.GiteaAllowPrivate},
 		{"CRONCROW_JIRA_ALLOW_PRIVATE", &c.JiraAllowPrivate},
+		{"CRONCROW_EXPORT_ALLOW_PRIVATE", &c.ExportAllowPrivate},
 	}
 	for _, b := range bools {
 		if v := getenv(b.key); v != "" {

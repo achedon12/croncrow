@@ -137,6 +137,10 @@ var auditActions = map[string]string{
 	"PATCH /api/gitea/repos/{id}":               "gitea_repo.update",
 	"DELETE /api/gitea/repos/{id}":              "gitea_repo.delete",
 	"POST /api/gitea/repos/{id}/test":           "gitea_repo.test",
+	"POST /api/export/destinations":             "export_destination.create",
+	"PATCH /api/export/destinations/{id}":       "export_destination.update",
+	"DELETE /api/export/destinations/{id}":      "export_destination.delete",
+	"POST /api/export/destinations/{id}/test":   "export_destination.test",
 
 	// Teams and owners.
 	"POST /api/teams":                                    "team.create",

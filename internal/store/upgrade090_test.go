@@ -340,3 +340,77 @@ func TestUpgradeFrom090SnoozeLinks(t *testing.T) {
 		t.Fatalf("snooze after the upgrade = %+v %v", si, err)
 	}
 }
+
+// TestUpgradeFrom090Export checks a 0.9 database starts without export
+// destinations, and that its readers start from its audit log as it is.
+func TestUpgradeFrom090Export(t *testing.T) {
+	dir := openV090(t)
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "croncrow.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO audit_log (id, at, actor, action, target_type, target, details, ip) VALUES (9, 100, 'admin@example.com', 'user.create', 'user', 'member@example.com', '', '')`,
+		`INSERT INTO teams (id, name, created_at) VALUES (2, 'Data', 0)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	old.Close()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	list, err := s.ExportDestinations(ctx)
+	if err != nil || len(list) != 0 {
+		t.Fatalf("destinations = %+v %v", list, err)
+	}
+	if _, ok, err := s.EventCursor(ctx, "export.audit"); ok || err != nil {
+		t.Fatalf("cursor already set: %v", err)
+	}
+	if top, err := s.MaxAuditID(ctx); err != nil || top != 9 {
+		t.Fatalf("max audit id %d %v", top, err)
+	}
+	now := time.Now()
+	d := &ExportDestination{Name: "Loki", Type: ExportLoki, Enabled: true, URL: "https://loki.example.com", Kinds: []string{"audit"},
+		TeamFilter: true, Teams: []int64{2, 99}}
+	if err := s.CreateExportDestination(ctx, d, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ExportDestinationByID(ctx, d.ID)
+	if err != nil || got.Name != "Loki" || len(got.Kinds) != 1 || len(got.Teams) != 1 || got.Teams[0] != 2 {
+		t.Fatalf("destination = %+v %v", got, err)
+	}
+	if err := s.CreateExportDestination(ctx, &ExportDestination{Name: "loki", Type: ExportLoki}, now); !errors.Is(err, ErrExportNameTaken) {
+		t.Fatalf("same name: %v", err)
+	}
+	// Its backlog keeps the newest events, and counts the others.
+	if n, err := s.AppendExportBacklog(ctx, d.ID, [][]byte{[]byte("1"), []byte("2"), []byte("3")}, 2); err != nil || n != 1 {
+		t.Fatalf("dropped %d %v", n, err)
+	}
+	rows, err := s.ExportBacklog(ctx, d.ID, 10)
+	if err != nil || len(rows) != 2 || string(rows[0].Event) != "2" {
+		t.Fatalf("backlog = %+v %v", rows, err)
+	}
+	if err := s.DeleteExportBacklog(ctx, d.ID, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.ExportBacklogCount(ctx, d.ID); n != 1 {
+		t.Fatalf("backlog count %d", n)
+	}
+	// A deleted team leaves the filter, which then lets nothing through.
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM teams WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.ExportDestinationByID(ctx, d.ID); !got.TeamFilter || len(got.Teams) != 0 {
+		t.Fatalf("after the team = %+v", got)
+	}
+	if err := s.DeleteExportDestination(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.ExportBacklogCount(ctx, d.ID); n != 0 {
+		t.Fatalf("backlog left: %d", n)
+	}
+}

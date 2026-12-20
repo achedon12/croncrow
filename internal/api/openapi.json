@@ -162,6 +162,10 @@
       "description": "Scheduled workflows of repositories on a Gitea or a Forgejo, such as Codeberg or a self-hosted one (0.9.0). Every route answers `409` without `CRONCROW_SECRET_KEY`."
     },
     {
+      "name": "Export",
+      "description": "Export of the finished runs, the incidents' events and the audit log to Grafana Loki and syslog collectors (1.0.0). Server admins only. Passwords and tokens are never returned, and need `CRONCROW_SECRET_KEY` (`409` without it)."
+    },
+    {
       "name": "Agent",
       "description": "The API agents talk to, under `/api/agent/v1`."
     },
@@ -16759,6 +16763,307 @@
           }
         ]
       }
+    },
+    "/api/export/destinations": {
+      "get": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "List export destinations",
+        "description": "By name, with their delivery status.\n\nAccess: A server admin.",
+        "operationId": "listExportDestinations",
+        "x-croncrow-access": "admin",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportDestinationPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Add an export destination",
+        "description": "A Loki (`url`: https and public unless `CRONCROW_EXPORT_ALLOW_PRIVATE` is set) or a syslog collector (`address`: host:port, private addresses only with the same variable). At most 20.\n\nAccess: A server admin.",
+        "operationId": "createExportDestination",
+        "x-croncrow-access": "admin",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportDestinationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The name is taken, there are 20 destinations already, or a password or token was given without `CRONCROW_SECRET_KEY`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/export/destinations/{id}": {
+      "get": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "An export destination",
+        "description": "Its password or token is never returned: `secret_set` says whether one is stored.\n\nAccess: A server admin.",
+        "operationId": "getExportDestination",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportDestination"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Change an export destination",
+        "description": "Fields left out keep their value; `type` cannot change. Changing `url` to another target (scheme, host, port, path) or `auth` needs `secret` again (`400`).\n\nAccess: A server admin.",
+        "operationId": "patchExportDestination",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportDestinationInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportDestination"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The name is taken, or a password or token was given without `CRONCROW_SECRET_KEY`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Delete an export destination",
+        "description": "Its backlog goes with it.\n\nAccess: A server admin.",
+        "operationId": "deleteExportDestination",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done; no body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
+    },
+    "/api/export/destinations/{id}/test": {
+      "post": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Send a test event",
+        "description": "Sends one event of kind `test` now, past the queue; the answer says what failed.\n\nAccess: A server admin.",
+        "operationId": "testExportDestination",
+        "x-croncrow-access": "admin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The object's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportTest"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": [],
+            "csrfToken": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -27338,6 +27643,311 @@
             "items": {
               "$ref": "#/components/schemas/SCIMResource"
             }
+          }
+        }
+      },
+      "ExportDestination": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "enabled",
+          "secret_set",
+          "status",
+          "queued"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "loki",
+              "syslog"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "description": "Loki: its base URL (`/loki/api/v1/push` is added) or its push URL."
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Loki: sent as `X-Scope-OrgID` when set."
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "",
+              "none",
+              "basic",
+              "bearer"
+            ],
+            "description": "Loki: no authentication, basic (`username` and `secret`) or bearer (`secret`)."
+          },
+          "username": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Syslog: host:port."
+          },
+          "transport": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "tls",
+              "udp"
+            ],
+            "description": "Syslog: TCP with octet counting (RFC 6587), the same over TLS, or UDP."
+          },
+          "ca_pem": {
+            "type": "string",
+            "description": "Syslog over TLS: the collector's CA, PEM, 64 KB at most (empty: the system's)."
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Syslog over TLS: the name the collector's certificate holds (empty: the address's host)."
+          },
+          "facility": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23,
+            "description": "Syslog facility (16, local0, by default)."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event kinds: run, incident, audit (empty: all)."
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Run statuses: success, failed, missed, unknown (empty: all)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Runs and incidents of jobs carrying one of these tags (empty: all)."
+          },
+          "team_filter": {
+            "type": "boolean",
+            "description": "Only the runs and incidents of `teams` (and never the audit log)."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "include_output": {
+            "type": "boolean",
+            "description": "Runs: their output too (its last 64 KB, secret-looking values masked)."
+          },
+          "secret_set": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "ok",
+              "error"
+            ]
+          },
+          "queued": {
+            "type": "integer",
+            "description": "Events waiting, in memory and in the backlog."
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Events dropped: past the backlog's bound, or refused by Loki (400)."
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ExportDestinationInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "loki",
+              "syslog"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string",
+            "description": "Loki: its base URL (`/loki/api/v1/push` is added) or its push URL."
+          },
+          "tenant": {
+            "type": "string",
+            "description": "Loki: sent as `X-Scope-OrgID` when set."
+          },
+          "auth": {
+            "type": "string",
+            "enum": [
+              "",
+              "none",
+              "basic",
+              "bearer"
+            ],
+            "description": "Loki: no authentication, basic (`username` and `secret`) or bearer (`secret`)."
+          },
+          "username": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Syslog: host:port."
+          },
+          "transport": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "tls",
+              "udp"
+            ],
+            "description": "Syslog: TCP with octet counting (RFC 6587), the same over TLS, or UDP."
+          },
+          "ca_pem": {
+            "type": "string",
+            "description": "Syslog over TLS: the collector's CA, PEM, 64 KB at most (empty: the system's)."
+          },
+          "server_name": {
+            "type": "string",
+            "description": "Syslog over TLS: the name the collector's certificate holds (empty: the address's host)."
+          },
+          "facility": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23,
+            "description": "Syslog facility (16, local0, by default)."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Event kinds: run, incident, audit (empty: all)."
+          },
+          "statuses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Run statuses: success, failed, missed, unknown (empty: all)."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Runs and incidents of jobs carrying one of these tags (empty: all)."
+          },
+          "team_filter": {
+            "type": "boolean",
+            "description": "Only the runs and incidents of `teams` (and never the audit log)."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "include_output": {
+            "type": "boolean",
+            "description": "Runs: their output too (its last 64 KB, secret-looking values masked)."
+          },
+          "secret": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Loki: the password (basic) or token (bearer). Write only."
+          }
+        }
+      },
+      "ExportDestinationPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportDestination"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "ExportTest": {
+        "type": "object",
+        "required": [
+          "ok"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
           }
         }
       }

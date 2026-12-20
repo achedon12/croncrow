@@ -124,9 +124,10 @@ func run() error {
 		srv.AnnounceSetup(ctx, os.Stderr, token)
 	}
 	var exporterDone chan struct{}
+	observers := monitor.RunObservers{srv.Exporter()}
 	if otelCfg != nil {
 		exp := otel.New(*otelCfg, nil, log)
-		mon.Telemetry = exp
+		observers = append(observers, exp)
 		exporterDone = make(chan struct{})
 		go func() {
 			defer close(exporterDone)
@@ -134,6 +135,12 @@ func run() error {
 		}()
 		log.Info("OpenTelemetry export on", "endpoint", otelCfg.Endpoint, "interval", otelCfg.Interval)
 	}
+	mon.Telemetry = observers
+	exportDone := make(chan struct{})
+	go func() {
+		srv.RunExport(ctx)
+		close(exportDone)
+	}()
 	go mon.Run(ctx)
 	sshDone := make(chan struct{})
 	go func() {
@@ -187,6 +194,7 @@ func run() error {
 	<-gitlabDone
 	<-giteaDone
 	mon.Wait()
+	<-exportDone // its last delivery, for export.ShutdownTimeout at most
 	if exporterDone != nil {
 		stop()
 		<-exporterDone

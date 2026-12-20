@@ -142,7 +142,7 @@ type Monitor struct {
 	// Backups makes the scheduled database backups; nil: none.
 	Backups *backup.Manager
 	// Telemetry gets every finished or missed run (the OpenTelemetry
-	// export); nil: none.
+	// export, the export to Loki and syslog); nil: none.
 	Telemetry RunObserver
 
 	wg        sync.WaitGroup
@@ -607,6 +607,16 @@ func jobContext(j *store.Job) string {
 // RunObserver is told about every finished or missed run.
 type RunObserver interface {
 	ObserveRun(j *store.Job, r *store.Run)
+}
+
+// RunObservers tells each of its observers about a run.
+type RunObservers []RunObserver
+
+// ObserveRun tells each observer.
+func (o RunObservers) ObserveRun(j *store.Job, r *store.Run) {
+	for _, x := range o {
+		x.ObserveRun(j, r)
+	}
 }
 
 // OnRun reacts to a run update coming from an agent.

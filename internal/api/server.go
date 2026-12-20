@@ -20,6 +20,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/export"
 	"github.com/achedon12/croncrow/internal/gitea"
 	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/gitlab"
@@ -123,6 +124,9 @@ type Server struct {
 	// CRONCROW_SECRET_KEY.
 	gtOnce sync.Once
 	gt     *gitea.Poller
+	// export sends events to Loki and syslog (export.go).
+	exportOnce sync.Once
+	export     *export.Manager
 }
 
 // New returns a server.
@@ -465,6 +469,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/gitea/repos/{id}", accessTeam, s.patchGiteaRepo},
 		{"DELETE /api/gitea/repos/{id}", accessTeam, s.deleteGiteaRepo},
 		{"POST /api/gitea/repos/{id}/test", accessTeam, s.testGiteaRepo},
+		{"GET /api/export/destinations", accessAdmin, s.listExportDestinations},
+		{"POST /api/export/destinations", accessAdmin, s.createExportDestination},
+		{"GET /api/export/destinations/{id}", accessAdmin, s.getExportDestination},
+		{"PATCH /api/export/destinations/{id}", accessAdmin, s.patchExportDestination},
+		{"DELETE /api/export/destinations/{id}", accessAdmin, s.deleteExportDestination},
+		{"POST /api/export/destinations/{id}/test", accessAdmin, s.testExportDestination},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
