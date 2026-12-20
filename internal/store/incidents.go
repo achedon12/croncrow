@@ -25,6 +25,7 @@ const (
 	EventEscalated    = "escalated"
 	EventResolved     = "resolved"  // by a person
 	EventRecovered    = "recovered" // the job ran fine again
+	EventSnoozed      = "snoozed"   // its job silenced for a while by a snooze link
 )
 
 // maxIncidentEvents bounds an incident's timeline: past it, failures and
@@ -514,76 +515,193 @@ func (s *Store) ClaimEscalation(ctx context.Context, incidentID, ruleID int64, n
 	return n == 1, nil
 }
 
-// --- acknowledgement links ------------------------------------------------------
+// --- acknowledgement and snooze links -----------------------------------------
 
-// AckToken is an acknowledgement link's state.
+// What the links of a notification do: acknowledge the incident, or
+// snooze its job (a silence of the job) for a while.
+const (
+	LinkAck       = "ack"
+	LinkSnooze1h  = "snooze_1h"
+	LinkSnooze4h  = "snooze_4h"
+	LinkSnooze24h = "snooze_24h"
+)
+
+// LinkActions are the links of a notification, in the order they are
+// shown.
+var LinkActions = []string{LinkAck, LinkSnooze1h, LinkSnooze4h, LinkSnooze24h}
+
+// SnoozeFor is how long each snooze link silences the job.
+var SnoozeFor = map[string]time.Duration{LinkSnooze1h: time.Hour, LinkSnooze4h: 4 * time.Hour, LinkSnooze24h: 24 * time.Hour}
+
+// AckToken is the state of a link of a notification.
 type AckToken struct {
 	IncidentID  int64
 	ChannelName string
-	ExpiresAt   time.Time
-	Used        bool
+	// ChannelID: the channel it was sent to (nil for the links made
+	// before 1.0.0).
+	ChannelID *int64
+	Action    string
+	ExpiresAt time.Time
+	Used      bool
+	// SiblingUsed: another link of the same notification was used, which
+	// spent this one.
+	SiblingUsed bool
 }
 
-// maxAckTokensPerIncident bounds the links of one incident.
-const maxAckTokensPerIncident = 100
+// ErrTooManySilences: a snooze link finds the bound of silences reached.
+var ErrTooManySilences = errors.New("too many silences")
 
-// CreateAckToken stores an acknowledgement link by its hash. Past the
-// bound for the incident, no link is made (ErrConflict).
-func (s *Store) CreateAckToken(ctx context.Context, hash string, incidentID int64, channelName string, now, expires time.Time) error {
-	var n int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM ack_tokens WHERE incident_id = ?`, incidentID).Scan(&n); err != nil {
+// AckLink is a link to store: the hash of its token and its action.
+type AckLink struct {
+	Hash, Action string
+}
+
+// maxAckTokensPerIncident bounds the links of one incident: those of a
+// hundred notifications.
+const maxAckTokensPerIncident = 400
+
+// CreateAckLinks stores the links of one notification by their hashes,
+// as one batch: using one spends the others. Past the bound for the
+// incident, no link is made (ErrConflict).
+func (s *Store) CreateAckLinks(ctx context.Context, incidentID int64, channelID *int64, channelName, batch string, links []AckLink, now, expires time.Time) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	if n >= maxAckTokensPerIncident {
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ack_tokens WHERE incident_id = ?`, incidentID).Scan(&n); err != nil {
+		return err
+	}
+	if n+len(links) > maxAckTokensPerIncident {
 		return ErrConflict
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO ack_tokens (token_hash, incident_id, channel_name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		hash, incidentID, cut(channelName, 100), now.Unix(), expires.Unix())
-	return err
+	var channel any
+	if channelID != nil {
+		channel = *channelID
+	}
+	for _, l := range links {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ack_tokens (token_hash, incident_id, channel_name, created_at, expires_at, action, batch, channel_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, l.Hash, incidentID, cut(channelName, 100), now.Unix(), expires.Unix(), l.Action, batch, channel); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
-// AckTokenByHash returns an acknowledgement link, used or not, until it
-// expires (ErrNotFound after).
+const ackTokenCols = `incident_id, channel_name, channel_id, action, expires_at`
+
+func scanAckToken(row *sql.Row, extra ...any) (*AckToken, error) {
+	var t AckToken
+	var exp int64
+	var channel sql.NullInt64
+	err := row.Scan(append([]any{&t.IncidentID, &t.ChannelName, &channel, &t.Action, &exp}, extra...)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.ExpiresAt, t.ChannelID = time.Unix(exp, 0).UTC(), int64Ptr(channel)
+	return &t, nil
+}
+
+// AckTokenByHash returns a link, used or not, until it expires
+// (ErrNotFound after).
 func (s *Store) AckTokenByHash(ctx context.Context, hash string, now time.Time) (*AckToken, error) {
-	var t AckToken
-	var exp int64
 	var used sql.NullInt64
-	err := s.DB.QueryRowContext(ctx, `SELECT incident_id, channel_name, expires_at, used_at FROM ack_tokens WHERE token_hash = ? AND expires_at > ?`, hash, now.Unix()).
-		Scan(&t.IncidentID, &t.ChannelName, &exp, &used)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
+	var sibling int
+	t, err := scanAckToken(s.DB.QueryRowContext(ctx, `SELECT `+ackTokenCols+`, used_at, sibling_used FROM ack_tokens WHERE token_hash = ? AND expires_at > ?`,
+		hash, now.Unix()), &used, &sibling)
 	if err != nil {
 		return nil, err
 	}
-	t.ExpiresAt, t.Used = time.Unix(exp, 0).UTC(), used.Valid
-	return &t, nil
+	t.Used, t.SiblingUsed = used.Valid, sibling != 0
+	return t, nil
 }
 
-// UseAckToken spends an acknowledgement link, once: ErrNotFound when it
-// is unknown, expired or used.
+// UseAckToken spends a link, once, and the other links of its
+// notification with it: ErrNotFound when it is unknown, expired or used
+// (or spent by another link).
 func (s *Store) UseAckToken(ctx context.Context, hash string, now time.Time) (*AckToken, error) {
-	var t AckToken
-	var exp int64
-	err := s.DB.QueryRowContext(ctx, `UPDATE ack_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
-		RETURNING incident_id, channel_name, expires_at`, now.Unix(), hash, now.Unix()).Scan(&t.IncidentID, &t.ChannelName, &exp)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var batch sql.NullString
+	t, err := scanAckToken(tx.QueryRowContext(ctx, `UPDATE ack_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?
+		RETURNING `+ackTokenCols+`, batch`, now.Unix(), hash, now.Unix()), &batch)
+	if err != nil {
+		return nil, err
+	}
+	if batch.Valid {
+		if _, err := tx.ExecContext(ctx, `UPDATE ack_tokens SET used_at = ?, sibling_used = 1 WHERE batch = ? AND used_at IS NULL`, now.Unix(), batch.String); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	t.Used = true
+	return t, nil
+}
+
+// SnoozeIncident silences the job of an open or acknowledged incident
+// for d, from now: a silence made by name (a snooze link, "link:<channel>"),
+// noted in the incident's timeline. ErrConflict when the incident is
+// resolved, ErrNotFound when it or its job is gone; ErrTooManySilences when
+// there are already max silences.
+func (s *Store) SnoozeIncident(ctx context.Context, incidentID int64, d time.Duration, name, reason string, maxSilences int, now time.Time) (*Silence, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var jobID, hostID int64
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT i.job_id, j.host_id, i.status FROM incidents i JOIN jobs j ON j.id = i.job_id WHERE i.id = ?`, incidentID).
+		Scan(&jobID, &hostID, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	t.ExpiresAt, t.Used = time.Unix(exp, 0).UTC(), true
-	return &t, nil
+	if status == IncidentResolved {
+		return nil, ErrConflict
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM silences`).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n >= maxSilences {
+		return nil, ErrTooManySilences
+	}
+	end := now.Add(d)
+	si := &Silence{JobID: &jobID, HostID: &hostID, Reason: cut(reason, 200), StartsAt: now, EndsAt: &end, CreatedBy: name, IncidentID: &incidentID}
+	if err := createSilence(ctx, tx, si); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE incidents SET last_event_at = ? WHERE id = ?`, now.Unix(), incidentID); err != nil {
+		return nil, err
+	}
+	if err := addIncidentEvent(ctx, tx, IncidentEvent{IncidentID: incidentID, At: now, Kind: EventSnoozed, Actor: cut(name, 320),
+		Text: "until " + end.UTC().Format(time.RFC3339)}); err != nil {
+		return nil, err
+	}
+	return si, tx.Commit()
 }
 
-// PruneIncidents deletes the incidents resolved before before, and the
-// acknowledgement links expired for a day.
+// PruneIncidents deletes the incidents resolved before before, but those
+// with a post-mortem, and the acknowledgement and snooze links expired for
+// a day.
 func (s *Store) PruneIncidents(ctx context.Context, before, now time.Time) error {
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM ack_tokens WHERE expires_at < ?`, now.Add(-24*time.Hour).Unix()); err != nil {
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `DELETE FROM incidents WHERE status = 'resolved' AND resolved_at < ?`, before.Unix())
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM incidents WHERE status = 'resolved' AND resolved_at < ?
+		AND NOT EXISTS (SELECT 1 FROM postmortems p WHERE p.incident_id = incidents.id)`, before.Unix())
 	return err
 }
 

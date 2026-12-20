@@ -20,6 +20,12 @@ import (
 // TestRouteTableAuthorization refuses an accessTeam route missing here,
 // and TestTeamAuthorization checks every one of them.
 var teamRoutes = map[string]bool{
+	"POST /api/incidents/{id}/postmortem":                true,
+	"PATCH /api/postmortems/{id}":                        true,
+	"DELETE /api/postmortems/{id}":                       true,
+	"POST /api/postmortems/{id}/actions":                 true,
+	"PATCH /api/postmortems/{id}/actions/{action}":       true,
+	"DELETE /api/postmortems/{id}/actions/{action}":      true,
 	"POST /api/runs/{id}/notes":                          true,
 	"PATCH /api/notes/{id}":                              true,
 	"DELETE /api/notes/{id}":                             true,
@@ -27,6 +33,10 @@ var teamRoutes = map[string]bool{
 	"GET /api/teams/{id}/members":                        true,
 	"PUT /api/teams/{id}/members":                        true,
 	"DELETE /api/teams/{id}/members/{user}":              true,
+	"GET /api/teams/{id}/retention":                      true,
+	"PUT /api/teams/{id}/retention":                      true,
+	"DELETE /api/teams/{id}/retention":                   true,
+	"POST /api/teams/{id}/retention/preview":             true,
 	"PATCH /api/hosts/{id}":                              true,
 	"DELETE /api/hosts/{id}":                             true,
 	"POST /api/hosts/{id}/agent-update":                  true,
@@ -91,6 +101,19 @@ var teamRoutes = map[string]bool{
 	"POST /api/holiday-calendars/{id}/import":            true,
 	"POST /api/holiday-calendars/{id}/jobs":              true,
 	"DELETE /api/holiday-calendars/{id}/jobs/{job}":      true,
+
+	"POST /api/status-pages/{id}/announcements":               true,
+	"PATCH /api/status-pages/{id}/announcements/{ann}":        true,
+	"DELETE /api/status-pages/{id}/announcements/{ann}":       true,
+	"POST /api/status-pages/{id}/announcements/{ann}/updates": true,
+
+	"POST /api/deploys":        true,
+	"DELETE /api/deploys/{id}": true,
+
+	"DELETE /api/jobs/{id}":            true,
+	"POST /api/approvals/{id}/approve": true,
+	"POST /api/approvals/{id}/reject":  true,
+	"POST /api/approvals/{id}/cancel":  true,
 }
 
 // marker is in the names of everything of team A: a response to someone
@@ -259,6 +282,27 @@ func (f *teamFixture) newIncident() int64 {
 	return 0
 }
 
+// newResolvedIncident opens an incident on a new check of team A and
+// resolves it.
+func (f *teamFixture) newResolvedIncident() int64 {
+	inc := f.newIncident()
+	expect(f.t, f.admin.do("POST", "/api/incidents/"+itoa(inc)+"/resolve", nil), 200)
+	return inc
+}
+
+// newPostmortem writes, as a server administrator, the post-mortem of a
+// resolved incident of team A, with an action: its id and the action's.
+func (f *teamFixture) newPostmortem() (int64, int64) {
+	r := f.admin.do("POST", "/api/incidents/"+itoa(f.newResolvedIncident())+"/postmortem", nil)
+	expect(f.t, r, 201)
+	var p postmortemDetailDTO
+	r.json(f.t, &p)
+	r = f.admin.do("POST", "/api/postmortems/"+itoa(p.ID)+"/actions", map[string]any{"text": "Watch " + marker})
+	expect(f.t, r, 201)
+	r.json(f.t, &p)
+	return p.ID, p.Actions[0].ID
+}
+
 func (f *teamFixture) newSilence() int64 {
 	r := f.admin.do("POST", "/api/silences", map[string]any{"scope": "job", "job_id": f.job, "duration_minutes": 60, "reason": f.unique()})
 	expect(f.t, r, 201)
@@ -270,6 +314,44 @@ func (f *teamFixture) newSilence() int64 {
 func (f *teamFixture) newPage() int64 {
 	return f.created("/api/status-pages", map[string]any{"title": f.unique(), "team_id": f.a,
 		"items": []map[string]any{{"kind": "job", "job_id": f.job, "label": "Backups"}}})
+}
+
+// newAnnouncement posts an incident on a new status page of team A: its
+// path.
+func (f *teamFixture) newAnnouncement() string {
+	path := "/api/status-pages/" + itoa(f.newPage()) + "/announcements"
+	return path + "/" + itoa(f.created(path, map[string]any{"kind": "incident", "title": "Backups " + marker, "body": "Looking"}))
+}
+
+// newRemovedJob registers a host of team A with a job its agent then no
+// longer reports: the job's id.
+func (f *teamFixture) newRemovedJob() int64 {
+	key, host := f.newHost()
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{Jobs: []protocol.Job{
+		{Key: "gone", Type: protocol.JobCron, Source: "/etc/cron.d/x", Line: 1, User: "root", Schedule: "0 4 * * *", Command: "/usr/bin/" + f.unique()},
+	}}), 204)
+	expect(f.t, f.admin.agent(key, "/inventory", protocol.Inventory{}), 204)
+	jobs, err := f.admin.server.Store.Jobs(f.t.Context(), store.JobFilter{HostID: host, Removed: true})
+	if err != nil || len(jobs) != 1 || jobs[0].RemovedAt == nil {
+		f.t.Fatalf("removed job: %+v %v", jobs, err)
+	}
+	return jobs[0].ID
+}
+
+// newApproval makes a pending request of action on the job of team A,
+// asked by the account of email: its id.
+func (f *teamFixture) newApproval(action, email string) int64 {
+	a, err := f.admin.server.Store.CreateApproval(f.t.Context(), store.ApprovalInput{TeamID: f.a, Action: action, JobID: &f.job, Target: marker,
+		RequestedBy: f.admin.user(email).ID, TTL: time.Hour}, time.Now())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a.ID
+}
+
+// newDeploy marks the job of team A: the marker's id.
+func (f *teamFixture) newDeploy() int64 {
+	return f.created("/api/deploys", map[string]any{"job_id": f.job, "title": "Deploy " + f.unique()})
 }
 
 func (f *teamFixture) newSSHHost() int64 {
@@ -393,6 +475,15 @@ func teamCases() map[string]teamCase {
 		"DELETE /api/teams/{id}/members/{user}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/teams/" + itoa(f.a) + "/members/" + itoa(f.newMember()), nil
 		}},
+		"GET /api/teams/{id}/retention":          {need: store.TeamViewer, make: id("/api/teams/{a}/retention", nil)},
+		"PUT /api/teams/{id}/retention":          {need: store.TeamAdmin, make: id("/api/teams/{a}/retention", map[string]any{"days": 90})},
+		"POST /api/teams/{id}/retention/preview": {need: store.TeamAdmin, make: id("/api/teams/{a}/retention/preview", map[string]any{"days": 90})},
+		"DELETE /api/teams/{id}/retention": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			if err := f.admin.server.Store.SaveRetentionRule(f.t.Context(), &store.RetentionRule{Scope: store.RetentionTeam, TeamID: &f.a, Days: 90}); err != nil {
+				f.t.Fatal(err)
+			}
+			return "/api/teams/" + itoa(f.a) + "/retention", nil
+		}},
 		"POST /api/chains": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			up, _ := f.newCheck()
 			return "/api/chains", map[string]any{"upstream_job_id": up, "downstream_job_id": f.job}
@@ -499,6 +590,31 @@ func teamCases() map[string]teamCase {
 		"POST /api/incidents/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/incidents/" + itoa(f.newIncident()) + "/notes", map[string]any{"text": "looking"}
 		}},
+		"POST /api/incidents/{id}/postmortem": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/incidents/" + itoa(f.newResolvedIncident()) + "/postmortem", nil
+		}},
+		"PATCH /api/postmortems/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id), map[string]any{"status": "published"}
+		}},
+		// Its author (still an editor) or a team admin deletes it: one of a
+		// server administrator.
+		"DELETE /api/postmortems/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id), nil
+		}},
+		"POST /api/postmortems/{id}/actions": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, _ := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions", map[string]any{"text": "Add a disk alert"}
+		}},
+		"PATCH /api/postmortems/{id}/actions/{action}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, action := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions/" + itoa(action), map[string]any{"done": true}
+		}},
+		"DELETE /api/postmortems/{id}/actions/{action}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			id, action := f.newPostmortem()
+			return "/api/postmortems/" + itoa(id) + "/actions/" + itoa(action), nil
+		}},
 		"POST /api/runs/{id}/notes": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
 			return "/api/runs/" + itoa(f.run) + "/notes", map[string]any{"body": "looking"}
 		}},
@@ -522,6 +638,38 @@ func teamCases() map[string]teamCase {
 		}},
 		"POST /api/status-pages/{id}/rotate": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/status-pages/" + itoa(f.newPage()) + "/rotate", nil
+		}},
+		"POST /api/status-pages/{id}/announcements": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/status-pages/" + itoa(f.newPage()) + "/announcements", map[string]any{"kind": "incident", "title": f.unique(), "body": "Looking"}
+		}},
+		"PATCH /api/status-pages/{id}/announcements/{ann}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement(), map[string]any{"title": f.unique()}
+		}},
+		"DELETE /api/status-pages/{id}/announcements/{ann}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement(), nil
+		}},
+		"POST /api/status-pages/{id}/announcements/{ann}/updates": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return f.newAnnouncement() + "/updates", map[string]any{"state": "identified", "body": "Found it"}
+		}},
+		"POST /api/deploys": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/deploys", map[string]any{"job_id": f.job, "title": f.unique()}
+		}},
+		"DELETE /api/deploys/{id}": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/deploys/" + itoa(f.newDeploy()), nil
+		}},
+		"DELETE /api/jobs/{id}": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
+			return "/api/jobs/" + itoa(f.newRemovedJob()), nil
+		}},
+		// Asked by the team's admin: its editors may answer.
+		"POST /api/approvals/{id}/approve": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalRunNow, "team-admin@example.com")) + "/approve", nil
+		}},
+		"POST /api/approvals/{id}/reject": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalFullTracking, "team-admin@example.com")) + "/reject", map[string]any{"note": "not now"}
+		}},
+		// Asked by the team's editor, who cancels it.
+		"POST /api/approvals/{id}/cancel": {need: store.TeamEditor, make: func(f *teamFixture) (string, any) {
+			return "/api/approvals/" + itoa(f.newApproval(store.ApprovalDeleteJob, "team-editor@example.com")) + "/cancel", nil
 		}},
 		"POST /api/ssh-hosts": {need: store.TeamAdmin, make: func(f *teamFixture) (string, any) {
 			return "/api/ssh-hosts", map[string]any{"address": "127.0.0.1", "port": 1, "username": "u", "generate_key": true, "team_id": f.a}
@@ -669,8 +817,11 @@ func TestTeamReadIsolation(t *testing.T) {
 	gtRepo := f.newGiteaRepo()
 	f.admin.server.giteaPoller().Poll(t.Context(), gtRepo)
 	inc := f.newIncident()
+	pm, _ := f.newPostmortem()
 	f.newSilence()
-	f.newPage()
+	statusPage := f.newPage()
+	f.newDeploy()
+	f.created("/api/deploys", map[string]any{"tag": marker, "team_id": f.a, "title": "Release"})
 	f.newChain()
 	slo := f.newSLO()
 	holidays, _ := f.newHolidayCalendar()
@@ -690,6 +841,9 @@ func TestTeamReadIsolation(t *testing.T) {
 		"/api/jobs?team=" + itoa(f.a), "/api/slos/" + itoa(slo), "/api/slos/" + itoa(slo) + "/history", "/api/slos?job=" + itoa(f.job),
 		"/api/holiday-calendars/" + itoa(holidays), "/api/holiday-calendars?job=" + itoa(f.job),
 		"/api/jobs/" + itoa(f.job) + "/hygiene",
+		"/api/postmortems/" + itoa(pm), "/api/postmortems/" + itoa(pm) + "/export", "/api/postmortems/" + itoa(pm) + "/template",
+		"/api/status-pages/" + itoa(statusPage) + "/announcements",
+		"/api/deploys?job=" + itoa(f.job), "/api/deploys?host=" + itoa(f.host),
 	} {
 		if r := f.as["outsider"].do("GET", path, nil); r.status != http.StatusNotFound || strings.Contains(string(r.body), marker) {
 			t.Errorf("GET %s as an outsider: %d %s", path, r.status, r.body)
@@ -705,7 +859,8 @@ func TestTeamReadIsolation(t *testing.T) {
 	lists := []string{"/api/teams", "/api/overview", "/api/hosts", "/api/tags", "/api/jobs", "/api/alerts", "/api/checks",
 		"/api/calendar", "/api/silences", "/api/incidents", "/api/reports", "/api/reports.csv", "/api/status-pages",
 		"/api/ssh-hosts", "/api/github/repos", "/api/jobs?type=github", "/api/gitlab/projects", "/api/jobs?type=gitlab", "/api/gitea/repos", "/api/jobs?type=gitea", "/api/channels", "/api/enrollment-tokens", "/api/tag-owners", "/api/chains", "/api/chains?job=" + itoa(f.job),
-		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars",
+		"/api/tag-runbooks", "/api/runs", "/api/runs?q=" + marker, "/api/slos", "/api/holiday-calendars", "/api/postmortems",
+		"/api/deploys", "/api/deploys?tag=" + marker,
 		"/api/search?q=" + marker,
 		"/api/search?scope=output&q=" + marker, "/api/search/output?q=" + marker, "/api/search/output?mode=regex&q=" + marker}
 	for _, path := range lists {

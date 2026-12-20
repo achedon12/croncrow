@@ -421,6 +421,10 @@ func (s *Server) loginLDAP(w http.ResponseWriter, r *http.Request) {
 		ldapError(w, http.StatusForbidden, code, msg)
 		return
 	}
+	if u.Disabled() {
+		ldapError(w, http.StatusForbidden, ldapDisabled, errAccountDisabled.Error())
+		return
+	}
 	tf, err := s.Store.TwoFactorOf(r.Context(), u.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -446,6 +450,7 @@ const (
 	ldapLinkRequired  = ssoLinkRequired
 	ldapIdentityTaken = ssoIdentityTaken
 	ldapNoEmail       = "no_email"
+	ldapDisabled      = ssoDisabled
 )
 
 // ldapAccount finds the account of an entry, as oidcAccount does for an
@@ -580,15 +585,19 @@ func (s *Server) ldapAccess(ctx context.Context, groups []string) (store.LDAPAcc
 }
 
 // ldapChangeText describes what the groups changed, for the audit log.
-func ldapChangeText(ch store.LDAPChange) []string {
+func ldapChangeText(ch store.LDAPChange) []string { return accessChangeText(ch, "LDAP") }
+
+// accessChangeText describes what the groups of from (LDAP, SCIM) changed
+// for the audit log.
+func accessChangeText(ch store.LDAPChange, from string) []string {
 	var out []string
 	if ch.Role != "" {
-		out = append(out, "role from LDAP groups: "+ch.Role)
+		out = append(out, "role from "+from+" groups: "+ch.Role)
 	}
 	for _, p := range []struct {
 		label string
 		list  []store.TeamRole
-	}{{"teams added by LDAP groups", ch.Added}, {"teams changed by LDAP groups", ch.Changed}, {"teams removed by LDAP groups", ch.Removed}} {
+	}{{"teams added by " + from + " groups", ch.Added}, {"teams changed by " + from + " groups", ch.Changed}, {"teams removed by " + from + " groups", ch.Removed}} {
 		if len(p.list) > 0 {
 			out = append(out, p.label+": "+membershipsText(p.list))
 		}

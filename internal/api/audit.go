@@ -30,6 +30,8 @@ var auditActions = map[string]string{
 	"POST /api/account/2fa/passkeys/options": "",
 	"POST /api/account/2fa/passkeys":         "account.passkey_add",
 	"DELETE /api/account/2fa/passkeys/{id}":  "account.passkey_remove",
+	"POST /api/account/ical-feeds":           "ical_feed.create",
+	"DELETE /api/account/ical-feeds/{id}":    "ical_feed.revoke",
 	"POST /api/users/{id}/2fa/reset":         "user.2fa_reset",
 	"POST /api/users":                        "user.create",
 	"PATCH /api/users/{id}":                  "user.update",
@@ -60,6 +62,9 @@ var auditActions = map[string]string{
 	"DELETE /api/silences/{id}":               "silence.delete",
 	"PUT /api/stats":                          "stats.update",
 	"POST /api/stats/dismiss":                 "",
+	"PUT /api/scim/mappings":                  "scim.mappings",
+	"POST /api/scim/tokens":                   "scim_token.create",
+	"DELETE /api/scim/tokens/{id}":            "scim_token.revoke",
 	"POST /api/api-tokens":                    "api_token.create",
 	"DELETE /api/api-tokens/{id}":             "api_token.delete",
 	"PUT /api/settings":                       "settings.update",
@@ -77,6 +82,7 @@ var auditActions = map[string]string{
 	"DELETE /api/escalations/{id}":            "escalation.delete",
 	"POST /api/retention-rules":               "retention_rule.save",
 	"DELETE /api/retention-rules/{id}":        "retention_rule.delete",
+	"POST /api/retention-rules/preview":       "",
 	"POST /api/storage/clean":                 "storage.clean",
 	"POST /api/backups":                       "backup.create",
 	"DELETE /api/backups/{name}":              "backup.delete",
@@ -87,6 +93,32 @@ var auditActions = map[string]string{
 	"POST /api/config/import":                 "config.import",
 	"POST /api/import/healthchecks":           "import.healthchecks",
 	"POST /api/import/cronitor":               "import.cronitor",
+
+	// Announcements of status pages.
+	"POST /api/status-pages/{id}/announcements":               "status_announcement.create",
+	"PATCH /api/status-pages/{id}/announcements/{ann}":        "status_announcement.edit",
+	"DELETE /api/status-pages/{id}/announcements/{ann}":       "status_announcement.delete",
+	"POST /api/status-pages/{id}/announcements/{ann}/updates": "status_announcement.post_update",
+
+	// Post-mortems.
+	"POST /api/incidents/{id}/postmortem":           "postmortem.create",
+	"PATCH /api/postmortems/{id}":                   "postmortem.update",
+	"DELETE /api/postmortems/{id}":                  "postmortem.delete",
+	"POST /api/postmortems/{id}/actions":            "postmortem.action_add",
+	"PATCH /api/postmortems/{id}/actions/{action}":  "postmortem.action_update",
+	"DELETE /api/postmortems/{id}/actions/{action}": "postmortem.action_delete",
+
+	// Four-eyes approval: an action of a team that requires it is recorded
+	// as approval.request; once approved, the action itself is recorded
+	// as its requester's, naming the approver.
+	"DELETE /api/jobs/{id}":            "job.delete",
+	"POST /api/approvals/{id}/approve": "approval.approve",
+	"POST /api/approvals/{id}/reject":  "approval.reject",
+	"POST /api/approvals/{id}/cancel":  "approval.cancel",
+
+	// Deployment markers.
+	"POST /api/deploys":        "deploy.create",
+	"DELETE /api/deploys/{id}": "deploy.delete",
 
 	// SSH hosts.
 	"POST /api/ssh-hosts":                       "ssh_host.create",
@@ -106,6 +138,13 @@ var auditActions = map[string]string{
 	"PATCH /api/gitea/repos/{id}":               "gitea_repo.update",
 	"DELETE /api/gitea/repos/{id}":              "gitea_repo.delete",
 	"POST /api/gitea/repos/{id}/test":           "gitea_repo.test",
+	"POST /api/export/destinations":             "export_destination.create",
+	"PATCH /api/export/destinations/{id}":       "export_destination.update",
+	"DELETE /api/export/destinations/{id}":      "export_destination.delete",
+	"POST /api/export/destinations/{id}/test":   "export_destination.test",
+	"PUT /api/audit/webhook":                    "audit_webhook.update",
+	"DELETE /api/audit/webhook":                 "audit_webhook.delete",
+	"POST /api/audit/webhook/test":              "audit_webhook.test",
 
 	// Teams and owners.
 	"POST /api/teams":                                    "team.create",
@@ -113,6 +152,9 @@ var auditActions = map[string]string{
 	"DELETE /api/teams/{id}":                             "team.delete",
 	"PUT /api/teams/{id}/members":                        "team.member_set",
 	"DELETE /api/teams/{id}/members/{user}":              "team.member_remove",
+	"PUT /api/teams/{id}/retention":                      "retention_rule.save",
+	"DELETE /api/teams/{id}/retention":                   "retention_rule.delete",
+	"POST /api/teams/{id}/retention/preview":             "",
 	"PUT /api/tag-owners/{tag}":                          "tag_owner.set",
 	"POST /api/chains":                                   "chain.create",
 	"PATCH /api/chains/{id}":                             "chain.update",
@@ -287,17 +329,32 @@ func (s *Server) audit(r *http.Request, action, actor string, note auditNote) {
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 	limit, offset := page(r)
-	q := r.URL.Query()
-	f := store.AuditFilter{Q: q.Get("q"), Action: q.Get("action"), Limit: limit, Offset: offset}
-	if len(f.Q) > 200 || len(f.Action) > 64 {
-		writeError(w, http.StatusBadRequest, "search too long")
+	f, msg := auditFilterOf(r)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
+	}
+	f.Limit, f.Offset = limit, offset
+	items, total, err := s.Store.Audit(r.Context(), f)
+	if err != nil {
+		s.internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, paged[store.AuditEntry]{Items: items, Total: total})
+}
+
+// auditFilterOf reads the filters of the audit log (q, action, user, from,
+// to); msg says what is wrong with them.
+func auditFilterOf(r *http.Request) (f store.AuditFilter, msg string) {
+	q := r.URL.Query()
+	f = store.AuditFilter{Q: q.Get("q"), Action: q.Get("action")}
+	if len(f.Q) > 200 || len(f.Action) > 64 {
+		return f, "search too long"
 	}
 	if v := q.Get("user"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "user must be an account id")
-			return
+			return f, "user must be an account id"
 		}
 		f.UserID = id
 	}
@@ -308,16 +365,10 @@ func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
 		if v := q.Get(p.name); v != "" {
 			t, err := time.Parse(time.RFC3339, v)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, p.name+" must be an RFC 3339 time")
-				return
+				return f, p.name + " must be an RFC 3339 time"
 			}
 			*p.dest = t
 		}
 	}
-	items, total, err := s.Store.Audit(r.Context(), f)
-	if err != nil {
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, paged[store.AuditEntry]{Items: items, Total: total})
+	return f, ""
 }

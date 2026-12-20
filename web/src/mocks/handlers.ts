@@ -37,11 +37,20 @@ import { APPRISE_SECRET_KEYS, URL_CHANGED, appriseError, restoreAppriseSecrets, 
 import { isTicketType, restoreTicketToken, ticketError } from './v09tickets'
 import { runbookHandlers, withRunbookFlags } from './v07runbooks'
 import { importerHandlers } from './importers'
+import { icalFeedHandlers } from './v10icalfeeds'
+import { postmortemHandlers } from './v10postmortems'
+import { announcementHandlers } from './v10announcements'
+import { deployHandlers } from './v10deploys'
+import { approvalHandlers } from './v10approvals'
+import { scimHandlers, scimManaged } from './v10scim'
+import { exportHandlers } from './v10export'
+import { auditStreamHandlers } from './v10auditstream'
+import { retentionHandlers } from './v10retention'
 
 const MASK = '••••'
 const SECRET_KEYS = ['secret', 'token', 'user_key', 'routing_key', 'api_key', ...APPRISE_SECRET_KEYS]
 
-const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/account/ldap', '/api/logout', '/api/push/subscriptions'])
+const SELF_SERVICE = new Set(['/api/account', '/api/account/sso', '/api/account/ldap', '/api/logout', '/api/push/subscriptions', '/api/account/ical-feeds'])
 /** A fixed VAPID public key for the demo: an uncompressed P-256 point. */
 export const MOCK_VAPID_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
 const PUSH_PER_USER = 20
@@ -115,7 +124,7 @@ export function createHandlers(db: MockDb) {
       }
       // Viewers only read, and change their own account.
       const path = new URL(info.request.url).pathname
-      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/')) {
+      if (db.state.role === 'viewer' && method !== 'GET' && !SELF_SERVICE.has(path) && !path.startsWith('/api/push/subscriptions/') && !path.startsWith('/api/account/ical-feeds/')) {
         return error(403, 'this account can only read')
       }
       return resolver(info)
@@ -135,6 +144,8 @@ export function createHandlers(db: MockDb) {
       has_password: passwordHash !== '',
       self,
       two_factor: self ? twoFactorEnabled(db.state.twoFactor) : Boolean(u.two_factor),
+      disabled: Boolean(u.disabled),
+      scim: scimManaged(db, u.id),
       ...(u.role === 'admin' ? {} : { teams: userTeams(db.state, u.id) }),
     }
   }
@@ -194,6 +205,8 @@ export function createHandlers(db: MockDb) {
     )
 
   return [
+    // Before the jobs' and hosts' own routes: actions held for approval.
+    ...approvalHandlers(db, authed),
     // Before the hosts' own routes: the health of the agents' hosts, then
     // SSH hosts join the host list and pages.
     ...v08HealthHandlers(db, authed),
@@ -215,6 +228,14 @@ export function createHandlers(db: MockDb) {
     ...outputSearchHandlers(db, authed),
     ...hygieneHandlers(db, authed),
     ...ldapHandlers(db, authed),
+    ...icalFeedHandlers(db, authed),
+    ...postmortemHandlers(db, authed),
+    ...announcementHandlers(db, authed),
+    ...deployHandlers(db, authed),
+    ...scimHandlers(db, adminOnly),
+    ...exportHandlers(db, adminOnly),
+    ...auditStreamHandlers(db, adminOnly),
+    ...retentionHandlers(db, authed, adminOnly),
     http.get('/api/health', () => HttpResponse.json({ status: 'ok', version: MOCK_VERSION })),
 
     http.get('/api/setup', () => HttpResponse.json({ needed: !db.state.setupDone })),
@@ -330,7 +351,16 @@ export function createHandlers(db: MockDb) {
         const user = db.state.users.find((u) => u.id === id(params))
         if (!user) return error(404, 'not found')
         if (user.id === db.state.users[0]?.id) return error(409, 'change your own account in Settings, Account')
-        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: unknown }
+        const body = (await request.json()) as { role?: Role; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: unknown; disabled?: boolean }
+        if (body.disabled !== undefined) {
+          if (user.owner && body.disabled) return error(409, 'the account created at setup cannot be disabled')
+          // An admin's lock is always the admin's: the identity provider never lifts it.
+          if (body.disabled) Object.assign(user, { disabled: true, disabled_by: 'admin' })
+          else {
+            delete user.disabled
+            delete user.disabled_by
+          }
+        }
         if (body.ldap_link !== undefined) {
           if (!db.state.auth.ldap) return error(400, 'LDAP sign-in is not configured')
           if (!body.ldap_link && user.passwordHash === '' && body.password === undefined) {

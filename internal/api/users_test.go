@@ -127,6 +127,10 @@ var selfServiceRoutes = map[string]bool{
 	"POST /api/views":        true,
 	"PATCH /api/views/{id}":  true,
 	"DELETE /api/views/{id}": true,
+	// The caller's own calendar subscriptions: a feed shows only what
+	// its owner sees at each fetch, and only its owner revokes it.
+	"POST /api/account/ical-feeds":        true,
+	"DELETE /api/account/ical-feeds/{id}": true,
 }
 
 // TestRouteTableAuthorization walks every route of the table and checks

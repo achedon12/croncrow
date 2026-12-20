@@ -343,7 +343,7 @@ func (s *Server) deleteGitHubRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, ok := s.githubRepo(w, r, store.TeamAdmin)
-	if !ok {
+	if !ok || s.heldSourceDeletion(w, r, store.SourceGitHubRepo, g.ID, g.TeamID, g.FullName()) {
 		return
 	}
 	if err := s.Store.DeleteGitHubRepo(r.Context(), g.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

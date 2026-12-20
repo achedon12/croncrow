@@ -6,6 +6,7 @@ import {
   CalendarRange,
   Copy,
   FileSearch,
+  FileText,
   ChartNoAxesColumn,
   Globe,
   HardDrive,
@@ -20,6 +21,7 @@ import {
   Send,
   Server,
   Settings,
+  ShieldCheck,
   Siren,
   Stethoscope,
   Target,
@@ -37,7 +39,7 @@ export interface NavItem {
   icon: LucideIcon
   end?: boolean
   /** Where the attention count comes from. */
-  badge?: 'jobs' | 'hosts'
+  badge?: 'jobs' | 'hosts' | 'approvals'
   /** Only for server admins (members can't use the page). */
   adminOnly?: boolean
   /** Only for server admins and the admins of a team. */
@@ -54,6 +56,7 @@ export const NAV_GROUPS: { label: MessageKey; items: NavItem[] }[] = [
       { to: '/alerts', label: 'nav.alerts', icon: Bell },
       { to: '/runs', label: 'nav.runs', icon: History },
       { to: '/incidents', label: 'nav.incidents', icon: Siren },
+      { to: '/approvals', label: 'nav.approvals', icon: ShieldCheck, badge: 'approvals' },
       { to: '/checks', label: 'nav.checks', icon: RadioTower },
       { to: '/chains', label: 'nav.chains', icon: Link2 },
       { to: '/slos', label: 'nav.slos', icon: Target },
@@ -99,6 +102,7 @@ export const PALETTE_PAGES: NavItem[] = [
   { to: '/jobs/duplicates', label: 'duplicates.title', icon: Copy },
   { to: '/chains?view=graph', label: 'chains.graphTitle', icon: Network },
   { to: '/search/output', label: 'osearch.title', icon: FileSearch },
+  { to: '/postmortems', label: 'postmortems.title', icon: FileText },
 ]
 
 /** The first four destinations sit in the phone's bottom bar; the rest under "More". */

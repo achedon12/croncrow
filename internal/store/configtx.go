@@ -49,7 +49,8 @@ func (t *ConfigTx) CreateSilence(ctx context.Context, si *Silence) error {
 	return createSilence(ctx, t.tx, si)
 }
 
-// SaveRetentionRule creates a retention rule or changes its days.
+// SaveRetentionRule creates a retention rule or changes the one of the
+// same job, tag or team.
 func (t *ConfigTx) SaveRetentionRule(ctx context.Context, r *RetentionRule) error {
 	return saveRetentionRule(ctx, t.tx, r)
 }
@@ -73,6 +74,12 @@ func (t *ConfigTx) SetJobTags(ctx context.Context, jobID int64, tags []string) e
 // CreateTeam creates a team, returning its id.
 func (t *ConfigTx) CreateTeam(ctx context.Context, name string) (int64, error) {
 	return createTeam(ctx, t.tx, name)
+}
+
+// SetTeamApproval sets a team's four-eyes approval.
+func (t *ConfigTx) SetTeamApproval(ctx context.Context, teamID int64, require bool, ttlMinutes int) error {
+	_, err := t.tx.ExecContext(ctx, `UPDATE teams SET require_approval = ?, approval_ttl_minutes = ? WHERE id = ?`, b2i(require), ttlMinutes, teamID)
+	return err
 }
 
 // SetTeamMembers replaces a team's members: account id to role.

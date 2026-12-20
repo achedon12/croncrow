@@ -20,6 +20,7 @@ import (
 
 	"github.com/achedon12/croncrow/internal/auth"
 	"github.com/achedon12/croncrow/internal/backup"
+	"github.com/achedon12/croncrow/internal/export"
 	"github.com/achedon12/croncrow/internal/gitea"
 	"github.com/achedon12/croncrow/internal/github"
 	"github.com/achedon12/croncrow/internal/gitlab"
@@ -62,6 +63,12 @@ type Server struct {
 	badgeLimiter     *bucketLimiter
 	statusLimiter    *bucketLimiter
 	ackLimiter       *bucketLimiter
+	// icalLimiter: calendar subscription fetches per address;
+	// icalFeedLimiter: per subscription.
+	icalLimiter     *bucketLimiter
+	icalFeedLimiter *bucketLimiter
+	// scimLimiter: SCIM requests per address.
+	scimLimiter *bucketLimiter
 	// runNowLimiter: run now requests per admin.
 	runNowLimiter *bucketLimiter
 	// searchLimiter: output searches per account; regexLimiter, regular
@@ -73,6 +80,8 @@ type Server struct {
 	outputScan    store.ScanLimits
 	// noteLimiter: notes written per account.
 	noteLimiter *bucketLimiter
+	// deployLimiter: deployment markers made per API token or account.
+	deployLimiter *bucketLimiter
 	// importLimiter: imports from Healthchecks.io per account; importClient
 	// makes their requests, to importDefaultURL unless an admin gives
 	// another address.
@@ -115,6 +124,12 @@ type Server struct {
 	// CRONCROW_SECRET_KEY.
 	gtOnce sync.Once
 	gt     *gitea.Poller
+	// export sends events to Loki and syslog (export.go).
+	exportOnce sync.Once
+	export     *export.Manager
+	// auditStreamer posts the audit log to a webhook (auditstream.go).
+	auditStreamOnce sync.Once
+	auditStreamer   *export.AuditStream
 }
 
 // New returns a server.
@@ -145,6 +160,13 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		statusLimiter: newBucketLimiter(1, 60, 100000),
 		// Acknowledgement links: 20 at once then 1 every 5 seconds.
 		ackLimiter: newBucketLimiter(0.2, 20, 100000),
+		// Calendar subscriptions: 60 at once then 1 per second per address,
+		// 10 at once then 1 every 30 seconds per subscription.
+		icalLimiter:     newBucketLimiter(1, 60, 100000),
+		icalFeedLimiter: newBucketLimiter(1.0/30, 10, 10000),
+		// SCIM: 300 at once then 10 per second per address (a full sync
+		// of the identity provider is a burst).
+		scimLimiter: newBucketLimiter(10, 300, 10000),
 		// Run now: 10 at once then 1 every 30 seconds per admin.
 		runNowLimiter: newBucketLimiter(1.0/30, 10, 10000),
 		// Output search: 30 at once then 1 per second per account.
@@ -156,6 +178,9 @@ func New(cfg *Config, st *store.Store, mon *monitor.Monitor, log *slog.Logger) *
 		outputScan:   store.DefaultScanLimits,
 		// Notes: 30 at once then 1 every 2 seconds per account.
 		noteLimiter: newBucketLimiter(0.5, 30, 10000),
+		// Deployment markers: 60 at once then 1 per second per API token
+		// or account.
+		deployLimiter: newBucketLimiter(1, 60, 10000),
 		// Imports from Healthchecks.io: 5 at once then 1 every 12 seconds
 		// per account.
 		importLimiter:    newBucketLimiter(1.0/12, 5, 10000),
@@ -232,6 +257,9 @@ func (s *Server) routes() []route {
 		{"POST /api/account/2fa/passkeys/options", accessUser, s.passkeyOptions},
 		{"POST /api/account/2fa/passkeys", accessUser, s.addPasskey},
 		{"DELETE /api/account/2fa/passkeys/{id}", accessUser, s.deletePasskey},
+		{"GET /api/account/ical-feeds", accessUser, s.listICalFeeds},
+		{"POST /api/account/ical-feeds", accessUser, s.createICalFeed},
+		{"DELETE /api/account/ical-feeds/{id}", accessUser, s.deleteICalFeed},
 
 		{"GET /api/users", accessAdmin, s.listUsers},
 		{"POST /api/users", accessAdmin, s.createUser},
@@ -241,11 +269,15 @@ func (s *Server) routes() []route {
 
 		{"GET /api/teams", accessRead, s.listTeams},
 		{"POST /api/teams", accessAdmin, s.createTeam},
-		{"PATCH /api/teams/{id}", accessTeam, s.renameTeam},
+		{"PATCH /api/teams/{id}", accessTeam, s.patchTeam},
 		{"DELETE /api/teams/{id}", accessAdmin, s.deleteTeam},
 		{"GET /api/teams/{id}/members", accessTeam, s.listTeamMembers},
 		{"PUT /api/teams/{id}/members", accessTeam, s.putTeamMember},
 		{"DELETE /api/teams/{id}/members/{user}", accessTeam, s.deleteTeamMember},
+		{"GET /api/teams/{id}/retention", accessTeam, s.teamRetention},
+		{"PUT /api/teams/{id}/retention", accessTeam, s.putTeamRetention},
+		{"DELETE /api/teams/{id}/retention", accessTeam, s.deleteTeamRetention},
+		{"POST /api/teams/{id}/retention/preview", accessTeam, s.previewTeamRetention},
 		{"GET /api/tag-owners", accessRead, s.listTagOwners},
 		{"PUT /api/tag-owners/{tag}", accessAdmin, s.putTagOwner},
 		{"GET /api/chains", accessRead, s.listChains},
@@ -290,6 +322,12 @@ func (s *Server) routes() []route {
 		{"GET /api/jobs/{id}/trends", accessRead, s.jobTrends},
 		{"PATCH /api/jobs/{id}", accessTeam, s.patchJob},
 		{"POST /api/jobs/{id}/full-tracking", accessTeam, s.fullTracking},
+		{"DELETE /api/jobs/{id}", accessTeam, s.deleteJob},
+		{"GET /api/approvals", accessRead, s.listApprovals},
+		{"GET /api/approvals/{id}", accessRead, s.getApproval},
+		{"POST /api/approvals/{id}/approve", accessTeam, s.approveApproval},
+		{"POST /api/approvals/{id}/reject", accessTeam, s.rejectApproval},
+		{"POST /api/approvals/{id}/cancel", accessTeam, s.cancelApproval},
 		{"GET /api/jobs/{id}/runs", accessRead, s.listRuns},
 		{"GET /api/jobs/{id}/runs.csv", accessRead, s.runsCSV},
 		{"GET /api/jobs/{id}/runbook", accessRead, s.getJobRunbook},
@@ -339,6 +377,13 @@ func (s *Server) routes() []route {
 		{"GET /api/api-tokens", accessAdmin, s.listAPITokens},
 		{"POST /api/api-tokens", accessAdmin, s.createAPIToken},
 		{"DELETE /api/api-tokens/{id}", accessAdmin, s.deleteAPIToken},
+		{"GET /api/scim", accessAdmin, s.getSCIM},
+		{"PUT /api/scim/mappings", accessAdmin, s.putSCIMMappings},
+		{"GET /api/scim/tokens", accessAdmin, s.listSCIMTokens},
+		{"POST /api/scim/tokens", accessAdmin, s.createSCIMToken},
+		{"DELETE /api/scim/tokens/{id}", accessAdmin, s.deleteSCIMToken},
+		{"GET /api/scim/users", accessAdmin, s.listSCIMUsers},
+		{"GET /api/scim/groups", accessAdmin, s.listSCIMGroups},
 		{"GET /api/settings", accessUser, s.getSettings},
 		{"PUT /api/settings", accessAdmin, s.putSettings},
 		{"GET /api/push/key", accessUser, s.pushKey},
@@ -362,6 +407,19 @@ func (s *Server) routes() []route {
 		{"POST /api/runs/{id}/notes", accessTeam, s.addRunNote},
 		{"PATCH /api/notes/{id}", accessTeam, s.patchNote},
 		{"DELETE /api/notes/{id}", accessTeam, s.deleteNote},
+		{"POST /api/incidents/{id}/postmortem", accessTeam, s.createPostmortem},
+		{"GET /api/postmortems", accessRead, s.listPostmortems},
+		{"GET /api/postmortems/{id}", accessRead, s.getPostmortem},
+		{"PATCH /api/postmortems/{id}", accessTeam, s.patchPostmortem},
+		{"DELETE /api/postmortems/{id}", accessTeam, s.deletePostmortem},
+		{"GET /api/postmortems/{id}/export", accessRead, s.exportPostmortem},
+		{"GET /api/postmortems/{id}/template", accessRead, s.getPostmortemTemplate},
+		{"POST /api/postmortems/{id}/actions", accessTeam, s.addPostmortemAction},
+		{"PATCH /api/postmortems/{id}/actions/{action}", accessTeam, s.patchPostmortemAction},
+		{"DELETE /api/postmortems/{id}/actions/{action}", accessTeam, s.deletePostmortemAction},
+		{"GET /api/deploys", accessRead, s.listDeploys},
+		{"POST /api/deploys", accessTeam, s.createDeploy},
+		{"DELETE /api/deploys/{id}", accessTeam, s.deleteDeploy},
 		{"GET /api/escalations", accessUser, s.listEscalations},
 		{"POST /api/escalations", accessAdmin, s.createEscalation},
 		{"PUT /api/escalations/{id}", accessAdmin, s.updateEscalation},
@@ -369,12 +427,18 @@ func (s *Server) routes() []route {
 		{"GET /api/reports", accessRead, s.report},
 		{"GET /api/reports.csv", accessRead, s.reportCSV},
 		{"GET /api/audit", accessAdmin, s.listAudit},
+		{"GET /api/audit/export", accessAdmin, s.exportAuditLog},
+		{"GET /api/audit/webhook", accessAdmin, s.getAuditWebhook},
+		{"PUT /api/audit/webhook", accessAdmin, s.putAuditWebhook},
+		{"DELETE /api/audit/webhook", accessAdmin, s.deleteAuditWebhook},
+		{"POST /api/audit/webhook/test", accessAdmin, s.testAuditWebhook},
 		{"GET /api/search", accessUser, s.search},
 		{"GET /api/search/output", accessUser, s.searchOutput},
 		{"GET /api/storage", accessAdmin, s.storage},
 		{"POST /api/storage/clean", accessAdmin, s.cleanStorage},
 		{"POST /api/retention-rules", accessAdmin, s.createRetentionRule},
 		{"DELETE /api/retention-rules/{id}", accessAdmin, s.deleteRetentionRule},
+		{"POST /api/retention-rules/preview", accessAdmin, s.previewRetentionRules},
 		{"GET /api/backups", accessAdmin, s.listBackups},
 		{"POST /api/backups", accessAdmin, s.createBackup},
 		{"GET /api/backups/{name}", accessAdmin, s.downloadBackup},
@@ -384,6 +448,11 @@ func (s *Server) routes() []route {
 		{"PUT /api/status-pages/{id}", accessTeam, s.updateStatusPage},
 		{"DELETE /api/status-pages/{id}", accessTeam, s.deleteStatusPage},
 		{"POST /api/status-pages/{id}/rotate", accessTeam, s.rotateStatusPage},
+		{"GET /api/status-pages/{id}/announcements", accessUser, s.listAnnouncements},
+		{"POST /api/status-pages/{id}/announcements", accessTeam, s.createAnnouncement},
+		{"PATCH /api/status-pages/{id}/announcements/{ann}", accessTeam, s.patchAnnouncement},
+		{"DELETE /api/status-pages/{id}/announcements/{ann}", accessTeam, s.deleteAnnouncement},
+		{"POST /api/status-pages/{id}/announcements/{ann}/updates", accessTeam, s.addAnnouncementUpdate},
 		{"GET /api/config/export", accessAdmin, s.exportConfig},
 		{"POST /api/config/import", accessAdmin, s.importConfig},
 		{"POST /api/import/healthchecks", accessTeam, s.importHealthchecks},
@@ -413,6 +482,12 @@ func (s *Server) routes() []route {
 		{"PATCH /api/gitea/repos/{id}", accessTeam, s.patchGiteaRepo},
 		{"DELETE /api/gitea/repos/{id}", accessTeam, s.deleteGiteaRepo},
 		{"POST /api/gitea/repos/{id}/test", accessTeam, s.testGiteaRepo},
+		{"GET /api/export/destinations", accessAdmin, s.listExportDestinations},
+		{"POST /api/export/destinations", accessAdmin, s.createExportDestination},
+		{"GET /api/export/destinations/{id}", accessAdmin, s.getExportDestination},
+		{"PATCH /api/export/destinations/{id}", accessAdmin, s.patchExportDestination},
+		{"DELETE /api/export/destinations/{id}", accessAdmin, s.deleteExportDestination},
+		{"POST /api/export/destinations/{id}/test", accessAdmin, s.testExportDestination},
 
 		{"POST /api/agent/v1/register", accessPublic, s.agentRegister},
 		{"POST /api/agent/v1/heartbeat", accessAgent, s.agentHeartbeat},
@@ -431,6 +506,29 @@ func (s *Server) routes() []route {
 		{"GET /verify-email/{token}", accessPublic, s.verifyEmailPage},
 		{"POST /verify-email/{token}", accessPublic, s.verifyEmailSubmit},
 		{"GET /status/{id}", accessPublic, s.publicStatus},
+		{"GET /status/{id}/history", accessPublic, s.publicStatusHistory},
+		{"GET /status/{id}/feed.atom", accessPublic, s.statusFeedAtom},
+		{"GET /status/{id}/feed.rss", accessPublic, s.statusFeedRSS},
+		{"GET /ical/{file}", accessPublic, s.icalFeed},
+
+		// SCIM 2.0: each route checks the SCIM token itself (scim.go).
+		{"GET /scim/v2/ServiceProviderConfig", accessPublic, s.scimRoute(s.scimServiceProviderConfig)},
+		{"GET /scim/v2/ResourceTypes", accessPublic, s.scimRoute(s.scimListResourceTypes)},
+		{"GET /scim/v2/ResourceTypes/{id}", accessPublic, s.scimRoute(s.scimGetResourceType)},
+		{"GET /scim/v2/Schemas", accessPublic, s.scimRoute(s.scimListSchemas)},
+		{"GET /scim/v2/Schemas/{id}", accessPublic, s.scimRoute(s.scimGetSchema)},
+		{"GET /scim/v2/Users", accessPublic, s.scimRoute(s.scimListUsers)},
+		{"POST /scim/v2/Users", accessPublic, s.scimRoute(s.scimCreateUser)},
+		{"GET /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimGetUser)},
+		{"PUT /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimPutUser)},
+		{"PATCH /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimPatchUser)},
+		{"DELETE /scim/v2/Users/{id}", accessPublic, s.scimRoute(s.scimDeleteUser)},
+		{"GET /scim/v2/Groups", accessPublic, s.scimRoute(s.scimListGroups)},
+		{"POST /scim/v2/Groups", accessPublic, s.scimRoute(s.scimCreateGroup)},
+		{"GET /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimGetGroup)},
+		{"PUT /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimPutGroup)},
+		{"PATCH /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimPatchGroup)},
+		{"DELETE /scim/v2/Groups/{id}", accessPublic, s.scimRoute(s.scimDeleteGroup)},
 		{"GET /metrics", accessPublic, s.metrics},
 		{"GET /install.sh", accessPublic, s.installScript},
 		{"GET /install-windows.ps1", accessPublic, s.installScriptWindows},

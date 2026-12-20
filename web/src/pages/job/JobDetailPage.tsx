@@ -36,7 +36,10 @@ import { BadgePanel } from './BadgePanel'
 import { AssertionsCard } from './AssertionsCard'
 import { LiveOutputPanel } from './LiveOutput'
 import { UsagePanel } from './UsagePanel'
+import { DeploysPanel } from './DeploysPanel'
 import { RunNowButton, RunNowDisabled, RunNowStatus } from './RunNow'
+import { DeleteJobButton } from './DeleteJob'
+import { PendingApprovals } from '../../components/approvals/PendingApprovals'
 import { CronHelperButton } from './CronHelperButton'
 import { hasCronSchedule } from '../../lib/cron'
 import { PingPanel } from '../checks/PingPanel'
@@ -302,6 +305,7 @@ export function JobDetailPage() {
   const job = useJob(id)
   // Editors of the job's team change it; the others read.
   const isAdmin = useCan(job.data?.team_id, 'editor')
+  const isTeamAdmin = useCan(job.data?.team_id, 'admin')
   const hosts = useHosts()
   const [silencing, setSilencing] = useState(0)
   const f = useFormat()
@@ -341,6 +345,7 @@ export function JobDetailPage() {
           isAdmin ? (
             <>
               {data.runnable && !data.removed ? <RunNowButton job={data} /> : null}
+              {data.removed && isTeamAdmin && !push ? <DeleteJobButton job={data} /> : null}
               <Button icon={<BellOff className="size-4" aria-hidden="true" />} onClick={() => setSilencing(Date.now())}>
                 {t('silences.silence')}
               </Button>
@@ -413,6 +418,7 @@ export function JobDetailPage() {
             </span>
           </Callout>
         ) : null}
+        <PendingApprovals target={{ job: data.id }} />
         <RunNowStatus job={data} />
         {isAdmin ? <RunNowDisabled job={data} host={host} /> : null}
         <Stats job={data} />
@@ -436,6 +442,7 @@ export function JobDetailPage() {
         <RunsPanel job={data} />
         <TrendsPanel jobId={data.id} />
         {data.full_tracking ? <UsagePanel jobId={data.id} /> : null}
+        <DeploysPanel key={`deploys-${data.id}`} job={data} />
         {isAdmin ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
             {push || github || gitlab || gitea ? null : <TrackingCard job={data} host={host} />}

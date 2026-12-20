@@ -28,11 +28,15 @@ unless they prefer otherwise.
 
 | Version | Security fixes |
 |---|---|
-| Latest 0.x minor | Yes, as a patch release |
-| Older 0.x minors | No: update to the latest minor |
+| Latest 1.x minor | Yes, as a patch release |
+| Older 1.x minors | No: update to the latest minor, which keeps what 1.0 promised |
+| 0.x | No: update to 1.x, which upgrades every 0.x database in place |
 
-Before 1.0, only the latest minor release receives security fixes. Update the
-server and the agents together: see [Upgrading](docs/upgrading.md).
+The latest minor release of the current major version receives security
+fixes, as a patch release. Within 1.x, updating to it never removes a
+route, a field or a setting you use: see
+[API stability](docs/api-stability.md). Update the server and the agents
+together: see [Upgrading](docs/upgrading.md).
 
 ## Scope
 

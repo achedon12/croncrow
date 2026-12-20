@@ -63,6 +63,11 @@ type Team struct {
 	Members   int       `json:"members"`
 	Hosts     int       `json:"hosts"`
 	Jobs      int       `json:"jobs"`
+	// RequireApproval: running a job now, full tracking and deletions
+	// wait for a second person of the team (approvals.go), whose answer
+	// is awaited at most ApprovalTTLMinutes.
+	RequireApproval    bool `json:"require_approval"`
+	ApprovalTTLMinutes int  `json:"approval_ttl_minutes"`
 }
 
 // TeamMember is an account's role in a team.
@@ -73,6 +78,10 @@ type TeamMember struct {
 	Role     string    `json:"role"`
 	Since    time.Time `json:"since"`
 	TeamName string    `json:"team_name,omitempty"`
+	// Source says where the membership comes from: "" an admin,
+	// SourceLDAP the account's directory groups, SourceSCIM its groups at
+	// the identity provider.
+	Source string `json:"source,omitempty"`
 }
 
 // Scope limits what a query returns to some teams. The zero value is not
@@ -135,12 +144,13 @@ const JobTeamSQL = jobTeam
 const teamCols = `t.id, t.name, t.created_at,
 	(SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id),
 	(SELECT COUNT(*) FROM hosts h WHERE h.team_id = t.id AND h.kind = 'agent'),
-	(SELECT COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE ` + jobTeam + ` = t.id AND j.removed_at IS NULL)`
+	(SELECT COUNT(*) FROM jobs j JOIN hosts h ON h.id = j.host_id WHERE ` + jobTeam + ` = t.id AND j.removed_at IS NULL),
+	t.require_approval, t.approval_ttl_minutes`
 
 func scanTeam(sc interface{ Scan(...any) error }) (*Team, error) {
 	var t Team
 	var created int64
-	if err := sc.Scan(&t.ID, &t.Name, &created, &t.Members, &t.Hosts, &t.Jobs); err != nil {
+	if err := sc.Scan(&t.ID, &t.Name, &created, &t.Members, &t.Hosts, &t.Jobs, &t.RequireApproval, &t.ApprovalTTLMinutes); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -222,6 +232,23 @@ func (s *Store) RenameTeam(ctx context.Context, id int64, name string) error {
 	return nil
 }
 
+// SetTeamApproval turns the team's four-eyes approval on or off, with how
+// long a request waits (DefaultApprovalTTLMinutes to MaxApprovalTTLMinutes).
+// Requests already pending stay until answered or expired.
+func (s *Store) SetTeamApproval(ctx context.Context, id int64, require bool, ttlMinutes int) error {
+	if ttlMinutes < MinApprovalTTLMinutes || ttlMinutes > MaxApprovalTTLMinutes {
+		return errors.New("approval_ttl_minutes out of range")
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE teams SET require_approval = ?, approval_ttl_minutes = ? WHERE id = ?`, b2i(require), ttlMinutes, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteTeam deletes an empty team, with its memberships, enrollment
 // tokens, silences and the API tokens limited to it. The default team is
 // never deleted. ErrTeamNotEmpty while it holds hosts, jobs, status
@@ -288,7 +315,7 @@ func scanMembers(rows *sql.Rows) ([]TeamMember, error) {
 	for rows.Next() {
 		var m TeamMember
 		var since int64
-		if err := rows.Scan(&m.TeamID, &m.UserID, &m.Email, &m.Role, &since, &m.TeamName); err != nil {
+		if err := rows.Scan(&m.TeamID, &m.UserID, &m.Email, &m.Role, &since, &m.TeamName, &m.Source); err != nil {
 			return nil, err
 		}
 		m.Since = time.Unix(since, 0).UTC()
@@ -297,7 +324,7 @@ func scanMembers(rows *sql.Rows) ([]TeamMember, error) {
 	return out, rows.Err()
 }
 
-const memberCols = `m.team_id, m.user_id, u.email, m.role, m.created_at, t.name
+const memberCols = `m.team_id, m.user_id, u.email, m.role, m.created_at, t.name, m.source
 	FROM team_members m JOIN users u ON u.id = m.user_id JOIN teams t ON t.id = m.team_id`
 
 // TeamMembers lists a team's members, by email.
@@ -454,8 +481,8 @@ type TeamRole struct {
 }
 
 // keepSource ends an upsert of team_members: a membership the directory
-// gave stays the directory's while its role is the same; an admin giving
-// it another role makes it theirs.
+// (or the identity provider) gave stays theirs while its role is the
+// same; an admin giving it another role makes it theirs.
 const keepSource = `source = CASE WHEN team_members.role = excluded.role THEN team_members.source ELSE '' END`
 
 // SetMemberships replaces an account's memberships, all at once.

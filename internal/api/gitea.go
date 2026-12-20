@@ -347,7 +347,7 @@ func (s *Server) deleteGiteaRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g, ok := s.giteaRepo(w, r, store.TeamAdmin)
-	if !ok {
+	if !ok || s.heldSourceDeletion(w, r, store.SourceGiteaRepo, g.ID, g.TeamID, g.Label()) {
 		return
 	}
 	if err := s.Store.DeleteGiteaRepo(r.Context(), g.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

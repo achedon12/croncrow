@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { CalendarOff, CalendarRange, RadioTower, Server, ServerOff, Snowflake, TriangleAlert } from 'lucide-react'
+import { CalendarOff, CalendarRange, CalendarSync, RadioTower, Server, ServerOff, Snowflake, TriangleAlert } from 'lucide-react'
 import { GitHubMark } from '../components/ui/GitHubMark'
 import { GitLabMark } from '../components/ui/GitLabMark'
 import { GiteaMark } from '../components/ui/GiteaMark'
@@ -16,6 +16,7 @@ import type { Calendar, CalendarBand, CalendarHost, CalendarJob } from '../lib/t
 import { PageHeader } from '../components/ui/PageHeader'
 import { Panel } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
+import { ButtonLink } from '../components/ui/Button'
 import { Segmented } from '../components/ui/Form'
 import { Callout, EmptyState, ErrorState } from '../components/ui/States'
 import { LoadingRegion, Skeleton } from '../components/ui/Skeleton'
@@ -255,15 +256,20 @@ export function CalendarPage() {
         title={t('calendar.title')}
         lead={t('calendar.lead')}
         actions={
-          <Segmented<Range>
-            label={t('calendar.range')}
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: '24', label: t('calendar.next24h') },
-              { value: '168', label: t('calendar.next7d') },
-            ]}
-          />
+          <>
+            <ButtonLink to="/settings?tab=account#ical-feeds" size="sm" icon={<CalendarSync className="size-4" aria-hidden="true" />}>
+              {t('ical.subscribe')}
+            </ButtonLink>
+            <Segmented<Range>
+              label={t('calendar.range')}
+              value={range}
+              onChange={setRange}
+              options={[
+                { value: '24', label: t('calendar.next24h') },
+                { value: '168', label: t('calendar.next7d') },
+              ]}
+            />
+          </>
         }
       />
       <TagFilter value={tag} onChange={(next) => setParams(next ? { tag: next } : {}, { replace: true })} className="mb-4" />

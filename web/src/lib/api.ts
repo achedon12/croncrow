@@ -22,12 +22,26 @@ import type {
   Incident,
   Note,
   NoteTarget,
+  Postmortem,
+  ApprovalFilters,
+  ApprovalHeld,
+  ApprovalRequest,
+  DeployFilters,
+  DeployMarker,
+  DeployMarkerInput,
+  PostmortemActionInput,
+  PostmortemFilters,
+  PostmortemStatus,
+  PostmortemSummary,
   IncidentFilters,
   Report,
   ReportFilters,
   ReportGroup,
   RetentionRule,
   RetentionRuleInput,
+  RetentionPreview,
+  TeamRetention,
+  TeamRetentionInput,
   RunNowState,
   SearchResult,
   SearchScope,
@@ -35,10 +49,26 @@ import type {
   OutputSearchResult,
   StatusPage,
   StatusPageInput,
+  StatusAnnouncement,
+  StatusAnnouncementInput,
+  AnnouncementUpdateInput,
   Storage,
   Alert,
   ApiToken,
   ApiTokenScope,
+  ScimMapping,
+  ExportDestination,
+  ExportDestinationInput,
+  ExportTestResult,
+  AuditWebhook,
+  AuditWebhookInput,
+  AuditExportQuery,
+  ScimProvisionedGroup,
+  ScimProvisionedUser,
+  ScimStatus,
+  ScimToken,
+  ICalFeed,
+  ICalFeedInput,
   ConfigResult,
   CronitorImportInput,
   HealthchecksImportInput,
@@ -291,12 +321,15 @@ export const api = {
   unlinkSso: () => request<undefined>('DELETE', '/api/account/sso'),
   linkLdap: (body: { current_password: string; username: string; password: string }) => request<undefined>('POST', '/api/account/ldap', body),
   unlinkLdap: () => request<undefined>('DELETE', '/api/account/ldap'),
-  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: TeamRoleInput[] }) => request<User>('PATCH', `/api/users/${id}`, body),
+  updateUser: (id: number, body: { role?: User['role']; password?: string; sso_link?: boolean; ldap_link?: boolean; teams?: TeamRoleInput[]; disabled?: boolean }) =>
+    request<User>('PATCH', `/api/users/${id}`, body),
   deleteUser: (id: number) => request<undefined>('DELETE', `/api/users/${id}`),
 
   teams: () => request<Team[]>('GET', '/api/teams'),
   createTeam: (name: string) => request<Team>('POST', '/api/teams', { name }),
   renameTeam: (id: number, name: string) => request<Team>('PATCH', `/api/teams/${id}`, { name }),
+  setTeamApproval: (id: number, settings: { require_approval: boolean; approval_ttl_minutes: number }) =>
+    request<Team>('PATCH', `/api/teams/${id}`, settings),
   deleteTeam: (id: number) => request<undefined>('DELETE', `/api/teams/${id}`),
   teamMembers: (id: number) => request<TeamMember[]>('GET', `/api/teams/${id}/members`),
   setTeamMember: (id: number, email: string, role: TeamRole) => request<TeamMember>('PUT', `/api/teams/${id}/members`, { email, role }),
@@ -342,7 +375,10 @@ export const api = {
 
   hosts: () => request<Host[]>('GET', '/api/hosts'),
   host: (id: number) => request<HostDetail>('GET', `/api/hosts/${id}`),
-  deleteHost: (id: number) => request<undefined>('DELETE', `/api/hosts/${id}`),
+  /** Deletes a host, or answers the approval request its team requires. */
+  deleteHost: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/hosts/${id}`),
+  /** Forgets a job its host no longer reports, or answers the approval request its team requires. */
+  deleteJob: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/jobs/${id}`),
   updateHost: (id: number, body: { tags?: string[]; team_id?: number; disk_alert_percent?: number | null; disk_forecast_days?: number | null }) => request<Host>('PATCH', `/api/hosts/${id}`, body),
   hostHealth: (id: number, range: HealthRange) => request<HostHealthHistory>('GET', `/api/hosts/${id}/health`, undefined, { range }),
   agentUpdate: (id: number) => request<AgentUpdateInfo>('GET', `/api/hosts/${id}/agent-update`),
@@ -366,7 +402,7 @@ export const api = {
   disableBadge: (id: number) => request<JobDetail>('DELETE', `/api/jobs/${id}/badge`),
   runsCsvUrl: (id: number) => `/api/jobs/${id}/runs.csv`,
   setFullTracking: (id: number, enabled: boolean) =>
-    request<{ state: string }>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
+    request<{ state: 'pending' } | ApprovalHeld>('POST', `/api/jobs/${id}/full-tracking`, { enabled }),
   jobRuns: (id: number, page: number, perPage: number) =>
     request<Paginated<Run>>('GET', `/api/jobs/${id}/runs`, undefined, { page, per_page: perPage }),
   run: (id: number) => request<RunWithOutput>('GET', `/api/runs/${id}`),
@@ -422,7 +458,8 @@ export const api = {
   createCheck: (body: PushCheckInput & { name: string }) => request<JobDetail>('POST', '/api/checks', body),
   updateCheck: (id: number, body: PushCheckInput) => request<JobDetail>('PATCH', `/api/checks/${id}`, body),
   rotateCheck: (id: number) => request<JobDetail>('POST', `/api/checks/${id}/rotate`),
-  deleteCheck: (id: number) => request<undefined>('DELETE', `/api/checks/${id}`),
+  /** Deletes a push check, or answers the approval request its team requires. */
+  deleteCheck: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/checks/${id}`),
   scheduleWarnings: (schedule: string, timezone: string) =>
     request<{ schedule_warnings: ScheduleWarning[] }>('GET', '/api/schedule-warnings', undefined, { schedule, timezone }),
 
@@ -442,12 +479,40 @@ export const api = {
   apiTokens: () => request<ApiToken[]>('GET', '/api/api-tokens'),
   createApiToken: (name: string, scopes: ApiTokenScope[] = []) => request<ApiToken>('POST', '/api/api-tokens', { name, scopes }),
   deleteApiToken: (id: number) => request<undefined>('DELETE', `/api/api-tokens/${id}`),
+  scim: () => request<ScimStatus>('GET', '/api/scim'),
+  setScimMappings: (mappings: ScimMapping[], adminGroup?: string) =>
+    request<ScimStatus>('PUT', '/api/scim/mappings', adminGroup === undefined ? { mappings } : { mappings, admin_group: adminGroup }),
+  scimTokens: () => request<ScimToken[]>('GET', '/api/scim/tokens'),
+  createScimToken: (name: string) => request<ScimToken>('POST', '/api/scim/tokens', { name }),
+  deleteScimToken: (id: number) => request<undefined>('DELETE', `/api/scim/tokens/${id}`),
+  scimUsers: () => request<ScimProvisionedUser[]>('GET', '/api/scim/users'),
+  scimGroups: () => request<ScimProvisionedGroup[]>('GET', '/api/scim/groups'),
+  exportDestinations: () => request<{ items: ExportDestination[]; total: number }>('GET', '/api/export/destinations'),
+  createExportDestination: (input: ExportDestinationInput) => request<ExportDestination>('POST', '/api/export/destinations', input),
+  updateExportDestination: (id: number, input: ExportDestinationInput) =>
+    request<ExportDestination>('PATCH', `/api/export/destinations/${id}`, input),
+  deleteExportDestination: (id: number) => request<undefined>('DELETE', `/api/export/destinations/${id}`),
+  testExportDestination: (id: number) => request<ExportTestResult>('POST', `/api/export/destinations/${id}/test`),
+  auditWebhook: () => request<AuditWebhook>('GET', '/api/audit/webhook'),
+  saveAuditWebhook: (input: AuditWebhookInput) => request<AuditWebhook>('PUT', '/api/audit/webhook', input),
+  deleteAuditWebhook: () => request<undefined>('DELETE', '/api/audit/webhook'),
+  testAuditWebhook: () => request<ExportTestResult>('POST', '/api/audit/webhook/test'),
+  /** The download address of an export of the audit log. */
+  auditExportUrl: (query: AuditExportQuery) => {
+    const params = new URLSearchParams({ format: query.format, from: query.from, to: query.to })
+    if (query.q) params.set('q', query.q)
+    if (query.action) params.set('action', query.action)
+    return `/api/audit/export?${params.toString()}`
+  },
+  icalFeeds: () => request<ICalFeed[]>('GET', '/api/account/ical-feeds'),
+  createICalFeed: (input: ICalFeedInput) => request<ICalFeed>('POST', '/api/account/ical-feeds', input),
+  deleteICalFeed: (id: number) => request<undefined>('DELETE', `/api/account/ical-feeds/${id}`),
 
   stats: () => request<StatsState>('GET', '/api/stats'),
   setStats: (enabled: boolean) => request<StatsState>('PUT', '/api/stats', { enabled }),
   dismissStats: () => request<undefined>('POST', '/api/stats/dismiss'),
 
-  runNow: (id: number) => request<{ state: RunNowState; instruction_id: number }>('POST', `/api/jobs/${id}/run`),
+  runNow: (id: number) => request<{ state: RunNowState; instruction_id: number } | ApprovalHeld>('POST', `/api/jobs/${id}/run`),
 
   incidents: (filters: IncidentFilters, perPage: number) =>
     request<Paginated<Incident>>('GET', '/api/incidents', undefined, {
@@ -461,6 +526,31 @@ export const api = {
   ackIncident: (id: number) => request<Incident>('POST', `/api/incidents/${id}/ack`),
   resolveIncident: (id: number, note?: string) => request<Incident>('POST', `/api/incidents/${id}/resolve`, note ? { note } : {}),
   addIncidentNote: (id: number, text: string) => request<Incident>('POST', `/api/incidents/${id}/notes`, { text }),
+  postmortems: (filters: PostmortemFilters, perPage: number) =>
+    request<Paginated<PostmortemSummary>>('GET', '/api/postmortems', undefined, {
+      status: filters.status,
+      team: filters.team,
+      open_actions: filters.openActions || undefined,
+      page: filters.page,
+      per_page: perPage,
+    }),
+  postmortem: (id: number) => request<Postmortem>('GET', `/api/postmortems/${id}`),
+  createPostmortem: (incidentId: number) => request<Postmortem>('POST', `/api/incidents/${incidentId}/postmortem`),
+  updatePostmortem: (id: number, change: { body?: string; status?: PostmortemStatus }) => request<Postmortem>('PATCH', `/api/postmortems/${id}`, change),
+  deletePostmortem: (id: number) => request<undefined>('DELETE', `/api/postmortems/${id}`),
+  postmortemTemplate: (id: number) => request<{ body: string }>('GET', `/api/postmortems/${id}/template`).then((r) => r.body),
+  postmortemExportUrl: (id: number) => `/api/postmortems/${id}/export`,
+  addPostmortemAction: (id: number, input: PostmortemActionInput) => request<Postmortem>('POST', `/api/postmortems/${id}/actions`, input),
+  updatePostmortemAction: (id: number, action: number, input: PostmortemActionInput) =>
+    request<Postmortem>('PATCH', `/api/postmortems/${id}/actions/${action}`, input),
+  deletePostmortemAction: (id: number, action: number) => request<undefined>('DELETE', `/api/postmortems/${id}/actions/${action}`),
+  deploys: (filters: DeployFilters) => request<DeployMarker[]>('GET', '/api/deploys', undefined, { ...filters }),
+  createDeploy: (input: DeployMarkerInput) => request<DeployMarker>('POST', '/api/deploys', input),
+  deleteDeploy: (id: number) => request<undefined>('DELETE', `/api/deploys/${id}`),
+  approvals: (filters: ApprovalFilters) => request<ApprovalRequest[]>('GET', '/api/approvals', undefined, { ...filters }),
+  approveRequest: (id: number, note = '') => request<ApprovalRequest>('POST', `/api/approvals/${id}/approve`, note ? { note } : undefined),
+  rejectRequest: (id: number, note = '') => request<ApprovalRequest>('POST', `/api/approvals/${id}/reject`, note ? { note } : undefined),
+  cancelRequest: (id: number) => request<ApprovalRequest>('POST', `/api/approvals/${id}/cancel`),
   notes: (target: NoteTarget, id: number) => request<{ items: Note[] }>('GET', `/api/${target}s/${id}/notes`).then((r) => r.items),
   addRunNote: (id: number, body: string) => request<Note>('POST', `/api/runs/${id}/notes`, { body }),
   updateNote: (id: number, body: string) => request<Note>('PATCH', `/api/notes/${id}`, { body }),
@@ -508,6 +598,11 @@ export const api = {
   cleanStorage: (vacuum: boolean) => request<CleanResult>('POST', '/api/storage/clean', { vacuum }),
   createRetentionRule: (body: RetentionRuleInput) => request<RetentionRule>('POST', '/api/retention-rules', body),
   deleteRetentionRule: (id: number) => request<undefined>('DELETE', `/api/retention-rules/${id}`),
+  previewRetention: (draft?: RetentionRuleInput) => request<RetentionPreview>('POST', '/api/retention-rules/preview', draft ?? {}),
+  teamRetention: (id: number) => request<TeamRetention>('GET', `/api/teams/${id}/retention`),
+  setTeamRetention: (id: number, body: TeamRetentionInput) => request<RetentionRule>('PUT', `/api/teams/${id}/retention`, body),
+  deleteTeamRetention: (id: number) => request<undefined>('DELETE', `/api/teams/${id}/retention`),
+  previewTeamRetention: (id: number, draft?: TeamRetentionInput) => request<RetentionPreview>('POST', `/api/teams/${id}/retention/preview`, draft ?? {}),
 
   backups: () => request<Backup[]>('GET', '/api/backups'),
   createBackup: () => request<Backup>('POST', '/api/backups'),
@@ -519,6 +614,14 @@ export const api = {
   updateStatusPage: (id: number, body: StatusPageInput) => request<StatusPage>('PUT', `/api/status-pages/${id}`, body),
   rotateStatusPage: (id: number) => request<StatusPage>('POST', `/api/status-pages/${id}/rotate`),
   deleteStatusPage: (id: number) => request<undefined>('DELETE', `/api/status-pages/${id}`),
+  announcements: (page: number) => request<StatusAnnouncement[]>('GET', `/api/status-pages/${page}/announcements`),
+  createAnnouncement: (page: number, body: StatusAnnouncementInput) =>
+    request<StatusAnnouncement>('POST', `/api/status-pages/${page}/announcements`, body),
+  updateAnnouncement: (page: number, id: number, body: StatusAnnouncementInput) =>
+    request<StatusAnnouncement>('PATCH', `/api/status-pages/${page}/announcements/${id}`, body),
+  deleteAnnouncement: (page: number, id: number) => request<undefined>('DELETE', `/api/status-pages/${page}/announcements/${id}`),
+  addAnnouncementUpdate: (page: number, id: number, body: AnnouncementUpdateInput) =>
+    request<StatusAnnouncement>('POST', `/api/status-pages/${page}/announcements/${id}/updates`, body),
 
   importHealthchecks: (body: HealthchecksImportInput) => request<ImportResult>('POST', '/api/import/healthchecks', body),
   importCronitor: (body: CronitorImportInput) => request<ImportResult>('POST', '/api/import/cronitor', body),

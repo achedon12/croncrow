@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,11 +67,18 @@ type configRunbooks struct {
 	Tags map[string]string `yaml:"tags,omitempty"`
 }
 
-// configTeam is a team, by name, and its members (email: role) when the
-// file lists them.
+// configTeam is a team, by name, and its members (email: role) and
+// four-eyes approval when the file lists them.
 type configTeam struct {
-	Name    string            `yaml:"name"`
-	Members map[string]string `yaml:"members,omitempty"`
+	Name     string            `yaml:"name"`
+	Members  map[string]string `yaml:"members,omitempty"`
+	Approval *configApproval   `yaml:"approval,omitempty"`
+}
+
+// configApproval is a team's four-eyes approval (approvals.go).
+type configApproval struct {
+	Required   bool `yaml:"required"`
+	TTLMinutes int  `yaml:"ttl_minutes,omitempty"`
 }
 
 // configOwners are the owners of jobs (by reference) and tags: an
@@ -131,7 +139,10 @@ type configTags struct {
 type configRetention struct {
 	Job  string `yaml:"job,omitempty"`
 	Tag  string `yaml:"tag,omitempty"`
+	Team string `yaml:"team,omitempty"`
 	Days int    `yaml:"days"`
+	// MaxOutputBytes cuts the output of the runs beyond it (0: no limit).
+	MaxOutputBytes int64 `yaml:"max_output_bytes,omitempty"`
 }
 
 type configStatusItem struct {
@@ -454,13 +465,18 @@ func (st *configState) export(now time.Time) *configFile {
 
 	retention := []configRetention{}
 	for _, r := range st.retention {
-		if r.JobID != nil {
+		switch {
+		case r.JobID != nil:
 			if ref, ok := st.jobs.refOf[*r.JobID]; ok {
-				retention = append(retention, configRetention{Job: ref, Days: r.Days})
+				retention = append(retention, configRetention{Job: ref, Days: r.Days, MaxOutputBytes: r.MaxOutputBytes})
 			}
-			continue
+		case r.Scope == store.RetentionTeam:
+			if name := st.teamName(r.TeamID); name != "" {
+				retention = append(retention, configRetention{Team: name, Days: r.Days, MaxOutputBytes: r.MaxOutputBytes})
+			}
+		default:
+			retention = append(retention, configRetention{Tag: r.Tag, Days: r.Days, MaxOutputBytes: r.MaxOutputBytes})
 		}
-		retention = append(retention, configRetention{Tag: r.Tag, Days: r.Days})
 	}
 	f.Retention = &retention
 
@@ -484,6 +500,9 @@ func (st *configState) export(now time.Time) *configFile {
 	teams := []configTeam{}
 	for _, t := range st.teams {
 		ct := configTeam{Name: t.Name, Members: map[string]string{}}
+		if t.RequireApproval || t.ApprovalTTLMinutes != store.DefaultApprovalTTLMinutes {
+			ct.Approval = &configApproval{Required: t.RequireApproval, TTLMinutes: t.ApprovalTTLMinutes}
+		}
 		for _, list := range st.members {
 			for _, m := range list {
 				if m.TeamID == t.ID {
@@ -641,8 +660,11 @@ type configPlan struct {
 	teamIDs     map[string]int64
 	newTeams    []string
 	teamMembers map[int64]map[int64]string
-	jobOwners   map[int64]store.Owner
-	tagOwners   map[string]store.Owner
+	// teamApproval: the four-eyes approval of the teams whose file entry
+	// changes it.
+	teamApproval map[int64]configApproval
+	jobOwners    map[int64]store.Owner
+	tagOwners    map[string]store.Owner
 	// runbooks: the new bodies of runbooks (empty: deleted), saved as a
 	// new version by the account that imports.
 	runbooks   map[store.RunbookKey]string
@@ -738,7 +760,7 @@ func lenOf[T any](list *[]T) int {
 // deleted.
 func (s *Server) plan(ctx context.Context, st *configState, f *configFile, prune bool, lookup func(string) (string, bool), now time.Time) (*configPlan, error) {
 	p := &configPlan{hostTags: map[int64][]string{}, jobTags: map[int64][]string{}, teamIDs: map[string]int64{},
-		teamMembers: map[int64]map[int64]string{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{},
+		teamMembers: map[int64]map[int64]string{}, teamApproval: map[int64]configApproval{}, jobOwners: map[int64]store.Owner{}, tagOwners: map[string]store.Owner{},
 		runbooks: map[store.RunbookKey]string{}}
 	p.result.Prune = prune
 	if f.Settings != nil {
@@ -821,9 +843,13 @@ func (p *configPlan) planTeams(st *configState, list []configTeam) {
 			p.teamIDs[key] = id
 			p.change("team", name, actionCreate, nil)
 		}
+		approval, ok := p.planTeamApproval(st, where, id, exists, ct.Approval)
+		if !ok {
+			continue
+		}
 		if ct.Members == nil {
 			if exists {
-				p.result.Unchanged++
+				p.change("team", name, actionUpdate, approval)
 			}
 			continue
 		}
@@ -872,8 +898,40 @@ func (p *configPlan) planTeams(st *configState, list []configTeam) {
 		}
 		var fields []fieldChange
 		diff(&fields, "members", old, names)
-		p.change("team", name, actionUpdate, fields)
+		p.change("team", name, actionUpdate, append(fields, approval...))
 	}
+}
+
+// planTeamApproval checks the four-eyes approval of a team of the file
+// (nil: left as it is) and keeps it to apply when it changes: the changed
+// fields, and false on a problem.
+func (p *configPlan) planTeamApproval(st *configState, where string, id int64, exists bool, a *configApproval) ([]fieldChange, bool) {
+	if a == nil {
+		return nil, true
+	}
+	want := *a
+	if want.TTLMinutes == 0 {
+		want.TTLMinutes = store.DefaultApprovalTTLMinutes
+	}
+	if want.TTLMinutes < store.MinApprovalTTLMinutes || want.TTLMinutes > store.MaxApprovalTTLMinutes {
+		p.problem(where, fmt.Errorf("approval.ttl_minutes must be from %d to %d", store.MinApprovalTTLMinutes, store.MaxApprovalTTLMinutes))
+		return nil, false
+	}
+	cur := configApproval{TTLMinutes: store.DefaultApprovalTTLMinutes}
+	if exists {
+		for _, t := range st.teams {
+			if t.ID == id {
+				cur = configApproval{Required: t.RequireApproval, TTLMinutes: t.ApprovalTTLMinutes}
+			}
+		}
+	}
+	var fields []fieldChange
+	diff(&fields, "approval.required", cur.Required, want.Required)
+	diff(&fields, "approval.ttl_minutes", cur.TTLMinutes, want.TTLMinutes)
+	if len(fields) > 0 {
+		p.teamApproval[id] = want
+	}
+	return fields, true
 }
 
 // owner resolves an owner of the file: an account's email or
@@ -1548,8 +1606,13 @@ func sortedNames[T any](m map[string]T) []string {
 func (s *Server) planRetention(ctx context.Context, st *configState, list []configRetention, prune bool, p *configPlan) error {
 	existing := map[string]*store.RetentionRule{}
 	keyOf := func(r *store.RetentionRule) string {
-		if r.JobID != nil {
+		switch {
+		case r.JobID != nil:
 			return "job " + st.jobs.refOf[*r.JobID]
+		case r.Scope == store.RetentionTeam && r.TeamID != nil && *r.TeamID < 0:
+			return "team " + strings.ToLower(p.newTeams[-*r.TeamID-1])
+		case r.Scope == store.RetentionTeam:
+			return "team " + strings.ToLower(st.teamName(r.TeamID))
 		}
 		return "tag " + r.Tag
 	}
@@ -1559,18 +1622,27 @@ func (s *Server) planRetention(ctx context.Context, st *configState, list []conf
 	seen := map[string]bool{}
 	for i, cr := range list {
 		where := fmt.Sprintf("retention[%d]", i+1)
-		b := retentionBody{Scope: store.RetentionTag, Tag: cr.Tag, Days: cr.Days}
-		if cr.Job != "" {
-			if cr.Tag != "" {
-				p.problem(where, errors.New("give either job or tag"))
-				continue
-			}
+		size := cr.MaxOutputBytes
+		b := retentionBody{Scope: store.RetentionTag, Tag: cr.Tag, Days: cr.Days, MaxOutputBytes: &size}
+		if n := len(slices.DeleteFunc([]string{cr.Job, cr.Tag, cr.Team}, func(v string) bool { return v == "" })); n > 1 {
+			p.problem(where, errors.New("give one of job, tag or team"))
+			continue
+		}
+		switch {
+		case cr.Job != "":
 			j, err := st.jobs.find(cr.Job)
 			if err != nil {
 				p.problem(where, err)
 				continue
 			}
 			b.Scope, b.JobID = store.RetentionJob, &j.ID
+		case cr.Team != "":
+			team, err := p.team(cr.Team)
+			if err != nil {
+				p.problem(where, err)
+				continue
+			}
+			b.Scope, b.TeamID, b.newTeam = store.RetentionTeam, team, *team < 0
 		}
 		rule, _, err := s.retentionRuleFrom(ctx, &b)
 		if err != nil {
@@ -1593,11 +1665,12 @@ func (s *Server) planRetention(ctx context.Context, st *configState, list []conf
 			p.change("retention", key, actionCreate, nil)
 			continue
 		}
-		if old.Days != rule.Days {
+		if old.Days != rule.Days || old.MaxOutputBytes != rule.MaxOutputBytes {
 			p.retention = append(p.retention, rule)
 		}
 		var fields []fieldChange
 		diff(&fields, "days", old.Days, rule.Days)
+		diff(&fields, "max_output_bytes", old.MaxOutputBytes, rule.MaxOutputBytes)
 		p.change("retention", key, actionUpdate, fields)
 	}
 	kept := 0
@@ -1743,6 +1816,11 @@ func (s *Server) apply(ctx context.Context, p *configPlan) error {
 				return err
 			}
 		}
+		for id, a := range p.teamApproval {
+			if err := tx.SetTeamApproval(ctx, *team(&id), a.Required, a.TTLMinutes); err != nil {
+				return err
+			}
+		}
 		for _, c := range p.channels {
 			c.TeamID = team(c.TeamID)
 		}
@@ -1751,6 +1829,9 @@ func (s *Server) apply(ctx context.Context, p *configPlan) error {
 		}
 		for _, pg := range p.pages {
 			pg.TeamID = *team(&pg.TeamID)
+		}
+		for _, r := range p.retention {
+			r.TeamID = team(r.TeamID)
 		}
 		for _, d := range p.deletes {
 			if err := tx.Delete(ctx, d.table, d.id); err != nil && !errors.Is(err, store.ErrNotFound) {

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { BookUser, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Smartphone, Trash2, UserPlus, UserRound, Users } from 'lucide-react'
+import { BookUser, KeyRound, Link2, Link2Off, MoreHorizontal, Network, ShieldCheck, ShieldOff, Smartphone, Trash2, UserCheck, UserPlus, UserRound, UserX, Users } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys, useTeams, useUsers } from '../../lib/queries'
@@ -241,6 +241,14 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
     },
     onError: (error) => toast.show(errorMessage(error, t), 'error'),
   })
+  const setDisabled = useMutation({
+    mutationFn: (disabled: boolean) => api.updateUser(user.id, { disabled }),
+    onSuccess: (updated) => {
+      void queryClient.invalidateQueries({ queryKey: keys.users })
+      toast.show(t(updated.disabled ? 'scim.userDisabledDone' : 'scim.userEnabledDone', { email: updated.email }), 'success')
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
   const [resetting, setResetting] = useState(false)
   const [editingTeams, setEditingTeams] = useState(false)
   const resetTwoFactor = useMutation({
@@ -299,10 +307,20 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
           </p>
         ) : null}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {user.two_factor ? (
           <Badge tone="neutral" icon={Smartphone}>
             {t('users.twoFactor')}
+          </Badge>
+        ) : null}
+        {user.disabled ? (
+          <Badge tone="danger" icon={UserX}>
+            {user.disabled_by === 'scim' ? t('scim.disabledByScim') : t('scim.disabledByAdmin')}
+          </Badge>
+        ) : null}
+        {user.scim ? (
+          <Badge tone="neutral" icon={Network}>
+            {t('scim.badge')}
           </Badge>
         ) : null}
         {user.owner ? <Badge tone="neutral">{t('users.owner')}</Badge> : null}
@@ -359,6 +377,12 @@ function UserRow({ user, onReset, onRemove }: { user: User; onReset: () => void;
                 {t('ldap.adminUnlink', { name: ldapName })}
               </MenuItem>
             ) : null}
+            <MenuItem
+              onSelect={() => setDisabled.mutate(!user.disabled)}
+              icon={user.disabled ? <UserCheck className="size-4 text-fg-3" aria-hidden="true" /> : <UserX className="size-4 text-fg-3" aria-hidden="true" />}
+            >
+              {user.disabled ? t('scim.enableUser') : t('scim.disableUser')}
+            </MenuItem>
             <MenuSeparator />
             <MenuItem onSelect={onRemove} icon={<Trash2 className="size-4" aria-hidden="true" />} className="text-danger">
               {t('users.remove')}

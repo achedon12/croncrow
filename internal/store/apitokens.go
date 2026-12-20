@@ -22,10 +22,12 @@ const (
 	// ScopeChecksImport: import push checks from Healthchecks.io and
 	// Cronitor.
 	ScopeChecksImport = "checks:import"
+	// ScopeDeploysWrite: record deployment markers.
+	ScopeDeploysWrite = "deploys:write"
 )
 
 // Scopes lists every scope, in the order they are shown.
-var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite, ScopeChecksImport}
+var Scopes = []string{ScopeRead, ScopeRunOutput, ScopeIncidentsAck, ScopeConfigWrite, ScopeChecksImport, ScopeDeploysWrite}
 
 // APIToken is an API token; the token itself is never stored.
 type APIToken struct {
@@ -118,10 +120,11 @@ func (s *Store) APITokens(ctx context.Context) ([]APIToken, error) {
 }
 
 // APITokenByHash finds a token by its hash, and records its use (at most
-// once a minute, to keep reads cheap).
+// once a minute, to keep reads cheap). The token of a disabled account is
+// not found.
 func (s *Store) APITokenByHash(ctx context.Context, hash string, now time.Time) (*APIToken, error) {
 	t, err := scanAPIToken(s.DB.QueryRowContext(ctx, `SELECT `+apiTokenCols+` FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ?`, hash))
+		WHERE t.token_hash = ? AND u.disabled_at IS NULL`, hash))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

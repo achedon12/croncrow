@@ -167,6 +167,10 @@ export interface Team {
   jobs: number
   /** The caller's role in the team. */
   my_role: TeamRole
+  /** Four-eyes approval (1.0): running jobs now, full tracking and deletions wait for a second person. */
+  require_approval?: boolean
+  /** How long a request waits for an answer, in minutes. */
+  approval_ttl_minutes?: number
 }
 
 /** A member of a team. */
@@ -177,6 +181,8 @@ export interface TeamMember {
   role: TeamRole
   since: string
   team_name: string
+  /** Where the membership comes from: the directory (LDAP) or the identity provider (SCIM); absent when an admin set it. */
+  source?: 'ldap' | 'scim'
 }
 
 /** Who answers for a job: an account or a team (set from the job, or from one of its tags). */
@@ -208,10 +214,10 @@ export interface AuthMethods {
 }
 
 /** Why the directory checked the password but the sign-in was refused. */
-export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email'
+export type LdapError = 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'no_email' | 'disabled'
 
 /** Why a single sign-on came back to the login page (`/login?sso_error=`). */
-export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited'
+export type SsoError = 'unavailable' | 'expired' | 'denied' | 'failed' | 'unverified' | 'not_allowed' | 'no_account' | 'link_required' | 'identity_taken' | 'rate_limited' | 'disabled'
 
 export interface Session {
   id: number
@@ -316,6 +322,12 @@ export interface User {
   two_factor?: boolean
   /** A member's teams and roles (none for a server admin, who sees every team). */
   teams?: TeamMember[]
+  /** The account is disabled: no sign-in, no session, no API token or calendar subscription. */
+  disabled?: boolean
+  /** Who disabled it: an admin, or the identity provider through SCIM. */
+  disabled_by?: 'admin' | 'scim'
+  /** The identity provider manages the account through SCIM. */
+  scim?: boolean
 }
 
 /** A membership, as an account's teams are set. */
@@ -1031,6 +1043,10 @@ export interface Silence {
   created_at: string
   /** The silence's team (null: every team). */
   team_id?: number | null
+  /** The snooze link that made the silence (1.0): kind `link`, the channel it was sent to. Absent for silences people make. */
+  created_by?: Actor
+  /** The incident the snooze link was about (1.0). */
+  incident_id?: number
 }
 
 export interface SilenceInput {
@@ -1200,7 +1216,41 @@ export interface ApiToken {
   team_id?: number | null
 }
 
-export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import'
+export type ApiTokenScope = 'read' | 'runs:output' | 'incidents:ack' | 'config:write' | 'checks:import' | 'deploys:write'
+
+// Calendar subscriptions (1.0.0, docs/ical.md)
+
+/** An account's secret iCalendar feed; its URL only comes with its creation. */
+export interface ICalFeed {
+  id: number
+  name: string
+  /** The token's first characters, to tell feeds apart. */
+  prefix: string
+  team_id: number | null
+  host_id: number | null
+  /** '' for none. */
+  tag: string
+  runs: boolean
+  holidays: boolean
+  freezes: boolean
+  /** Days ahead, 1 to 31. */
+  days: number
+  /** Only in the answer to its creation: it carries the secret token. */
+  url?: string
+  created_at: string
+  last_fetched_at: string | null
+}
+
+export interface ICalFeedInput {
+  name: string
+  team_id?: number
+  host_id?: number
+  tag?: string
+  runs: boolean
+  holidays: boolean
+  freezes: boolean
+  days: number
+}
 
 // Importing push checks from Healthchecks.io and Cronitor (docs/importers.md)
 
@@ -1319,7 +1369,7 @@ export interface JobFilters {
 export type IncidentStatus = 'open' | 'acknowledged' | 'resolved'
 /** The status filter of the incidents list; `active` is open or acknowledged. */
 export type IncidentFilter = 'active' | IncidentStatus | 'all'
-export type IncidentEventKind = 'opened' | 'failure' | 'missed' | 'acknowledged' | 'note' | 'escalated' | 'resolved' | 'recovered'
+export type IncidentEventKind = 'opened' | 'failure' | 'missed' | 'acknowledged' | 'note' | 'escalated' | 'resolved' | 'recovered' | 'snoozed'
 
 /** Who did something: an account, or the acknowledgement link sent to a channel. */
 export interface Actor {
@@ -1368,6 +1418,8 @@ export interface Incident {
   notes?: Note[]
   /** The issues ticket channels opened for it (single incident, 0.9). */
   tickets?: IncidentTicket[]
+  /** Its post-mortem (single incident, 1.0), when it has one. */
+  postmortem_id?: number
 }
 
 export type TicketState = 'pending' | 'open' | 'closed' | 'failed' | 'unknown'
@@ -1386,6 +1438,69 @@ export interface IncidentTicket {
   comments: number
   created_at: string
   closed_at: string | null
+}
+
+// Post-mortems (1.0.0, docs/incidents.md#post-mortems)
+
+export type PostmortemStatus = 'draft' | 'published'
+
+/** A post-mortem in the list: no text. */
+export interface PostmortemSummary {
+  id: number
+  incident_id: number
+  incident_title: string
+  job_id: number
+  job_label: string
+  job_type: JobType
+  host_id: number
+  hostname: string
+  team_id: number
+  status: PostmortemStatus
+  author: Actor | null
+  created_at: string
+  updated_by: Actor | null
+  updated_at: string
+  published_at: string | null
+  actions_total: number
+  actions_open: number
+}
+
+/** A follow-up action of a post-mortem. */
+export interface PostmortemAction {
+  id: number
+  text: string
+  owner: { id: number; email: string } | null
+  /** YYYY-MM-DD. */
+  due_date: string | null
+  done: boolean
+  done_at: string | null
+  done_by: Actor | null
+  created_at: string
+}
+
+export interface Postmortem extends PostmortemSummary {
+  /** Markdown, 100 KB at most. */
+  body: string
+  actions: PostmortemAction[]
+  mine: boolean
+  can_edit: boolean
+  can_delete: boolean
+}
+
+export interface PostmortemActionInput {
+  text?: string
+  owner_id?: number | null
+  due_date?: string | null
+  done?: boolean
+}
+
+export type PostmortemStatusFilter = 'all' | PostmortemStatus
+
+export interface PostmortemFilters {
+  status: PostmortemStatusFilter
+  team?: number
+  openActions: boolean
+  page: number
 }
 
 export interface IncidentFilters {
@@ -1589,15 +1704,50 @@ export interface StorageUsage {
 
 export interface RetentionRule {
   id: number
-  scope: 'job' | 'tag'
+  scope: 'job' | 'tag' | 'team'
   job_id: number | null
   job?: JobRef
   tag: string
+  /** Team rules (1.0): the team, followed live by its jobs. */
+  team_id?: number | null
+  team?: { id: number; name: string }
+  /** 0: the rule leaves the days to the rules below it (1.0). */
   days: number
+  /** Output kept per run, the rest cut at cleanup; 0: no limit (1.0). */
+  max_output_bytes?: number
   created_at: string
 }
 
-export type RetentionRuleInput = { scope: 'job'; job_id: number; days: number } | { scope: 'tag'; tag: string; days: number }
+export type RetentionRuleInput = ({ scope: 'job'; job_id: number } | { scope: 'tag'; tag: string } | { scope: 'team'; team_id: number }) & {
+  days?: number
+  max_output_bytes?: number
+}
+
+/** What a cleanup removes, in all or for one team (1.0). */
+export interface RetentionImpact {
+  team_id?: number
+  team_name?: string
+  runs: number
+  output_bytes: number
+  trimmed_runs: number
+  trimmed_bytes: number
+  freed_bytes: number
+}
+
+export interface RetentionPreview extends RetentionImpact {
+  retention_days: number
+  teams: RetentionImpact[]
+}
+
+export interface TeamRetention {
+  retention_days: number
+  rule: RetentionRule | null
+}
+
+export interface TeamRetentionInput {
+  days?: number
+  max_output_bytes?: number
+}
 
 export interface Storage {
   database_bytes: number
@@ -1621,6 +1771,8 @@ export interface Storage {
 
 export interface CleanResult {
   deleted_runs: number
+  /** Runs whose output was cut to their rule's limit (1.0). */
+  trimmed_runs?: number
   vacuumed: boolean
 }
 
@@ -1663,6 +1815,55 @@ export interface StatusPageInput {
   items: StatusItem[]
   /** The team of a new page. */
   team_id?: number
+}
+
+export type AnnouncementKind = 'incident' | 'maintenance'
+/** An incident's state, from its latest update. */
+export type IncidentAnnouncementState = 'investigating' | 'identified' | 'monitoring' | 'resolved'
+/** A maintenance's state, by its window at the time of the request. */
+export type MaintenanceState = 'upcoming' | 'in_progress' | 'completed'
+
+export interface AnnouncementUpdate {
+  id: number
+  state: IncidentAnnouncementState
+  body: string
+  author: Actor | null
+  created_at: string
+}
+
+/** An incident or a planned maintenance shown on a status page (1.0). */
+export interface StatusAnnouncement {
+  id: number
+  page_id: number
+  kind: AnnouncementKind
+  title: string
+  /** A maintenance's text; empty for an incident (its text is in its updates). */
+  body: string
+  state: IncidentAnnouncementState | MaintenanceState
+  /** Shown on top of the page: an incident not resolved, a maintenance not over. */
+  active: boolean
+  starts_at: string | null
+  ends_at: string | null
+  resolved_at: string | null
+  author: Actor | null
+  created_at: string
+  updated_at: string
+  /** An incident's updates, oldest first. */
+  updates: AnnouncementUpdate[]
+}
+
+export interface StatusAnnouncementInput {
+  kind?: AnnouncementKind
+  title?: string
+  body?: string
+  state?: IncidentAnnouncementState
+  starts_at?: string
+  ends_at?: string
+}
+
+export interface AnnouncementUpdateInput {
+  state: IncidentAnnouncementState
+  body: string
 }
 
 /** A run on a job's trend charts. */
@@ -1862,4 +2063,265 @@ export interface SLOHistoryPoint {
 
 export interface SLOHistory {
   points: SLOHistoryPoint[]
+}
+
+/** A deploy or release recorded on a job, a host or a tag (1.0, docs/deploy-markers.md). */
+export interface DeployMarker {
+  id: number
+  team_id: number
+  job_id: number | null
+  job_label?: string
+  host_id: number | null
+  hostname?: string
+  tag?: string
+  title: string
+  description: string
+  /** An http or https link, shown and never fetched; empty for none. */
+  url: string
+  at: string
+  created_at: string
+  /** The email of who made it while they are a member of the team; empty otherwise. */
+  author: string
+  /** The API token it was made with; empty for a session. */
+  token_name: string
+}
+
+/** A new marker: exactly one of job_id, host_id and tag. */
+export interface DeployMarkerInput {
+  title: string
+  description?: string
+  url?: string
+  at?: string
+  job_id?: number
+  host_id?: number
+  tag?: string
+  team_id?: number
+}
+
+/** What markers to list: those that apply to a job, or those of a host and its jobs, in a period. */
+export interface DeployFilters {
+  job?: number
+  host?: number
+  tag?: string
+  team?: number
+  from?: string
+  to?: string
+  limit?: number
+}
+
+/** What a four-eyes approval request asks for (1.0, docs/teams.md). */
+export type ApprovalAction = 'run_now' | 'full_tracking' | 'delete_job' | 'delete_host' | 'delete_source'
+/** The source a delete_source request is about. */
+export type ApprovalSource = 'github_repo' | 'gitlab_project' | 'gitea_repo'
+export type ApprovalStatus = 'pending' | 'approved' | 'failed' | 'rejected' | 'cancelled' | 'expired'
+
+/** A request waiting for, or given, a second person's approval. */
+export interface ApprovalRequest {
+  id: number
+  team_id: number
+  team_name: string
+  action: ApprovalAction
+  job_id: number | null
+  host_id: number | null
+  /** For delete_source: the kind of source and its id (null once deleted). */
+  source_type?: ApprovalSource
+  source_id?: number | null
+  /** The job, host or source, as named when requested. */
+  target: string
+  /** For full tracking: turned on or off. */
+  enabled?: boolean
+  status: ApprovalStatus
+  requested_by_id: number | null
+  /** The requester's email while they are a member of the team; empty otherwise. */
+  requested_by: string
+  created_at: string
+  expires_at: string
+  decided_by_id: number | null
+  decided_by: string
+  decided_at: string | null
+  note: string
+  /** Why an approved action could not run. */
+  result: string
+  /** Whether the signed-in user asked for it. */
+  mine: boolean
+}
+
+/** What a guarded action answers when its team requires an approval. */
+export interface ApprovalHeld {
+  state: 'approval_required'
+  approval: ApprovalRequest
+}
+
+export interface ApprovalFilters {
+  status?: 'pending' | 'recent' | 'all'
+  job?: number
+  host?: number
+  team?: number
+}
+
+/** SCIM provisioning (1.0, docs/scim.md): what an identity provider's group gives its members. */
+export interface ScimMapping {
+  /** A group's displayName (any case), externalId or id. */
+  group: string
+  team_id: number
+  team_name?: string
+  role: TeamRole
+}
+
+export interface ScimStatus {
+  /** The operator did not turn SCIM off (CRONCROW_SCIM_ENABLED). */
+  enabled: boolean
+  /** SCIM answers: a SCIM token exists. */
+  active: boolean
+  base_url: string
+  /** CRONCROW_SCIM_TOKEN is set. */
+  env_token: boolean
+  /** Its members are server administrators; empty: SCIM never changes a role. */
+  admin_group: string
+  /** Set by CRONCROW_SCIM_ADMIN_GROUP: read-only here. */
+  admin_group_from_env: boolean
+  mappings: ScimMapping[]
+}
+
+export interface ScimToken {
+  id: number
+  name: string
+  prefix: string
+  created_at: string
+  last_used_at: string | null
+  created_by: string
+  /** Only when just created. */
+  token?: string
+}
+
+export interface ScimProvisionedUser {
+  id: number
+  email: string
+  role: Role
+  user_name: string
+  external_id: string
+  display_name: string
+  active: boolean
+  /** SCIM created the account (else it linked the account that had the email). */
+  created: boolean
+  groups: string[]
+}
+
+export interface ScimProvisionedGroup {
+  id: number
+  display_name: string
+  external_id: string
+  members: number
+  /** The admin group. */
+  admin: boolean
+  teams: ScimMapping[]
+}
+
+/** Export to Loki and syslog (1.0, docs/export.md). */
+export type ExportType = 'loki' | 'syslog'
+export type ExportKind = 'run' | 'incident' | 'audit'
+export type ExportAuth = '' | 'basic' | 'bearer'
+export type ExportTransport = 'tcp' | 'tls' | 'udp'
+
+export interface ExportDestination {
+  id: number
+  name: string
+  type: ExportType
+  enabled: boolean
+  /** Loki: base or push URL, tenant (X-Scope-OrgID), authentication. */
+  url: string
+  tenant: string
+  auth: ExportAuth
+  username: string
+  /** A password or token is stored; it is never returned. */
+  secret_set: boolean
+  /** Syslog: host:port, transport, CA (PEM) and certificate name for TLS, facility. */
+  address: string
+  transport: ExportTransport | ''
+  ca_pem: string
+  server_name: string
+  facility: number
+  /** Filters (empty: everything). */
+  kinds: ExportKind[]
+  statuses: RunStatus[]
+  tags: string[]
+  team_filter: boolean
+  teams: number[]
+  include_output: boolean
+  /** Delivery. */
+  status: 'new' | 'ok' | 'error'
+  queued: number
+  sent: number
+  dropped: number
+  last_success_at: string | null
+  last_error_at: string | null
+  last_error: string
+  created_at: string
+  updated_at: string
+}
+
+export type ExportDestinationInput = Partial<
+  Pick<
+    ExportDestination,
+    | 'name'
+    | 'type'
+    | 'enabled'
+    | 'url'
+    | 'tenant'
+    | 'auth'
+    | 'username'
+    | 'address'
+    | 'transport'
+    | 'ca_pem'
+    | 'server_name'
+    | 'facility'
+    | 'kinds'
+    | 'statuses'
+    | 'tags'
+    | 'team_filter'
+    | 'teams'
+    | 'include_output'
+  >
+> & { secret?: string }
+
+export interface ExportTestResult {
+  ok: boolean
+  error?: string
+}
+
+// Audit log stream and export (1.0, docs/audit-log.md)
+
+/** The audit log stream: every audit entry posted, signed, to a webhook (server admins). */
+export interface AuditWebhook {
+  enabled: boolean
+  url: string
+  /** A signing secret is stored; it is never shown again. */
+  secret_set: boolean
+  /** A generated secret, only in the answer of the save that generated it. */
+  secret?: string
+  status: 'off' | 'new' | 'ok' | 'error'
+  /** Entries not delivered yet. */
+  pending: number
+  last_delivered_id: number | null
+  last_delivered_at: string | null
+  last_error: string
+  last_error_at: string | null
+}
+
+export interface AuditWebhookInput {
+  enabled?: boolean
+  url?: string
+  secret?: string
+  generate_secret?: boolean
+}
+
+export type AuditExportFormat = 'csv' | 'json'
+
+/** An export of the audit log: a period (RFC 3339, to excluded) and the list's filters. */
+export interface AuditExportQuery {
+  format: AuditExportFormat
+  from: string
+  to: string
+  q?: string
+  action?: string
 }

@@ -71,6 +71,9 @@ const (
 	ssoLinkRequired = "link_required"
 	// ssoIdentityTaken: the identity is linked to another account.
 	ssoIdentityTaken = "identity_taken"
+	// ssoDisabled: the account is disabled (by an admin, or by the
+	// identity provider through SCIM).
+	ssoDisabled = "disabled"
 )
 
 // oidcFlow is a sign-in in progress, kept under the hash of its state.
@@ -447,6 +450,10 @@ func (s *Server) oidcSignIn(w http.ResponseWriter, r *http.Request, code string,
 	u, errCode := s.oidcAccount(r.Context(), idt.Issuer, idt.Subject, id)
 	if errCode != "" {
 		return errCode
+	}
+	if u.Disabled() {
+		s.Log.Warn("single sign-on refused: the account is disabled", "id", u.ID)
+		return ssoDisabled
 	}
 	_ = s.Store.TouchUserLogin(r.Context(), u.ID, time.Now())
 	s.setDeviceCookie(w, r, u)

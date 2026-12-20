@@ -37,7 +37,7 @@ describe('Gitea repositories', () => {
   it('lists the seeded repository with its status', async () => {
     renderApp('/gitea')
     const row = await screen.findByTestId('gitea-repo-986')
-    expect(within(row).getByRole('link', { name: /codeberg\.org\/acme\/website/ })).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(within(row).getByRole('link', { name: 'codeberg.org/acme/website(opens on Forgejo)' })).toHaveAttribute('rel', 'noopener noreferrer')
     expect(within(row).getByText('Polling')).toBeInTheDocument()
     expect(within(row).getByText('2 scheduled workflow crons')).toBeInTheDocument()
     expect(within(row).getByText('…9f3c')).toBeInTheDocument()

@@ -10,6 +10,178 @@ always run on their own at startup; back up the data folder first all the same.
 
 ## [Unreleased]
 
+Croncrow 1.0: the REST API, the agent protocol, the configuration and the
+public addresses are now stable for all of 1.x, with a deprecation policy
+for what will one day change: see [API stability](https://achedon12.github.io/croncrow/api-stability).
+Every database since 0.1.0 upgrades in place in one start, and agents of
+any version keep working with it.
+
+### Added
+
+- **Calendar subscriptions**: each account can subscribe Google Calendar,
+  Outlook, Apple Calendar or Thunderbird to the upcoming expected runs, the
+  holidays and the freeze periods it sees, through a secret iCalendar URL
+  (`/ical/<token>.ics`) shown once, filtered by team, host or tag, 1 to 31
+  days ahead. A feed shows what its owner sees at each fetch, holds at most
+  2,000 events (a job starting more than 24 times a day is one event a day),
+  and is revoked from **Settings → Account**. See
+  [calendar subscriptions](https://achedon12.github.io/croncrow/ical).
+- **Post-mortems**: editors of a team write the post-mortem of a resolved
+  incident, started in Markdown from what Croncrow knows of it (summary,
+  timeline, runs, alerts and channels, notes, runbook link), with a preview,
+  draft and published states, and follow-up actions with an owner, a due
+  date and a checkbox. A **Post-mortems** page lists them by team, status and
+  open actions, and each downloads as a Markdown file with its actions as a
+  task list. See
+  [post-mortems](https://achedon12.github.io/croncrow/incidents#post-mortems).
+- **Status page announcements**: editors of a team post incidents, with a
+  timeline of updates (investigating, identified, monitoring, resolved), and
+  planned maintenance, shown as scheduled, in progress then completed by
+  their window, on the team's status pages. The public page shows the
+  current ones on top and the last 30 days below its jobs, a history page
+  lists the last 90 days, and Atom and RSS feeds follow the page's secret
+  address. The public pages also speak Polish and Japanese. See
+  [status pages](https://achedon12.github.io/croncrow/status-pages#announcements).
+- **Deployment markers**: your CI records each deploy on a job, a host or a
+  tag of a team's jobs with an API token of the new `deploys:write` scope
+  (limited to a team, it only marks that team's), and Croncrow draws them as
+  vertical lines on the job's trend and resource charts, the host's health
+  charts and the incident timeline, with their title and link. The job's
+  page lists them and lets editors add or delete one. A team keeps its
+  10,000 newest. See
+  [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
+- **Four-eyes approval**: a team's admin can require a second person before
+  a job of the team runs now, its full tracking is turned on or off, or one
+  of its jobs (no longer reported by its host, now deletable from its page),
+  push checks, hosts (agent or SSH) or GitHub, GitLab or Gitea sources is
+  deleted, through whichever route. The action then waits as a request, shown on the new
+  **Approvals** page and on the job's or host's page, until another editor
+  or admin of the team approves it (it runs once, as the requester) or
+  rejects it; requests expire after an hour by default (at most a day), can
+  be cancelled by their requester, and every step is in the audit log. Off
+  by default. See
+  [four-eyes approval](https://achedon12.github.io/croncrow/teams#four-eyes-approval).
+
+- **Provisioning (SCIM)**: Okta, Microsoft Entra ID, Authentik or Keycloak
+  create, update and disable Croncrow accounts through SCIM 2.0, and their
+  groups give team memberships through group mappings (group → team and
+  role), next to those set by hand or by LDAP, which SCIM never touches. Off
+  until an admin creates a SCIM token in **Settings → Provisioning**, which
+  also lists what was provisioned. SCIM never makes a server admin unless an
+  admin group is configured. See
+  [provisioning](https://achedon12.github.io/croncrow/scim).
+- **Disabled accounts**: an admin can disable an account from
+  **Settings → Users**, as SCIM does: it can no longer sign in by any method,
+  its sessions end, and its API tokens, calendar subscriptions and
+  notifications stop until it is enabled again.
+- **Snooze from the notification**: next to the acknowledgement link, each
+  notification about an open incident now carries links that snooze the
+  job for 1, 4 or 24 hours without signing in: lines in emails and chat
+  messages, a Snooze button in Teams, and `snooze_urls` in the generic
+  webhook's JSON and body templates. A snooze is a silence of the job, shown
+  with the channel it came from on the Silences page and in the incident's
+  timeline; the incident does not escalate while it lasts. One link of a
+  notification works, once, for 12 hours, after a confirmation page. See
+  [acknowledge or snooze from the notification](https://achedon12.github.io/croncrow/incidents#acknowledge-or-snooze-from-the-notification).
+
+- **Export to Loki and syslog**: server admins send finished runs (and,
+  if a destination asks, their output, capped and with secrets masked),
+  incident events and the audit log to Grafana Loki or a syslog collector
+  (RFC 5424 over TCP, TLS or UDP) from **Settings → Export**, each
+  destination filtered by kind, team, tag and run result. Undelivered events
+  wait in a bounded backlog that survives restarts and are retried; each
+  destination shows what waits, was sent and was dropped, its last success
+  and last error, and has a test button. Private addresses need
+  `CRONCROW_EXPORT_ALLOW_PRIVATE`, Loki credentials `CRONCROW_SECRET_KEY`.
+  See [export to Loki and syslog](https://achedon12.github.io/croncrow/export).
+- **Audit log stream and export**: server admins stream every audit entry,
+  in order, to a webhook of a SIEM or an archive from **Settings → Export**,
+  each delivery signed with HMAC-SHA256 (`X-Croncrow-Signature` over
+  `X-Croncrow-Timestamp` and the body) with a secret generated or given,
+  retried until the webhook answers 2xx and resumed after a restart, with
+  its status (waiting entries, last delivered, last error) and a test
+  button. The **Audit log** page exports a period of up to a year as CSV or
+  JSON with its search and action filter, each export being itself
+  recorded. See
+  [audit log](https://achedon12.github.io/croncrow/audit-log#stream-to-a-webhook).
+
+- **Retention per team and output limits**: a retention rule can now be set
+  for a team, by the team's own admins under **Teams**, and any rule (job,
+  tag or team) can limit the output kept per run, cut at cleanup once the
+  run is over, keeping its beginning. Each job takes its days and its limit
+  from its own rule, then its tags', then its team's (the team it is in
+  now), then the global retention. Before saving, a preview shows how many
+  runs and how much output the next cleanup would remove, per team. See
+  [storage and retention](https://achedon12.github.io/croncrow/storage#retention-per-job-per-tag-and-per-team).
+
+### Security
+
+- Every byte of an alert email now comes from a fixed table: control
+  characters can never reach a header, and the body keeps only its line
+  breaks and tabs (terminal escapes of a job's output and lone carriage
+  returns become spaces).
+
+### Upgrading
+
+- **1.0 needs nothing special**: back up the data folder and upgrade as
+  usual, from any version since 0.1.0; [Upgrading to 1.0](https://achedon12.github.io/croncrow/upgrading#upgrading-to-1-0)
+  lists what to check. To stay on 1.x, follow the `1` image tag rather than
+  `latest`.
+- Migration 050 adds the `ical_feeds` table of calendar subscriptions. It
+  changes no existing data.
+- Migration 051 adds the `postmortems` and `postmortem_actions` tables. It
+  changes no existing data. The retention of resolved incidents now keeps
+  those that have a post-mortem.
+- Migration 052 adds the `status_announcements` and
+  `status_announcement_updates` tables. It changes no existing data. Status
+  pages now link to their history and feeds: a reverse proxy that only lets
+  `/status/<id>` through should also pass `/status/<id>/history`,
+  `/status/<id>/feed.atom` and `/status/<id>/feed.rss`.
+- Migration 053 adds the `deploy_markers` table. It changes no existing
+  data. Existing API tokens keep their scopes; give a CI token the new
+  `deploys:write` scope to record markers.
+- Migration 054 adds the `approval_requests` table and two columns to
+  `teams` (`require_approval`, off, and `approval_ttl_minutes`). It changes
+  no existing data and no team requires approval after the upgrade. Only a
+  team that turns it on sees a change in the API: `POST /api/jobs/{id}/run`,
+  `POST /api/jobs/{id}/full-tracking`, `DELETE /api/hosts/{id}`,
+  `DELETE /api/ssh-hosts/{id}`, `DELETE /api/checks/{id}`, the `DELETE` of
+  GitHub repositories, GitLab projects and Gitea repositories, and the new
+  `DELETE /api/jobs/{id}` then answer `202` with a pending request
+  (`"state": "approval_required"`) instead of acting; scripts that call them
+  for such a team must expect it.
+- Migration 055 adds the SCIM tables (`scim_tokens`, `scim_users`,
+  `scim_groups`, `scim_group_members`, `scim_group_mappings`) and two
+  columns to `users` (`disabled_at`, `disabled_by`). It changes no existing
+  data and SCIM stays off until a SCIM token is created. Behind a reverse
+  proxy that filters paths, pass `/scim/v2/` through to use it. Sign-in
+  through single sign-on or LDAP now answers `disabled` for a disabled
+  account.
+- Migration 056 adds four columns to `ack_tokens` (`action`, `batch`,
+  `channel_id`, `sibling_used`) and two to `silences` (`created_by`,
+  `incident_id`). It changes no existing data: the acknowledgement links
+  sent before the upgrade keep working, alone, until they expire. The
+  acknowledgement page now also serves snooze links; the
+  `ack_url` field is unchanged, and links in a notification's text now end
+  with three `Snooze …` lines: a script that parses the text should expect
+  them.
+- Migration 057 rebuilds the `teams` table with `AUTOINCREMENT`, keeping
+  its rows and the foreign keys that point to it: a team made after another
+  was deleted no longer takes its id. It adds the `export_destinations`,
+  `export_destination_teams`, `export_backlog` and `event_cursors` tables;
+  nothing is exported until an admin adds a destination. Collectors on a
+  private network need `CRONCROW_EXPORT_ALLOW_PRIVATE=true`.
+- Migration 058 adds the `audit_webhook` table of the audit log stream. It
+  changes no existing data and the stream stays off until an admin sets it;
+  once set, it starts with the entries recorded from then on, the history
+  is not sent. Its signing secret needs `CRONCROW_SECRET_KEY`.
+- Migration 059 adds two columns to `retention_rules` (`team_id`, for the
+  new team rules, and `max_output_bytes`, `0`: no limit). Existing rules keep
+  their days and get no output limit, so the cleanup removes exactly what it
+  did before. The response of `POST /api/storage/clean` gains
+  `trimmed_runs`, and the rules gain `team_id`, `team` and
+  `max_output_bytes`; `days` is `0` on a rule that only limits the output.
+
 ## [0.9.0] - 2026-12-20
 
 ### Added

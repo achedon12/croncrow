@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Link2, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { Link2, Pencil, RefreshCw, Trash2, UserCheck } from 'lucide-react'
 import { api } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
+import { isHeld, useApprovalRequested, useRequiresApproval } from '../../lib/approvals'
 import { keys } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import { SNIPPET_KINDS, snippets, type SnippetKind } from '../../lib/checks'
@@ -12,6 +13,7 @@ import { Panel } from '../../components/ui/Card'
 import { Button } from '../../components/ui/Button'
 import { Segmented } from '../../components/ui/Form'
 import { CodeBox } from '../../components/ui/CodeBox'
+import { Callout } from '../../components/ui/States'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useToast } from '../../components/ui/toast-context'
 import { CheckForm } from './CheckForm'
@@ -36,9 +38,16 @@ export function PingPanel({ job }: { job: JobDetail }) {
       toast.show(t('checks.rotated'), 'success')
     },
   })
+  const approvalRequested = useApprovalRequested()
+  const needsApproval = useRequiresApproval(job.team_id)
   const remove = useMutation({
     mutationFn: () => api.deleteCheck(job.id),
-    onSuccess: () => {
+    onSuccess: (answer) => {
+      if (isHeld(answer)) {
+        setConfirm(null)
+        approvalRequested()
+        return
+      }
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       toast.show(t('checks.deleted', { name: job.label }), 'success')
       navigate('/checks', { replace: true })
@@ -119,7 +128,9 @@ export function PingPanel({ job }: { job: JobDetail }) {
         onClose={() => setConfirm(null)}
         pending={remove.isPending}
         error={remove.isError ? errorMessage(remove.error, t) : null}
-      />
+      >
+        {needsApproval ? <Callout icon={UserCheck}>{t('approvals.required')}</Callout> : null}
+      </ConfirmDialog>
     </Panel>
   )
 }

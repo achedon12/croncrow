@@ -142,7 +142,7 @@ type Monitor struct {
 	// Backups makes the scheduled database backups; nil: none.
 	Backups *backup.Manager
 	// Telemetry gets every finished or missed run (the OpenTelemetry
-	// export); nil: none.
+	// export, the export to Loki and syslog); nil: none.
 	Telemetry RunObserver
 
 	wg        sync.WaitGroup
@@ -202,6 +202,9 @@ func (m *Monitor) Run(ctx context.Context) {
 		m.FlushThrottled(ctx)
 		m.CheckDigest(ctx)
 		m.CheckEscalations(ctx)
+		if _, err := m.Store.ExpireApprovals(ctx, m.now()); err != nil {
+			m.log().Error("approval requests expiry", "err", err)
+		}
 		if time.Since(lastSLO) >= SLOInterval {
 			m.CheckSLOs(ctx)
 			lastSLO = time.Now()
@@ -240,10 +243,18 @@ func (m *Monitor) Prune(ctx context.Context) {
 // PruneNow applies the retention policy and returns how many runs it
 // deleted.
 func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
+	n, _, err := m.Clean(ctx)
+	return n, err
+}
+
+// Clean applies the retention policy: it deletes the old runs, then cuts
+// the output of the runs over their rule's output limit. It returns how
+// many runs it deleted and how many it cut.
+func (m *Monitor) Clean(ctx context.Context) (deleted, trimmed int64, err error) {
 	st := m.Settings(ctx)
 	if st.AuditRetentionDays > 0 {
 		if n, err := m.Store.PruneAudit(ctx, m.now().AddDate(0, 0, -st.AuditRetentionDays)); err != nil {
-			return 0, err
+			return 0, 0, err
 		} else if n > 0 {
 			m.log().Info("retention: old audit log entries deleted", "entries", n)
 		}
@@ -251,25 +262,37 @@ func (m *Monitor) PruneNow(ctx context.Context) (int64, error) {
 	// The history of schedule changes is kept as long as the audit log.
 	if st.AuditRetentionDays > 0 {
 		if _, err := m.Store.PruneJobChanges(ctx, m.now().AddDate(0, 0, -st.AuditRetentionDays)); err != nil {
-			return 0, err
+			return 0, 0, err
 		}
 	}
 	days := st.RetentionDays
 	if days <= 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	n, err := m.Store.Prune(ctx, m.now().AddDate(0, 0, -days))
 	if err != nil {
-		return n, err
+		return n, 0, err
 	}
 	// Host health samples are kept as long as the runs.
 	if _, err := m.Store.PruneHostHealth(ctx, m.now().AddDate(0, 0, -days)); err != nil {
-		return n, err
+		return n, 0, err
+	}
+	// So are the deployment markers.
+	if _, err := m.Store.PruneDeployMarkers(ctx, m.now().AddDate(0, 0, -days)); err != nil {
+		return n, 0, err
 	}
 	if n > 0 {
 		m.log().Info("retention: old runs deleted", "runs", n)
 	}
-	return n, nil
+	// Then the output limits of the rules, on the runs that are left.
+	trimmed, err = m.Store.TrimOutputs(ctx, time.Now())
+	if err != nil {
+		return n, trimmed, err
+	}
+	if trimmed > 0 {
+		m.log().Info("retention: run output cut to the rules' limits", "runs", trimmed)
+	}
+	return n, trimmed, nil
 }
 
 func ptr(v int64) *int64 { return &v }
@@ -600,6 +623,16 @@ func jobContext(j *store.Job) string {
 // RunObserver is told about every finished or missed run.
 type RunObserver interface {
 	ObserveRun(j *store.Job, r *store.Run)
+}
+
+// RunObservers tells each of its observers about a run.
+type RunObservers []RunObserver
+
+// ObserveRun tells each observer.
+func (o RunObservers) ObserveRun(j *store.Job, r *store.Run) {
+	for _, x := range o {
+		x.ObserveRun(j, r)
+	}
 }
 
 // OnRun reacts to a run update coming from an agent.

@@ -11,7 +11,8 @@ The file covers:
 - **escalation** rules;
 - **silences** (current and upcoming ones);
 - **tags** of hosts and jobs;
-- **retention** rules;
+- **retention** rules, for a job, a tag or a team, with their days and
+  output limit per run (`max_output_bytes`, left out for none);
 - **status pages**;
 - **runbooks** of jobs and tags;
 - the server **settings** of **Settings → Server** (retention, grace, public
@@ -80,6 +81,9 @@ retention:
     days: 365
   - tag: staging
     days: 7
+    max_output_bytes: 65536
+  - team: Data
+    days: 14
 status_pages:
   - title: Public status
     items:
@@ -92,6 +96,9 @@ teams:
     members:
       alice@example.com: editor
       bob@example.com: viewer
+    approval:
+      required: true
+      ttl_minutes: 60
 owners:
   jobs:
     db-1/backup: alice@example.com
@@ -130,6 +137,7 @@ an id, so a file works on any server:
 | `tags.hosts` | the hostname |
 | `tags.jobs`, `retention` (`job:`) | the job reference, `host/label` |
 | `retention` (`tag:`) | the tag |
+| `retention` (`team:`) | the team's name |
 | `runbooks.jobs`, `runbooks.tags` | the job reference, the tag |
 | `silences` | everything the silence says: what it covers, its reason, and its window (weekly days, start, duration and time zone, or its end and a future start). A silence that differs in any of them is a different silence. |
 
@@ -150,7 +158,10 @@ a channel or a silence is for every team and a status page is in the Default
 team. A file can create a team and give it channels and owners at once.
 A team that lists `members` gets exactly those members, prune or not; one
 without `members` keeps its own. Teams are never deleted by an import, even
-with prune: their hosts and jobs would have nowhere to go.
+with prune: their hosts and jobs would have nowhere to go. `approval` sets the team's
+[four-eyes approval](./teams.md#four-eyes-approval) (`required`, and
+`ttl_minutes` from 5 to 1440, 60 when left out); a team without it keeps its
+own, and the export lists it only when it differs from the default.
 
 ### Merge and prune
 

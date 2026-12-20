@@ -4,7 +4,9 @@ import { TrendingUp } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { useFormat } from '../../lib/useFormat'
-import type { TrendPoint } from '../../lib/types'
+import type { DeployMarker, TrendPoint } from '../../lib/types'
+import { useRecentDeploys } from '../../lib/queries'
+import { DeployLegend, DeployMarks } from '../deploys/DeployMarks'
 import { useI18n } from '../../i18n/useI18n'
 import { Panel } from '../ui/Card'
 import { Segmented } from '../ui/Form'
@@ -26,12 +28,14 @@ interface ChartProps {
   title: string
   /** Shown instead of the chart when no point has a value. */
   empty?: string
+  /** Deployment markers, drawn where they fall within the chart. */
+  markers?: DeployMarker[]
 }
 
 const noAnomaly = () => '' as const
 
 /** One series over time: a line, its median dashed, unusual runs as dots. */
-export function TrendChart({ points, value, anomaly = noAnomaly, format, median = null, title, empty }: ChartProps) {
+export function TrendChart({ points, value, anomaly = noAnomaly, format, median = null, title, empty, markers }: ChartProps) {
   const { t } = useI18n()
   const f = useFormat()
   const values = points.map((p) => ({ p, v: value(p) })).filter((x): x is { p: TrendPoint; v: number } => x.v !== null)
@@ -74,6 +78,7 @@ export function TrendChart({ points, value, anomaly = noAnomaly, format, median 
             style={{ left: `${x(p)}%`, top: `${y(v)}%` }}
           />
         ))}
+        <DeployMarks markers={markers} t0={t0} t1={t1} />
       </div>
       <div className="mt-1 flex justify-between text-xs text-fg-3">
         <span>{f.shortDateTime(values[0]!.p.started_at)}</span>
@@ -98,6 +103,7 @@ export function TrendsPanel({ jobId }: { jobId: number }) {
   const f = useFormat()
   const [range, setRange] = useState<Range>('30')
   const trend = useQuery({ queryKey: ['trends', jobId, range], queryFn: () => api.jobTrends(jobId, Number(range)) })
+  const deploys = useRecentDeploys({ job: jobId }, Number(range) * 24)
   const data = trend.data
   return (
     <Panel
@@ -129,6 +135,7 @@ export function TrendsPanel({ jobId }: { jobId: number }) {
               anomaly={(p) => p.duration_anomaly}
               format={(v) => f.duration(v)}
               median={data!.duration_median_ms}
+              markers={deploys.data}
             />
             <TrendChart
               title={t('trends.output')}
@@ -137,6 +144,7 @@ export function TrendsPanel({ jobId }: { jobId: number }) {
               anomaly={(p) => p.output_anomaly}
               format={(v) => f.bytes(v)}
               median={data!.output_median_bytes}
+              markers={deploys.data}
             />
           </div>
           <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-fg-3">
@@ -152,6 +160,7 @@ export function TrendsPanel({ jobId }: { jobId: number }) {
               <span className="h-px w-4 border-t border-dashed border-fg-3" aria-hidden="true" />
               {t('trends.median')}
             </span>
+            {deploys.data?.length ? <DeployLegend /> : null}
           </p>
         </div>
       )}

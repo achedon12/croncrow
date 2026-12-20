@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, CircleCheck, Hourglass, Lock, Play } from 'lucide-react'
+import { CircleAlert, CircleCheck, Hourglass, Lock, Play, UserCheck } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { keys } from '../../lib/queries'
 import { useI18n } from '../../i18n/useI18n'
 import type { Host, JobDetail } from '../../lib/types'
 import { RUNNABLE_TYPES } from '../../lib/runNow'
+import { isHeld, useApprovalRequested, useRequiresApproval } from '../../lib/approvals'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Callout } from '../../components/ui/States'
@@ -27,16 +28,23 @@ export function RunNowButton({ job }: { job: JobDetail }) {
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
   const pending = job.run_now?.state === 'pending'
+  const needsApproval = useRequiresApproval(job.team_id)
+  const approvalRequested = useApprovalRequested()
 
   const run = useMutation({
     mutationFn: () => api.runNow(job.id),
     onSuccess: (answer) => {
+      if (isHeld(answer)) {
+        setOpen(false)
+        approvalRequested()
+        return
+      }
       queryClient.setQueryData<JobDetail>(keys.job(job.id), (old) =>
         old
           ? {
               ...old,
               run_now: {
-                id: answer?.instruction_id ?? 0,
+                id: answer.instruction_id,
                 requested_at: new Date().toISOString(),
                 requested_by: '',
                 delivered_at: null,
@@ -101,6 +109,7 @@ export function RunNowButton({ job }: { job: JobDetail }) {
             </div>
           </dl>
           <p className="text-13 text-fg-3">{t('runNow.how')}</p>
+          {needsApproval ? <Callout icon={UserCheck}>{t('approvals.required')}</Callout> : null}
         </div>
       </ConfirmDialog>
     </>

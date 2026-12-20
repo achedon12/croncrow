@@ -11,6 +11,7 @@ const LDAP_ERRORS: Record<LdapError, MessageKey> = {
   link_required: 'ldap.error.linkRequired',
   identity_taken: 'ldap.error.identityTaken',
   no_email: 'ldap.error.noEmail',
+  disabled: 'login.ssoError.disabled',
 }
 
 /** The message for a refusal code; an unknown one gets the generic message. */

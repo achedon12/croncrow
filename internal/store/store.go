@@ -248,11 +248,13 @@ func (s *Store) CreateSessionVia(ctx context.Context, idHash string, userID int6
 	return err
 }
 
-// SessionByHash returns a valid (not expired) session.
+// SessionByHash returns a valid (not expired) session of an account that
+// is not disabled.
 func (s *Store) SessionByHash(ctx context.Context, idHash string) (*Session, error) {
 	var sess Session
 	var exp int64
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id, csrf_token, expires_at, method FROM sessions WHERE id_hash = ? AND expires_at > ?`, idHash, time.Now().Unix()).
+	err := s.DB.QueryRowContext(ctx, `SELECT s.user_id, s.csrf_token, s.expires_at, s.method FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.id_hash = ? AND s.expires_at > ? AND u.disabled_at IS NULL`, idHash, time.Now().Unix()).
 		Scan(&sess.UserID, &sess.CSRFToken, &exp, &sess.Method)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

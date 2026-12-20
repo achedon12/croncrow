@@ -25,7 +25,7 @@ const PRECACHE = [
 ]
 
 // Never handled by the worker, whatever the request.
-const NEVER = /^\/(api|ping|badge)(\/|$)|^\/metrics$|^\/install\.sh$/
+const NEVER = /^\/(api|ping|badge|ical)(\/|$)|^\/metrics$|^\/install\.sh$/
 // Static files: hashed ones never change, the others are refreshed in the
 // background.
 const HASHED = /^\/assets\//

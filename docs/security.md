@@ -54,6 +54,7 @@ What Croncrow defends against, and how:
 | A team admin, or whoever takes over that account | use a Gitea or Forgejo token given for one forge to send it to another, or make the server request internal addresses | the token is sealed together with the forge's address and only sent there, with `GET` requests (changing the forge, the owner or the name takes a new token); `https` only, the name resolved at each connection, redirects not followed, loopback, link-local and metadata addresses always refused and private ones unless `CRONCROW_GITEA_ALLOW_PRIVATE` ([Gitea and Forgejo Actions](./gitea-actions.md)) |
 | A server admin, or whoever takes over that account | send a ticket channel's token (GitHub, GitLab, Jira) to another server, or make the server request internal addresses | the token is masked in every answer and export and only kept for the address it was saved with (scheme, host, port and path: changing any takes the token again); `https` only, the name resolved at each connection, redirects not followed, public addresses only unless `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE` or `CRONCROW_JIRA_ALLOW_PRIVATE`, loopback, link-local and metadata addresses always refused; an issue is only commented on or closed through a channel still pointing to its repository or project ([Automatic tickets](./tickets.md)) |
 | Whoever reads the issues of a repository or project that tickets go to | learn secrets or act on incidents | issues carry no command line and no acknowledgement link; the run's output only when the channel asks for it, its last 30 lines with secret-looking values masked |
+| Whoever gets hold of a calendar subscription URL (a shared calendar, a synced phone) | read what jobs run where, or more than its owner sees | the URL only shows labels, hosts, schedules and expected times, holidays and freeze periods (no command line, output or status); what it shows is worked out at each fetch from its owner's teams of the moment, and it stops working when its owner revokes it or the account is deleted; random tokens (192 bits) stored hashed, shown once, never logged; limited per address and per subscription ([calendar subscriptions](./ical.md)) |
 | Anyone on the internet | guess a push check's ping URL, or flood the ping endpoints | random UUIDs (122 bits) checked for their form before any lookup, a bounded read of the body, limits per address and per check, the run and output budgets; a leaked URL is replaced with one click |
 
 Out of scope: someone who is root on a monitored host (they own the agent and its
@@ -158,6 +159,7 @@ nothing beyond them:
 | `incidents:ack` | `POST /api/incidents/{id}/ack`, `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export`, `POST /api/config/import` |
 | `checks:import` | `POST /api/import/healthchecks`, `POST /api/import/cronitor` |
+| `deploys:write` | `POST /api/deploys` (a [deployment marker](./deploy-markers.md), only in the token's team when it is limited to one) |
 
 - Only an admin creates tokens, and a token records who created it. A scope
   works only while that account is an admin: demoting or removing it turns the
@@ -269,6 +271,30 @@ against the directory:
 - The service account's password is never logged nor returned; the person's
   password is only sent in the bind. Answers from the directory are read with
   bounded sizes by Croncrow's own LDAP client, fuzz-tested.
+
+### Provisioning (SCIM)
+
+[SCIM provisioning](./scim.md) is off until an admin creates a SCIM token:
+
+- A SCIM token (`ccscim_…`) is shown once, kept as a SHA-256 hash, found by
+  that hash, revocable, and managed by server admins only. The `/scim/v2`
+  routes accept nothing else: a session cookie or an API token is `401`, and
+  a SCIM token opens no other route. They are limited per address (`429`),
+  bodies to 1 MB, filters to 256 characters and a small documented subset.
+- SCIM never makes a server admin unless an **admin group** is configured;
+  without one it changes no server role and cannot disable, delete or change
+  the email of an admin. The owner stays an admin and is never disabled,
+  deleted or given another email through SCIM.
+- Memberships SCIM gives are marked `scim`; those an admin set by hand or
+  LDAP gave are never changed or removed by it.
+- A SCIM account has no password. A **disabled** account (by SCIM or by an
+  admin) cannot sign in by any method, its sessions end at once, its API
+  tokens answer `401`, its calendar subscriptions `404`, and it gets no
+  notification nor web push. An account an admin disabled is only enabled
+  again by an admin, never by SCIM.
+- An account is linked by its email: the provider is trusted for the emails
+  it provisions, as for the domains given to single sign-on.
+- Every SCIM change is in the audit log, made by **SCIM**.
 
 ## TLS
 
@@ -403,6 +429,15 @@ host, and it is off unless `allow_run_now: true` is in that host's
 - the job runs outside the agent's sandbox, as cron would run it: this is
   what an admin asks for, and why it is opt-in per host.
 
+A team can also require a **second person** before a job of its runs now,
+full tracking changes, or one of its jobs, push checks, hosts or GitHub,
+GitLab or Gitea sources is deleted, through any route
+([four-eyes approval](./teams.md#four-eyes-approval)): the request runs only
+once another signed-in editor or admin of the team approves it (never its
+requester, never an API token, server admins included), with both rights
+checked again at that moment, in a single conditional update so that it
+runs at most once, and every step in the audit log.
+
 ## What full tracking changes
 
 Full tracking is the only change Croncrow makes to a host's files. For one job, after
@@ -501,18 +536,28 @@ the audit log.
 
 ## Links and pages without an account
 
-Three things are reachable without signing in, all off until an admin creates
+A few things are reachable without signing in, all off until someone creates
 them, and each limited to what it is for:
 
-- **Acknowledgement links** in notifications: random, single-use, valid 12
-  hours, stored as a hash. Opening one shows a page; only its button (a
-  same-origin `POST`) acknowledges that one incident. It gives no session and
-  no access to anything else.
+- **Acknowledgement and snooze links** in notifications: random, valid 12
+  hours, stored as a hash; the four links of a notification make one action,
+  once (using one spends the others). Opening one shows a page without
+  script; only its button (a same-origin `POST`) acknowledges that one
+  incident or silences its job for 1, 4 or 24 hours. A link stops working
+  when the channel it was sent to no longer covers the job's team. It gives
+  no session and no access to anything else, and is never put in tickets or
+  web push notifications.
 - **Status pages** at `/status/<32 random characters>`: labels chosen by the
   admin, states and daily bars, nothing about hosts, commands or output.
   Server-rendered without script, with a policy of their own
   (`default-src 'none'`, a per-response style nonce, no frames, no referrer),
-  rate-limited per address, revocable by changing the address.
+  rate-limited per address, revocable by changing the address. Their
+  announcements (1.0.0) are plain text escaped on the page and in the Atom
+  and RSS feeds, which live at the same address and move with it.
+- **Calendar subscriptions** at `/ical/<token>.ics` (1.0.0): each account's
+  own, read-only, showing what that account sees at the time of the fetch;
+  `404` once revoked or once the account is deleted. See
+  [calendar subscriptions](./ical.md).
 - **Badges** and **push check URLs**, as before.
 
 The [OpenAPI document](./api-reference.md) at `/api/openapi.json` is public
@@ -524,7 +569,15 @@ secret of the server.
 
 Every change made through the API is recorded with the account, the time and
 the address it came from, and what changed, without secrets (see
-[Audit log](./audit-log.md)). Only admins can read it.
+[Audit log](./audit-log.md)). Only admins can read it, export it or stream
+it, and each export is itself recorded (`audit.export`, with its period and
+filters). The stream's deliveries are signed with HMAC-SHA256 over the
+timestamp and the body, so a receiver that checks the signature and a short
+time window can neither be fed forged entries nor replayed old ones; the
+signing secret is sealed with `CRONCROW_SECRET_KEY` together with the
+webhook's URL, never shown after it was generated, and never sent to
+another URL. CSV exports keep cells that a spreadsheet would read as a
+formula as text.
 
 ## Anonymous statistics
 
@@ -574,6 +627,7 @@ Every limit that protects the server and the agents, and how to change it:
 | Limit | Default | Setting |
 |---|---|---|
 | Output kept per run | 256 KB | `CRONCROW_OUTPUT_LIMIT_KB` |
+| Retention rules (1.0.0) | 500 rules (one per job, tag and team), 1 to 3650 days, an output limit of 1 KB to 10 MB per run; runs ended less than 15 minutes ago never cut; 2 previews computed at once (`429` beyond) | fixed |
 | Runs one job may start per clock hour | 240 | `CRONCROW_MAX_RUNS_PER_JOB_HOUR` (`0`: none) |
 | New runs one host may create per 24 hours | 20000 | `CRONCROW_MAX_RUNS_PER_HOST_DAY` (`0`: none) |
 | Output one host may store per 24 hours | 512 MB | `CRONCROW_MAX_OUTPUT_MB_PER_HOST_DAY` (`0`: none) |
@@ -588,8 +642,13 @@ Every limit that protects the server and the agents, and how to change it:
 | Saved views | 100 per account; a name of 80 characters, 20 filters of 200 characters, request 16 KB | fixed |
 | Notes on runs and incidents | 10,000 characters of Markdown each, request 128 KB, 200 per run or incident; 30 at once then 1 every 2 seconds per account; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
 | Holiday calendars (0.9.0) | 500 per server, 2000 entries, 1000 attached jobs and 50 tags each; a name of 100 characters, a label of 200, an entry of 366 days at most; an iCalendar import of 1 MB (request 3 MB), lines of 8 KB, 5000 events and 2000 holidays, yearly events expanded over 7 years, 8 nested components; upload only, never fetched from a URL | fixed |
+| Calendar subscriptions (1.0.0) | 10 per account, a name of 100 characters, 1 to 31 days ahead (14 by default); 2000 events per feed, the earliest kept; a job starting more than 24 times a day shown as one event a day; 60 fetches at once then 1 per second per address, 10 at once then 1 every 30 seconds per subscription | fixed |
+| Post-mortems (1.0.0) | one per resolved incident; 100 KB of Markdown, request 640 KB; 50 follow-up actions of 500 characters on one line, request 16 KB; the facts it starts with: 50 runs, 100 notes, 200 alerts, 100 channels, never a secret nor a run's output; rendered without HTML, links to `http:`, `https:`, `mailto:` and `/` paths only | fixed |
+| Four-eyes approval (1.0.0) | off by default; a request waits 5 minutes to 24 hours (1 hour by default) then expires; one pending request per action and job, host or source; 50 pending per team; the 500 newest answered kept per team; a note of 500 characters; answered only by another signed-in editor or admin of the team, never an API token nor the requester, once | fixed |
+| Deployment markers (1.0.0) | a title of 200 characters, a description of 1000, an `http`/`https` link of 2048 without credentials, never fetched; within 7 days of now; request 16 KB; 10,000 per team, the oldest dropped; 60 at once then 1 per second per API token or account | fixed |
 | Output search (0.9.0) | words: 200 characters, 10 words, the first 64 KB of each run (the full-text index); regular expressions: 200 characters, RE2 (linear time, no backreferences), 2000 compiled instructions, matched line by line on the first 16 KB of each line; per request at most 2000 runs, 64 MB of output read and 3 seconds, then partial results; 50 runs per page, 5 lines shown per run; 30 searches at once then 1 per second per account, regular expressions also 10 at once then 1 every 5 seconds per account and 4 at once on the server; only the caller's teams, filtered before any output is read; not with API tokens | fixed |
 | Ticket channels (0.9.0) | one issue per incident and channel; title 200 characters, body 30000 (alert text 4000, output 30 lines and 3000 characters); 20 comments per issue, 10 minutes apart; 10 labels of 50 characters; 15 seconds and 1 MB of answer per request; a creation in progress taken over after 2 minutes | private networks: `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` |
+| Acknowledgement and snooze links (1.0.0) | 4 per notification, 400 per incident (100 notifications; past that, none); valid 12 hours, one action per notification; pages 20 at once then 1 every 5 seconds per address; a snooze within the 200 silences | fixed |
 | Webhook body templates | 16 KB of template, 64 KB of output rendered within 1 second; 20 headers of 1024 characters | fixed |
 | Login attempts | 10 per 15 minutes per address (IPv6: per /64) and per address and email; per account from unknown browsers: exponential backoff from 1 s to 15 min, 100 failures a day | fixed |
 | Agent registrations | 20 per 15 minutes per address | fixed |
@@ -617,6 +676,8 @@ Every limit that protects the server and the agents, and how to change it:
 | GitLab projects | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and until the reset when 10 API requests or fewer are left or GitLab asks to (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, project path 255 characters and 21 segments, token 20 to 255 characters; 100 schedules per project, 4 MiB per API answer (1 MiB for the project), 5 pages of 100 pipelines; 4 MiB of cached answers per project | per project: `interval_seconds`; the rest fixed |
 | Reliability objectives (0.9.0) | 500 per server, name 100 characters, description 1000; checked every 5 minutes, one query per objective over its window (7, 30 or 90 days); history of one point per day | fixed |
 | Gitea and Forgejo repositories | 100 per server, polled 2 at a time and never one twice at once, every 120 to 3600 seconds, waiting twice as long after each failure (6 hours at most) and as long as the forge asks with a `429` (`Retry-After`, 24 hours at most); 20 s per request, 2 minutes per poll; base URL 200 characters, owner and name 100 characters each, token 20 to 255 characters; 100 workflow files and 100 crons per repository, 512 KiB per workflow file, 4 MiB per API answer (1 MiB for the repository), 5 pages of 50 runs; 4 MiB of cached answers per repository | per repository: `interval_seconds`; the rest fixed |
+| Audit log stream and export (1.0.0) | admins only; one stream, URL 2,000 characters, secret 16 to 1,024 characters (a generated one 32 random bytes), one entry per request, 100 entries read at a time, 10 s per delivery, retried after 1 s doubling to 5 minutes with jitter, its place moved only after a `2xx`; https and public addresses only, never loopback, link-local nor metadata, redirects not followed; an export covers 366 days at most and holds 100,000 entries at most, read 1,000 at a time; search 200 characters, action 64 | private networks and `http`: `CRONCROW_EXPORT_ALLOW_PRIVATE` |
+| Export destinations (1.0.0) | 20 per server, admins only; name 100 characters, URL 500, tenant 150, user name 200, password or token 1024, CA 64 KB; 1,000 events in memory and 10,000 in the database per destination (the oldest dropped and counted), batches of 100, 10 s per delivery, retried after 1 s doubling to 5 minutes with jitter, 5 s of last delivery when the server stops; a run's output 64 KB (its end, secrets masked) and only when asked; a syslog message 128 KB over TCP, 8 KB over UDP; https and public addresses only, never loopback, link-local nor metadata | private networks and `http`: `CRONCROW_EXPORT_ALLOW_PRIVATE` |
 
 Server environment variables that matter for security: `CRONCROW_SETUP_TOKEN`,
 `CRONCROW_TRUSTED_PROXIES` (the reverse proxies whose `X-Forwarded-*` headers
@@ -628,9 +689,11 @@ are believed; `CRONCROW_TRUST_PROXY` is refused), `CRONCROW_PUBLIC_URL` and
 `CRONCROW_METRICS_TOKEN` (which turns `/metrics` on), `CRONCROW_SECRET_KEY`
 (which encrypts the private keys of [SSH hosts](./ssh.md) and the tokens of
 [GitHub repositories](./github-actions.md), [GitLab projects](./gitlab-ci.md) and
-[Gitea and Forgejo repositories](./gitea-actions.md)), `CRONCROW_GITHUB_API_URL`,
+[Gitea and Forgejo repositories](./gitea-actions.md), the Loki credentials of
+[export destinations](./export.md) and the signing secret of the
+[audit log stream](./audit-log.md#stream-to-a-webhook)), `CRONCROW_GITHUB_API_URL`,
 `CRONCROW_GITHUB_ALLOW_PRIVATE`, `CRONCROW_GITLAB_ALLOW_PRIVATE`,
-`CRONCROW_GITEA_ALLOW_PRIVATE` and `CRONCROW_JIRA_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
+`CRONCROW_GITEA_ALLOW_PRIVATE`, `CRONCROW_JIRA_ALLOW_PRIVATE` and `CRONCROW_EXPORT_ALLOW_PRIVATE`, the `CRONCROW_CFG_…`
 variables that [configuration files](./config-as-code.md#secrets) refer to
 (the only ones a file can read), the single sign-on
 variables `CRONCROW_OIDC_*` and `CRONCROW_PASSWORD_LOGIN`. On the

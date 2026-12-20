@@ -51,7 +51,7 @@ features:
     linkText: How full tracking works
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'
     title: Light, outbound only
-    details: One static binary per side, SQLite, no broker. The agent only connects out to the server over HTTPS; monitored hosts need no open port. People sign in with a password and a second factor, single sign-on or LDAP.
+    details: One static binary per side, SQLite, no broker. The agent only connects out to the server over HTTPS; monitored hosts need no open port. People sign in with a password and a second factor, single sign-on or LDAP, and accounts can be provisioned with SCIM. Runs, incidents and the audit log can be exported to Loki or syslog, and the audit log streamed, signed, to a webhook.
     link: /security
     linkText: Security model
 ---

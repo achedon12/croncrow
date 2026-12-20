@@ -3,7 +3,11 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { renderApp } from '../../test/render'
 import { db } from '../../test/server'
+import { jobHasRunbook } from '../../mocks/v07runbooks'
 
+// Incident ids follow the demo alerts' order, which depends on the time
+// of day: find them by their job.
+const incidentOf = (job: number) => db.incidents().find((i) => i.job_id === job)!
 const runbookOf = (job: number) => db.state.runbooks?.find((rb) => rb.job_id === job)
 const tagRunbook = (tag: string) => db.state.runbooks?.find((rb) => rb.tag === tag)
 
@@ -118,7 +122,7 @@ describe('runbooks', () => {
 
   it('shows the runbook on the incident, collapsible', async () => {
     const user = userEvent.setup()
-    renderApp('/incidents/5')
+    renderApp(`/incidents/${incidentOf(13).id}`)
     const panel = await screen.findByRole('region', { name: 'Runbook' })
     expect(await within(panel).findByRole('region', { name: 'Runbook of the tag backups' })).toBeInTheDocument()
     expect(within(panel).getByRole('link', { name: 'Open with the job' })).toHaveAttribute('href', '/jobs/13#runbook')
@@ -129,7 +133,7 @@ describe('runbooks', () => {
   })
 
   it('leaves the incident without a runbook alone', async () => {
-    renderApp('/incidents/4')
+    renderApp(`/incidents/${db.incidents().find((i) => !jobHasRunbook(db, i.job_id))!.id}`)
     expect(await screen.findByRole('region', { name: 'Timeline' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Runbook' })).not.toBeInTheDocument()
   })

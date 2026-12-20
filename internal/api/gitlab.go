@@ -349,7 +349,7 @@ func (s *Server) deleteGitLabProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, ok := s.gitlabProject(w, r, store.TeamAdmin)
-	if !ok {
+	if !ok || s.heldSourceDeletion(w, r, store.SourceGitLabProject, p.ID, p.TeamID, p.Name()) {
 		return
 	}
 	if err := s.Store.DeleteGitLabProject(r.Context(), p.ID); err != nil && !errors.Is(err, store.ErrNotFound) {

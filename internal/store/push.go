@@ -103,12 +103,14 @@ func (s *Store) PushSubscriptions(ctx context.Context, userID int64) ([]PushSubs
 }
 
 // PushTargets returns the subscriptions a web push channel sends to: those
-// of the given accounts, or every subscription when userIDs is empty.
+// of the given accounts, or every subscription when userIDs is empty;
+// never those of a disabled account.
 func (s *Store) PushTargets(ctx context.Context, userIDs []int64) ([]PushSubscription, error) {
+	q := `SELECT ` + pushCols + ` FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE u.disabled_at IS NULL`
 	if len(userIDs) == 0 {
-		return s.PushSubscriptions(ctx, 0)
+		return s.pushQuery(ctx, q+` ORDER BY p.id`)
 	}
-	q := `SELECT ` + pushCols + ` FROM push_subscriptions p JOIN users u ON u.id = p.user_id WHERE p.user_id IN (`
+	q += ` AND p.user_id IN (`
 	args := make([]any, 0, len(userIDs))
 	for i, id := range userIDs {
 		if i > 0 {

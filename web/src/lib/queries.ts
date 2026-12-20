@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQueries, useQuery } from '@tanst
 import { api } from './api'
 import { HOUR } from './activity'
 import { JOBS_PER_PAGE } from './filters'
-import type { AuditFilters, IncidentFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
+import type { ApprovalFilters, AuditFilters, DeployFilters, IncidentFilters, PostmortemFilters, Job, JobFilters, NoteTarget, OutputSearchFilters, ReportFilters, Run, RunFilters, SavedViewKind, SearchScope } from './types'
 
 export const RUNS_PER_PAGE = 12
 /** Rows of the runs list. */
@@ -13,6 +13,7 @@ export const STRIP_RUNS = 20
 export const CHART_RUNS = 40
 export const ALERTS_PER_PAGE = 25
 export const INCIDENTS_PER_PAGE = 20
+export const POSTMORTEMS_PER_PAGE = 20
 export const AUDIT_PER_PAGE = 50
 
 export const keys = {
@@ -45,10 +46,18 @@ export const keys = {
   calendar: (hours: number, tag = '') => ['calendar', hours, tag] as const,
   tags: ['tags'] as const,
   apiTokens: ['api-tokens'] as const,
+  scim: ['scim'] as const,
+  scimTokens: ['scim', 'tokens'] as const,
+  scimUsers: ['scim', 'users'] as const,
+  scimGroups: ['scim', 'groups'] as const,
+  icalFeeds: ['ical-feeds'] as const,
+  exportDestinations: ['export-destinations'] as const,
+  auditWebhook: ['audit-webhook'] as const,
   stats: ['stats'] as const,
   users: ['users'] as const,
   teams: ['teams'] as const,
   teamMembers: (id: number) => ['teams', id, 'members'] as const,
+  teamRetention: (id: number) => ['teams', id, 'retention'] as const,
   tagOwners: ['tag-owners'] as const,
   chains: ['chains'] as const,
   duplicates: (intended: boolean, job = 0) => ['duplicates', intended, job] as const,
@@ -72,6 +81,11 @@ export const keys = {
   incidents: ['incidents'] as const,
   incidentList: (filters: IncidentFilters) => ['incidents', 'list', filters] as const,
   incident: (id: number) => ['incidents', id] as const,
+  postmortems: ['postmortems'] as const,
+  postmortemList: (filters: PostmortemFilters) => ['postmortems', 'list', filters] as const,
+  postmortem: (id: number) => ['postmortems', id] as const,
+  deploys: ['deploys'] as const,
+  approvals: ['approvals'] as const,
   escalations: ['escalations'] as const,
   report: (filters: ReportFilters) => ['reports', filters] as const,
   audit: (filters: AuditFilters) => ['audit', filters] as const,
@@ -79,6 +93,7 @@ export const keys = {
   storage: ['storage'] as const,
   backups: ['backups'] as const,
   statusPages: ['status-pages'] as const,
+  announcements: (page: number) => ['status-pages', page, 'announcements'] as const,
 }
 
 const LIVE = 30_000
@@ -174,9 +189,20 @@ export const useCalendar = (hours: 24 | 168, tag?: string) =>
 /** The tags in use, with their counts. */
 export const useTags = (enabled = true) => useQuery({ queryKey: keys.tags, queryFn: api.tags, staleTime: 30_000, enabled })
 export const useApiTokens = () => useQuery({ queryKey: keys.apiTokens, queryFn: api.apiTokens })
+export const useScim = () => useQuery({ queryKey: keys.scim, queryFn: api.scim })
+export const useScimTokens = () => useQuery({ queryKey: keys.scimTokens, queryFn: api.scimTokens })
+export const useScimUsers = () => useQuery({ queryKey: keys.scimUsers, queryFn: api.scimUsers })
+export const useScimGroups = () => useQuery({ queryKey: keys.scimGroups, queryFn: api.scimGroups })
+/** Export destinations (admins), with their delivery status, kept fresh. */
+export const useExportDestinations = () =>
+  useQuery({ queryKey: keys.exportDestinations, queryFn: api.exportDestinations, select: (page) => page.items, refetchInterval: 15_000 })
+/** The audit log stream (admins), with its delivery status, kept fresh. */
+export const useAuditWebhook = () => useQuery({ queryKey: keys.auditWebhook, queryFn: api.auditWebhook, refetchInterval: 15_000 })
+export const useICalFeeds = () => useQuery({ queryKey: keys.icalFeeds, queryFn: api.icalFeeds })
 export const useStats = (enabled = true) => useQuery({ queryKey: keys.stats, queryFn: api.stats, enabled })
 export const useUsers = (enabled = true) => useQuery({ queryKey: keys.users, queryFn: api.users, enabled })
 export const useTeams = () => useQuery({ queryKey: keys.teams, queryFn: api.teams })
+export const useTeamRetention = (id: number) => useQuery({ queryKey: keys.teamRetention(id), queryFn: () => api.teamRetention(id) })
 export const useTeamMembers = (id: number, enabled = true) => useQuery({ queryKey: keys.teamMembers(id), queryFn: () => api.teamMembers(id), enabled })
 export const useTagOwners = () => useQuery({ queryKey: keys.tagOwners, queryFn: api.tagOwners })
 export const useJobRunbooks = (id: number, enabled = true) => useQuery({ queryKey: keys.jobRunbooks(id), queryFn: () => api.jobRunbooks(id), enabled })
@@ -226,6 +252,24 @@ export const useIncidents = (filters: IncidentFilters) =>
     refetchInterval: LIVE,
   })
 export const useIncident = (id: number) => useQuery({ queryKey: keys.incident(id), queryFn: () => api.incident(id), refetchInterval: LIVE })
+export const usePostmortems = (filters: PostmortemFilters) =>
+  useQuery({ queryKey: keys.postmortemList(filters), queryFn: () => api.postmortems(filters, POSTMORTEMS_PER_PAGE), placeholderData: keepPreviousData })
+export const usePostmortem = (id: number) => useQuery({ queryKey: keys.postmortem(id), queryFn: () => api.postmortem(id) })
+/** The deployment markers of a job (those that apply to it) or of a host (its own and its jobs'), over the last `hours` hours. */
+export const useRecentDeploys = (target: { job: number } | { host: number }, hours: number, enabled = true) =>
+  useQuery({
+    queryKey: [...keys.deploys, 'recent', target, hours],
+    queryFn: () => api.deploys({ ...target, from: new Date(Date.now() - hours * HOUR).toISOString() }),
+    staleTime: 60_000,
+    enabled,
+  })
+/** Four-eyes approval requests (1.0): pending ones refresh like the rest of the live data. */
+export const useApprovals = (filters: ApprovalFilters, enabled = true) =>
+  useQuery({ queryKey: [...keys.approvals, filters], queryFn: () => api.approvals(filters), enabled, refetchInterval: LIVE })
+
+/** Deployment markers selected by fixed filters. */
+export const useDeploys = (filters: DeployFilters, enabled = true) =>
+  useQuery({ queryKey: [...keys.deploys, filters], queryFn: () => api.deploys(filters), enabled })
 export const useEscalations = () => useQuery({ queryKey: keys.escalations, queryFn: api.escalations })
 export const useReport = (filters: ReportFilters) =>
   useQuery({ queryKey: keys.report(filters), queryFn: () => api.report(filters), placeholderData: keepPreviousData, staleTime: 60_000 })
@@ -256,6 +300,7 @@ export const useOutputSearch = (filters: OutputSearchFilters, enabled: boolean) 
 export const useStorage = () => useQuery({ queryKey: keys.storage, queryFn: api.storage })
 export const useBackups = (enabled = true) => useQuery({ queryKey: keys.backups, queryFn: api.backups, enabled })
 export const useStatusPages = () => useQuery({ queryKey: keys.statusPages, queryFn: api.statusPages })
+export const useAnnouncements = (page: number) => useQuery({ queryKey: keys.announcements(page), queryFn: () => api.announcements(page) })
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: api.health, staleTime: Infinity })
 
 /** The latest runs of a job, newest first, for run strips and charts. */

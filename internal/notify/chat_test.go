@@ -137,3 +137,24 @@ func TestRunbookLink(t *testing.T) {
 		t.Fatalf("template without a runbook = %q", out)
 	}
 }
+
+// TestTeamsSnoozeLinks checks a Teams card folds the snooze links under one
+// button that opens them, and has none without them.
+func TestTeamsSnoozeLinks(t *testing.T) {
+	m := Message{Type: store.AlertFailure, Title: "backup failed", Text: "backup failed", AckURL: "https://c.example.com/ack/a",
+		SnoozeURLs: map[string]string{"1h": "https://c.example.com/ack/b", "4h": "https://c.example.com/ack/c", "24h": "https://c.example.com/ack/d"}}
+	body, err := ChatBody(TypeTeams, map[string]string{}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"title":"Snooze","type":"Action.ShowCard"`, `"title":"Snooze 1 h","type":"Action.OpenUrl","url":"https://c.example.com/ack/b"`,
+		`"title":"Snooze 4 h","type":"Action.OpenUrl","url":"https://c.example.com/ack/c"`, `"title":"Snooze 24 h","type":"Action.OpenUrl","url":"https://c.example.com/ack/d"`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("card lacks %s: %s", want, body)
+		}
+	}
+	m.SnoozeURLs = nil
+	if body, _ := ChatBody(TypeTeams, map[string]string{}, m); strings.Contains(string(body), "ShowCard") {
+		t.Fatalf("snooze without links: %s", body)
+	}
+}

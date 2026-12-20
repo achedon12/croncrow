@@ -74,6 +74,12 @@ members on the **Teams** page, by email: the account must exist.
   channel only gets that team's alerts.
 - **Incidents** and **alerts** follow their job's team. Reports, the
   calendar and search only count what you can see.
+- **Retention** (1.0.0): a team may have a retention rule, the days and the
+  output kept per run for its jobs' runs, below their job and tag rules. The
+  team's admins set it under **Teams**, after a preview of what the next
+  cleanup would remove; its members see it. It applies to the jobs in the
+  team at each cleanup and goes with the team. See
+  [storage and retention](./storage.md#retention-per-job-per-tag-and-per-team).
 
 A host's job counts (and its failing and missed counts) only include the
 jobs of its own team: a job moved to another team counts in that team.
@@ -125,6 +131,72 @@ some jobs could not be changed, the message says how many were updated,
 already that way, or refused. Every job changed gets its own entry in the
 [audit log](./audit-log.md). The API is `POST /api/jobs/bulk`, see the
 [reference](./api.md#bulk-actions).
+
+## Four-eyes approval
+
+A team can require a **second person** before the actions that are hard to
+take back. It is **off** by default: until a team turns it on, nothing
+changes for it, in the interface or in the API.
+
+An admin of the team (or a server admin) turns it on in **Teams**, under
+**Four-eyes approval** of the team, and says how long a request waits for an
+answer: from 5 minutes to 24 hours, 1 hour by default. Turning it on or off,
+and changing the wait, is recorded in the [audit log](./audit-log.md)
+(`team.approval`).
+
+When it is on, these actions on the team's jobs, hosts and sources no
+longer run straight away, from the interface or from any API route that
+does them:
+
+- **Run now** of a job;
+- turning **full tracking** of a job on or off;
+- **deleting a job** its host no longer reports (*Delete job* on the job's
+  page, for the team's admins), or a **push check**;
+- **deleting a host**, an agent host or an **SSH host**, when the host's
+  team or the team of one of its jobs requires it;
+- **deleting a GitHub repository, GitLab project or Gitea repository**,
+  which deletes the jobs of its workflows or schedules.
+
+They make a **request** instead, which the dialogs announce ("This team
+requires approval"). Requests show on the **Approvals** page (the sidebar
+counts those you may answer), and on the page of their job or host. Another
+**editor or admin of the team**, signed in, **approves** or **rejects** it,
+with an optional note. On approval the action runs **once**, in the name of
+the person who asked, and the audit log records both: `approval.approve` by
+the approver, then the action itself (`job.run_now`, `job.full_tracking`,
+`job.delete`, `check.delete`, `host.delete`, `ssh_host.delete`,
+`github_repo.delete`, `gitlab_project.delete`, `gitea_repo.delete`) by the
+requester, "approved by" the approver.
+
+- **Never the requester**: the person who asked cannot approve or reject
+  their own request, only **cancel** it. Server admins follow the same rule:
+  in a team that requires it, they need a second person too.
+- **Never an API token**: approving, rejecting and cancelling take a signed-in
+  session, and the actions themselves refuse API tokens already.
+- **Rights are checked again** when the request is approved: the approver
+  must still be an editor or admin of the job's or host's team then (for a
+  host, of every team of its jobs that requires approval), and the requester
+  must still have the rights the action needs (editor to run, track or
+  delete a push check, admin for the other deletions). If the job can no longer run (host offline, agent no longer
+  allowing it), approving answers why and the request stays pending.
+- **Once**: of two approvals given at the same moment (a double click, two
+  people), only one runs the action; the other is told the request was
+  already answered.
+- **Expiry**: a request not answered in time expires (`approval.expire` in
+  the audit log) and can no longer be approved: ask again.
+- **One at a time**: the same action on the same job, host or source can
+  only wait once, and a team has at most 50 requests waiting.
+- **It follows the job**: a request belongs to the team of its job, host or
+  source as it is now; moving it to another team moves its requests with it.
+- **People**: a request names who asked and who answered only while they are
+  members of the team; a former member, or a server admin outside the team,
+  shows as "someone outside the team".
+
+A team keeps its last 500 answered requests. In the API, a guarded route of
+such a team answers `202 Accepted` with the pending request
+(`{"state": "approval_required", "approval": {…}}`) instead of its usual
+answer; that is the only difference, and only for teams that turn it on. See
+the [API reference](./api.md#four-eyes-approval).
 
 ## Configuration as code
 

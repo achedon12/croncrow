@@ -2,6 +2,7 @@
 // monitored (docs/api.md#gitea-and-forgejo-repositories, docs/gitea-actions.md).
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, request } from './api'
+import type { ApprovalHeld } from './types'
 
 export type GiteaRepoStatus = 'new' | 'ok' | 'error'
 export type GiteaFlavour = 'gitea' | 'forgejo'
@@ -128,7 +129,8 @@ export const giteaApi = {
   get: (id: number) => request<GiteaRepo>('GET', `/api/gitea/repos/${id}`),
   create: (body: GiteaRepoInput) => request<GiteaRepo>('POST', '/api/gitea/repos', body),
   update: (id: number, body: GiteaRepoInput) => request<GiteaRepo>('PATCH', `/api/gitea/repos/${id}`, body),
-  remove: (id: number) => request<undefined>('DELETE', `/api/gitea/repos/${id}`),
+  /** Deletes it, or answers the approval request its team requires. */
+  remove: (id: number) => request<ApprovalHeld | undefined>('DELETE', `/api/gitea/repos/${id}`),
   test: (id: number) => request<GiteaTestResult>('POST', `/api/gitea/repos/${id}/test`),
 }
 

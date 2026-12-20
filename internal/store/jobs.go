@@ -533,3 +533,22 @@ func (s *Store) SetJobAssertions(ctx context.Context, id int64, success, failure
 	_, err := s.DB.ExecContext(ctx, `UPDATE jobs SET output_success_pattern = ?, output_failure_pattern = ? WHERE id = ?`, success, failure, id)
 	return err
 }
+
+// ErrJobNotRemoved is returned when deleting a job its host still reports.
+var ErrJobNotRemoved = errors.New("this job is still on its host: only a job no longer reported can be deleted")
+
+// DeleteRemovedJob deletes a job no longer reported by its host, with its
+// runs and everything attached to it.
+func (s *Store) DeleteRemovedJob(ctx context.Context, id int64) error {
+	res, err := s.DB.ExecContext(ctx, `DELETE FROM jobs WHERE id = ? AND removed_at IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 1 {
+		return nil
+	}
+	if _, err := s.JobByID(ctx, id); err != nil {
+		return err
+	}
+	return ErrJobNotRemoved
+}

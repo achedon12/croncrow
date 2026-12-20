@@ -1,16 +1,19 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
+  BellOff,
   BellRing,
   CircleAlert,
   CircleCheck,
   Eye,
   FileSearch,
+  FileText,
   Hourglass,
   ListChecks,
   MessageSquare,
   RadioTower,
+  Rocket,
   Server,
   Siren,
   type LucideIcon,
@@ -20,14 +23,16 @@ import { GitLabMark } from '../../components/ui/GitLabMark'
 import { GiteaMark } from '../../components/ui/GiteaMark'
 import { api } from '../../lib/api'
 import { errorMessage, isNotFound } from '../../lib/errors'
-import { keys, useIncident } from '../../lib/queries'
+import { keys, useDeploys, useIncident } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { useIncidentText } from '../../lib/incidents'
 import { useCan } from '../../lib/session'
 import { cn } from '../../lib/cn'
 import { useI18n } from '../../i18n/useI18n'
-import type { Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
+import type { DeployMarker, Incident, IncidentEvent, IncidentEventKind } from '../../lib/types'
+import { HOUR } from '../../lib/activity'
+import { safeDeployUrl } from '../../lib/deploys'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { IncidentRunbook } from './IncidentRunbook'
 import { IncidentTickets } from './IncidentTickets'
@@ -56,6 +61,14 @@ const EVENT_STYLE: Record<IncidentEventKind, { icon: LucideIcon; tone: Tone }> =
   escalated: { icon: BellRing, tone: 'accent' },
   resolved: { icon: CircleCheck, tone: 'success' },
   recovered: { icon: CircleCheck, tone: 'success' },
+  snoozed: { icon: BellOff, tone: 'neutral' },
+}
+
+/** The end of a snooze, from its event's text ("until <RFC 3339>"); null when it is not one. */
+function snoozedUntil(event: IncidentEvent): string | null {
+  if (event.kind !== 'snoozed') return null
+  const at = event.text.startsWith('until ') ? event.text.slice(6) : ''
+  return at && !Number.isNaN(Date.parse(at)) ? at : null
 }
 
 function NoteText({ value, className }: { value: string; className?: string }) {
@@ -67,6 +80,7 @@ function EventRow({ event, incident }: { event: IncidentEvent; incident: Inciden
   const f = useFormat()
   const text = useIncidentText()
   const { icon: Icon, tone } = EVENT_STYLE[event.kind]
+  const until = snoozedUntil(event)
   return (
     <li className="relative flex gap-3 py-3">
       <span className={cn('relative z-10 grid size-8 shrink-0 place-items-center rounded-full ring-4 ring-surface', toneSoft[tone])}>
@@ -82,11 +96,52 @@ function EventRow({ event, incident }: { event: IncidentEvent; incident: Inciden
             {f.shortDateTime(event.at)}
           </time>
         </div>
-        {event.text ? <NoteText value={event.text} className={cn('mt-1', event.kind === 'note' && 'rounded-lg bg-surface-2 px-3 py-2 text-fg')} /> : null}
+        {until ? (
+          <NoteText value={t('incident.snoozedUntil', { time: f.shortDateTime(until) })} className="mt-1" />
+        ) : event.text ? (
+          <NoteText value={event.text} className={cn('mt-1', event.kind === 'note' && 'rounded-lg bg-surface-2 px-3 py-2 text-fg')} />
+        ) : null}
         {event.run_id ? (
           <Link to={`/jobs/${incident.job_id}?run=${event.run_id}`} className="mt-1 inline-block text-13 font-medium text-accent-text hover:underline">
             {t('incident.viewRun')}
           </Link>
+        ) : null}
+      </div>
+    </li>
+  )
+}
+
+/** A deployment of the incident's job, its host or one of its tags, in the timeline. */
+function DeployRow({ marker }: { marker: DeployMarker }) {
+  const { t } = useI18n()
+  const f = useFormat()
+  const url = safeDeployUrl(marker.url)
+  const on = marker.job_id ? t('deploys.onJob') : marker.host_id ? t('deploys.onHost', { host: marker.hostname ?? '' }) : t('deploys.onTag', { tag: marker.tag ?? '' })
+  const by = marker.token_name ? t('deploys.byToken', { token: marker.token_name }) : marker.author
+  return (
+    <li className="relative flex gap-3 py-3" data-testid="incident-deploy">
+      <span className={cn('relative z-10 grid size-8 shrink-0 place-items-center rounded-full ring-4 ring-surface', toneSoft.info)}>
+        <Rocket className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1 pt-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <p className="min-w-0 text-sm font-medium text-fg">
+            {t('deploys.timeline', { title: marker.title })}
+            <span className="font-normal text-fg-3">
+              {' · '}
+              {on}
+              {by ? <> · {by}</> : null}
+            </span>
+          </p>
+          <time dateTime={marker.at} title={f.dateTime(marker.at)} className="tabular shrink-0 text-xs text-fg-3">
+            {f.shortDateTime(marker.at)}
+          </time>
+        </div>
+        {marker.description ? <NoteText value={marker.description} className="mt-1" /> : null}
+        {url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-block max-w-full truncate text-13 font-medium text-accent-text hover:underline">
+            {t('deploys.openLink')}
+          </a>
         ) : null}
       </div>
     </li>
@@ -222,8 +277,27 @@ export function IncidentDetailPage() {
   // Editors of the job's team acknowledge, resolve and write notes.
   const isAdmin = useCan(incident.data?.team_id, 'editor')
   const [resolving, setResolving] = useState(0)
+  // The deployments of the job, its host and its tags, from a day before the incident opened to its end.
+  const deploys = useDeploys(
+    incident.data
+      ? { job: incident.data.job_id, from: new Date(Date.parse(incident.data.opened_at) - 24 * HOUR).toISOString(), to: incident.data.resolved_at ?? undefined }
+      : {},
+    !!incident.data,
+  )
   useDocumentTitle(incident.data?.title ?? t('incidents.title'))
   const back = { to: '/incidents', label: t('incidents.title') }
+
+  const navigate = useNavigate()
+  const startPostmortem = useMutation({
+    mutationFn: () => api.createPostmortem(id),
+    onSuccess: (data) => {
+      queryClient.setQueryData(keys.postmortem(data.id), data)
+      void queryClient.invalidateQueries({ queryKey: keys.postmortems })
+      void queryClient.invalidateQueries({ queryKey: keys.incident(id) })
+      void navigate(`/postmortems/${data.id}`)
+    },
+    onError: (error) => toast.show(errorMessage(error, t), 'error'),
+  })
 
   const ack = useMutation({
     mutationFn: () => api.ackIncident(id),
@@ -263,6 +337,11 @@ export function IncidentDetailPage() {
 
   const data = incident.data
   const events = [...(data.events ?? [])].reverse()
+  // Newest first, deployments among the events.
+  const rows = [
+    ...events.map((event) => ({ at: Date.parse(event.at), node: <EventRow key={`e${event.id}`} event={event} incident={data} /> })),
+    ...(deploys.data ?? []).map((m) => ({ at: Date.parse(m.at), node: <DeployRow key={`d${m.id}`} marker={m} /> })),
+  ].sort((a, b) => b.at - a.at)
 
   return (
     <>
@@ -289,6 +368,14 @@ export function IncidentDetailPage() {
                 {t('incident.resolve')}
               </Button>
             </>
+          ) : data.postmortem_id ? (
+            <ButtonLink to={`/postmortems/${data.postmortem_id}`} icon={<FileText className="size-4" aria-hidden="true" />}>
+              {t('postmortem.view')}
+            </ButtonLink>
+          ) : isAdmin && data.status === 'resolved' ? (
+            <Button loading={startPostmortem.isPending} onClick={() => startPostmortem.mutate()} icon={<FileText className="size-4" aria-hidden="true" />}>
+              {t('postmortem.start')}
+            </Button>
           ) : undefined
         }
       />
@@ -302,9 +389,7 @@ export function IncidentDetailPage() {
           <div className="relative">
             <span aria-hidden="true" className="absolute top-6 bottom-6 left-4 w-px bg-border" />
             <ol className="relative">
-              {events.map((event) => (
-                <EventRow key={event.id} event={event} incident={data} />
-              ))}
+              {rows.map((row) => row.node)}
             </ol>
           </div>
           <div className="mt-4 border-t border-border pt-4">

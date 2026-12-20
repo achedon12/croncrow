@@ -4,11 +4,12 @@ import { Activity } from 'lucide-react'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { errorMessage } from '../../lib/errors'
-import { keys } from '../../lib/queries'
+import { keys, useRecentDeploys } from '../../lib/queries'
 import { useCan } from '../../lib/session'
 import { useFormat } from '../../lib/useFormat'
 import { diskSeries, forecastProjections, meterTone, type Projection } from '../../lib/health'
-import type { DiskForecast, HealthRange, HealthSample, HostDetail, HostHealth } from '../../lib/types'
+import { DeployMarks } from '../deploys/DeployMarks'
+import type { DeployMarker, DiskForecast, HealthRange, HealthSample, HostDetail, HostHealth } from '../../lib/types'
 import { useI18n } from '../../i18n/useI18n'
 import { Panel } from '../ui/Card'
 import { Button } from '../ui/Button'
@@ -19,6 +20,7 @@ import { RelativeTime } from '../ui/RelativeTime'
 import { useToast } from '../ui/toast-context'
 
 const RANGES: HealthRange[] = ['24h', '7d', '30d']
+const RANGE_HOURS: Record<HealthRange, number> = { '24h': 24, '7d': 7 * 24, '30d': 30 * 24 }
 const W = 600
 const H = 120
 /** Series colours: lines and their legend dots. */
@@ -45,6 +47,7 @@ function HealthChart({
   limitLabel,
   projections = [],
   format,
+  markers,
 }: {
   title: string
   samples: HealthSample[]
@@ -57,6 +60,8 @@ function HealthChart({
   /** Dashed trend lines past the latest sample, in their series' colour. */
   projections?: Projection[]
   format: (v: number) => string
+  /** Deployment markers, drawn where they fall within the chart. */
+  markers?: DeployMarker[]
 }) {
   const { t } = useI18n()
   const f = useFormat()
@@ -125,6 +130,7 @@ function HealthChart({
             )
           })}
         </svg>
+        <DeployMarks markers={markers} t0={t0} t1={t1} />
       </div>
       <div className="mt-1 flex justify-between text-xs text-fg-3">
         <span>{f.shortDateTime(samples[0]!.at)}</span>
@@ -419,6 +425,7 @@ export function HealthPanel({ host }: { host: HostDetail }) {
   const forecastDays = host.disk_forecast_days ?? null
   const filling = forecasts.filter((x) => x.alerting).map((x) => x.mount)
   const disks = diskSeries(samples)
+  const markers = useRecentDeploys({ host: host.id }, RANGE_HOURS[range], reported).data
   return (
     <Panel
       id="health"
@@ -468,6 +475,7 @@ export function HealthPanel({ host }: { host: HostDetail }) {
                   disks.map((d) => d.label),
                 )}
                 format={(v) => f.percent(v / 100)}
+                markers={markers}
               />
               <HealthChart
                 title={t('health.memoryChart')}
@@ -478,6 +486,7 @@ export function HealthPanel({ host }: { host: HostDetail }) {
                 ]}
                 max={100}
                 format={(v) => f.percent(v / 100)}
+                markers={markers}
               />
               <HealthChart
                 title={t('health.loadChart')}
@@ -489,12 +498,13 @@ export function HealthPanel({ host }: { host: HostDetail }) {
                 limit={data!.latest?.cpus || null}
                 limitLabel={data!.latest?.cpus ? tn('health.cpus', data!.latest.cpus) : undefined}
                 format={(v) => v.toFixed(2)}
+                markers={markers}
               />
             </div>
           </>
         )}
-        {isAdmin && !host.ssh ? <DiskAlertForm key={threshold ?? 'off'} host={host} /> : null}
-        {isAdmin && !host.ssh ? <ForecastAlertForm key={forecastDays ?? 'off'} host={host} /> : null}
+        {isAdmin && !host.ssh ? <DiskAlertForm key={`disk-${threshold ?? 'off'}`} host={host} /> : null}
+        {isAdmin && !host.ssh ? <ForecastAlertForm key={`forecast-${forecastDays ?? 'off'}`} host={host} /> : null}
       </div>
     </Panel>
   )

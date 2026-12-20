@@ -1,17 +1,17 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Archive, Brush, HardDrive, ListChecks, Server, Trash2 } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Archive, Brush, Eye, HardDrive, ListChecks, Pencil, Server, Trash2 } from 'lucide-react'
 import { api, ApiError } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
-import { keys, useAllJobs, useStorage, useTags } from '../../lib/queries'
+import { keys, useAllJobs, useStorage, useTags, useTeams } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { useFormat } from '../../lib/useFormat'
 import { useIsAdmin } from '../../lib/session'
 import { isValidTag, normalizeTag } from '../../lib/filters'
 import { RETENTION } from '../../lib/limits'
 import { useI18n } from '../../i18n/useI18n'
-import type { RetentionRule, RetentionRuleInput, Storage, StorageUsage } from '../../lib/types'
+import type { RetentionPreview, RetentionRule, RetentionRuleInput, Storage, StorageUsage } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card, Panel } from '../../components/ui/Card'
 import { Button, IconButton } from '../../components/ui/Button'
@@ -21,6 +21,7 @@ import { EmptyState, ErrorState, InlineError } from '../../components/ui/States'
 import { LoadingRegion, Skeleton } from '../../components/ui/Skeleton'
 import { RelativeTime } from '../../components/ui/RelativeTime'
 import { useToast } from '../../components/ui/toast-context'
+import { OutputSelect, PreviewBox, RuleSummary } from './RetentionParts'
 
 function Tiles({ data }: { data: Storage }) {
   const { t, tn } = useI18n()
@@ -105,57 +106,113 @@ function UsageTable({ rows, kind }: { rows: StorageUsage[]; kind: 'host' | 'job'
   )
 }
 
-function RuleForm() {
+/** The rule of the form, or the field errors. */
+type Read = { body: RetentionRuleInput } | { errors: Record<string, string> }
+
+function RuleForm({ editing, onDone }: { editing: RetentionRule | null; onDone: () => void }) {
   const { t } = useI18n()
   const toast = useToast()
   const queryClient = useQueryClient()
   const jobs = useAllJobs()
   const tags = useTags()
-  const [scope, setScope] = useState<'job' | 'tag'>('tag')
+  const teams = useTeams()
+  const form = useRef<HTMLFormElement>(null)
+  const [scope, setScope] = useState<RetentionRule['scope']>(editing?.scope ?? 'tag')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formKey, setFormKey] = useState(0)
+  const [preview, setPreview] = useState<RetentionPreview | null>(null)
   const create = useMutation({
     mutationFn: (body: RetentionRuleInput) => api.createRetentionRule(body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.storage })
+      void queryClient.invalidateQueries({ queryKey: keys.teams })
       setFormKey((k) => k + 1)
+      setPreview(null)
       toast.show(t('storage.ruleSaved'), 'success')
+      onDone()
     },
   })
+  const check = useMutation({ mutationFn: (body: RetentionRuleInput) => api.previewRetention(body), onSuccess: setPreview })
+  const read = (): Read => {
+    const data = new FormData(form.current!)
+    const rawDays = String(data.get('days') ?? '').trim()
+    const days = rawDays === '' ? 0 : Number(rawDays)
+    const size = Number(data.get('max_output_bytes') ?? 0)
+    const tag = normalizeTag(String(data.get('tag') ?? ''))
+    const job = Number(data.get('job_id'))
+    const team = Number(data.get('team_id'))
+    const found: Record<string, string> = {}
+    if (!editing) {
+      if (scope === 'tag' && !isValidTag(tag)) found.tag = tag ? t('tags.invalid', { max: 32 }) : t('channels.required')
+      if (scope === 'job' && !job) found.job_id = t('channels.required')
+      if (scope === 'team' && !team) found.team_id = t('channels.required')
+    }
+    if (rawDays !== '' && (!Number.isInteger(days) || days < RETENTION.min || days > RETENTION.max)) found.days = t('settings.range', RETENTION)
+    else if (days === 0 && !size) found.days = t('retention10.needOne')
+    if (Object.keys(found).length) return { errors: found }
+    const limits = { days, max_output_bytes: size }
+    if (editing) {
+      if (editing.scope === 'job') return { body: { scope: 'job', job_id: editing.job_id!, ...limits } }
+      if (editing.scope === 'team') return { body: { scope: 'team', team_id: editing.team_id!, ...limits } }
+      return { body: { scope: 'tag', tag: editing.tag, ...limits } }
+    }
+    if (scope === 'job') return { body: { scope, job_id: job, ...limits } }
+    if (scope === 'team') return { body: { scope, team_id: team, ...limits } }
+    return { body: { scope, tag, ...limits } }
+  }
+  const run = (then: (body: RetentionRuleInput) => void) => {
+    const result = read()
+    setErrors('errors' in result ? result.errors : {})
+    if ('body' in result) then(result.body)
+  }
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const days = Number(form.get('days'))
-    const tag = normalizeTag(String(form.get('tag') ?? ''))
-    const job = Number(form.get('job_id'))
-    const found: Record<string, string> = {}
-    if (scope === 'tag' && !isValidTag(tag)) found.tag = tag ? t('tags.invalid', { max: 32 }) : t('channels.required')
-    if (scope === 'job' && !job) found.job_id = t('channels.required')
-    if (!Number.isInteger(days) || days < RETENTION.min || days > RETENTION.max) found.days = t('settings.range', RETENTION)
-    setErrors(found)
-    if (Object.keys(found).length) return
-    create.mutate(scope === 'job' ? { scope, job_id: job, days } : { scope, tag, days })
+    run((body) => create.mutate(body))
   }
+  const name = editing ? ruleName(editing) : ''
   return (
-    <form key={formKey} onSubmit={submit} className="space-y-3 border-t border-border px-4 py-4 sm:px-5" noValidate>
-      <p className="text-13 font-medium text-fg">{t('storage.addRule')}</p>
-      <Segmented
-        label={t('storage.ruleScope')}
-        value={scope}
-        onChange={setScope}
-        size="sm"
-        options={[
-          { value: 'tag', label: t('storage.scope.tag') },
-          { value: 'job', label: t('storage.scope.job') },
-        ]}
-      />
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-start">
-        {scope === 'tag' ? (
-          <Field label={t('tags.tag')} error={errors.tag}>
+    <form
+      ref={form}
+      key={formKey}
+      onSubmit={submit}
+      onChange={() => setPreview(null)}
+      className="space-y-3 border-t border-border px-4 py-4 sm:px-5"
+      noValidate
+      aria-label={editing ? t('retention10.editing', { name }) : t('storage.addRule')}
+    >
+      {editing ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-13 font-medium text-fg">{t('retention10.editing', { name })}</p>
+          <Button size="sm" variant="ghost" onClick={onDone}>
+            {t('common.cancel')}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <p className="text-13 font-medium text-fg">{t('storage.addRule')}</p>
+          <Segmented
+            label={t('storage.ruleScope')}
+            value={scope}
+            onChange={(value) => {
+              setScope(value)
+              setPreview(null)
+            }}
+            size="sm"
+            options={[
+              { value: 'tag', label: t('storage.scope.tag') },
+              { value: 'job', label: t('storage.scope.job') },
+              { value: 'team', label: t('teams.team') },
+            ]}
+          />
+        </>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {editing ? null : scope === 'tag' ? (
+          <Field label={t('tags.tag')} error={errors.tag} className="sm:col-span-2">
             <Input name="tag" list="retention-tags" autoComplete="off" spellCheck={false} className="font-mono" />
           </Field>
-        ) : (
-          <Field label={t('reports.job')} error={errors.job_id}>
+        ) : scope === 'job' ? (
+          <Field label={t('reports.job')} error={errors.job_id} className="sm:col-span-2">
             <Select name="job_id" defaultValue="">
               <option value="">{t('escalation.pick')}</option>
               {(jobs.data ?? []).map((job) => (
@@ -165,13 +222,33 @@ function RuleForm() {
               ))}
             </Select>
           </Field>
+        ) : (
+          <Field label={t('teams.team')} error={errors.team_id} className="sm:col-span-2">
+            <Select name="team_id" defaultValue="">
+              <option value="">{t('escalation.pick')}</option>
+              {(teams.data ?? []).map((team) => (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
         )}
         <Field label={t('settings.days')} error={errors.days}>
-          <Input name="days" type="number" inputMode="numeric" min={RETENTION.min} max={RETENTION.max} defaultValue={90} className="tabular" autoComplete="off" />
+          <Input
+            name="days"
+            type="number"
+            inputMode="numeric"
+            min={RETENTION.min}
+            max={RETENTION.max}
+            defaultValue={editing ? editing.days || '' : 90}
+            className="tabular"
+            autoComplete="off"
+          />
         </Field>
-        <Button type="submit" variant="primary" loading={create.isPending} className="sm:mt-6.5">
-          {t('storage.saveRule')}
-        </Button>
+        <Field label={t('retention10.output')}>
+          <OutputSelect name="max_output_bytes" defaultValue={editing?.max_output_bytes ?? 0} />
+        </Field>
       </div>
       <datalist id="retention-tags">
         {(tags.data ?? []).map((tag) => (
@@ -179,25 +256,45 @@ function RuleForm() {
         ))}
       </datalist>
       <p className="text-xs text-fg-3">{t('storage.ruleHelp')}</p>
+      <p className="text-xs text-fg-3">{t('retention10.outputHelp')}</p>
+      {preview ? <PreviewBox preview={preview} teams /> : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button icon={<Eye className="size-4" aria-hidden="true" />} loading={check.isPending} onClick={() => run((body) => check.mutate(body))}>
+          {t('retention10.preview')}
+        </Button>
+        <Button type="submit" variant="primary" loading={create.isPending}>
+          {t('storage.saveRule')}
+        </Button>
+      </div>
+      {check.isError ? <InlineError>{errorMessage(check.error, t)}</InlineError> : null}
       {create.isError ? <InlineError>{errorMessage(create.error, t)}</InlineError> : null}
     </form>
   )
 }
 
+/** What a rule is for: its tag, its team or its job. */
+function ruleName(rule: RetentionRule) {
+  if (rule.scope === 'tag') return rule.tag
+  if (rule.scope === 'team') return rule.team?.name ?? `#${rule.team_id}`
+  return rule.job?.label ?? `#${rule.job_id}`
+}
+
 function Rules({ data, isAdmin }: { data: Storage; isAdmin: boolean }) {
-  const { t, tn } = useI18n()
+  const { t } = useI18n()
   const toast = useToast()
   const queryClient = useQueryClient()
   const [deleting, setDeleting] = useState<RetentionRule | null>(null)
+  const [editing, setEditing] = useState<RetentionRule | null>(null)
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteRetentionRule(id),
-    onSuccess: () => {
+    onSuccess: (_, id) => {
       void queryClient.invalidateQueries({ queryKey: keys.storage })
+      void queryClient.invalidateQueries({ queryKey: keys.teams })
       setDeleting(null)
+      if (editing?.id === id) setEditing(null)
       toast.show(t('storage.ruleDeleted'), 'success')
     },
   })
-  const name = (rule: RetentionRule) => (rule.scope === 'tag' ? rule.tag : (rule.job?.label ?? `#${rule.job_id}`))
   return (
     <Panel
       id="retention"
@@ -213,6 +310,7 @@ function Rules({ data, isAdmin }: { data: Storage; isAdmin: boolean }) {
           {data.rules.map((rule) => (
             <li key={rule.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
               {rule.scope === 'tag' ? <span className="shrink-0 text-xs text-fg-3">{t('storage.scope.tag')}</span> : null}
+              {rule.scope === 'team' ? <span className="shrink-0 text-xs text-fg-3">{t('teams.team')}</span> : null}
               <div className="min-w-0 flex-1">
                 {rule.scope === 'job' && rule.job ? (
                   <Link to={`/jobs/${rule.job.id}`} className="font-medium text-fg hover:underline" translate="no">
@@ -220,33 +318,38 @@ function Rules({ data, isAdmin }: { data: Storage; isAdmin: boolean }) {
                     <span className="ml-1.5 text-xs font-normal text-fg-3">{rule.job.hostname}</span>
                   </Link>
                 ) : (
-                  <span className="font-mono text-13 font-medium text-fg" translate="no">
-                    {name(rule)}
+                  <span className={rule.scope === 'tag' ? 'font-mono text-13 font-medium text-fg' : 'text-13 font-medium text-fg'} translate="no">
+                    {ruleName(rule)}
                   </span>
                 )}
               </div>
-              <span className="tabular shrink-0 text-13 text-fg-2">{tn('storage.keepDays', rule.days)}</span>
+              <RuleSummary days={rule.days} maxOutput={rule.max_output_bytes} />
               {isAdmin ? (
-                <IconButton
-                  label={t('storage.deleteRule', { name: name(rule) })}
-                  size="sm"
-                  onClick={() => {
-                    remove.reset()
-                    setDeleting(rule)
-                  }}
-                  className="hover:bg-danger-soft hover:text-danger"
-                >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </IconButton>
+                <div className="flex shrink-0 items-center">
+                  <IconButton label={t('retention10.edit', { name: ruleName(rule) })} size="sm" onClick={() => setEditing(rule)}>
+                    <Pencil className="size-4" aria-hidden="true" />
+                  </IconButton>
+                  <IconButton
+                    label={t('storage.deleteRule', { name: ruleName(rule) })}
+                    size="sm"
+                    onClick={() => {
+                      remove.reset()
+                      setDeleting(rule)
+                    }}
+                    className="hover:bg-danger-soft hover:text-danger"
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </IconButton>
+                </div>
               ) : null}
             </li>
           ))}
         </ul>
       )}
-      {isAdmin ? <RuleForm /> : null}
+      {isAdmin ? <RuleForm key={editing?.id ?? 'new'} editing={editing} onDone={() => setEditing(null)} /> : null}
       <ConfirmDialog
         open={deleting !== null}
-        title={t('storage.deleteRuleTitle', { name: deleting ? name(deleting) : '' })}
+        title={t('storage.deleteRuleTitle', { name: deleting ? ruleName(deleting) : '' })}
         body={t('storage.deleteRuleBody', { days: data.retention_days })}
         confirmLabel={t('common.delete')}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
@@ -272,6 +375,7 @@ function CleanButton() {
       toast.show(result?.vacuumed ? tn('storage.cleanedVacuum', result.deleted_runs) : tn('storage.cleaned', result?.deleted_runs ?? 0), 'success')
     },
   })
+  const preview = useQuery({ queryKey: [...keys.storage, 'preview'], queryFn: () => api.previewRetention(), enabled: open, staleTime: 0, gcTime: 0 })
   const error = clean.error instanceof ApiError && clean.error.status === 409 ? t('storage.cleanBusy') : clean.isError ? errorMessage(clean.error, t) : null
   return (
     <>
@@ -296,6 +400,7 @@ function CleanButton() {
         pending={clean.isPending}
         error={error}
       >
+        {preview.data ? <PreviewBox preview={preview.data} teams /> : null}
         <Checkbox
           checked={vacuum}
           onChange={(event) => setVacuum(event.target.checked)}

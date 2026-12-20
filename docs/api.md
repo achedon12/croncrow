@@ -28,7 +28,7 @@ curl -H "Authorization: Bearer ccro_…" https://croncrow.example.com/api/jobs?s
 
 A token reads `GET /api/overview`, `/api/hosts`, `/api/hosts/{id}`,
 `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/runs` and `runs.csv`, `/api/alerts`,
-`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences` and `/api/tags`,
+`/api/checks` (without their ping URLs), `/api/calendar`, `/api/silences`, `/api/deploys` and `/api/tags`,
 and nothing else: never a route that changes something, nor run output,
 settings, channels, enrollment or API tokens, statistics, or the agent API.
 Any other method with a token answers `405`; a wrong or revoked token, `401`.
@@ -45,6 +45,7 @@ routes, and only while the account that created the token is an admin
 | `incidents:ack` | `POST /api/incidents/{id}/ack` and `POST /api/incidents/{id}/notes` |
 | `config:write` | `GET /api/config/export` and `POST /api/config/import` ([configuration as code](#configuration-as-code)) |
 | `checks:import` | `POST /api/import/healthchecks` and `POST /api/import/cronitor` ([importing push checks](#importing-push-checks)) |
+| `deploys:write` | `POST /api/deploys` ([deployment markers](#deployment-markers)) |
 
 Requests with a token carry no cookie and need no CSRF token. Changes made
 with a token are recorded in the audit log as made by the token's creator,
@@ -53,7 +54,7 @@ with `api_token` naming the token. See [API token scopes](./security.md#api-toke
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/api-tokens` | | `[{"id","name","prefix","created_at","last_used_at","scopes","owner"}]` |
-| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`) | `201`, the same plus `token`, returned only this once |
+| POST | `/api/api-tokens` | `{"name","scopes"?}` (1 to 100 characters; scopes among `runs:output`, `incidents:ack`, `config:write`, `checks:import`, `deploys:write`) | `201`, the same plus `token`, returned only this once |
 | DELETE | `/api/api-tokens/{id}` | | `204`, revokes it |
 
 These three routes need an admin's session. `scopes` always holds `read`;
@@ -199,7 +200,7 @@ handler.
 |---|---|---|---|
 | GET | `/api/users` | | `[User]`, oldest first |
 | POST | `/api/users` | `{"email","role","password"?,"teams"?}` | `201` `User`; `409` when the email is taken (whatever its case). `password` is optional with single sign-on or LDAP: the account then links at its first single sign-on or LDAP sign-in with that email |
-| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off) |
+| PATCH | `/api/users/{id}` | `{"role"?,"password"?,"sso_link"?,"ldap_link"?,"teams"?,"disabled"?}` | `User`; a new password signs that account out everywhere and withdraws a link allowed at creation. `sso_link: true` unlinks the account's identity and lets the next single sign-on with its verified email link it; `false` unlinks (`409` for an account without a password); `400` when single sign-on is off. `ldap_link` does the same for the account's directory entry and the next LDAP sign-in (`400` when LDAP is off). `disabled: true` disables the account (not the owner's: `409`): no sign-in, its sessions end, its API tokens and calendar subscriptions stop; `false` enables it again, also after SCIM |
 | DELETE | `/api/users/{id}` | | `204`, signs the account out |
 | POST | `/api/users/{id}/2fa/reset` | | `204`: removes the account's authenticator app, passkeys and recovery codes, and signs it out everywhere |
 
@@ -223,7 +224,7 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 |---|---|---|---|
 | GET | `/api/teams` | | `[Team]`: the caller's teams (every team for a server admin) |
 | POST | `/api/teams` | `{"name"}` | `201` `Team`; server admins; `409` when the name is taken; at most 200 teams |
-| PATCH | `/api/teams/{id}` | `{"name"}` | `Team`; the team's admins |
+| PATCH | `/api/teams/{id}` | `{"name"?,"require_approval"?,"approval_ttl_minutes"?}` | `Team`; the team's admins; at least one field (`name` alone as before); `approval_ttl_minutes` from 5 to 1440 (see [four-eyes approval](#four-eyes-approval)) |
 | DELETE | `/api/teams/{id}` | | `204`; server admins; `409` for the Default team (id 1) or a team that still has hosts, jobs, status pages or channels |
 | GET | `/api/teams/{id}/members` | | `[{"team_id","user_id","email","role","since"}]`; the team's members |
 | PUT | `/api/teams/{id}/members` | `{"email","role"}` | the membership; adds an existing account or changes its role; the team's admins; `409` for a server admin, who is in every team already |
@@ -231,8 +232,9 @@ removed (`409`). Passwords need at least 10 characters; a server holds at most
 | GET | `/api/tag-owners` | | `[{"tag","user_id","team_id","email","team_name","created_at"}]`, those the caller may see |
 | PUT | `/api/tag-owners/{tag}` | `{"user_id"}`, `{"team_id"}` or `null` | `204`; server admins; `null` removes it; at most 500 |
 
-`Team` is `{"id","name","created_at","members","hosts","jobs","my_role"}`
-(`my_role`: the caller's role, `admin` for a server admin). Names have 1 to 60
+`Team` is `{"id","name","created_at","members","hosts","jobs","my_role",
+"require_approval","approval_ttl_minutes"}` (`my_role`: the caller's role,
+`admin` for a server admin; the last two since 1.0.0). Names have 1 to 60
 characters.
 
 Objects that belong to a team carry `team_id`: hosts, jobs (their own team,
@@ -420,7 +422,7 @@ or their host's) and to the hosts that carry it or run one of those jobs.
 | GET | `/api/hosts/{id}` | `Host` with `"jobs": [Job]` |
 | PATCH | `/api/hosts/{id}` | `{"tags": [string], "team_id", "disk_alert_percent", "disk_forecast_days"}` → `Host` (admins) |
 | GET | `/api/hosts/{id}/health?range=` | `HostHealthHistory` (0.8.0), see [host health](#host-health) |
-| DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs |
+| DELETE | `/api/hosts/{id}` | `204`, forgets the host, its jobs and runs; held for [approval](#four-eyes-approval) when its team, or the team of one of its jobs, requires it |
 | GET | `/api/hosts/{id}/agent-update` | `AgentUpdate` (0.5.0) |
 | POST | `/api/hosts/{id}/agent-update` | admin: `202` `AgentUpdate`, see [agent updates](#agent-updates) |
 
@@ -544,7 +546,8 @@ false; it is for admins only (never an API token) and is audited as
 | GET | `/api/jobs?host=&type=&status=&tag=&q=&page=&per_page=` | | paginated `Job` |
 | GET | `/api/jobs/{id}` | | `Job` with `"next_runs": [time]` (up to 5) |
 | PATCH | `/api/jobs/{id}` | `{"grace_minutes"?,"muted"?,"max_runtime_minutes"?,"slow_factor"?,"max_memory_mb"?,"max_cpu_seconds"?,"anomaly_alert"?,"tags"?,"output_success_pattern"?,"output_failure_pattern"?,"skip_holidays"?}` | `Job`; `grace_minutes: null` goes back to the default, `skip_holidays` (0.9.0) stops expecting runs on the [holidays](#holiday-calendars) of the calendars covering the job, `tags` replaces the job's own tags (`null` or `[]` clears them), the patterns are [output assertions](#output-assertions) (`""` removes one) |
-| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits |
+| POST | `/api/jobs/{id}/full-tracking` | `{"enabled": true}` | `202` `{"state":"pending"}`; `409` when the job is not a crontab line or the host disallows edits; held for [approval](#four-eyes-approval) when its team requires it |
+| DELETE | `/api/jobs/{id}` | | `204`: forgets a job its host no longer reports, with its runs and everything attached (since 1.0.0); the team's admins; `409` while the host still reports it; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/jobs/{id}/run` | | admin: `202` `{"state":"pending","instruction_id":7}`, see [run now](#run-now) |
 | POST | `/api/jobs/bulk` | `{"job_ids","action",…}` | `200` `{"updated","unchanged","refused","results"}`: one action on many jobs, see [bulk actions](#bulk-actions) |
 | GET | `/api/jobs/{id}/runs?page=&per_page=` | | paginated `Run` |
@@ -716,7 +719,9 @@ offline, its agent does not allow it (`allow_run_now: false`, the default) or
 a request for the job is still pending; `429` with `Retry-After` past 10
 requests in a row (then 1 every 30 seconds) per admin. An instruction not
 delivered within 10 minutes expires. Every request is in the
-[audit log](#audit-log).
+[audit log](#audit-log). When the job's team requires a second person, it answers
+`202` with a pending request instead (see
+[four-eyes approval](#four-eyes-approval)).
 
 #### Output assertions
 
@@ -979,6 +984,45 @@ instants; each job's `calendars` are the ids of those covering it, and
 `skipped` the starts left out of `runs` because the job doesn't run on their
 holidays.
 
+#### Calendar subscriptions
+
+Since 1.0.0, each account can subscribe a calendar application to what it
+sees coming, through a secret iCalendar URL (see
+[calendar subscriptions](./ical.md)).
+
+| Method | Path | Response |
+|---|---|---|
+| GET | `/api/account/ical-feeds` | `[ICalFeed]`: the caller's own, newest first, without their URL |
+| POST | `/api/account/ical-feeds` | `ICalFeed` with its `url`, shown this once (`201`); `409` past 10 per account |
+| DELETE | `/api/account/ical-feeds/{id}` | `204`; only the caller's own (`404` otherwise) |
+| GET | `/ical/{token}.ics` | public: the feed, `text/calendar; charset=utf-8`; `404` for an unknown or revoked token, or once its account is gone; limited per address and per subscription (`429`) |
+
+`ICalFeed`: `{"id","name","prefix","team_id","host_id","tag","runs","holidays","freezes","days","created_at","last_fetched_at"}`.
+A new one takes `name` (100 characters at most) and optionally `team_id`
+and `host_id` (one the caller sees, `404` otherwise), `tag`, `runs`,
+`holidays` and `freezes` (all `true` by default, at least one) and `days`
+(1 to 31, 14 by default). The routes need a session (API tokens can't call
+them); creating and revoking are in the audit log (`ical_feed.create`,
+`ical_feed.revoke`), never with the token.
+
+#### Provisioning (SCIM)
+
+Since 1.0.0, server admins manage [SCIM provisioning](./scim.md); the
+identity provider itself calls `/scim/v2` with a SCIM token, described there.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/scim` | | `{"enabled","active","base_url","env_token","admin_group","admin_group_from_env","mappings":[{"group","team_id","team_name","role"}]}` |
+| PUT | `/api/scim/mappings` | `{"mappings":[{"group","team_id","role"}],"admin_group"?}` (100 mappings, groups of 256 characters) | the same as `GET`; `409` to change an admin group set by `CRONCROW_SCIM_ADMIN_GROUP`. Applied at once |
+| GET | `/api/scim/tokens` | | `[{"id","name","prefix","created_at","last_used_at","created_by"}]` |
+| POST | `/api/scim/tokens` | `{"name"}` | `201`, the same plus `token`, returned only this once; `409` past 5 |
+| DELETE | `/api/scim/tokens/{id}` | | `204` |
+| GET | `/api/scim/users` | | `[{"id","email","role","user_name","external_id","display_name","active","created","groups"}]` |
+| GET | `/api/scim/groups` | | `[{"id","display_name","external_id","members","admin","teams"}]` |
+
+`User` carries `disabled`, `disabled_by` (`scim` or `admin`) and `scim`;
+a team member's `source` is `ldap`, `scim` or absent for a manual one.
+
 ### Push checks
 
 | Method | Path | Body | Response |
@@ -987,7 +1031,7 @@ holidays.
 | POST | `/api/checks` | `{"name","period_seconds"}` or `{"name","schedule","timezone"?}`, plus `"grace_minutes"?` | `201` `Job` |
 | PATCH | `/api/checks/{id}` | the same fields, each optional | `Job` |
 | POST | `/api/checks/{id}/rotate` | | `Job` with a new ping URL; the old one stops working |
-| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts |
+| DELETE | `/api/checks/{id}` | | `204`, deletes the check, its runs and alerts; held for [approval](#four-eyes-approval) when its team requires it |
 
 A push check is a `Job` of type `push`, whose `label` is its name, `schedule`
 its cron expression (empty with a period), and whose runs have the source
@@ -1408,8 +1452,99 @@ silences (`409`).
 
 `Silence`: `{"id","scope","host_id","hostname"?,"job_id","job_label"?,"tag"?,"reason",
 "starts_at","ends_at"|null,"weekly"|null,"active","ended","window_start","window_end",
-"created_at"}`: `window_start` and `window_end` are the window open now, or the
-next one (`null` once `ended`).
+"created_at","team_id","created_by"?,"incident_id"?}`: `window_start` and `window_end` are the window open now, or the
+next one (`null` once `ended`). `created_by` (1.0.0) is set on the silences a
+notification's snooze link made, `{"kind": "link", "name": "<channel>"}`, with
+`incident_id` the incident it was about; both are left out for the silences
+people make.
+
+### Four-eyes approval
+
+When a team turns on `require_approval` (`PATCH /api/teams/{id}`, see
+[four-eyes approval](./teams.md#four-eyes-approval); since 1.0.0), these
+routes no longer act on its jobs, hosts and sources, whichever route is
+used:
+
+| Action (`action`) | Routes |
+|---|---|
+| `run_now` | `POST /api/jobs/{id}/run` |
+| `full_tracking` | `POST /api/jobs/{id}/full-tracking` |
+| `delete_job` | `DELETE /api/jobs/{id}`, `DELETE /api/checks/{id}` (a push check) |
+| `delete_host` | `DELETE /api/hosts/{id}`, `DELETE /api/ssh-hosts/{id}` (when the host's team or a team of one of its jobs requires it) |
+| `delete_source` | `DELETE /api/github/repos/{id}`, `DELETE /api/gitlab/projects/{id}`, `DELETE /api/gitea/repos/{id}` (with the jobs of the source) |
+
+After their usual checks (role, `409` when the action could
+not run) they answer `202` `{"state":"approval_required","approval":
+ApprovalRequest}` and change nothing else; `409` when the same action on the
+same job, host or source already waits, or the team has 50 requests waiting. This
+is the only change of behaviour, and only for the teams that turn it on:
+with the setting off (the default) every route answers as before.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/approvals?status=&job=&host=&team=&limit=` | | `[ApprovalRequest]`, newest first, of the caller's teams; `status`: `pending` (default), `recent` (answered, cancelled or expired) or `all`; `limit` 1 to 200 (default 200); a job, host or team the caller does not see answers `404`. Read-only API tokens read it |
+| GET | `/api/approvals/{id}` | | `ApprovalRequest` |
+| POST | `/api/approvals/{id}/approve` | `{"note"?}` | `ApprovalRequest`: the action ran once as the requester (`status` `approved`), or could not (`failed`, with the reason in `result`) |
+| POST | `/api/approvals/{id}/reject` | `{"note"?}` | `ApprovalRequest` (`rejected`) |
+| POST | `/api/approvals/{id}/cancel` | | `ApprovalRequest` (`cancelled`); its requester only |
+
+Approving and rejecting take a signed-in editor or admin of the request's
+team (for a host, of every team of its jobs that requires approval) who is
+not the requester, never an API token: `403` otherwise, `404` for a request
+of a team the caller does not see. `409` when the request was already
+answered, or when its action cannot run now (the requester lost the rights,
+the job, host or source is gone or cannot run: the request stays pending); `410`
+when it expired. A note has at most 500 characters on one line.
+
+`ApprovalRequest`: `{"id","team_id","team_name","action","job_id"|null,
+"host_id"|null,"source_type"?,"source_id"?,"target","enabled"?,"status","requested_by_id"|null,
+"requested_by","created_at","expires_at","decided_by_id"|null,"decided_by",
+"decided_at"|null,"note","result","mine"}`. `action` is `run_now`,
+`full_tracking` (with `enabled`), `delete_job`, `delete_host` or
+`delete_source` (with `source_type`: `github_repo`, `gitlab_project` or
+`gitea_repo`, and `source_id`, `null` once the source is deleted; both
+absent for the other actions); `status` `pending`, `approved`, `failed`,
+`rejected`, `cancelled` or `expired`. `team_id` is the team of the job, host
+or source as it is now. `requested_by` and
+`decided_by` are emails only while those accounts are members of the team
+(`""` otherwise); `mine` says whether the caller asked.
+
+### Deployment markers
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/deploys` | | `[DeployMarker]`, newest first |
+| POST | `/api/deploys` | see below | `201` `DeployMarker` |
+| DELETE | `/api/deploys/{id}` | | `204` |
+
+Deploys and releases recorded on a job, a host or a tag (1.0.0, see
+[deployment markers](./deploy-markers.md)). The list holds the markers of
+the teams the caller sees: `?job=` those that apply to a job (its own, its
+host's, and its team's on one of its or its host's tags), `?host=` those of
+a host and of its jobs, `?tag=` those on a tag, `?team=` a team's, `?from=`
+and `?to=` (RFC 3339) the period, the last 90 days to 7 days ahead by
+default, `?limit=` at most how many (500 by default, 1 to 1000). A job or
+host the caller does not see answers `404`. Read-only API tokens read it.
+
+Body: `{"title","description"?,"url"?,"at"?}` and exactly one of
+`"job_id"`, `"host_id"` or `"tag"`, plus `"team_id"` for a tag. `title` is
+1 to 200 characters, `description` at most 1000, `url` an `http` or
+`https` address of at most 2048 characters without credentials (shown as a
+link, never fetched), `at` within 7 days of now (now by default). A job's
+or host's marker is in its team; a tag marker in `team_id`, which can be
+left out with a token limited to a team (its team) or by a member editing a
+single team. The team's editors, or an API token with the `deploys:write`
+scope (only in its team when it is limited to one); `404` for a job, host
+or team out of reach, `403` for a viewer or a token without the scope. 60
+at once, then one a second, per token or account (`429`); request 16 KB. A
+team keeps its 10,000 newest markers, and markers are kept as long as the
+runs. Deleting: the team's editors, with a session.
+
+`DeployMarker`: `{"id","team_id","job_id"|null,"job_label"?,"host_id"|null,
+"hostname"?,"tag"?,"title","description","url","at","created_at","author",
+"token_name"}`: `author` is the email of who made it while they are a
+member of the team (`""` otherwise), `token_name` the API token it was made
+with (`""` for a session).
 
 ### Agents and enrollment
 
@@ -1450,7 +1585,7 @@ successful run (`recovered` in its timeline) or by an admin.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/incidents?status=&q=&tag=&host=&job=&page=&per_page=` | | paginated `Incident`, newest first |
-| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes` and `tickets` |
+| GET | `/api/incidents/{id}` | | `Incident` with `events`, `notes`, `tickets` and `postmortem_id` |
 | POST | `/api/incidents/{id}/ack` | | admin: `Incident`; `409` unless it is open |
 | POST | `/api/incidents/{id}/resolve` | `{"note"?}` | admin: `Incident`; `409` when resolved already |
 | GET | `/api/incidents/{id}/notes` | | `{"items": [Note]}` |
@@ -1471,7 +1606,9 @@ successful run (`recovered` in its timeline) or by an admin.
 ```
 
 Event kinds: `opened`, `failure`, `missed`, `acknowledged`,
-`escalated` (text: the channel and the rule), `resolved`, `recovered`
+`escalated` (text: the channel and the rule), `resolved`, `recovered`,
+`snoozed` (1.0.0: a snooze link silenced the job; `actor` is the link,
+text `until <RFC 3339>`)
 (`note` until 0.7: notes are now in `notes`, see [Notes](#notes)). The
 timeline keeps the latest 200 events. Incidents carry `has_runbook`, like
 alerts. A single incident (0.9.0) also lists the issues
@@ -1482,7 +1619,16 @@ there is none: `[{"channel_id", "channel_name", "service": "github_issues" |
 "closed_at"}]` (`key` and `url` empty until the issue is created; `url` only
 an `http(s)` URL; `channel_name` empty once the channel is gone). Alerts carry `incident_id`, and their
 notifications the incident's address and, for failures and missed runs, a
-single-use acknowledgement link.
+set of links: one acknowledges the incident, three snooze its job for 1, 4 or
+24 hours; one link of a set works, once (see
+[acknowledge or snooze from the notification](./incidents.md#acknowledge-or-snooze-from-the-notification)).
+The generic webhook's JSON carries them in `ack_url` and, since 1.0.0,
+`snooze_urls` (`{"1h","4h","24h"}`), both left out when there are none.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/ack/{token}` | | public HTML page of an acknowledgement or snooze link, with a button; changes nothing. `404` for an unknown, expired or malformed link, or one whose incident, job or channel's team no longer matches; `429` past the rate limit |
+| POST | `/ack/{token}` | | same origin only (`403` otherwise): acknowledges the incident, or makes a silence of its job for 1, 4 or 24 hours with `created_by` the link; spends the other links of the same notification. `409` when this link or another of its notification was used, or at 200 silences; `200` with a message, and no change, on a resolved incident |
 
 #### Notes
 
@@ -1515,6 +1661,56 @@ account writes at most 30 notes at once, then one every 2 seconds (`429`
 with `Retry-After` over it). The audit log records `note.create`,
 `note.update` and `note.delete` (what the note is about and its length,
 never its text).
+
+#### Post-mortems
+
+The post-mortem of a resolved incident (1.0.0), in Markdown, with its
+follow-up actions. Reading takes seeing the team of the incident's job (else
+`404`); writing and the actions, the editor role there (else `403`);
+deleting, its author while an editor of the team, or an administrator of the
+team. A single incident carries `postmortem_id` when it has one.
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| POST | `/api/incidents/{id}/postmortem` | | editor: `201` `Postmortem`, a draft filled in with the facts of the incident; `409` unless it is resolved, or when it has one |
+| GET | `/api/postmortems?status=&open_actions=&team=&page=&per_page=` | | paginated post-mortems without `body`, `actions` and permissions, last changed first |
+| GET | `/api/postmortems/{id}` | | `Postmortem` |
+| PATCH | `/api/postmortems/{id}` | `{"body"?, "status"?}` | editor: `Postmortem` |
+| DELETE | `/api/postmortems/{id}` | | `204` |
+| GET | `/api/postmortems/{id}/export` | | the Markdown file (`text/markdown`, `croncrow-postmortem-<incident id>.md`) |
+| GET | `/api/postmortems/{id}/template` | | `{"body"}`: the facts a new post-mortem of the incident would start with, now |
+| POST | `/api/postmortems/{id}/actions` | `{"text", "owner_id"?, "due_date"?, "done"?}` | editor: `201` `Postmortem`; `409` at 50 actions |
+| PATCH | `/api/postmortems/{id}/actions/{action}` | `{"text"?, "owner_id"?, "due_date"?, "done"?}` | editor: `Postmortem` |
+| DELETE | `/api/postmortems/{id}/actions/{action}` | | editor: `204` |
+
+```json
+{
+  "id": 4, "incident_id": 7, "incident_title": "backup on db-1", "job_id": 12, "job_label": "backup", "job_type": "cron",
+  "host_id": 3, "hostname": "db-1", "team_id": 1, "status": "draft" | "published",
+  "author": {"kind": "user", "name": "ana@example.com"}, "created_at": "…",
+  "updated_by": {"kind": "user", "name": "…"}, "updated_at": "…", "published_at": "…" | null,
+  "actions_total": 2, "actions_open": 1,
+  "body": "# Post-mortem: backup on db-1\n\n- **Job:** …",
+  "actions": [{"id": 9, "text": "Retry the upload once", "owner": {"id": 3, "email": "bo@example.com"} | null,
+    "due_date": "2027-01-15" | null, "done": true, "done_at": "…" | null, "done_by": {"kind": "user", "name": "…"} | null, "created_at": "…"}],
+  "mine": true, "can_edit": true, "can_delete": true
+}
+```
+
+`status`: `all` (the default), `draft` or `published`; `open_actions=true`
+keeps those with actions not done. `body` is 1 byte to 100 KB of UTF-8,
+control characters (but newlines and tabs) removed; render it without HTML.
+Publishing sets `published_at`, going back to draft clears it. An action's
+`text` is 1 to 500 characters on one line; `owner_id` an account that is a
+member of the team, or a server administrator (`null` clears it);
+`due_date` `YYYY-MM-DD` between 2000 and 2199 (`null` clears it). Fields
+left out are kept. `done` records who checked it and when; checking it
+again keeps them. Changing an action counts as a change of the post-mortem.
+The facts never hold a secret nor a run's output. The audit log records
+`postmortem.create`, `postmortem.update` (with the new status and the
+text's length), `postmortem.delete`, `postmortem.action_add`,
+`postmortem.action_update` and `postmortem.action_delete`, with the
+incident's title, never the text.
 
 #### Acknowledgement links
 
@@ -1645,7 +1841,8 @@ paginated, newest first:
 
 Every change made through the API is recorded when it succeeds: accounts,
 roles, hosts, jobs (settings, full tracking, run now, badges, assertions),
-channels and their tests, enrollment and API tokens, push checks, silences,
+channels and their tests, enrollment and API tokens, calendar subscriptions,
+push checks, silences,
 settings, incidents, escalation and retention rules, status pages, backups
 (made, downloaded, deleted), the manual cleanup, configuration exports and
 imports. `api_token` names the API token a change was made with (`""` for a
@@ -1654,6 +1851,43 @@ when it ends with `.` (`channel.`), exactly otherwise; `from` and `to` are
 RFC 3339 times; `q` searches the actor, target and details. No secret is
 written (channel settings, tokens and passwords never appear). Entries are
 kept `audit_retention_days` (365 by default).
+
+`GET /api/audit/export?format=csv|json&from=&to=&q=&action=&user=` (admins
+only, 1.0.0) downloads the entries of a period, oldest first, streamed with
+`Content-Disposition: attachment; filename="croncrow-audit-<from>-<to>.<format>"`.
+`from` (included) and `to` (excluded) are required RFC 3339 times at most
+366 days apart, else `400`; `q`, `action` and `user` filter as above. `csv`
+has the columns `id,at,actor,user_id,api_token,action,target_type,target_id,target,details,ip`,
+cells starting with `= + - @`, a tab or a carriage return prefixed with
+`'`; `json` is an array of entries. At most 100,000 entries, the oldest:
+`X-Croncrow-Total` is how many the period holds and `X-Croncrow-Truncated:
+true` says the export stopped. The export holds what was recorded when it
+was asked for, and is recorded as `audit.export` (format, period, number of
+entries, filters).
+
+The audit log stream (admins only, 1.0.0, see
+[Audit log](./audit-log.md#stream-to-a-webhook)):
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/audit/webhook` | | `AuditWebhook` |
+| PUT | `/api/audit/webhook` | `{"enabled"?,"url"?,"secret"?,"generate_secret"?}` | `AuditWebhook`, with `secret` when `generate_secret` made one (only in this answer); `400` for a URL that is not `https` and public (unless `CRONCROW_EXPORT_ALLOW_PRIVATE`), no secret, a secret under 16 or over 1024 characters, both `secret` and `generate_secret`, or another URL without the secret again; `409` without `CRONCROW_SECRET_KEY` |
+| DELETE | `/api/audit/webhook` | | `204`; forgets the URL, the secret, the status and the stream's place |
+| POST | `/api/audit/webhook/test` | | `{"ok","error"?}`: a signed entry with `id` 0 and action `audit.webhook_test`, outside the stream; `404` when none is set |
+
+```json
+{"enabled": true, "url": "https://siem.example.com/hooks/croncrow", "secret_set": true,
+ "status": "ok", "pending": 0, "last_delivered_id": 4211, "last_delivered_at": "…",
+ "last_error": "", "last_error_at": null}
+```
+
+`status` is `off`, `new` (nothing delivered yet), `ok` or `error` (the last
+delivery failed: it is being retried); `pending` counts the entries not
+delivered yet. Each entry is posted as JSON with `X-Croncrow-Timestamp`
+(Unix seconds) and `X-Croncrow-Signature: sha256=<hex HMAC-SHA256 of
+timestamp + "." + body>`. Changes are recorded as `audit_webhook.update`,
+`audit_webhook.test` and `audit_webhook.delete`, with the webhook's scheme
+and host only.
 
 ### Saved views
 
@@ -1749,9 +1983,14 @@ runs first:
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/storage` | | `Storage` |
-| POST | `/api/storage/clean` | `{"vacuum": false}` | admin: `{"deleted_runs": 120, "vacuumed": false}`; `409` while another runs |
-| POST | `/api/retention-rules` | `{"scope":"job","job_id":12,"days":365}` or `{"scope":"tag","tag":"prod","days":90}` | admin: `201` the rule (replaces the job's or tag's rule; at most 500) |
+| POST | `/api/storage/clean` | `{"vacuum": false}` | admin: `{"deleted_runs": 120, "trimmed_runs": 4, "vacuumed": false}`; `409` while another runs |
+| POST | `/api/retention-rules` | `{"scope":"job","job_id":12,"days":365}`, `{"scope":"tag","tag":"prod","days":90,"max_output_bytes":65536}` or `{"scope":"team","team_id":3,"max_output_bytes":16384}` | admin: `201` the rule (replaces the job's, tag's or team's rule; at most 500) |
 | DELETE | `/api/retention-rules/{id}` | | admin: `204` |
+| POST | `/api/retention-rules/preview` | `{}`, or a rule as for `POST /api/retention-rules` | admin: `RetentionPreview`; `429` when two previews are being computed |
+| GET | `/api/teams/{id}/retention` | | the team's members: `{"retention_days": 30, "rule": RetentionRule or null}` |
+| PUT | `/api/teams/{id}/retention` | `{"days": 14, "max_output_bytes": 65536}` | the team's admins: `201` the rule |
+| DELETE | `/api/teams/{id}/retention` | | the team's admins: `204`; `404` without a rule |
+| POST | `/api/teams/{id}/retention/preview` | `{}`, or `{"days": 7, "max_output_bytes": 4096}` | the team's admins: `RetentionPreview` of the team |
 
 `Storage`: `database_bytes`, `free_bytes` (reusable pages), `wal_bytes`,
 `backups` and `backups_bytes`, `runs`, `output_bytes`, `oldest_run_at`,
@@ -1759,14 +1998,36 @@ runs first:
 `oldest_audit_at`, `retention_days` (the global one), `hosts` (per host:
 `host_id`, `hostname`, `runs`, `output_bytes`, `oldest_run_at`), `jobs` (the
 50 jobs with the most output, same fields plus `job_id` and `label`) and
-`rules` (`id`, `scope`, `job_id`, `job` (JobRef), `tag`, `days`,
-`created_at`).
+`rules` (`RetentionRule`: `id`, `scope` (`job`, `tag` or `team`), `job_id`,
+`job` (JobRef), `tag`, `team_id`, `team` (`{"id", "name"}`), `days`,
+`max_output_bytes`, `created_at`).
 
-A job's runs are kept for its own rule's days, else the longest of its tags'
-rules, else the global retention. The cleanup runs every hour; `clean`
-runs it now, then checkpoints the write-ahead log, or with `vacuum: true`
-rebuilds the database file to give the space back (it locks the database
-while it runs).
+A rule has `days` from 1 to 3650, or `0` (left out) when it sets
+`max_output_bytes`: the days then come from the rules below it.
+`max_output_bytes` is `0` (no limit) or from 1024 to 10485760; left out when
+a rule is changed, the rule keeps its limit (so a client of 0.9 that only
+sends `days` never removes one). A team rule needs `team_id`.
+
+For each job, `days` and `max_output_bytes` each come from its own rule,
+else the largest value among its tags' rules, else its team's rule (the team
+it is in at cleanup), else the global retention and no limit. The cleanup
+runs every hour: it deletes the runs past their days, then cuts the output
+of the finished runs (ended 15 minutes ago or more) longer than their limit,
+keeping its beginning and ending it with a marker line. `clean` runs it now,
+then checkpoints the write-ahead log, or with `vacuum: true` rebuilds the
+database file to give the space back (it locks the database while it runs).
+Output is counted in characters, as `output_bytes` counts it.
+
+`RetentionPreview`: what the next cleanup would remove, under the current
+rules or with the rule of the body in place of the one of the same job, tag
+or team: `retention_days`, `runs` and `output_bytes` (runs deleted and their
+output), `trimmed_runs` and `trimmed_bytes` (outputs cut and what is
+removed), `freed_bytes` (the sum), and `teams`, the same per team with
+`team_id` and `team_name`, the most freed first. The administrators' preview
+covers every team and its totals the whole server; a team's preview covers
+that team. Nothing is saved. Rule changes are audited as
+`retention_rule.save` and `retention_rule.delete`, with the job, tag or
+team.
 
 ### Backups
 
@@ -1792,9 +2053,30 @@ See [restoring a backup](./backups.md).
 | PUT | `/api/status-pages/{id}` | the same | admin: `StatusPage` |
 | POST | `/api/status-pages/{id}/rotate` | | admin: `StatusPage` with a new address; the old one stops working |
 | DELETE | `/api/status-pages/{id}` | | admin: `204` |
+| GET | `/api/status-pages/{id}/announcements` | | `[StatusAnnouncement]`, newest first; members of the page's team (since 1.0.0) |
+| POST | `/api/status-pages/{id}/announcements` | `{"kind":"incident","title","body","state"?}` or `{"kind":"maintenance","title","body"?,"starts_at","ends_at"}` | editor: `201` `StatusAnnouncement`; `409` past 200 on the page |
+| PATCH | `/api/status-pages/{id}/announcements/{ann}` | `{"title"?,"body"?,"starts_at"?,"ends_at"?}` | editor: `StatusAnnouncement`; `body` and the window are a maintenance's only |
+| POST | `/api/status-pages/{id}/announcements/{ann}/updates` | `{"state","body"}` | editor: `201` the incident; `409` for a maintenance or past 50 updates |
+| DELETE | `/api/status-pages/{id}/announcements/{ann}` | | editor: `204` |
 
 `StatusPage`: `id`, `public_id`, `path` (`/status/<public_id>`), `url` (with
 the public URL, when set), `title`, `items`, `created_at`, `updated_at`.
+
+`StatusAnnouncement` (1.0.0): `id`, `page_id`, `kind` (`incident` or
+`maintenance`), `title`, `body` (a maintenance's text; an incident's is in
+its updates), `state`, `active`, `starts_at`, `ends_at` (a maintenance's
+window), `resolved_at`, `author` (`{"kind","name"}`, for the team only),
+`created_at`, `updated_at` and `updates` (an incident's, oldest first:
+`{"id","state","body","author","created_at"}`). An incident's `state` is its
+latest update's: `investigating` (the default of a new one), `identified`,
+`monitoring` or `resolved`; a maintenance's is `upcoming`, `in_progress` or
+`completed` by its window at the time of the request. `active`: shown on top
+of the public page (an incident not resolved, a maintenance not over). A
+title is 1 to 150 characters on one line, a text at most 5,000 characters of
+plain text (line breaks kept, no control characters); a maintenance lasts at
+most 31 days and starts within a year of now. Making one deletes the page's
+announcements over for more than a year. Another team's page answers `404`,
+a viewer's change `403`.
 
 `GET /status/{public_id}` is public: a server-rendered page, without
 script, showing the title and, for each item, its label, its state
@@ -1804,6 +2086,15 @@ else (no host, command, output nor schedule). It has its own
 `Content-Security-Policy` (`default-src 'none'`, a nonce for its style
 sheet), sends no referrer, is not cached (`no-store`), and is limited to 60
 requests then 1 per second per address. Unknown addresses get `404`.
+
+Since 1.0.0 the page shows its current announcements above the items and
+those of the last 30 days below them, and links to three more public routes
+at the same secret address, under the same limit and headers:
+`GET /status/{public_id}/history` (the announcements of the last 90 days),
+`GET /status/{public_id}/feed.atom` (Atom 1.0) and
+`GET /status/{public_id}/feed.rss` (RSS 2.0). The feeds hold the 50
+announcements changed last, plain text, every link absolute (from the public
+URL), and are not cached; a new address moves them all.
 
 ### Configuration as code
 
@@ -1846,7 +2137,7 @@ it too.
 | POST | `/api/ssh-hosts` | `{"address","port"?,"username","private_key"?,"generate_key"?,"interval_seconds"?}` | admin: `201` `SSHHost`; `409` past 200 SSH hosts |
 | GET | `/api/ssh-hosts/{id}` | | `SSHHost` |
 | PATCH | `/api/ssh-hosts/{id}` | any of the fields of `POST` | admin: `SSHHost` |
-| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs |
+| DELETE | `/api/ssh-hosts/{id}` | | admin: `204`, forgets the host, its jobs and runs; held for [approval](#four-eyes-approval) when its team, or the team of one of its jobs, requires it |
 | POST | `/api/ssh-hosts/{id}/confirm-host-key` | `{"fingerprint":"SHA256:…"}` | admin: `SSHHost`; `409` unless it is the pending host key |
 | POST | `/api/ssh-hosts/{id}/test` | | admin: `{"ok","error"?,"host":SSHHost}`; `409` while the host is being polled |
 
@@ -1895,7 +2186,7 @@ team, `403` below admin), each one recorded in the audit log
 | POST | `/api/github/repos` | `{"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitHubRepo`; `409` if already monitored, or past 100 repositories |
 | GET | `/api/github/repos/{id}` | | `GitHubRepo` |
 | PATCH | `/api/github/repos/{id}` | any of the fields of `POST` | team admin: `GitHubRepo` |
-| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| DELETE | `/api/github/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/github/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GitHubRepo}`; `409` while the repository is being polled |
 
 The body: `owner` a GitHub user or organization (1 to 39 letters, digits,
@@ -1947,7 +2238,7 @@ outside the team, `403` below admin), each one recorded in the audit log
 | POST | `/api/gitlab/projects` | `{"base_url"?,"path","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GitLabProject`; `409` if already monitored, or past 100 projects |
 | GET | `/api/gitlab/projects/{id}` | | `GitLabProject` |
 | PATCH | `/api/gitlab/projects/{id}` | any of the fields of `POST` | team admin: `GitLabProject` |
-| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs |
+| DELETE | `/api/gitlab/projects/{id}` | | team admin: `204`, deletes the jobs of its schedules and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/gitlab/projects/{id}/test` | | team admin: `{"ok","error"?,"project":GitLabProject}`; `409` while the project is being polled |
 
 The body: `base_url` the GitLab (`https://gitlab.com` by default; an
@@ -2004,7 +2295,7 @@ log (`gitea_repo.create`, `gitea_repo.update`, `gitea_repo.delete`,
 | POST | `/api/gitea/repos` | `{"base_url","flavour"?,"owner","name","token","interval_seconds"?,"team_id"?}` | team admin: `201` `GiteaRepo`; `409` if already monitored, or past 100 repositories |
 | GET | `/api/gitea/repos/{id}` | | `GiteaRepo` |
 | PATCH | `/api/gitea/repos/{id}` | any of the fields of `POST` | team admin: `GiteaRepo` |
-| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs |
+| DELETE | `/api/gitea/repos/{id}` | | team admin: `204`, deletes the jobs of its workflows and their runs; held for [approval](#four-eyes-approval) when its team requires it |
 | POST | `/api/gitea/repos/{id}/test` | | team admin: `{"ok","error"?,"repo":GiteaRepo}`; `409` while the repository is being polled |
 
 The body: `base_url` the forge (an `https` URL of at most 200 characters,
@@ -2040,6 +2331,47 @@ so `PATCH /api/jobs/{id}` refuses a `team_id` for them. A job's detail has
 their runs have `source` `gitea` and `external_url`, the run's page on the
 forge. Alerts and incidents about them have `"gitea":true`, the calendar
 groups them under a host with `"gitea":true`.
+
+### Export destinations
+
+Where runs, incident events and the audit log are sent: Grafana Loki or a
+syslog collector (see [Export to Loki and syslog](./export.md), 1.0.0). For
+server admins only (`403` otherwise), each change recorded in the audit log
+(`export_destination.create`, `export_destination.update`,
+`export_destination.delete`, `export_destination.test`; a new password or
+token is written as `basic: set` or `bearer: replaced`, never its value).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/export/destinations` | | `{"items":[ExportDestination],"total"}`, by name |
+| POST | `/api/export/destinations` | `ExportDestinationInput` with `name` and `type` | `201` `ExportDestination`; `409` if the name is taken, past 20 destinations, or a `secret` is given without `CRONCROW_SECRET_KEY` |
+| GET | `/api/export/destinations/{id}` | | `ExportDestination` |
+| PATCH | `/api/export/destinations/{id}` | any field of `ExportDestinationInput` but `type` | `ExportDestination` |
+| DELETE | `/api/export/destinations/{id}` | | `204`, with its backlog |
+| POST | `/api/export/destinations/{id}/test` | | `{"ok","error"?}`: one `test` event sent at once |
+
+`ExportDestinationInput`: `{"name","type","enabled"?,"url"?,"tenant"?,"auth"?,"username"?,"secret"?,
+"address"?,"transport"?,"ca_pem"?,"server_name"?,"facility"?,"kinds"?,"statuses"?,"tags"?,"team_filter"?,
+"teams"?,"include_output"?}`. `name` 1 to 100 characters, unique (any case); `type` `loki` or `syslog`.
+Loki: `url` an `https` URL of at most 500 characters without user, query or fragment (its base URL or its
+push URL), `http` and private addresses only with `CRONCROW_EXPORT_ALLOW_PRIVATE` (`400` otherwise);
+`tenant` sent as `X-Scope-OrgID` (letters, digits and `!._*'()|-`, 150 at most); `auth` `""`/`none`,
+`basic` (with `username`, 200 characters without `:`) or `bearer`; `secret` the password or token, 1 to
+1024 characters without control characters, write only. A `PATCH` that changes `url` to another target
+(scheme, host, port or path) or `auth` must give `secret` again (`400`). Syslog: `address` `host:port`
+(an IP address or a name; a private one only with `CRONCROW_EXPORT_ALLOW_PRIVATE`), `transport` `tcp`
+(the default), `tls` or `udp`, `facility` 0 to 23 (16 by default), and for `tls` `ca_pem` (PEM, 64 KB
+at most, with at least one certificate) and `server_name`. Filters: `kinds` among `run`, `incident`,
+`audit`, `statuses` among `success`, `failed`, `missed`, `unknown`, `tags` (10 at most), each empty for
+all; `team_filter` with `teams` (1 to 100 existing teams) limits runs and incidents to those teams and
+leaves the audit log out; `include_output` adds the runs' output (its last 64 KB, secrets masked).
+
+`ExportDestination`: the fields above but `secret`, and `{"id","secret_set","status","queued","sent",
+"dropped","last_success_at","last_error_at","last_error","created_at","updated_at"}`. `status` is `new`
+(nothing sent yet), `ok` or `error` (the last delivery failed: `last_error` says why); `queued` counts
+the events waiting, in memory and in the backlog; `dropped` those dropped past the backlog's 10,000 or
+refused by Loki with `400`. A deleted team leaves `teams`: with `team_filter` and no team left, nothing
+is sent.
 
 ### Settings
 

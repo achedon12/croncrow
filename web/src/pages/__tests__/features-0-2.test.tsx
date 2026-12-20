@@ -79,20 +79,21 @@ describe('silences', () => {
     const list = await screen.findByRole('region', { name: 'Silences' })
     expect(await within(list).findByRole('link', { name: 'backup-1' })).toBeInTheDocument()
     expect(within(list).getByText(/Disk replacement/)).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('A silence is active')
+    // The weekly demo window silences everything on Sundays from 02:00.
+    expect(screen.getByRole('status')).toHaveTextContent(/A silence is active|All alerts are silenced until/)
 
     await user.click(screen.getByRole('button', { name: 'New Silence' }))
     const dialog = await screen.findByRole('dialog', { name: 'New Silence' })
     await user.click(within(dialog).getByRole('radio', { name: '4 hr' }))
     await user.type(within(dialog).getByLabelText(/Reason/), 'Datacenter move')
     await user.click(within(dialog).getByRole('button', { name: 'Start Silence' }))
-    await waitFor(() => expect(db.state.silences).toHaveLength(3))
-    expect(db.state.silences[2]).toMatchObject({ scope: 'all', reason: 'Datacenter move' })
+    await waitFor(() => expect(db.state.silences).toHaveLength(4))
+    expect(db.state.silences[3]).toMatchObject({ scope: 'all', reason: 'Datacenter move' })
     expect(await screen.findByText(/All alerts are silenced until/)).toBeInTheDocument()
 
     await user.click(within(list).getAllByRole('button', { name: 'End this silence' })[0]!)
     await user.click(within(await screen.findByRole('alertdialog', { name: 'End this silence?' })).getByRole('button', { name: 'End' }))
-    await waitFor(() => expect(db.state.silences).toHaveLength(2))
+    await waitFor(() => expect(db.state.silences).toHaveLength(3))
   })
 
   it('creates a weekly window from a host page', async () => {
@@ -106,8 +107,8 @@ describe('silences', () => {
     expect(within(dialog).getByText('Pick at least one day.')).toBeInTheDocument()
     await user.click(within(dialog).getByRole('checkbox', { name: 'Sat' }))
     await user.click(within(dialog).getByRole('button', { name: 'Start Silence' }))
-    await waitFor(() => expect(db.state.silences).toHaveLength(3))
-    expect(db.state.silences[2]).toMatchObject({ scope: 'host', host_id: 1, weekly: { days: [6], start: '02:00', duration_minutes: 120 } })
+    await waitFor(() => expect(db.state.silences).toHaveLength(4))
+    expect(db.state.silences[3]).toMatchObject({ scope: 'host', host_id: 1, weekly: { days: [6], start: '02:00', duration_minutes: 120 } })
   })
 
   it('marks silenced alerts and shows push checks as such', async () => {

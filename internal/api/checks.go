@@ -259,6 +259,9 @@ func (s *Server) deleteCheck(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: j.TeamID, Action: store.ApprovalDeleteJob, JobID: &j.ID, Target: j.Label()}, []int64{j.TeamID}) {
+		return
+	}
 	if err := s.Store.DeletePushCheck(r.Context(), j.ID); err != nil {
 		s.internalError(w, r, err)
 		return

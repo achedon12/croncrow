@@ -62,11 +62,14 @@ type Message struct {
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	EndedAt    *time.Time `json:"ended_at,omitempty"`
 	DurationMs *int64     `json:"duration_ms,omitempty"`
-	// The incident a failure or a missed run belongs to: its page, and a
-	// single-use link that acknowledges it (each channel gets its own).
-	IncidentID  int64  `json:"incident_id,omitempty"`
-	IncidentURL string `json:"incident_url,omitempty"`
-	AckURL      string `json:"ack_url,omitempty"`
+	// The incident a failure or a missed run belongs to: its page, a link
+	// that acknowledges it and links that snooze its job, keyed "1h", "4h"
+	// and "24h" (each channel gets its own set; one link of a set works,
+	// once).
+	IncidentID  int64             `json:"incident_id,omitempty"`
+	IncidentURL string            `json:"incident_url,omitempty"`
+	AckURL      string            `json:"ack_url,omitempty"`
+	SnoozeURLs  map[string]string `json:"snooze_urls,omitempty"`
 	// RunbookURL is the page of the job's runbook, when it has one (its
 	// own or one of its tags').
 	RunbookURL string `json:"runbook_url,omitempty"`
@@ -653,7 +656,9 @@ func (s *Sender) doWith(client *http.Client, req *http.Request, format string) e
 // EmailBody renders the message as an RFC 5322 email. Header values lose
 // their line breaks and other control characters, so nothing in a title or
 // an address can add a header, and the body is quoted-printable: its lines
-// stay short and a line break in the text never ends the headers.
+// stay short and a line break in the text never ends the headers. The body
+// keeps its line breaks and tabs and loses every other control character
+// (terminal escapes of a job's output, a lone carriage return).
 func EmailBody(from string, to []string, m Message) []byte {
 	var b bytes.Buffer
 	rcpt := make([]string, len(to))
@@ -672,7 +677,7 @@ func EmailBody(from string, to []string, m Message) []byte {
 	}
 	body += "\n\n-- \nCroncrow\n"
 	qp := quotedprintable.NewWriter(&b)
-	_, _ = qp.Write([]byte(strings.ReplaceAll(body, "\r\n", "\n")))
+	_, _ = qp.Write(mapBytes(strings.ReplaceAll(body, "\r\n", "\n"), &emailBodyBytes))
 	_ = qp.Close()
 	return b.Bytes()
 }
@@ -683,12 +688,44 @@ func headerValue(s string) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.Map(func(r rune) rune {
+	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
 	}, s)
+	return string(mapBytes(s, &emailHeaderBytes))
+}
+
+// emailHeaderBytes and emailBodyBytes say what each byte of a header value
+// or of the body becomes in an email: itself, or a space for an ASCII
+// control character (the body keeps line feeds and tabs). Every byte
+// written is read from these tables, so no CR or LF of the input can reach
+// a header, whatever the code before them did.
+var emailHeaderBytes, emailBodyBytes = emailByteTables()
+
+func emailByteTables() (header, body [256]byte) {
+	for i := range 256 {
+		c := byte(i)
+		header[i], body[i] = c, c
+		if c < 0x20 || c == 0x7f {
+			header[i], body[i] = ' ', ' '
+			if c == '\n' || c == '\t' {
+				body[i] = c
+			}
+		}
+	}
+	return header, body
+}
+
+// mapBytes rewrites s byte by byte through table. Multi-byte UTF-8
+// sequences are left whole: their bytes are all 0x80 or more.
+func mapBytes(s string, table *[256]byte) []byte {
+	out := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		out[i] = table[s[i]]
+	}
+	return out
 }
 
 // ErrSMTPNotConfigured is returned when email is used without SMTP settings.

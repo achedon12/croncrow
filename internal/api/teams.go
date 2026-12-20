@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -106,24 +107,80 @@ func (s *Server) teamFor(w http.ResponseWriter, r *http.Request, need string) (*
 	return t, true
 }
 
-func (s *Server) renameTeam(w http.ResponseWriter, r *http.Request) {
+// patchTeam renames a team and sets its four-eyes approval: its admins.
+// Each field is optional, but one is needed.
+func (s *Server) patchTeam(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.teamFor(w, r, store.TeamAdmin)
 	if !ok {
 		return
 	}
-	name, ok := readTeamName(w, r)
-	if !ok {
+	var b struct {
+		Name            *string `json:"name"`
+		RequireApproval *bool   `json:"require_approval"`
+		ApprovalTTL     *int    `json:"approval_ttl_minutes"`
+	}
+	if !readJSON(w, r, 1024, &b) {
 		return
 	}
-	if err := s.Store.RenameTeam(r.Context(), t.ID, name); err != nil {
-		s.teamError(w, r, err)
+	var name string
+	if b.Name != nil || b.RequireApproval == nil && b.ApprovalTTL == nil {
+		name = cleanText(strings.TrimSpace(deref(b.Name)), 1024)
+		if err := validTeamName(name); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	require, ttl := t.RequireApproval, t.ApprovalTTLMinutes
+	if b.RequireApproval != nil {
+		require = *b.RequireApproval
+	}
+	if b.ApprovalTTL != nil {
+		ttl = *b.ApprovalTTL
+	}
+	if ttl < store.MinApprovalTTLMinutes || ttl > store.MaxApprovalTTLMinutes {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("approval_ttl_minutes must be from %d to %d", store.MinApprovalTTLMinutes, store.MaxApprovalTTLMinutes))
 		return
 	}
-	auditTarget(r, "team", t.ID, name)
-	auditDetail(r, "was: %s", t.Name)
-	t.Name = name
+	auditTarget(r, "team", t.ID, t.Name)
+	if name != "" {
+		if err := s.Store.RenameTeam(r.Context(), t.ID, name); err != nil {
+			s.teamError(w, r, err)
+			return
+		}
+		auditTarget(r, "team", t.ID, name)
+		auditDetail(r, "was: %s", t.Name)
+		t.Name = name
+	}
+	if require != t.RequireApproval || ttl != t.ApprovalTTLMinutes {
+		if err := s.Store.SetTeamApproval(r.Context(), t.ID, require, ttl); err != nil {
+			s.teamError(w, r, err)
+			return
+		}
+		if name == "" {
+			auditAction(r, "team.approval")
+		}
+		auditDetail(r, "four-eyes approval: %s (was %s)", approvalSetting(require, ttl), approvalSetting(t.RequireApproval, t.ApprovalTTLMinutes))
+		t.RequireApproval, t.ApprovalTTLMinutes = require, ttl
+	} else if name == "" {
+		auditSkip(r)
+	}
 	c, _ := s.callerOf(r)
 	writeJSON(w, http.StatusOK, teamDTO{Team: *t, MyRole: c.role(t.ID)})
+}
+
+// approvalSetting describes a team's four-eyes approval for the audit log.
+func approvalSetting(on bool, ttl int) string {
+	if !on {
+		return fmt.Sprintf("off, requests expire after %d minutes", ttl)
+	}
+	return fmt.Sprintf("on, requests expire after %d minutes", ttl)
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +197,8 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		s.teamError(w, r, err)
 		return
 	}
+	// The team leaves the export destinations' filters.
+	s.reloadExport(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

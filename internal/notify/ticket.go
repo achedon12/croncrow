@@ -288,12 +288,12 @@ func oneLine(s string) string {
 }
 
 // ticketText is the message's text without the lines that repeat links
-// shown apart (and never an acknowledgement link: an issue may be read by
-// anyone who can see the repository).
+// shown apart (and never an acknowledgement or snooze link: an issue may
+// be read by anyone who can see the repository).
 func ticketText(m Message) string {
 	var out []string
 	for _, l := range strings.Split(m.Text, "\n") {
-		if strings.HasPrefix(l, "Acknowledge: ") || strings.HasPrefix(l, "Incident: ") || strings.HasPrefix(l, "Runbook: ") {
+		if strings.HasPrefix(l, "Acknowledge: ") || strings.HasPrefix(l, "Snooze ") || strings.HasPrefix(l, "Incident: ") || strings.HasPrefix(l, "Runbook: ") {
 			continue
 		}
 		out = append(out, l)

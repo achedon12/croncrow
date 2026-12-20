@@ -252,14 +252,22 @@ type publicItem struct {
 type publicStatusView struct {
 	Title, Banner, BannerState, Days, Updated, Powered, From, To string
 	Items                                                        []publicItem
+	// Active: the incidents and maintenance current now; Past, those over
+	// in the last statusDays days, at most statusPastShown.
+	Active, Past                                    []publicAnnouncement
+	ActiveTitle, PastTitle, HistoryURL, HistoryLink string
+	Feeds                                           []publicFeedLink
 }
 
-var statusTemplate = template.Must(template.New("status").Parse(`<h1>{{.Title}}</h1>
+var statusTemplate = template.Must(template.Must(announcementTemplate.Clone()).New("status").Parse(`<h1>{{.Title}}</h1>
+{{if .Active}}<div class="panel"><h2>{{.ActiveTitle}}</h2>{{range .Active}}{{template "ann" .}}{{end}}</div>{{end}}
 <div class="panel"><div class="banner"><span class="dot {{.BannerState}}"></span>{{.Banner}}</div></div>
 <div class="panel">{{range .Items}}<div class="item"><div class="row"><span class="name">{{.Label}}</span><span class="state"><span class="dot {{.State}}"></span>{{.StateText}}</span></div>
 <div class="bars" role="img" aria-label="{{.Success}}">{{range .Bars}}<span class="{{.Class}}" title="{{.Title}}"></span>{{end}}</div>
 <div class="legend"><span>{{$.From}}</span><span>{{.Success}}</span><span>{{$.To}}</span></div></div>{{end}}</div>
-<footer>{{.Days}} · {{.Updated}} · {{.Powered}}</footer>`))
+{{if .Past}}<div class="panel"><h2>{{.PastTitle}}</h2>{{range .Past}}{{template "ann" .}}{{end}}</div>{{end}}
+<p class="more"><a href="{{.HistoryURL}}">{{.HistoryLink}}</a></p>
+<footer>{{.Days}} · {{.Updated}} · {{.Powered}}<p>{{range $i, $f := .Feeds}}{{if $i}} · {{end}}<a href="{{$f.URL}}">{{$f.Title}}</a>{{end}}</p></footer>`))
 
 // jobState is what a status page says about a job: ok, failing, missed or
 // unknown.
@@ -282,38 +290,18 @@ func worse(a, b string) string {
 	return a
 }
 
-// publicStatus shows a status page: for each item its label, its state
-// and its daily outcome bars, nothing else (no host, command, output nor
-// schedule).
+// publicStatus shows a status page: its current announcements, then for
+// each item its label, its state and its daily outcome bars, nothing else
+// (no host, command, output nor schedule), then its recent announcements.
 func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 	lang := publicLang(r)
-	if ok, wait := s.statusLimiter.allow(limitKey(s.clientIP(r))); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-		writePublicPage(w, http.StatusTooManyRequests, lang, "Croncrow", "", "no-referrer")
-		return
-	}
-	notFound := func() {
-		w.Header().Set("Cache-Control", "no-store")
-		body := template.HTML("<h1>" + template.HTMLEscapeString(tr(lang, "page.notFound")) + "</h1>")
-		writePublicPage(w, http.StatusNotFound, lang, "Croncrow", body, "no-referrer")
-	}
-	id := r.PathValue("id")
-	if !publicIDFormat.MatchString(id) {
-		notFound()
+	p := s.publicStatusPage(w, r, lang, true)
+	if p == nil {
 		return
 	}
 	ctx := r.Context()
-	p, err := s.Store.StatusPageByPublicID(ctx, id)
-	if errors.Is(err, store.ErrNotFound) {
-		notFound()
-		return
-	}
-	if err != nil {
-		s.Log.Error("status page", "err", err)
-		writePublicPage(w, http.StatusInternalServerError, lang, "Croncrow", "", "no-referrer")
-		return
-	}
 	now := time.Now().UTC()
+	var err error
 	v := publicStatusView{Title: p.Title, Days: tr(lang, "page.days", "n", strconv.Itoa(statusDays)),
 		Updated: tr(lang, "page.updated", "t", now.Format("2006-01-02 15:04")), Powered: tr(lang, "page.powered"),
 		BannerState: store.JobUnknown}
@@ -360,12 +348,12 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 				if d.Failed > 0 {
 					bar.Class = store.JobFailing
 				}
-				bar.Title = fmt.Sprintf("%s: %d %s", d.Day.Format("2006-01-02"), n, tr(lang, "day.runs"))
+				bar.Title = fmt.Sprintf("%s: %d %s", d.Day.Format("2006-01-02"), n, trCount(lang, "day.runs", n))
 				if d.Failed > 0 {
-					bar.Title += fmt.Sprintf(", %d %s", d.Failed, tr(lang, "day.failed"))
+					bar.Title += fmt.Sprintf(", %d %s", d.Failed, trCount(lang, "day.failed", d.Failed))
 				}
 				if d.Missed > 0 {
-					bar.Title += fmt.Sprintf(", %d %s", d.Missed, tr(lang, "day.missed"))
+					bar.Title += fmt.Sprintf(", %d %s", d.Missed, trCount(lang, "day.missed", d.Missed))
 				}
 			}
 
@@ -390,6 +378,27 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 	default:
 		v.Banner = tr(lang, "page.someDown")
 	}
+	anns, err := s.Store.StatusAnnouncements(ctx, p.ID, now.AddDate(0, 0, -statusDays))
+	if err != nil {
+		s.Log.Error("status page", "err", err)
+		writePublicPage(w, http.StatusInternalServerError, lang, "Croncrow", "", "no-referrer")
+		return
+	}
+	// Current ones by when they start (a maintenance) or began, the
+	// past ones by when they changed last.
+	sortAnnouncements(anns, now)
+	for i := range anns {
+		a := &anns[i]
+		if a.ActiveAt(now) {
+			v.Active = append(v.Active, announcementView(a, lang, now))
+		} else if len(v.Past) < statusPastShown {
+			v.Past = append(v.Past, announcementView(a, lang, now))
+		}
+	}
+	v.ActiveTitle, v.PastTitle = tr(lang, "ann.now"), tr(lang, "ann.past")
+	v.HistoryURL = "/status/" + p.PublicID + "/history"
+	v.HistoryLink = tr(lang, "ann.historyLink", "n", strconv.Itoa(statusHistoryDays))
+	v.Feeds = s.statusFeedLinks(r, p, lang)
 	var b strings.Builder
 	if err := statusTemplate.Execute(&b, v); err != nil {
 		s.Log.Error("status page", "err", err)
@@ -398,16 +407,16 @@ func (s *Server) publicStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	// Not cached: a new address must revoke the old one at once.
 	w.Header().Set("Cache-Control", "no-store")
-	writePublicPage(w, http.StatusOK, lang, p.Title, template.HTML(b.String()), "no-referrer")
+	writePublicPageFeeds(w, http.StatusOK, lang, p.Title, template.HTML(b.String()), "no-referrer", v.Feeds)
 }
 
 // percent writes a percentage the way the page's language does.
 func percent(lang string, v float64) string {
 	n := strconv.FormatFloat(v, 'f', 1, 64)
 	switch lang {
-	case "en":
+	case "en", "ja":
 		return n + "%"
-	case "nl":
+	case "nl", "pl":
 		return strings.Replace(n, ".", ",", 1) + "%"
 	}
 	return strings.Replace(n, ".", ",", 1) + "\u00a0%"

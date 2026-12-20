@@ -61,6 +61,10 @@ holidays and freeze periods of the visible calendars as shaded bands on the
 tracks of the jobs they cover, and the starts skipped because of a holiday
 as hollow dots, with their count next to the job.
 
+Since 1.0.0, a [calendar subscription](./ical.md) brings the holidays and
+freeze periods you see, with the expected runs, into Google Calendar,
+Outlook or any calendar application.
+
 ## Freeze periods
 
 A run that **starts** during a freeze period of a calendar covering its job

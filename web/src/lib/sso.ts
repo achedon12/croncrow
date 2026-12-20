@@ -16,6 +16,7 @@ const SSO_ERRORS: Record<SsoError, MessageKey> = {
   link_required: 'login.ssoError.link_required',
   identity_taken: 'login.ssoError.identity_taken',
   rate_limited: 'login.rateLimited',
+  disabled: 'login.ssoError.disabled',
 }
 
 /** The message for an `sso_error` code; an unknown one gets the generic message. */

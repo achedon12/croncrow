@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
-import { RadioTower, Server, Siren } from 'lucide-react'
+import { FileText, RadioTower, Server, Siren } from 'lucide-react'
 import { INCIDENTS_PER_PAGE, useIncidents } from '../../lib/queries'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { INCIDENT_FILTERS, incidentFiltersToParams, parseIncidentFilters, useIncidentText } from '../../lib/incidents'
@@ -8,6 +8,7 @@ import { useI18n } from '../../i18n/useI18n'
 import type { Incident, IncidentFilters } from '../../lib/types'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { Card } from '../../components/ui/Card'
+import { ButtonLink } from '../../components/ui/Button'
 import { Segmented } from '../../components/ui/Form'
 import { SearchField } from '../../components/ui/SearchField'
 import { EmptyState, ErrorState } from '../../components/ui/States'
@@ -71,7 +72,15 @@ export function IncidentsPage() {
 
   return (
     <>
-      <PageHeader title={t('incidents.title')} lead={t('incidents.lead')} />
+      <PageHeader
+        title={t('incidents.title')}
+        lead={t('incidents.lead')}
+        actions={
+          <ButtonLink to="/postmortems" icon={<FileText className="size-4" aria-hidden="true" />}>
+            {t('postmortems.title')}
+          </ButtonLink>
+        }
+      />
       <div className="mb-4 space-y-3">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <Segmented

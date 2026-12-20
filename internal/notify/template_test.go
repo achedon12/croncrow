@@ -144,7 +144,8 @@ func TestTemplateSandbox(t *testing.T) {
 	}
 	data := TemplateData(m)
 	want := []string{"event", "title", "message", "host", "url", "server_url", "time", "job_id", "job_label", "job_type", "schedule",
-		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes", "slo", "disk_forecast"}
+		"status", "exit_code", "started_at", "ended_at", "duration_ms", "duration", "digest", "incident_id", "incident_url", "ack_url", "escalated", "runbook_url", "changes", "slo", "disk_forecast",
+		"snooze_urls", "snooze_1h_url", "snooze_4h_url", "snooze_24h_url"}
 	if len(data) != len(want) {
 		t.Fatalf("fields = %v", data)
 	}
@@ -460,5 +461,31 @@ func TestSLOTemplateData(t *testing.T) {
 	}
 	if d := TemplateData(SampleMessage(store.AlertFailure)); d["slo"] != nil {
 		t.Fatalf("slo of a failure = %v", d["slo"])
+	}
+}
+
+// TestTemplateSnoozeLinks checks the snooze links of a message reach body
+// templates, as a map and as plain fields, and are empty without them.
+func TestTemplateSnoozeLinks(t *testing.T) {
+	m := Message{Type: store.AlertFailure, Title: "backup failed", IncidentID: 7, AckURL: "https://c.example.com/ack/a",
+		SnoozeURLs: map[string]string{"1h": "https://c.example.com/ack/b", "4h": "https://c.example.com/ack/c", "24h": "https://c.example.com/ack/d"}}
+	out, err := RenderTemplate(`{{.ack_url}} {{index .snooze_urls "4h"}} {{.snooze_1h_url}} {{.snooze_24h_url}} {{json .snooze_urls}}`, "text/plain", m)
+	want := `https://c.example.com/ack/a https://c.example.com/ack/c https://c.example.com/ack/b https://c.example.com/ack/d ` +
+		`{"1h":"https://c.example.com/ack/b","24h":"https://c.example.com/ack/d","4h":"https://c.example.com/ack/c"}`
+	if err != nil || string(out) != want {
+		t.Fatalf("got %s %v", out, err)
+	}
+	m.AckURL, m.SnoozeURLs = "", nil
+	out, err = RenderTemplate(`[{{.snooze_4h_url}}]{{if .snooze_urls}}set{{end}} {{json .snooze_urls}}`, "text/plain", m)
+	if err != nil || string(out) != "[] null" {
+		t.Fatalf("without links: %s %v", out, err)
+	}
+	// The generic webhook's JSON has them, additively.
+	body, _, err := WebhookBody(TypeWebhook, Message{Type: store.AlertFailure, AckURL: "https://c.example.com/ack/a", SnoozeURLs: map[string]string{"1h": "https://c.example.com/ack/b"}})
+	if err != nil || !strings.Contains(string(body), `"ack_url":"https://c.example.com/ack/a","snooze_urls":{"1h":"https://c.example.com/ack/b"}`) {
+		t.Fatalf("webhook body %s %v", body, err)
+	}
+	if body, _, _ := WebhookBody(TypeWebhook, Message{Type: store.AlertRecovered}); strings.Contains(string(body), "snooze_urls") {
+		t.Fatalf("snooze_urls without links: %s", body)
 	}
 }

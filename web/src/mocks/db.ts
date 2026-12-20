@@ -83,6 +83,15 @@ import { initialChains, type MockChain } from './v07chains'
 import type { MockRunbook } from './v07runbooks'
 import type { MockDuplicateIntent } from './v08duplicates'
 import type { MockSavedView } from './v08views'
+import type { MockICalFeed } from './v10icalfeeds'
+import type { MockPostmortem } from './v10postmortems'
+import type { MockAnnouncement } from './v10announcements'
+import type { MockDeploy } from './v10deploys'
+import { snoozeSilences } from './v10snooze'
+import type { MockApproval } from './v10approvals'
+import type { MockScim } from './v10scim'
+import type { MockExportDestination } from './v10export'
+import type { MockAuditWebhook } from './v10auditstream'
 import type { MockSLO } from './v09slo'
 import { INITIAL_SKIP_HOLIDAYS, type MockHolidayCalendar } from './v09calendars'
 import type { MockNote } from './v08notes'
@@ -189,6 +198,22 @@ export interface MockState {
   /** Duplicate groups marked as intended, by fingerprint (mocks/v08duplicates.ts). */
   /** Saved views of the lists (0.8): the demo account's, and those shared with its teams. */
   savedViews?: MockSavedView[]
+  /** Calendar subscriptions (1.0, mocks/v10icalfeeds.ts) of the demo account. */
+  icalFeeds?: MockICalFeed[]
+  /** Post-mortems (1.0, mocks/v10postmortems.ts); seeded on first use. */
+  postmortems?: MockPostmortem[]
+  /** Status page announcements (1.0, mocks/v10announcements.ts); seeded on first use. */
+  announcements?: MockAnnouncement[]
+  /** Deployment markers (1.0, mocks/v10deploys.ts); seeded on first use. */
+  deploys?: MockDeploy[]
+  /** Four-eyes approval requests (1.0, mocks/v10approvals.ts); seeded on first use. */
+  approvals?: MockApproval[]
+  /** SCIM provisioning (1.0, mocks/v10scim.ts); seeded on first use. */
+  scim?: MockScim
+  /** Export destinations (1.0, mocks/v10export.ts); seeded on first use. */
+  exportDestinations?: MockExportDestination[]
+  /** The audit log stream (1.0, mocks/v10auditstream.ts); seeded on first use. */
+  auditWebhook?: MockAuditWebhook
   /** Reliability objectives (0.9, mocks/v09slo.ts); seeded on first use. */
   slos?: MockSLO[]
   /** Holiday calendars (0.9, mocks/v09calendars.ts); seeded on first use. */
@@ -259,11 +284,12 @@ export function freshState(now: Date, ready = false): MockState {
     channels: structuredClone(INITIAL_CHANNELS),
     tokens: initialTokens(now),
     settings: { ...INITIAL_SETTINGS },
-    jobPatches: {},
+    // warm-cache.sh belongs to the Data team, which requires approvals (mocks/v10approvals.ts).
+    jobPatches: { 15: { team_id: 2 } },
     deletedHosts: [],
     nextId: 1000,
     checks: initialChecks(now),
-    silences: initialSilences(now),
+    silences: [...initialSilences(now), ...snoozeSilences(now)],
     apiTokens: [],
     stats: { enabled: true, notice: true },
     role: 'admin',

@@ -642,12 +642,14 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 	h, ok := s.hostFor(w, r, store.TeamAdmin)
-	if !ok || !s.mayDeleteHost(w, r, h.ID) {
+	if !ok {
 		return
 	}
-	id := h.ID
-	auditTarget(r, "host", id, h.Hostname)
-	if err := s.Store.DeleteHost(r.Context(), id); err != nil {
+	done, err := s.removeHost(w, r, h, h.Hostname)
+	if !done {
+		return
+	}
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "host not found")
 			return
@@ -655,8 +657,34 @@ func (s *Server) deleteHost(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	s.budgets.forget(id)
+	auditTarget(r, "host", h.ID, h.Hostname)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeHost deletes a host, for every route that does (agent and SSH
+// hosts): the caller must administer every team with a job on it, and
+// when one of those teams requires an approval the deletion is held (202
+// with the pending request). It returns false when it answered the
+// request itself; otherwise the deletion ran and err is what it returned
+// (store.ErrNotFound when the host was already gone), for the route to
+// answer. target names the host in the request.
+func (s *Server) removeHost(w http.ResponseWriter, r *http.Request, h *store.Host, target string) (bool, error) {
+	if !s.mayDeleteHost(w, r, h.ID) {
+		return false, nil
+	}
+	teams, err := s.hostTeams(r.Context(), h)
+	if err != nil {
+		s.internalError(w, r, err)
+		return false, nil
+	}
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: h.TeamID, Action: store.ApprovalDeleteHost, HostID: &h.ID, Target: target}, teams) {
+		return false, nil
+	}
+	err = s.Store.DeleteHost(r.Context(), h.ID)
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		s.budgets.forget(h.ID)
+	}
+	return true, err
 }
 
 func (s *Server) patchHost(w http.ResponseWriter, r *http.Request) {
@@ -1080,17 +1108,15 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "enabled is required")
 		return
 	}
-	if !j.Trackable || j.RemovedAt != nil {
-		writeError(w, http.StatusConflict, "full tracking is only available for crontab lines")
-		return
-	}
-	h, err := s.Store.HostByID(r.Context(), j.HostID)
-	if err != nil {
+	if msg, err := s.fullTrackingBlocker(r.Context(), j); err != nil {
 		s.internalError(w, r, err)
 		return
+	} else if msg != "" {
+		writeError(w, http.StatusConflict, msg)
+		return
 	}
-	if !h.AllowCrontabEdits {
-		writeError(w, http.StatusConflict, "the agent on this host does not allow crontab edits (allow_crontab_edits: false)")
+	if s.heldForApproval(w, r, store.ApprovalInput{TeamID: j.TeamID, Action: store.ApprovalFullTracking, JobID: &j.ID, Target: j.Label() + where(j),
+		Enabled: body.Enabled}, []int64{j.TeamID}) {
 		return
 	}
 	if err := s.Store.QueueTrackingInstruction(r.Context(), j.HostID, j.ID, j.Key, *body.Enabled); err != nil {
@@ -1100,6 +1126,22 @@ func (s *Server) fullTracking(w http.ResponseWriter, r *http.Request) {
 	auditTarget(r, "job", j.ID, j.Label()+where(j))
 	auditDetail(r, "full tracking: %t", *body.Enabled)
 	writeJSON(w, http.StatusAccepted, map[string]string{"state": "pending"})
+}
+
+// fullTrackingBlocker says why full tracking of a job cannot change now
+// ("" when it can).
+func (s *Server) fullTrackingBlocker(ctx context.Context, j *store.Job) (string, error) {
+	if !j.Trackable || j.RemovedAt != nil {
+		return "full tracking is only available for crontab lines", nil
+	}
+	h, err := s.Store.HostByID(ctx, j.HostID)
+	if err != nil {
+		return "", err
+	}
+	if !h.AllowCrontabEdits {
+		return "the agent on this host does not allow crontab edits (allow_crontab_edits: false)", nil
+	}
+	return "", nil
 }
 
 func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {

@@ -56,7 +56,7 @@ func (s *Server) loadSession(r *http.Request) *sessionInfo {
 		return nil
 	}
 	u, err := s.Store.UserByID(r.Context(), sess.UserID)
-	if err != nil {
+	if err != nil || u.Disabled() {
 		return nil
 	}
 	return &sessionInfo{idHash: h, user: u, csrf: sess.CSRFToken, method: sess.Method}
@@ -141,8 +141,15 @@ func (s *Server) session(admin bool, h http.HandlerFunc) http.Handler {
 	})
 }
 
+// errAccountDisabled refuses to open a session for a disabled account.
+var errAccountDisabled = errors.New("this account is disabled: ask an admin")
+
 // startSession opens a session for u, opened by method (store.Session*).
+// A disabled account gets errAccountDisabled.
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User, method string) (string, error) {
+	if u.Disabled() {
+		return "", errAccountDisabled
+	}
 	id := auth.Token("")
 	csrf := auth.Token("")
 	days := s.Config.SessionDays
@@ -431,6 +438,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.loginGuard.reset(email)
+	if u.Disabled() {
+		writeError(w, http.StatusForbidden, errAccountDisabled.Error())
+		return
+	}
 	tf, err := s.Store.TwoFactorOf(r.Context(), u.ID)
 	if err != nil {
 		s.internalError(w, r, err)
@@ -450,9 +461,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // finishLoginVia opens the session of a password or LDAP sign-in once
 // every factor has been checked.
 func (s *Server) finishLoginVia(w http.ResponseWriter, r *http.Request, u *store.User, method string) {
+	if u.Disabled() {
+		writeError(w, http.StatusForbidden, errAccountDisabled.Error())
+		return
+	}
 	_ = s.Store.TouchUserLogin(r.Context(), u.ID, time.Now())
 	s.setDeviceCookie(w, r, u)
 	if _, err := s.startSession(w, r, u, method); err != nil {
+		if errors.Is(err, errAccountDisabled) {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
+		}
 		s.internalError(w, r, err)
 		return
 	}

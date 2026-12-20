@@ -43,18 +43,34 @@ type User struct {
 	Role         string     `json:"role"`
 	CreatedAt    time.Time  `json:"created_at"`
 	LastLoginAt  *time.Time `json:"last_login_at"`
+	// DisabledAt is when the account was disabled (nil: it is not); it
+	// then cannot sign in, and nothing it made works for it.
+	DisabledAt *time.Time `json:"-"`
+	// DisabledBy says who disabled it: DisabledBySCIM or DisabledByAdmin.
+	DisabledBy string `json:"-"`
 }
+
+// Who disabled an account.
+const (
+	// DisabledBySCIM: the identity provider, which may enable it again.
+	DisabledBySCIM = "scim"
+	// DisabledByAdmin: an admin; only an admin enables it again.
+	DisabledByAdmin = "admin"
+)
+
+// Disabled reports whether the account is disabled.
+func (u *User) Disabled() bool { return u != nil && u.DisabledAt != nil }
 
 // IsAdmin reports whether the user administers the server.
 func (u *User) IsAdmin() bool { return u != nil && u.Role == RoleAdmin }
 
-const userCols = `id, email, password_hash, role, created_at, last_login_at`
+const userCols = `id, email, password_hash, role, created_at, last_login_at, disabled_at, COALESCE(disabled_by, '')`
 
 func scanUserRow(row interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var created int64
-	var last sql.NullInt64
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &created, &last); err != nil {
+	var last, disabled sql.NullInt64
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &created, &last, &disabled, &u.DisabledBy); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -62,6 +78,7 @@ func scanUserRow(row interface{ Scan(...any) error }) (*User, error) {
 	}
 	u.CreatedAt = time.Unix(created, 0).UTC()
 	u.LastLoginAt = timePtr(last)
+	u.DisabledAt = timePtr(disabled)
 	return &u, nil
 }
 
@@ -263,6 +280,60 @@ func (s *Store) SetUserPassword(ctx context.Context, id int64, hash string) erro
 	}
 	_, err = s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id)
 	return err
+}
+
+// DisableUser disables an account, by DisabledBySCIM or DisabledByAdmin,
+// and ends its sessions. An account already disabled keeps who disabled
+// it first.
+func (s *Store) DisableUser(ctx context.Context, id int64, by string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := disableUser(ctx, tx, id, by); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func disableUser(ctx context.Context, q querier, id int64, by string) error {
+	// An admin's lock always becomes the admin's, even over one the
+	// identity provider set: only an admin lifts it (enableUser).
+	res, err := q.ExecContext(ctx, `UPDATE users SET disabled_at = COALESCE(disabled_at, ?),
+		disabled_by = CASE WHEN ? = 'admin' THEN 'admin' ELSE COALESCE(disabled_by, ?) END WHERE id = ?`,
+		time.Now().Unix(), by, by, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = q.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id)
+	return err
+}
+
+// EnableUser enables a disabled account again. With onlyBy set, only
+// when onlyBy disabled it: the identity provider does not enable an
+// account an admin disabled. It reports whether the account is enabled
+// now.
+func (s *Store) EnableUser(ctx context.Context, id int64, onlyBy string) (bool, error) {
+	return enableUser(ctx, s.DB, id, onlyBy)
+}
+
+func enableUser(ctx context.Context, q querier, id int64, onlyBy string) (bool, error) {
+	if _, err := q.ExecContext(ctx, `UPDATE users SET disabled_at = NULL, disabled_by = NULL WHERE id = ? AND (? = '' OR disabled_by = ?)`,
+		id, onlyBy, onlyBy); err != nil {
+		return false, err
+	}
+	var disabled sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT disabled_at FROM users WHERE id = ?`, id).Scan(&disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, ErrNotFound
+		}
+		return false, err
+	}
+	return !disabled.Valid, nil
 }
 
 // TouchUserLogin records a successful sign-in.

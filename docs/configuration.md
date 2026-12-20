@@ -110,6 +110,19 @@ is in [LDAP and Active Directory](./ldap.md#all-the-variables):
 | `CRONCROW_LDAP_TIMEOUT` | `10s` | For connecting, then each operation. |
 | `CRONCROW_LDAP_ALLOW_LOOPBACK` | `false` | Let the directory be on this machine. Private networks are always allowed; link-local and metadata addresses never. |
 
+## Provisioning (SCIM)
+
+Okta, Microsoft Entra ID, Authentik or Keycloak can create, update and
+disable accounts and give team memberships through SCIM 2.0, off until an
+admin creates a SCIM token in **Settings → Provisioning**. Setups and the
+exact rules are in [Provisioning (SCIM)](./scim.md):
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_SCIM_ENABLED` | `true` | `false` turns SCIM off: every `/scim/v2` route answers `404`. |
+| `CRONCROW_SCIM_TOKEN` | | A SCIM token set on the server (32 to 128 characters, no spaces), next to those created in the interface; turns SCIM on. |
+| `CRONCROW_SCIM_ADMIN_GROUP` | | The group whose members are server admins; without it SCIM never changes a server role. |
+
 ## SSH hosts
 
 | Variable | Default | |
@@ -231,6 +244,24 @@ collector over OTLP/HTTP. See [OpenTelemetry](./opentelemetry.md).
 | `CRONCROW_OTEL_HEADERS` | | Headers sent with every export, `name=value` pairs separated by commas, values URL-encoded (`x-api-key=abc,x-team=ops`). Never logged. |
 | `CRONCROW_OTEL_SERVICE_NAME` | `croncrow` | The `service.name` of the spans and metrics. |
 | `CRONCROW_OTEL_INTERVAL` | `30` | Seconds between two exports, 5 to 3600. |
+
+## Export to Loki and syslog
+
+Destinations are added by admins in **Settings → Export**, not here. See
+[Export to Loki and syslog](./export.md).
+
+| Variable | Default | |
+|---|---|---|
+| `CRONCROW_EXPORT_ALLOW_PRIVATE` | `false` | `true` lets export destinations and the [audit log stream](./audit-log.md#stream-to-a-webhook) be at a private address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`, `100.64.0.0/10`) and Loki and the stream's webhook be reached over `http`. Syslog collectors usually are on a private network, so most setups that export to syslog need it. Loopback, link-local and cloud metadata addresses are always refused. |
+
+A Loki password or token is encrypted with `CRONCROW_SECRET_KEY` together
+with Loki's URL, and only ever sent there; without the key, destinations
+without credentials still work. Changing the key makes stored credentials
+unreadable: the destination then shows an error until they are entered
+again. The same goes for the signing secret of the
+[audit log stream](./audit-log.md#stream-to-a-webhook), set in
+**Settings → Export** too: it needs `CRONCROW_SECRET_KEY`, and the stream
+stops with an error until it is entered (or generated) again.
 
 ## Web push
 

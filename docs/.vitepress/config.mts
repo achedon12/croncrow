@@ -94,9 +94,9 @@ export default defineConfig({
     siteTitle: 'Croncrow',
 
     nav: [
-      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|cli|home-assistant|pwa|faq|comparison)' },
-      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|two-factor|metrics|opentelemetry|security|upgrading)' },
-      { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|architecture|contributing|changelog)' },
+      { text: 'Guide', link: '/getting-started', activeMatch: '^/(getting-started|agent|ansible|backup-monitoring|cron-helper|windows|macos|freebsd|ssh|kubernetes|nomad|github-actions|gitlab-ci|gitea-actions|push-checks|importers|chains|schedule-history|duplicates|hygiene|saved-views|alerts|tickets|runbooks|live-output|resource-usage|host-health|slo|holidays|ical|deploy-markers|cli|home-assistant|pwa|faq|comparison)' },
+      { text: 'Self-hosting', link: '/configuration', activeMatch: '^/(configuration|teams|helm|config-as-code|reverse-proxy|sso|ldap|scim|two-factor|metrics|opentelemetry|export|security|upgrading)' },
+      { text: 'Reference', link: '/api', activeMatch: '^/(api|api-reference|api-stability|architecture|contributing|changelog)' },
       { text: "What's new", link: '/versions', activeMatch: '^/versions' },
       {
         text: 'Links',
@@ -145,6 +145,8 @@ export default defineConfig({
           { text: 'Reliability reports', link: '/reports' },
           { text: 'Reliability objectives', link: '/slo' },
           { text: 'Holidays and freeze periods', link: '/holidays' },
+          { text: 'Calendar subscriptions', link: '/ical' },
+          { text: 'Deployment markers', link: '/deploy-markers' },
           { text: 'Search', link: '/search' },
           { text: 'Cron expression helper', link: '/cron-helper' },
           { text: 'Status pages', link: '/status-pages' },
@@ -163,6 +165,7 @@ export default defineConfig({
           { text: 'Reverse proxy', link: '/reverse-proxy' },
           { text: 'Single sign-on', link: '/sso' },
           { text: 'LDAP and Active Directory', link: '/ldap' },
+          { text: 'Provisioning (SCIM)', link: '/scim' },
           { text: 'Two-factor authentication', link: '/two-factor' },
           { text: 'Backups and restore', link: '/backups' },
           { text: 'Storage and retention', link: '/storage' },
@@ -171,6 +174,7 @@ export default defineConfig({
           { text: 'Configuration as code', link: '/config-as-code' },
           { text: 'Prometheus metrics', link: '/metrics' },
           { text: 'OpenTelemetry', link: '/opentelemetry' },
+          { text: 'Export to Loki and syslog', link: '/export' },
           { text: 'Security model', link: '/security' },
           { text: 'Upgrading', link: '/upgrading' },
         ],
@@ -180,6 +184,7 @@ export default defineConfig({
         items: [
           { text: 'Configuration and API', link: '/api' },
           { text: 'API reference', link: '/api-reference' },
+          { text: 'API stability', link: '/api-stability' },
           { text: 'Architecture', link: '/architecture' },
           { text: 'Contributing', link: '/contributing' },
           { text: "What's new", link: '/versions' },

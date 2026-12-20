@@ -77,8 +77,10 @@ jobs:
             GOOS="${target%/*}" GOARCH="${target#*/}" go test -c -o /dev/null ./internal/agent ./internal/launchd ./internal/plist ./internal/discovery
           done
 
+      # internal/api runs its whole HTTP suite under the race detector:
+      # more than go test's default 10 minutes on a hosted runner.
       - name: go test (race detector, coverage)
-        run: go test -race -covermode=atomic -coverprofile=coverage.out ./...
+        run: go test -race -timeout 30m -covermode=atomic -coverprofile=coverage.out ./...
 
       - name: Coverage summary
         if: ${{ !cancelled() }}

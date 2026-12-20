@@ -11,8 +11,8 @@ import (
 	"github.com/achedon12/croncrow/internal/store"
 )
 
-// AckLinkTTL is how long the acknowledgement link of a notification
-// works. It works once.
+// AckLinkTTL is how long the acknowledgement and snooze links of a
+// notification work. One of them works, once.
 const AckLinkTTL = 12 * time.Hour
 
 // maxEscalationsPerCheck bounds the incidents looked at in one check.
@@ -39,25 +39,48 @@ func (m *Monitor) recordIncident(ctx context.Context, j *store.Job, kind string,
 	return inc
 }
 
+// snoozeLabels name the snooze links in the text of a message.
+var snoozeLabels = map[string]string{store.LinkSnooze1h: "1 h", store.LinkSnooze4h: "4 h", store.LinkSnooze24h: "24 h"}
+
+// snoozeKeys are the keys of the snooze links in a message's snooze_urls.
+var snoozeKeys = map[string]string{store.LinkSnooze1h: "1h", store.LinkSnooze4h: "4h", store.LinkSnooze24h: "24h"}
+
 // withAckLink gives a channel's copy of a message about an open incident
-// its own acknowledgement link. Not for web push, whose notifications
-// only show a title and a line and open the app, nor for ticket channels,
-// whose issues may be read by anyone who sees the repository.
+// its own links: one that acknowledges the incident, and three that
+// snooze its job for 1, 4 or 24 hours. They are one set: using one spends
+// the others. Not for web push, whose notifications only show a title and
+// a line and open the app, nor for ticket channels, whose issues may be
+// read by anyone who sees the repository.
 func (m *Monitor) withAckLink(ctx context.Context, msg notify.Message, c *store.Channel) notify.Message {
 	if msg.IncidentID == 0 || msg.ServerURL == "" || c.Type == notify.TypeWebPush || notify.TicketService(c.Type) ||
 		(msg.Type != store.AlertFailure && msg.Type != store.AlertMissed) {
 		return msg
 	}
 	now := m.now().UTC()
-	token := auth.Token("")
-	if err := m.Store.CreateAckToken(ctx, auth.HashToken(token), msg.IncidentID, c.Name, now, now.Add(AckLinkTTL)); err != nil {
+	tokens := make(map[string]string, len(store.LinkActions))
+	links := make([]store.AckLink, 0, len(store.LinkActions))
+	for _, a := range store.LinkActions {
+		tokens[a] = auth.Token("")
+		links = append(links, store.AckLink{Hash: auth.HashToken(tokens[a]), Action: a})
+	}
+	var channelID *int64
+	if c.ID != 0 {
+		channelID = &c.ID
+	}
+	if err := m.Store.CreateAckLinks(ctx, msg.IncidentID, channelID, c.Name, auth.Token(""), links, now, now.Add(AckLinkTTL)); err != nil {
 		if err != store.ErrConflict {
-			m.log().Error("acknowledgement link not made", "incident", msg.IncidentID, "err", err)
+			m.log().Error("acknowledgement links not made", "incident", msg.IncidentID, "err", err)
 		}
 		return msg
 	}
-	msg.AckURL = msg.ServerURL + "/ack/" + token
+	msg.AckURL = msg.ServerURL + "/ack/" + tokens[store.LinkAck]
+	msg.SnoozeURLs = make(map[string]string, len(snoozeKeys))
 	msg.Text += "\nAcknowledge: " + msg.AckURL
+	for _, a := range store.LinkActions[1:] {
+		u := msg.ServerURL + "/ack/" + tokens[a]
+		msg.SnoozeURLs[snoozeKeys[a]] = u
+		msg.Text += "\nSnooze " + snoozeLabels[a] + ": " + u
+	}
 	return msg
 }
 

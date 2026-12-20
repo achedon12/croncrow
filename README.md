@@ -65,6 +65,9 @@ to touch a single job:
   runs from journald; start times of cron jobs from the system log. A log
   viewer with ANSI colours and search, and a search through every run's
   output by words or regular expression, by job, host, tag, status and period.
+  How long runs and how much of their output are kept is set per job, tag or
+  [team](https://achedon12.github.io/croncrow/storage#retention-per-job-per-tag-and-per-team),
+  with a preview of the space freed.
 - ⏰ **Missed runs.** The server knows every schedule and flags a run that
   should have happened and didn't.
 - 🧹 **Crontab hygiene.** The usual mistakes of your crontab lines, found for
@@ -84,15 +87,39 @@ to touch a single job:
   or imported from an `.ics` file, so jobs that don't run on holidays aren't
   missed; runs during a [freeze period](https://achedon12.github.io/croncrow/holidays)
   are flagged, and can alert.
+- 📅 **Calendar subscriptions.** The upcoming runs, holidays and freeze
+  periods you see, in Google Calendar, Outlook, Apple Calendar or Thunderbird
+  through a secret [iCalendar URL](https://achedon12.github.io/croncrow/ical),
+  filtered by team, host or tag.
 - 🔔 **Alerts.** Failure, missed run, host offline: by email (SMTP),
   webhooks (generic JSON or a body template of your own, Discord, Slack,
   Microsoft Teams, Mattermost, ntfy), Telegram, Gotify, Matrix, Pushover,
   PagerDuty, Opsgenie, an [Apprise](https://achedon12.github.io/croncrow/alerts#apprise)
   server for dozens more services, or as notifications on your phone through the installable app, with
-  an opt-in weekly digest. Incidents can open, follow and close
+  an opt-in weekly digest. Each notification lets you
+  [acknowledge the incident or snooze the job](https://achedon12.github.io/croncrow/incidents#acknowledge-or-snooze-from-the-notification)
+  for 1, 4 or 24 hours without signing in. Incidents can open, follow and close
   [tickets](https://achedon12.github.io/croncrow/tickets) in GitHub Issues,
   GitLab Issues or Jira. Works with
   [Home Assistant](https://achedon12.github.io/croncrow/home-assistant).
+- 🔐 **Four-eyes approval.** A team can require a second person before a
+  job runs on demand, full tracking changes, or a job, host or GitHub,
+  GitLab or Gitea source is deleted: another editor or admin approves the
+  request, and the action runs once.
+  See [teams](https://achedon12.github.io/croncrow/teams#four-eyes-approval).
+- 🚀 **Deployment markers.** Your CI records each deploy with a scoped API
+  token (a `curl` in GitHub Actions or GitLab CI), and Croncrow draws it on
+  the job's trend charts, the host's health charts and the incident
+  timeline. See
+  [deployment markers](https://achedon12.github.io/croncrow/deploy-markers).
+- 📝 **Post-mortems.** Write the post-mortem of a resolved incident from its
+  timeline, runs, alerts and notes, follow up on its actions with owners and
+  due dates, publish it and download it as
+  [Markdown](https://achedon12.github.io/croncrow/incidents#post-mortems).
+- 📣 **Public status pages.** Show a few jobs to people without an account,
+  with incidents and planned maintenance on top, a 90-day history and Atom
+  and RSS feeds, at a secret address you can change. See
+  [status pages](https://achedon12.github.io/croncrow/status-pages).
 - ⌨️ **Command line and configuration as code.** `croncrow jobs`,
   `croncrow logs --follow`, `croncrow ack` from any terminal with a scoped API
   token, and the whole alerting configuration in a YAML file you keep in git:
@@ -102,7 +129,15 @@ to touch a single job:
 - 🔑 **Sign-in your way.** Passwords with two-factor authentication,
   [single sign-on](https://achedon12.github.io/croncrow/sso) through OpenID
   Connect, or your [LDAP or Active Directory](https://achedon12.github.io/croncrow/ldap)
-  directory, with roles and team memberships that follow its groups.
+  directory, with roles and team memberships that follow its groups, and
+  accounts [provisioned with SCIM](https://achedon12.github.io/croncrow/scim)
+  from Okta, Entra ID, Authentik or Keycloak.
+- 📤 **Your logs, your SIEM.** Finished runs (with their output if you want),
+  incidents and the audit log sent to
+  [Grafana Loki or any syslog collector](https://achedon12.github.io/croncrow/export),
+  filtered by kind, team, tag and result, with a queue that survives outages
+  and restarts. The [audit log](https://achedon12.github.io/croncrow/audit-log)
+  streams, signed, to a webhook, and exports as CSV or JSON.
 - 🔒 **Outbound only.** Agents connect out to the server over HTTPS, each with
   its own key. Monitored servers need no open port and the server holds no SSH
   key.

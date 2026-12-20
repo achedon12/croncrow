@@ -73,12 +73,15 @@ type AuditFilter struct {
 	UserID int64
 	From   time.Time
 	To     time.Time
+	// MaxID, when set, leaves out the entries recorded after it.
+	MaxID  int64
 	Limit  int
 	Offset int
 }
 
-// Audit lists entries, newest first, and their total.
-func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, error) {
+// auditWhere is the WHERE clause of a filter (empty: everything) and its
+// arguments.
+func auditWhere(f AuditFilter) (string, []any) {
 	var where []string
 	var args []any
 	if q := strings.TrimSpace(f.Q); q != "" {
@@ -107,10 +110,33 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 		where = append(where, `at < ?`)
 		args = append(args, f.To.Unix())
 	}
-	cond := ""
-	if len(where) > 0 {
-		cond = " WHERE " + strings.Join(where, " AND ")
+	if f.MaxID > 0 {
+		where = append(where, `id <= ?`)
+		args = append(args, f.MaxID)
 	}
+	if len(where) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+const auditCols = `id, at, user_id, actor, action, target_type, target_id, target, details, ip, api_token`
+
+func scanAudit(rows *sql.Rows) (AuditEntry, error) {
+	var e AuditEntry
+	var at int64
+	var user, target sql.NullInt64
+	if err := rows.Scan(&e.ID, &at, &user, &e.Actor, &e.Action, &e.TargetType, &target, &e.Target, &e.Details, &e.IP, &e.APIToken); err != nil {
+		return e, err
+	}
+	e.At = time.Unix(at, 0).UTC()
+	e.UserID, e.TargetID = int64Ptr(user), int64Ptr(target)
+	return e, nil
+}
+
+// Audit lists entries, newest first, and their total.
+func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, error) {
+	cond, args := auditWhere(f)
 	var total int
 	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log`+cond, args...).Scan(&total); err != nil {
 		return nil, 0, err
@@ -118,7 +144,7 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, at, user_id, actor, action, target_type, target_id, target, details, ip, api_token FROM audit_log`+cond+
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+auditCols+` FROM audit_log`+cond+
 		` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -126,17 +152,72 @@ func (s *Store) Audit(ctx context.Context, f AuditFilter) ([]AuditEntry, int, er
 	defer rows.Close()
 	out := []AuditEntry{}
 	for rows.Next() {
-		var e AuditEntry
-		var at int64
-		var user, target sql.NullInt64
-		if err := rows.Scan(&e.ID, &at, &user, &e.Actor, &e.Action, &e.TargetType, &target, &e.Target, &e.Details, &e.IP, &e.APIToken); err != nil {
+		e, err := scanAudit(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		e.At = time.Unix(at, 0).UTC()
-		e.UserID, e.TargetID = int64Ptr(user), int64Ptr(target)
 		out = append(out, e)
 	}
 	return out, total, rows.Err()
+}
+
+// CountAudit is how many entries f matches (its Limit and Offset aside).
+func (s *Store) CountAudit(ctx context.Context, f AuditFilter) (int, error) {
+	cond, args := auditWhere(f)
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log`+cond, args...).Scan(&n)
+	return n, err
+}
+
+// auditPage is how many entries EachAudit reads at a time.
+const auditPage = 1000
+
+// EachAudit calls fn with the entries f matches, oldest first, at most
+// limit of them. It reads them a page at a time and calls fn between the
+// reads, so a slow reader of an export never holds the database; an
+// error of fn stops it and is returned.
+func (s *Store) EachAudit(ctx context.Context, f AuditFilter, limit int, fn func(*AuditEntry) error) error {
+	cond, args := auditWhere(f)
+	if cond == "" {
+		cond = " WHERE id > ?"
+	} else {
+		cond += " AND id > ?"
+	}
+	var after int64
+	for limit > 0 {
+		page, err := s.auditPage(ctx, cond, append(args, after, min(limit, auditPage)))
+		if err != nil {
+			return err
+		}
+		for i := range page {
+			if err := fn(&page[i]); err != nil {
+				return err
+			}
+		}
+		if len(page) < auditPage {
+			return nil
+		}
+		limit -= len(page)
+		after = page[len(page)-1].ID
+	}
+	return nil
+}
+
+func (s *Store) auditPage(ctx context.Context, cond string, args []any) ([]AuditEntry, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+auditCols+` FROM audit_log`+cond+` ORDER BY id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		e, err := scanAudit(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // PruneAudit deletes the entries older than before.

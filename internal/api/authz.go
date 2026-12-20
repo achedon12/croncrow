@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -24,16 +25,7 @@ type caller struct {
 // or API token check.
 func (s *Server) callerOf(r *http.Request) (*caller, error) {
 	if sess := sessionFrom(r.Context()); sess != nil {
-		id := sess.user.ID
-		c := &caller{userID: &id, admin: sess.user.IsAdmin()}
-		if !c.admin {
-			roles, err := s.Store.UserTeamRoles(r.Context(), id)
-			if err != nil {
-				return nil, err
-			}
-			c.roles = roles
-		}
-		return c, nil
+		return s.callerOfUser(r.Context(), sess.user)
 	}
 	if t := apiTokenFrom(r.Context()); t != nil {
 		c := &caller{userID: t.UserID, team: t.TeamID}
@@ -54,6 +46,21 @@ func (s *Server) callerOf(r *http.Request) (*caller, error) {
 		return c, nil
 	}
 	return nil, errors.New("request without a session or an API token")
+}
+
+// callerOfUser is an account as a caller, with its roles as they are now
+// (the requester of an approved action).
+func (s *Server) callerOfUser(ctx context.Context, u *store.User) (*caller, error) {
+	id := u.ID
+	c := &caller{userID: &id, admin: u.IsAdmin()}
+	if !c.admin {
+		roles, err := s.Store.UserTeamRoles(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		c.roles = roles
+	}
+	return c, nil
 }
 
 // role is the caller's role in a team ("" for none).

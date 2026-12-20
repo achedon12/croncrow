@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
-import { CircleAlert, CircleCheck, Clock, ExternalLink, KeyRound, Pencil, PlugZap, Plus, Trash2, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { CircleAlert, CircleCheck, Clock, ExternalLink, KeyRound, Pencil, PlugZap, Plus, Trash2, TriangleAlert, UserCheck, type LucideIcon } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { errorMessage } from '../../lib/errors'
+import { isHeld, useApprovalRequested, useRequiresApproval } from '../../lib/approvals'
 import { useTeamsWith } from '../../lib/session'
 import { useDocumentTitle } from '../../lib/useDocumentTitle'
 import { githubApi, githubKeys, isGitHubOff, useGitHubRepos, type GitHubRepo, type GitHubRepoStatus } from '../../lib/github'
@@ -153,10 +154,16 @@ export function GitHubPage() {
   const [adding, setAdding] = useState(0)
   const [editing, setEditing] = useState<GitHubRepo | null>(null)
   const [deleting, setDeleting] = useState<GitHubRepo | null>(null)
+  const approvalRequested = useApprovalRequested()
+  const needsApproval = useRequiresApproval(deleting?.team_id)
   const remove = useMutation({
     mutationFn: (id: number) => githubApi.remove(id),
-    onSuccess: () => {
+    onSuccess: (answer) => {
       setDeleting(null)
+      if (isHeld(answer)) {
+        approvalRequested()
+        return
+      }
       void queryClient.invalidateQueries({ queryKey: githubKeys.all })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
     },
@@ -208,7 +215,9 @@ export function GitHubPage() {
           error={remove.isError ? errorMessage(remove.error, t) : null}
           onConfirm={() => remove.mutate(deleting.id)}
           onClose={() => setDeleting(null)}
-        />
+        >
+          {needsApproval ? <Callout icon={UserCheck}>{t('approvals.required')}</Callout> : null}
+        </ConfirmDialog>
       ) : null}
     </>
   )
