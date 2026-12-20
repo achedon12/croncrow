@@ -197,6 +197,8 @@ func (s *Server) deleteTeam(w http.ResponseWriter, r *http.Request) {
 		s.teamError(w, r, err)
 		return
 	}
+	// The team leaves the export destinations' filters.
+	s.reloadExport(r)
 	w.WriteHeader(http.StatusNoContent)
 }
 

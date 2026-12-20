@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/achedon12/croncrow/internal/store"
 )
@@ -225,4 +227,73 @@ func TestExportCredentialsNeedTheSecretKey(t *testing.T) {
 		t.Fatalf("%d %s", r.status, r.body)
 	}
 	expect(t, e.do("POST", "/api/export/destinations", map[string]any{"name": "x", "type": "loki", "url": f.URL}), http.StatusCreated)
+}
+
+// TestExportTeamDeleted checks a destination filtered on a team that is
+// deleted sends nothing, not even the events of a team made afterwards,
+// which never takes the deleted team's id.
+func TestExportTeamDeleted(t *testing.T) {
+	e := newExportEnv(t, true, true)
+	filtered, all := newFakeLokiAPI(t), newFakeLokiAPI(t)
+	newTeam := func(name string) int64 {
+		r := e.do("POST", "/api/teams", map[string]string{"name": name})
+		expect(t, r, http.StatusCreated)
+		var team teamDTO
+		r.json(t, &team)
+		return team.ID
+	}
+	a := newTeam("Ops")
+	r := e.do("POST", "/api/export/destinations", map[string]any{"name": "ops only", "type": "loki", "url": filtered.URL, "team_filter": true, "teams": []int64{a}})
+	expect(t, r, http.StatusCreated)
+	var d exportDTO
+	r.json(t, &d)
+	expect(t, e.do("POST", "/api/export/destinations", map[string]any{"name": "everything", "type": "loki", "url": all.URL}), http.StatusCreated)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		e.server.RunExport(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	expect(t, e.do("DELETE", "/api/teams/"+itoa(a), nil), http.StatusNoContent)
+	b := newTeam("Data")
+	if b == a {
+		t.Fatalf("team %d took the id of the deleted team", b)
+	}
+	var got struct {
+		TeamFilter bool    `json:"team_filter"`
+		Teams      []int64 `json:"teams"`
+	}
+	e.do("GET", "/api/export/destinations/"+itoa(d.ID), nil).json(t, &got)
+	if !got.TeamFilter || len(got.Teams) != 0 {
+		t.Fatalf("after the deletion %+v", got)
+	}
+	// A run of each team: the unfiltered destination gets both, the
+	// filtered one nothing.
+	exit, dur := 1, int64(10)
+	for _, team := range []int64{a, b} {
+		e.server.Exporter().ObserveRun(&store.Job{ID: team, HostID: 1, Hostname: "web-1", Type: "cron", Command: "/bin/true", TeamID: team},
+			&store.Run{ID: team, Status: store.StatusFailed, StartedAt: time.Now(), ExitCode: &exit, DurationMs: &dur})
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		all.mu.Lock()
+		n := len(all.headers)
+		all.mu.Unlock()
+		if n > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if all.last() == nil {
+		t.Fatal("the unfiltered destination got nothing")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if h := filtered.last(); h != nil {
+		t.Fatal("the destination of the deleted team got an event")
+	}
 }

@@ -1,3 +1,22 @@
+-- croncrow: foreign_keys=off
+-- Team ids are never used twice (1.0.0): teams gets AUTOINCREMENT, so a
+-- team made after another was deleted never takes its id, and a filter
+-- or a copy that still names the old team (an export destination, a
+-- calendar subscription) never covers the new one. The table is rebuilt
+-- with its columns and rows as they are; the tables that reference it
+-- keep their foreign keys (they name the table, not its storage).
+CREATE TABLE teams_new (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                 TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at           INTEGER NOT NULL,
+    require_approval     INTEGER NOT NULL DEFAULT 0,
+    approval_ttl_minutes INTEGER NOT NULL DEFAULT 60
+);
+INSERT INTO teams_new (id, name, created_at, require_approval, approval_ttl_minutes)
+    SELECT id, name, created_at, require_approval, approval_ttl_minutes FROM teams;
+DROP TABLE teams;
+ALTER TABLE teams_new RENAME TO teams;
+
 -- Export to Loki and syslog (1.0.0): server administrators send the
 -- finished runs, the incidents' events and the audit log to a Grafana
 -- Loki (push API) or a syslog collector (RFC 5424 over TCP, TLS or UDP).

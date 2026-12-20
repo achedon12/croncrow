@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -352,6 +353,9 @@ func TestUpgradeFrom090Export(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO audit_log (id, at, actor, action, target_type, target, details, ip) VALUES (9, 100, 'admin@example.com', 'user.create', 'user', 'member@example.com', '', '')`,
 		`INSERT INTO teams (id, name, created_at) VALUES (2, 'Data', 0)`,
+		`INSERT INTO teams (id, name, created_at) VALUES (3, 'Gone', 0)`,
+		`DELETE FROM teams WHERE id = 3`,
+		`INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (2, 2, 'editor', 0)`,
 	} {
 		if _, err := old.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -363,6 +367,20 @@ func TestUpgradeFrom090Export(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	// The teams keep their rows and the tables referencing them their
+	// foreign keys; an id is never used twice from now on.
+	var schema string
+	if err := s.DB.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name = 'teams'`).Scan(&schema); err != nil || !strings.Contains(schema, "AUTOINCREMENT") {
+		t.Fatalf("teams: %s %v", schema, err)
+	}
+	var name string
+	var approval int
+	if err := s.DB.QueryRowContext(ctx, `SELECT name, approval_ttl_minutes FROM teams WHERE id = 2`).Scan(&name, &approval); err != nil || name != "Data" || approval != 60 {
+		t.Fatalf("team 2: %q %d %v", name, approval, err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO team_members (team_id, user_id, role, created_at) VALUES (99, 1, 'viewer', 0)`); err == nil {
+		t.Fatal("a member of no team")
+	}
 	list, err := s.ExportDestinations(ctx)
 	if err != nil || len(list) != 0 {
 		t.Fatalf("destinations = %+v %v", list, err)
@@ -406,6 +424,17 @@ func TestUpgradeFrom090Export(t *testing.T) {
 	}
 	if got, _ = s.ExportDestinationByID(ctx, d.ID); !got.TeamFilter || len(got.Teams) != 0 {
 		t.Fatalf("after the team = %+v", got)
+	}
+	var members int
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM team_members WHERE team_id = 2`).Scan(&members); err != nil || members != 0 {
+		t.Fatalf("members of the deleted team: %d %v", members, err)
+	}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO teams (name, created_at) VALUES ('Next', 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := res.LastInsertId(); id != 3 {
+		t.Fatalf("new team id %d: the deleted team's id is used again", id)
 	}
 	if err := s.DeleteExportDestination(ctx, d.ID); err != nil {
 		t.Fatal(err)
