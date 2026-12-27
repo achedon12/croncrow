@@ -1,11 +1,14 @@
-import { en } from './en';
-import type { Messages } from './messages';
+import { en } from './en'
+import type { Messages } from './messages'
 
-// Simplified Chinese (initial translation).
-// Strings not yet translated fall back to English via the spread of `en`
-// below, so the locale is always complete; translated entries override it.
+// Simplified Chinese (initial translation). Strings not yet translated fall
+// back to English, so the locale is always complete; translated entries
+// below override the fallback. Chinese has a single plural form (`_other`),
+// so the English `_one` entries are dropped.
+const fallback = Object.fromEntries(Object.entries(en).filter(([key]) => !key.endsWith('_one'))) as Messages
+
 export const zh: Messages = {
-  ...en,
+  ...fallback,
   'app.skip': '跳到内容',
   'nav.main': '主导航',
   'nav.overview': '概览',
@@ -87,4 +90,4 @@ export const zh: Messages = {
   'overview.incidentsAcknowledged_other': '{count} 起已确认',
   'overview.noIncidents': '没有进行中的事件',
   'overview.viewIncidents': '事件',
-};
+}
