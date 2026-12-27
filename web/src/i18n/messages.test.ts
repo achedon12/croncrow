@@ -9,10 +9,11 @@ import { pt } from './pt'
 import { nl } from './nl'
 import { pl } from './pl'
 import { ja } from './ja'
+import { zh } from './zh'
 import { detectLocale, interpolate, loadLocale, translate, translatePlural, type Messages } from './messages'
 import type { Locale } from './context'
 
-const MESSAGES: Record<Locale, Messages> = { en, fr, it: itMessages, es, de, pt, nl, pl, ja }
+const MESSAGES: Record<Locale, Messages> = { en, fr, it: itMessages, es, de, pt, nl, pl, ja, zh }
 
 // The plural forms each language writes out. Others the rules know (French
 // "many" for millions…) fall back to `_other`.
@@ -26,6 +27,7 @@ const PLURAL_FORMS: Record<Locale, Intl.LDMLPluralRule[]> = {
   nl: ['one', 'other'],
   pl: ['one', 'few', 'many', 'other'],
   ja: ['other'],
+  zh: ['other'],
 }
 
 const pluralBases = Object.keys(en)
