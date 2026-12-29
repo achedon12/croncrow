@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # its own). Alpine adds ~8 MB for busybox's wget, CA certificates (SMTP and
 # webhooks over TLS) and time zones (schedules in the host's local time).
 # alpine:3.24, pinned by digest
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Croncrow" \
