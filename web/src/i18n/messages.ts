@@ -21,6 +21,7 @@ const LOADERS: Record<Exclude<Locale, 'en'>, () => Promise<Messages>> = {
   nl: () => import('./nl').then((m) => m.nl),
   pl: () => import('./pl').then((m) => m.pl),
   ja: () => import('./ja').then((m) => m.ja),
+  zh: () => import('./zh').then((m) => m.zh),
 }
 
 const loaded: Partial<Record<Locale, Messages>> = { en }
@@ -38,6 +39,7 @@ export async function loadLocale(locale: Locale): Promise<void> {
   if (loaded[locale] || locale === 'en') return
   loaded[locale] = await LOADERS[locale]()
 }
+
 const STORAGE_KEY = 'croncrow.locale'
 
 export function interpolate(template: string, vars?: Vars): string {
